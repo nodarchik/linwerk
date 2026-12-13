@@ -1,32 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import { EMAIL, useFieldErrors, value } from "@/components/forms/useFieldErrors";
 import { useModal } from "@/components/Modal";
-
-const INDUSTRIES = [
-  "Finance, banking & insurance",
-  "Healthcare & life sciences",
-  "Retail & e-commerce",
-  "Manufacturing & industrial",
-  "Logistics & supply chain",
-  "Real estate & PropTech",
-  "Education & EdTech",
-  "Legal & professional services",
-  "Travel & hospitality",
-  "Media & entertainment",
-  "Energy & utilities",
-  "Telecom",
-  "Public sector & GovTech",
-  "Other",
-];
-
-const SIZES = [
-  "1–10 employees",
-  "11–50 employees",
-  "51–200 employees",
-  "201–1,000 employees",
-  "More than 1,000 employees",
-];
+import { INDUSTRIES, SIZES } from "@/lib/contact";
 
 // Every field is required; the email must look like one.
 const RULES = {
@@ -42,18 +19,28 @@ const RULES = {
 };
 type FieldName = keyof typeof RULES;
 
-/** Request engineers. No server yet: a valid form empties itself and gives way to the "Request sent" dialog. */
+const FAILED = {
+  busy: "We are getting a lot of requests right now. Please try again in an hour or write to info@linwerk.com.",
+  other: "Your request was not sent. Please try again or write to info@linwerk.com.",
+};
+
+/**
+ * Request engineers. A valid form goes to /api/request (saved for the admin panel and emailed to the team); once it
+ * is accepted the form empties itself and gives way to the "Request sent" dialog.
+ */
 export function RequestForm() {
   const { open, opens } = useModal();
   // each send starts a new epoch, so the emptied form shows no errors
   const { errors, field, recheck, validate } = useFieldErrors(RULES, opens);
   const box = (name: FieldName) => (errors[name] ? "rq-f is-bad" : "rq-f");
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState("");
 
   return (
     <form
       className="rq-form"
       noValidate
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
         const form = e.currentTarget;
         const first = validate(form);
@@ -61,8 +48,23 @@ export function RequestForm() {
           (form.elements.namedItem(first) as HTMLElement).focus();
           return;
         }
-        form.reset();
-        open();
+        if (sending) return;
+        setSending(true);
+        setFailed("");
+        try {
+          const res = await fetch("/api/request", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(Object.fromEntries(new FormData(form))),
+          });
+          if (!res.ok) throw new Error(String(res.status));
+          form.reset();
+          open();
+        } catch (err) {
+          setFailed(err instanceof Error && err.message === "429" ? FAILED.busy : FAILED.other);
+        } finally {
+          setSending(false);
+        }
       }}
     >
       <label className={box("company")}>
@@ -120,8 +122,20 @@ export function RequestForm() {
           {errors.email}
         </span>
       </label>{" "}
-      <button type="submit" className="btn btn-primary">
-        Submit
+      {/* a trap for bots: people neither see nor reach it */}
+      <input
+        type="text"
+        name="website"
+        tabIndex={-1}
+        autoComplete="off"
+        aria-hidden="true"
+        hidden
+      />
+      <p className="rq-fail" role="alert">
+        {failed}
+      </p>
+      <button type="submit" className="btn btn-primary" disabled={sending}>
+        {sending ? "Sending…" : "Submit"}
       </button>
     </form>
   );

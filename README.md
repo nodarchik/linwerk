@@ -21,13 +21,13 @@ Other scripts: `npm run build`, `npm run start`, `npm run lint`, `npm run format
 | `/careers`        | Open roles board (filters and search), FAQ schema            |
 | `/careers/[slug]` | A role, statically generated from `src/data/jobs.ts`         |
 | `/blog/[slug]`    | An article, statically generated from `src/data/articles.ts` |
-| `/request`        | Request engineers form                                       |
+| `/request`        | Request engineers form; posts to `/api/request`              |
 | `/contact`        | Contact form; posts to `/api/contact`                        |
-| `/admin`          | Admin panel: the contact messages, behind a password         |
+| `/admin`          | Admin panel: messages from all forms, behind a password      |
 
 Every page is prerendered. The design links to `/privacy`, `/terms`, `/terms-of-use`, `/cookies`,
 `/pricing`, `/technologies` and `/security-compliance`, which do not exist yet; those links are kept, are not
-prefetched, and land on `not-found.tsx`. The request form validates in the browser and has no backend yet.
+prefetched, and land on `not-found.tsx`.
 
 ## Layout of the code
 
@@ -75,8 +75,10 @@ Pictures are pre-sized WebP and SVG files in `public/`, served as they are with 
 
 ## Deploying
 
-The project deploys to Vercel with the default Next.js settings. The pages are static; the contact form and the
-admin panel run on the server and need these environment variables:
+The project deploys to Vercel with the default Next.js settings. The pages are static; the three forms (contact,
+request engineers, and the apply dialog on each role page, which posts to `/api/apply`) and the admin panel run on
+the server and need these environment variables. All three forms save into the same table and the same inbox; a
+job application keeps its CV (PDF or Word, up to 4 MB) in the table and attaches it to the email.
 
 | Variable         | For                                                                                  |
 | ---------------- | ------------------------------------------------------------------------------------ |

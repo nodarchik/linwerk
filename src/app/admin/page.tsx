@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { PageScope } from "@/components/layout/PageScope";
-import { TOPICS } from "@/lib/contact";
+import { topicLabel } from "@/lib/contact";
 import { hasPassword, isSignedIn } from "@/lib/server/admin-auth";
 import { hasDatabase, listMessages, type Message } from "@/lib/server/messages";
 import { login, logout, markRead, remove } from "./actions";
@@ -17,7 +17,7 @@ const WHEN = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Asia/Tbilisi",
 });
 
-/** The admin panel: the messages from the contact form, newest first, behind one password. */
+/** The admin panel: the messages from the contact, request and apply forms, newest first, behind one password. */
 export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
   const signedIn = await isSignedIn();
   return (
@@ -109,12 +109,17 @@ async function Inbox() {
               <div className={css.meta}>
                 <b>{m.name}</b>
                 <a href={`mailto:${m.email}`}>{m.email}</a>
-                <span className={css.topic}>
-                  {TOPICS[m.topic as keyof typeof TOPICS] ?? m.topic}
-                </span>
+                <span className={css.topic}>{topicLabel(m.topic)}</span>
                 <time dateTime={m.createdAt.toISOString()}>{WHEN.format(m.createdAt)}</time>
               </div>
               <p className={css.text}>{m.message}</p>
+              {m.cvName && (
+                <p>
+                  <a href={`/admin/cv/${m.id}`} download>
+                    Download CV ({m.cvName})
+                  </a>
+                </p>
+              )}
               {!m.emailed && <p className={css.warn}>The notification email was not sent.</p>}
               <div className={css.acts}>
                 <form action={markRead}>

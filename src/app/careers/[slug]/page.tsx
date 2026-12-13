@@ -35,7 +35,7 @@ export default async function JobPage({ params }: PageProps<"/careers/[slug]">) 
           <JobHero job={job} />
           <JobRole job={job} />
         </main>
-        <ApplyDialog roleTitle={job.title} />
+        <ApplyDialog roleSlug={job.slug} roleTitle={job.title} />
       </ModalProvider>
       <PageFx appear trails={TRAILS} />
     </>

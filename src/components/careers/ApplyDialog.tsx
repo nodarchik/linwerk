@@ -3,9 +3,8 @@
 import { useState } from "react";
 import { EMAIL, useFieldErrors, value } from "@/components/forms/useFieldErrors";
 import { closeOnDismiss, useModal } from "@/components/Modal";
+import { CV_HINT as FILE_HINT, CV_MAX_BYTES } from "@/lib/contact";
 
-const MB = 10 * 1024 * 1024;
-const FILE_HINT = "PDF or DOC, up to 10 MB";
 const LINK_HINT = "Enter a full link, like linkedin.com/in/your-name.";
 
 // First name, last name, email and CV are required; phone and the link are optional but checked when filled.
@@ -39,27 +38,60 @@ const RULES = {
     const file = (form.elements.namedItem("cv") as HTMLInputElement).files?.[0];
     if (!file) return "Attach your CV.";
     if (!/\.(pdf|docx?)$/i.test(file.name)) return "Attach a PDF or Word file.";
-    return file.size > MB ? "Your CV must be 10 MB or smaller." : "";
+    return file.size > CV_MAX_BYTES ? "Your CV must be 4 MB or smaller." : "";
   },
 };
 type FieldName = keyof typeof RULES;
 
-/** The form itself. It is remounted (emptied) after a send; a new opening only clears the errors. */
-function ApplyForm({ opening, onSent }: { opening: number; onSent: () => void }) {
+const FAILED = {
+  busy: "We are getting a lot of applications right now. Please try again in an hour or write to info@linwerk.com.",
+  other: "Your application was not sent. Please try again or write to info@linwerk.com.",
+};
+
+/**
+ * The form itself. A valid form goes to /api/apply with the CV (saved for the admin panel and emailed to the team).
+ * It is remounted (emptied) after a send; a new opening only clears the errors.
+ */
+function ApplyForm({
+  role,
+  opening,
+  onSent,
+}: {
+  role: string;
+  opening: number;
+  onSent: () => void;
+}) {
   const { errors, field, recheck, validate } = useFieldErrors(RULES, opening);
   const [fileName, setFileName] = useState("");
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState("");
   const box = (name: FieldName, extra = "") => `ap-f${extra}${errors[name] ? " is-bad" : ""}`;
 
   return (
     <form
       className="ap-form"
       noValidate
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
         const form = e.currentTarget;
         const first = validate(form);
-        if (first) (form.elements.namedItem(first) as HTMLElement).focus();
-        else onSent(); // no server yet: a valid form gives way to the thanks
+        if (first) {
+          (form.elements.namedItem(first) as HTMLElement).focus();
+          return;
+        }
+        if (sending) return;
+        setSending(true);
+        setFailed("");
+        try {
+          const data = new FormData(form);
+          data.set("role", role);
+          const res = await fetch("/api/apply", { method: "POST", body: data });
+          if (!res.ok) throw new Error(String(res.status));
+          onSent();
+        } catch (err) {
+          setFailed(err instanceof Error && err.message === "429" ? FAILED.busy : FAILED.other);
+          setSending(false);
+        }
       }}
     >
       <label className={box("first")}>
@@ -157,7 +189,18 @@ function ApplyForm({ opening, onSent }: { opening: number; onSent: () => void })
         <input type="checkbox" name="keep" defaultChecked />
         Keep my application on file for 12 months for other roles.
       </label>
-      <p className="ap-err" aria-live="polite" />
+      {/* a trap for bots: people neither see nor reach it */}
+      <input
+        type="text"
+        name="website"
+        tabIndex={-1}
+        autoComplete="off"
+        aria-hidden="true"
+        hidden
+      />
+      <p className="ap-err" aria-live="polite">
+        {failed}
+      </p>
       <div className="ap-act">
         <button
           type="button"
@@ -167,8 +210,8 @@ function ApplyForm({ opening, onSent }: { opening: number; onSent: () => void })
         >
           Cancel
         </button>
-        <button type="submit" className="btn btn-primary">
-          Send application
+        <button type="submit" className="btn btn-primary" disabled={sending}>
+          {sending ? "Sending…" : "Send application"}
         </button>
       </div>
     </form>
@@ -176,7 +219,7 @@ function ApplyForm({ opening, onSent }: { opening: number; onSent: () => void })
 }
 
 /** Apply: the dialog opens from the role card's button; required fields are checked here, then it thanks. */
-export function ApplyDialog({ roleTitle }: { roleTitle: string }) {
+export function ApplyDialog({ roleSlug, roleTitle }: { roleSlug: string; roleTitle: string }) {
   const { dialogRef, opens } = useModal();
   // the opening the thanks belongs to (a new opening shows the form again), and how many applications were sent
   const [sentOn, setSentOn] = useState(-1);
@@ -206,6 +249,7 @@ export function ApplyDialog({ roleTitle }: { roleTitle: string }) {
         </div>
         <ApplyForm
           key={sends}
+          role={roleSlug}
           opening={opens}
           onSent={() => {
             setSentOn(opens);

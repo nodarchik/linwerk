@@ -7,7 +7,10 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "format": "prettier --write src"
+    "format": "prettier --write src",
+    "format:check": "prettier --check src tests",
+    "types": "next typegen && tsc --noEmit",
+    "test": "playwright test"
   },
   "dependencies": {
     "lenis": "^1.1.13",
@@ -17,6 +20,8 @@
     "react-dom": "19.3.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.63.0",
     "@types/node": "^20",
     "@types/pg": "^8.23.1",
     "@types/react": "^19",

@@ -2,16 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { isSignedIn, passwordMatches, signIn, signOut } from "@/lib/server/admin-auth";
-import { deleteMessage, setRead } from "@/lib/server/messages";
+import { isSignedIn, signIn, signOut } from "@/lib/server/admin-auth";
+import { deleteMessage, eraseAllFrom, setRead } from "@/lib/server/messages";
 
 export async function login(form: FormData) {
-  if (!passwordMatches(String(form.get("password") ?? ""))) {
-    await new Promise((r) => setTimeout(r, 800)); // slows guessing down
-    redirect("/admin?wrong=1");
-  }
-  await signIn();
-  redirect("/admin");
+  const result = await signIn(String(form.get("password") ?? ""));
+  redirect(result === "ok" ? "/admin" : `/admin?${result}=1`);
 }
 
 export async function logout() {
@@ -35,4 +31,11 @@ export async function markRead(form: FormData) {
 export async function remove(form: FormData) {
   await deleteMessage(await messageId(form));
   revalidatePath("/admin");
+}
+
+/** Erases everything from one address, for a person who asks for it. */
+export async function erase(form: FormData) {
+  if (!(await isSignedIn())) redirect("/admin");
+  await eraseAllFrom(String(form.get("email") ?? ""));
+  redirect("/admin");
 }

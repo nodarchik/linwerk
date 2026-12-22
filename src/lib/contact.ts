@@ -22,30 +22,11 @@ export const topicLabel = (topic: string): string =>
 export const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 /** The request form's choices; the server accepts only these. */
-export const INDUSTRIES = [
-  "Finance, banking & insurance",
-  "Healthcare & life sciences",
-  "Retail & e-commerce",
-  "Manufacturing & industrial",
-  "Logistics & supply chain",
-  "Real estate & PropTech",
-  "Education & EdTech",
-  "Legal & professional services",
-  "Travel & hospitality",
-  "Media & entertainment",
-  "Energy & utilities",
-  "Telecom",
-  "Public sector & GovTech",
-  "Other",
-];
+export const SENIORITY = ["Middle", "Senior", "Lead or architect", "A mix"];
+export const START = ["As soon as possible", "Within a month", "In one to three months", "Later"];
 
-export const SIZES = [
-  "1–10 employees",
-  "11–50 employees",
-  "51–200 employees",
-  "201–1,000 employees",
-  "More than 1,000 employees",
-];
+/** What an applicant agrees to; saved word for word with the time they agreed. */
+export const CONSENT = "Keep my application on file for 12 months for other roles.";
 
 /** The largest CV the apply form takes. Vercel refuses a request body over 4.5 MB, so this stays under it. */
 export const CV_MAX_BYTES = 4 * 1024 * 1024;

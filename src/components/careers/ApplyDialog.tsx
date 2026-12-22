@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { FormFoot } from "@/components/forms/FormFoot";
 import { EMAIL, useFieldErrors, value } from "@/components/forms/useFieldErrors";
 import { closeOnDismiss, useModal } from "@/components/Modal";
-import { CV_HINT as FILE_HINT, CV_MAX_BYTES } from "@/lib/contact";
+import { CONSENT, CV_HINT as FILE_HINT, CV_MAX_BYTES } from "@/lib/contact";
 
 const LINK_HINT = "Enter a full link, like linkedin.com/in/your-name.";
 
@@ -44,7 +45,9 @@ const RULES = {
 type FieldName = keyof typeof RULES;
 
 const FAILED = {
-  busy: "We are getting a lot of applications right now. Please try again in an hour or write to info@linwerk.com.",
+  busy: "You have sent several messages already. Please try again in an hour or write to info@linwerk.com.",
+  robot:
+    "We could not check that you are a person. Wait a moment and try again, or write to info@linwerk.com.",
   other: "Your application was not sent. Please try again or write to info@linwerk.com.",
 };
 
@@ -65,11 +68,15 @@ function ApplyForm({
   const [fileName, setFileName] = useState("");
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState("");
+  const [tries, setTries] = useState(0);
   const box = (name: FieldName, extra = "") => `ap-f${extra}${errors[name] ? " is-bad" : ""}`;
 
   return (
     <form
       className="ap-form"
+      action="/api/apply"
+      method="post"
+      encType="multipart/form-data"
       noValidate
       onSubmit={async (e) => {
         e.preventDefault();
@@ -83,13 +90,15 @@ function ApplyForm({
         setSending(true);
         setFailed("");
         try {
-          const data = new FormData(form);
-          data.set("role", role);
-          const res = await fetch("/api/apply", { method: "POST", body: data });
+          const res = await fetch("/api/apply", { method: "POST", body: new FormData(form) });
           if (!res.ok) throw new Error(String(res.status));
           onSent();
         } catch (err) {
-          setFailed(err instanceof Error && err.message === "429" ? FAILED.busy : FAILED.other);
+          const status = err instanceof Error ? err.message : "";
+          setFailed(
+            status === "429" ? FAILED.busy : status === "403" ? FAILED.robot : FAILED.other,
+          );
+          setTries((n) => n + 1);
           setSending(false);
         }
       }}
@@ -183,21 +192,14 @@ function ApplyForm({
       </div>
       <label className="ap-f full">
         Anything you’d like us to know (optional)
-        <textarea name="note" placeholder="Enter anything else we should know" />
+        <textarea name="note" maxLength={5_000} placeholder="Enter anything else we should know" />
       </label>{" "}
       <label className="ap-ok full" style={{ gridColumn: "1/-1" }}>
-        <input type="checkbox" name="keep" defaultChecked />
-        Keep my application on file for 12 months for other roles.
+        <input type="checkbox" name="keep" />
+        {CONSENT} (optional)
       </label>
-      {/* a trap for bots: people neither see nor reach it */}
-      <input
-        type="text"
-        name="website"
-        tabIndex={-1}
-        autoComplete="off"
-        aria-hidden="true"
-        hidden
-      />
+      <input type="hidden" name="role" value={role} />
+      <FormFoot tries={tries} />
       <p className="ap-err" aria-live="polite">
         {failed}
       </p>

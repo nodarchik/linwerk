@@ -22,13 +22,13 @@ export const HOME_FAQ: FaqItem[] = [
   {
     question: "What does it cost to get started?",
     answer: [
-      "There’s no recruitment fee, and engineers start with a risk-free trial. Projects are priced as a fixed price or as time and materials.",
+      "There’s no recruitment fee, and engineers start with a trial period; its terms are in your contract. Projects are priced as a fixed price or as time and materials.",
     ],
   },
   {
     question: "Who owns the code and the IP?",
     answer: [
-      "You do. Code, IP, documentation and infrastructure accounts are yours from day one, and it’s written into the contract.",
+      "You do. Code, IP, documentation and infrastructure accounts are yours once the related fees are paid, and it’s written into the contract.",
     ],
   },
   {
@@ -60,7 +60,7 @@ export const SERVICES_FAQ: FaqItem[] = [
   },
   {
     question: "Do you subcontract any of this?",
-    answer: ["No. Our own team delivers."],
+    answer: ["No. The people on your work are employed or contracted by us directly."],
   },
   {
     question: "What’s the smallest engagement you take on?",
@@ -79,7 +79,7 @@ export const SERVICES_FAQ: FaqItem[] = [
   },
   {
     question: "Who owns the code and the intellectual property?",
-    answer: ["You do, from the first commit."],
+    answer: ["You do, once the related fees are paid."],
   },
   {
     question: "Can you work with our existing in-house team?",
@@ -87,7 +87,7 @@ export const SERVICES_FAQ: FaqItem[] = [
   },
   {
     question: "What happens if we need to pause or stop?",
-    answer: ["You keep everything. No lock-in."],
+    answer: ["You give the notice in your contract and keep everything delivered and paid for."],
   },
   {
     question: "How quickly can you start?",
@@ -132,7 +132,7 @@ export const CAREERS_FAQ: FaqItem[] = [
   },
   {
     question: "Do you publish salary ranges?",
-    answer: ["Yes. We share the range in the first call, before any interview."],
+    answer: ["Not in the listing. We tell you the range in the first call, before any interview."],
   },
   {
     question: "What does the technical interview involve?",

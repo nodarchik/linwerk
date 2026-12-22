@@ -1,6 +1,13 @@
 /* The legal pages: /privacy, /terms, /terms-of-use and /cookies. Body blocks are the same as an article's. */
 import type { ArticleBlock } from "@/data/articles";
 
+/** Shown only while the bot check is switched on, so the policy always says what the site does. */
+const BOT_CHECK: ArticleBlock[] = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
+  ? [
+      "When you fill in a form we use Cloudflare Turnstile to check that you are a person. It loads from Cloudflare once you start on the form, and Cloudflare processes technical data about your browser and your internet address to do so.",
+    ]
+  : [];
+
 export interface LegalDoc {
   title: string;
   summary: string;
@@ -12,7 +19,7 @@ export const LEGAL = {
   privacy: {
     title: "Privacy policy",
     summary: "How Linwerk collects, uses and protects personal data.",
-    updated: "14 November 2026",
+    updated: "22 December 2026",
     body: [
       "This policy explains what personal data Linwerk collects through this website, why we collect it and what you can do about it. Linwerk is based in Tbilisi, Georgia, and is the controller of the data described here.",
       {
@@ -20,12 +27,14 @@ export const LEGAL = {
       },
       {
         list: [
-          "Requests and messages: the company name, industry, company size, name, email address and message you enter in our request and contact forms.",
+          "Requests and messages: your name, email address, company, the engineers you need and the message you enter in our request and contact forms.",
           "Job applications: your name, email address, phone number, links and CV, and anything else you choose to tell us.",
           "Email: whatever you send to info@linwerk.com.",
+          "Protection against abuse: a scrambled (hashed) form of your internet address when you send a form. We do not store the address itself, and we delete the scrambled form within two days.",
         ],
       },
-      "This website does not use advertising or analytics trackers, and it sets no cookies. See our cookie policy for details.",
+      "This website does not use advertising or analytics trackers, and it sets no cookies for visitors. See our cookie policy for details.",
+      ...BOT_CHECK,
       {
         h: "Why we use it",
       },
@@ -34,13 +43,14 @@ export const LEGAL = {
           "To answer your request, match engineers or prepare a project plan, at your request before entering into a contract.",
           "To assess your application for a role, and to contact you about it.",
           "To keep records we are required to keep by law.",
+          "To protect the forms from spam and overload.",
         ],
       },
       "We do not sell personal data and we do not use it for automated decisions.",
       {
         h: "Who we share it with",
       },
-      "We share personal data only with the service providers that host our website and email, under contracts that bind them to protect it, and with authorities where the law requires it. If your data is processed outside your country, we use the safeguards the law requires, such as standard contractual clauses.",
+      "We share personal data only with the service providers that host our website, its database and our email, under contracts that bind them to protect it, and with authorities where the law requires it. If your data is processed outside your country, we use the safeguards the law requires, such as standard contractual clauses.",
       {
         h: "How long we keep it",
       },
@@ -68,7 +78,7 @@ export const LEGAL = {
   terms: {
     title: "Terms and conditions",
     summary: "The general terms that apply when you work with Linwerk.",
-    updated: "14 November 2026",
+    updated: "22 December 2026",
     body: [
       "These terms describe how Linwerk works with its clients. They apply together with the contract or statement of work we sign with you. Where the two differ, the signed contract comes first.",
       {
@@ -82,7 +92,7 @@ export const LEGAL = {
         list: [
           "You interview every engineer and decide who joins.",
           "There is no recruitment fee.",
-          "Each engineer starts with a risk-free trial, on the terms set out in the contract.",
+          "Each engineer starts with a trial period, on the terms set out in the contract.",
           "You direct the engineer’s daily work; we remain their employer or contracting party.",
         ],
       },
@@ -97,7 +107,7 @@ export const LEGAL = {
       {
         h: "Ownership",
       },
-      "The code, the documentation and all other work product we create for you are yours from day one, together with the intellectual property rights in them, once the related fees are paid. Infrastructure accounts are opened in your name. Tools and know-how we had before the engagement remain ours, and you receive a licence to use whatever of them is built into your product.",
+      "The code, the documentation and all other work product we create for you become yours, together with the intellectual property rights in them, once the related fees are paid. Infrastructure accounts are opened in your name. Tools and know-how we had before the engagement remain ours, and you receive a licence to use whatever of them is built into your product.",
       {
         h: "Confidentiality",
       },
@@ -123,7 +133,7 @@ export const LEGAL = {
   "terms-of-use": {
     title: "Terms of use",
     summary: "The rules for using the Linwerk website.",
-    updated: "14 November 2026",
+    updated: "22 December 2026",
     body: [
       "These terms apply to your use of this website. By using the site you accept them. The terms for working with us as a client are in our terms and conditions.",
       {
@@ -163,19 +173,21 @@ export const LEGAL = {
   cookies: {
     title: "Cookie policy",
     summary: "Which cookies the Linwerk website uses.",
-    updated: "14 November 2026",
+    updated: "22 December 2026",
     body: [
-      "This website sets no cookies. We do not use analytics, advertising or social media trackers, and we do not store anything in your browser to recognise you between visits.",
+      "This website sets no cookies for visitors. We do not use analytics, advertising or social media trackers, and we do not store anything in your browser to recognise you between visits.",
       {
         h: "What this means for you",
       },
       {
         list: [
+          "Our own staff get one necessary cookie when they sign in to the admin page.",
           "There is no cookie banner, because there is nothing to consent to.",
           "The forms on this site send only what you type into them.",
           "Fonts and pictures are served from our own domain, not from third parties.",
         ],
       },
+      ...BOT_CHECK,
       {
         h: "Links to other sites",
       },

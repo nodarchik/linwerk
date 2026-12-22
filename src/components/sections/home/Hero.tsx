@@ -23,15 +23,9 @@ export function Hero() {
           aria-label="1 of 2: Engineers on your team"
         >
           <div className="hero-text">
-            <h1
-              id="hero-title"
-              data-reveal=""
-              aria-label="People-powered. AI-accelerated. Ready to join."
-            >
-              People‑powered. AI‑accelerated. Ready to join.
-            </h1>
-            <p className="sub" data-reveal="">
-              Senior engineers who build with AI, on your team within weeks. Risk-free trial, no
+            <h1 id="hero-title">People‑powered. AI‑accelerated. Ready to join.</h1>
+            <p className="sub">
+              Senior engineers who build with AI, on your team within weeks. A trial period, and no
               recruitment fee.
             </p>
             <div className="ctas">
@@ -862,6 +856,12 @@ export function Hero() {
               <use href="#i-chev-r" />
             </svg>
           </button>{" "}
+          <button type="button" className="hn-arr hn-pause" aria-label="Pause slides">
+            <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
+              <path className="i-stop" d="M9 6v12M15 6v12" />
+              <path className="i-go" d="M9 6l9 6-9 6z" />
+            </svg>
+          </button>{" "}
           <span className="hn-num" data-n="0">
             01
           </span>
@@ -871,135 +871,6 @@ export function Hero() {
           <span className="hn-trk" aria-hidden="true">
             <i />
           </span>
-        </div>
-      </div>
-      <div className="wrap trust" aria-labelledby="trusted-label">
-        <p className="label" id="trusted-label">
-          Trusted by
-        </p>
-        <div className="marquee">
-          <ul className="marquee-track">
-            <li>
-              <img
-                src="/logos/louis-vuitton.svg"
-                alt="Louis Vuitton"
-                style={{ "--h": "16px" } as React.CSSProperties}
-              />
-            </li>
-            <li>
-              <img
-                src="/logos/dior.svg"
-                alt="Dior"
-                style={{ "--h": "22px" } as React.CSSProperties}
-              />
-            </li>
-            <li>
-              <img
-                src="/logos/sephora.svg"
-                alt="Sephora"
-                style={{ "--h": "16px" } as React.CSSProperties}
-              />
-            </li>
-            <li>
-              <img
-                src="/logos/tiffany-co.svg"
-                alt={"Tiffany & Co."}
-                style={{ "--h": "18px" } as React.CSSProperties}
-              />
-            </li>
-            <li>
-              <img
-                src="/logos/moet-chandon.svg"
-                alt={"Moët & Chandon"}
-                style={{ "--h": "42px" } as React.CSSProperties}
-              />
-            </li>
-            <li>
-              <img
-                src="/logos/hennessy.svg"
-                alt="Hennessy"
-                style={{ "--h": "46px" } as React.CSSProperties}
-              />
-            </li>
-            <li>
-              <img
-                src="/logos/bvlgari.svg"
-                alt="Bvlgari"
-                style={{ "--h": "17px" } as React.CSSProperties}
-              />
-            </li>
-            <li>
-              <img
-                src="/logos/tag-heuer.svg"
-                alt="TAG Heuer"
-                style={{ "--h": "29px" } as React.CSSProperties}
-              />
-            </li>
-            <li>
-              <img
-                aria-hidden="true"
-                src="/logos/louis-vuitton.svg"
-                alt=""
-                style={{ "--h": "16px" } as React.CSSProperties}
-              />
-            </li>
-            <li>
-              <img
-                aria-hidden="true"
-                src="/logos/dior.svg"
-                alt=""
-                style={{ "--h": "22px" } as React.CSSProperties}
-              />
-            </li>
-            <li>
-              <img
-                aria-hidden="true"
-                src="/logos/sephora.svg"
-                alt=""
-                style={{ "--h": "16px" } as React.CSSProperties}
-              />
-            </li>
-            <li>
-              <img
-                aria-hidden="true"
-                src="/logos/tiffany-co.svg"
-                alt=""
-                style={{ "--h": "18px" } as React.CSSProperties}
-              />
-            </li>
-            <li>
-              <img
-                aria-hidden="true"
-                src="/logos/moet-chandon.svg"
-                alt=""
-                style={{ "--h": "42px" } as React.CSSProperties}
-              />
-            </li>
-            <li>
-              <img
-                aria-hidden="true"
-                src="/logos/hennessy.svg"
-                alt=""
-                style={{ "--h": "46px" } as React.CSSProperties}
-              />
-            </li>
-            <li>
-              <img
-                aria-hidden="true"
-                src="/logos/bvlgari.svg"
-                alt=""
-                style={{ "--h": "17px" } as React.CSSProperties}
-              />
-            </li>
-            <li>
-              <img
-                aria-hidden="true"
-                src="/logos/tag-heuer.svg"
-                alt=""
-                style={{ "--h": "29px" } as React.CSSProperties}
-              />
-            </li>
-          </ul>
         </div>
       </div>
     </section>

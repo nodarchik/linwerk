@@ -9,7 +9,7 @@ const FACE = 3200; // each person on the Match card
 /**
  * Home hero slider: slide 1 = staffing, slide 2 = services; they switch by themselves, the arrows step. One clock
  * for everything: the services slide shows each name and its drawing once, the staffing slide shows each person
- * once. The clock pauses with a hidden tab and resumes where it stopped; scrolling never pauses it.
+ * once. The clock pauses with a hidden tab or the pause button and resumes where it stopped; scrolling never pauses it.
  */
 export function HeroSlider() {
   useEffect(() => {
@@ -35,6 +35,7 @@ export function HeroSlider() {
     let cur = 0;
     let w = 0;
     let seen = true;
+    let held = false; // stopped with the pause button
     const isServices = (k: number) => slides[k].id === "hs-2";
     const duration = (k: number) => (isServices(k) ? WORD * words.length : FACE * faces);
 
@@ -75,7 +76,7 @@ export function HeroSlider() {
       if (t > elapsed) timers.push(window.setTimeout(fn, t - elapsed));
     }
     function run() {
-      if (running || reduce || !seen) return;
+      if (running || reduce || !seen || held) return;
       running = true;
       from = performance.now();
       at(duration(cur), () => go(cur + 1));
@@ -112,11 +113,24 @@ export function HeroSlider() {
     box
       .querySelector(".hn-arr:not(.hn-prev)")
       ?.addEventListener("click", () => go(cur + 1), { signal });
+    const pause = box.querySelector(".hn-pause");
+    pause?.addEventListener(
+      "click",
+      () => {
+        held = !held;
+        box.classList.toggle("is-paused", held);
+        box.classList.toggle("is-held", held);
+        pause.setAttribute("aria-label", held ? "Play slides" : "Pause slides");
+        if (held) stop();
+        else run();
+      },
+      { signal },
+    );
     document.addEventListener(
       "visibilitychange",
       () => {
         seen = !document.hidden;
-        box.classList.toggle("is-paused", !seen);
+        box.classList.toggle("is-paused", !seen || held);
         if (seen) run();
         else stop();
       },

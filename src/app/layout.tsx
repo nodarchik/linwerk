@@ -7,7 +7,7 @@ import { fontVars } from "./fonts";
 import "./globals.css";
 
 const description =
-  "Senior engineers on your team within weeks, or a full product planned, built and run. Risk-free trial, no recruitment fee.";
+  "Senior engineers on your team within weeks, or a full product planned, built and run. A trial period, and no recruitment fee.";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://linwerk.com"),

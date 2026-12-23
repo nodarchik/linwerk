@@ -1,4 +1,3 @@
-import type { Metadata } from "next";
 import { FaqSchema } from "@/components/FaqList";
 import { PageFx } from "@/components/fx/PageFx";
 import { PageScope } from "@/components/layout/PageScope";
@@ -8,8 +7,14 @@ import { Mission } from "@/components/sections/careers/Mission";
 import { OpenRoles } from "@/components/sections/careers/OpenRoles";
 import { GetStarted } from "@/components/sections/shared/GetStarted";
 import { CAREERS_FAQ } from "@/data/faqs";
+import { pageMeta } from "@/lib/seo";
 
-export const metadata: Metadata = { title: "Careers" };
+export const metadata = pageMeta({
+  title: "Careers",
+  description:
+    "Open roles for engineers, designers and delivery leads at Linwerk, in Tbilisi or remote. How we hire and what we offer.",
+  path: "/careers",
+});
 
 const TRAILS = ["get-started", "hero"] as const;
 // In-page links (See open roles) land below the sticky header.

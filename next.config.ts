@@ -1,9 +1,49 @@
 import type { NextConfig } from "next";
 
-// Every route is static. Cache Components is left off on purpose: with it, an unknown /careers/<slug> or
+const dev = process.env.NODE_ENV === "development";
+
+// Pages are prerendered, so their scripts cannot carry a per-request nonce; /admin is not, and src/proxy.ts gives it
+// a stricter policy.
+const csp = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com${dev ? " 'unsafe-eval'" : ""}`,
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self'",
+  `connect-src 'self' https://challenges.cloudflare.com${dev ? " ws:" : ""}`,
+  "frame-src https://challenges.cloudflare.com",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+const headers = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Strict-Transport-Security", value: "max-age=63072000" },
+  { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  {
+    key: "Permissions-Policy",
+    value: "camera=(), microphone=(), geolocation=(), browsing-topics=()",
+  },
+];
+
+// The public pages are static. Cache Components is left off on purpose: with it, an unknown /careers/<slug> or
 // /blog/<slug> is answered from a prerendered shell with status 200 before notFound() runs; without it,
 // `dynamicParams = false` makes those a real 404.
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
+  // Known while building on Vercel: there the proxy's x-forwarded-for can be trusted (src/lib/server/rate-limit.ts).
+  env: { ON_VERCEL: process.env.VERCEL ?? "" },
+  headers: async () => [
+    { source: "/:path*", headers },
+    {
+      source: "/((?!admin(?:/|$)).*)",
+      headers: [{ key: "Content-Security-Policy", value: csp }],
+    },
+  ],
   // The dev server is published on another port, so the browser's host is not the one Next expects.
   ...(process.env.DOCKER === "1"
     ? {

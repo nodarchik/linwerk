@@ -1,6 +1,7 @@
 import { HeroSlider } from "@/components/fx/HeroSlider";
 import { HomeScenes } from "@/components/fx/HomeScenes";
 import { PageFx } from "@/components/fx/PageFx";
+import { JsonLd } from "@/components/JsonLd";
 import { PageScope } from "@/components/layout/PageScope";
 import { About } from "@/components/sections/home/About";
 import { Blog } from "@/components/sections/home/Blog";
@@ -11,6 +12,15 @@ import { HowWeWork } from "@/components/sections/home/HowWeWork";
 import { WhatWeDo } from "@/components/sections/home/WhatWeDo";
 import { WhyUs } from "@/components/sections/home/WhyUs";
 import { GetStarted } from "@/components/sections/shared/GetStarted";
+import { organization, pageMeta } from "@/lib/seo";
+
+export const metadata = pageMeta({
+  title: "Senior software engineers for your team · Linwerk",
+  description:
+    "Senior engineers on your team within weeks, or a full product planned, built and run. A trial period, and no recruitment fee.",
+  path: "/",
+  absolute: true,
+});
 
 const TRAILS = ["hero", "get-started"] as const;
 
@@ -18,6 +28,7 @@ export default function HomePage() {
   return (
     <>
       <PageScope page="index" />
+      <JsonLd data={{ ...organization, email: "info@linwerk.com" }} />
       <main>
         <Hero />
         <HowWeWork />

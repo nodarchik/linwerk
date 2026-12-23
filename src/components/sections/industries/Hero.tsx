@@ -18,12 +18,8 @@ export function Hero() {
             </li>
           </ol>
         </nav>
-        <h1 id="hero-title" data-reveal="">
-          We learn your industry before we write code
-        </h1>
-        <p className="sub" data-reveal="">
-          Thirteen sectors, each with its own rules. We learn new ones fast.
-        </p>
+        <h1 id="hero-title">We learn your industry before we write code</h1>
+        <p className="sub">Thirteen sectors, each with its own rules. We learn new ones fast.</p>
         <div className="ctas">
           <Link className="btn btn-primary" href="/request">
             Request engineers

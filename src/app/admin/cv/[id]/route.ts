@@ -1,4 +1,5 @@
-import { isSignedIn } from "@/lib/server/admin-auth";
+import { currentSession } from "@/lib/server/admin-auth";
+import { record } from "@/lib/server/admin-log";
 import { getCv } from "@/lib/server/messages";
 
 const TYPES: Record<string, string> = {
@@ -9,11 +10,13 @@ const TYPES: Record<string, string> = {
 
 /** Downloads the CV of a job application; only for a signed-in admin. */
 export async function GET(_: Request, { params }: RouteContext<"/admin/cv/[id]">) {
-  if (!(await isSignedIn())) return new Response("Not found", { status: 404 });
+  const session = await currentSession();
+  if (!session) return new Response("Not found", { status: 404 });
   const id = Number((await params).id);
   if (!Number.isSafeInteger(id)) return new Response("Not found", { status: 404 });
   const cv = await getCv(id);
   if (!cv) return new Response("Not found", { status: 404 });
+  await record("opened a CV", session, id);
   const ext = cv.name.split(".").pop()?.toLowerCase() ?? "";
   return new Response(new Uint8Array(cv.data), {
     headers: {

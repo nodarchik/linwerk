@@ -48,8 +48,8 @@ export function WhyUs() {
               <div className="path-body" id="why-2">
                 <div>
                   <p>
-                    Start with one engineer on a risk-free trial. When you need more, our
-                    architects, QA and DevOps are already in-house.
+                    Start with one engineer on a trial period. When you need more, our architects,
+                    QA and DevOps are already in-house.
                   </p>
                 </div>
               </div>
@@ -67,8 +67,8 @@ export function WhyUs() {
               <div className="path-body" id="why-3">
                 <div>
                   <p>
-                    Code, IP, documentation and infrastructure accounts — yours from day one, and in
-                    writing.
+                    Code, IP, documentation and infrastructure accounts: yours once the work is paid
+                    for, and in writing.
                   </p>
                 </div>
               </div>
@@ -144,7 +144,7 @@ export function WhyUs() {
                   </div>
                   <div className="fx-tri">
                     <div className="fx-trial">
-                      <b>Risk-free trial</b>
+                      <b>Trial period</b>
                       <span className="fx-pill fx-dark fx-pop">
                         <svg className="chk">
                           <use href="#i-check" />
@@ -205,7 +205,7 @@ export function WhyUs() {
                 <div className="wcard">
                   <div className="fx-h">
                     <b>Yours</b>
-                    <span className="fx-pill fx-soft fx-pop">From day one</span>
+                    <span className="fx-pill fx-soft fx-pop">In the contract</span>
                   </div>
                   <div className="fx-assets">
                     <div className="o1">

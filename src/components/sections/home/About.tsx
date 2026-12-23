@@ -10,9 +10,8 @@ export function About() {
           </h2>
           <div className="about-copy">
             <p>
-              We are an engineering agency for international teams, maisons across the LVMH group
-              among them. One more person in your team or a whole project delivered: we work the way
-              your team already does.
+              We are an engineering agency for international teams. One more person in your team or
+              a whole project delivered: we work the way your team already does.
             </p>
             <Link className="tlink" href="/about">
               More about us

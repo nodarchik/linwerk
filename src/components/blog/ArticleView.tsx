@@ -26,7 +26,7 @@ export function ArticleView({ article, next }: { article: Article; next: Article
               <Link href="/">Home</Link>
             </li>
             <li>
-              <Link href="/#blog">Blog</Link>
+              <Link href="/blog">Blog</Link>
             </li>
             <li>
               <span aria-current="page">{article.title}</span>

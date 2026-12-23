@@ -14,7 +14,7 @@ export function GetStarted() {
       </div>
       <div className="wrap">
         <h2 id="closing-title" data-reveal="">
-          Start small <span className="emo">🌱</span> or hand us the whole product
+          Start small or hand us the whole product
         </h2>
         <p>Matched engineers to interview, or a project plan within two business days.</p>
         <div className="ctas">

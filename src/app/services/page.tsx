@@ -1,4 +1,3 @@
-import type { Metadata } from "next";
 import { FaqSchema } from "@/components/FaqList";
 import { IntegrationsSphere } from "@/components/fx/IntegrationsSphere";
 import { PageFx } from "@/components/fx/PageFx";
@@ -13,8 +12,14 @@ import { WhyUs } from "@/components/sections/services/WhyUs";
 import { GetStarted } from "@/components/sections/shared/GetStarted";
 import { Process } from "@/components/sections/shared/Process";
 import { SERVICES_FAQ } from "@/data/faqs";
+import { pageMeta } from "@/lib/seo";
 
-export const metadata: Metadata = { title: "Services" };
+export const metadata = pageMeta({
+  title: "Software development services",
+  description:
+    "AI, product, cloud, integration, design and quality: what Linwerk builds, how a project runs and what you get at each step.",
+  path: "/services",
+});
 
 const TRAILS = ["get-started", "hero"] as const;
 

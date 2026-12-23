@@ -1,102 +1,171 @@
 import "server-only";
-import { Pool } from "pg";
+import { db } from "@/lib/server/db";
 
-/** A contact-form message as the admin panel shows it. */
+/** A form message as the admin panel shows it. */
 export interface Message {
   id: number;
   name: string;
   email: string;
   topic: string;
+  /** What the sender wrote in their own words; may be empty. */
   message: string;
+  /** The form's other answers, in order. */
+  details: [string, string][];
   createdAt: Date;
   read: boolean;
   /** Whether the notification email went out. */
   emailed: boolean;
+  /** Whether another attempt at the email is planned. */
+  emailPending: boolean;
   /** The file name of the CV sent with a job application, when there is one. */
   cvName: string | null;
+  consentAt: Date | null;
+  deleteAfter: Date | null;
 }
 
-/** A form message to save; a job application also carries the CV file. */
-export type NewMessage = Pick<Message, "name" | "email" | "topic" | "message"> & {
+/** A form message to save; a job application also carries the CV file and the answer about keeping it. */
+export type NewMessage = Pick<Message, "name" | "email" | "topic" | "message" | "details"> & {
   cv?: { name: string; data: Buffer };
+  /** The words the applicant agreed to, when they ticked the box. */
+  consent?: string;
 };
 
-let pool: Pool | undefined;
-let ready: Promise<unknown> | undefined;
+export const PAGE_SIZE = 50;
+export const MAX_ATTEMPTS = 6;
 
-/** The database, with the table made on first use. Throws when DATABASE_URL is not set. */
-async function db(): Promise<Pool> {
-  const url = process.env.DATABASE_URL;
-  if (!url) throw new Error("DATABASE_URL is not set");
-  pool ??= new Pool({ connectionString: url, max: 3 });
-  ready ??= pool
-    .query(
-      `create table if not exists contact_messages (
-        id bigint generated always as identity primary key,
-        name text not null,
-        email text not null,
-        topic text not null,
-        message text not null,
-        created_at timestamptz not null default now(),
-        read boolean not null default false,
-        emailed boolean not null default false
-      );
-      alter table contact_messages add column if not exists cv_name text;
-      alter table contact_messages add column if not exists cv bytea`,
-    )
-    .catch((err) => {
-      ready = undefined; // try again on the next request
-      throw err;
-    });
-  await ready;
-  return pool;
+const COLUMNS = `id, name, email, topic, message, details, created_at, read, emailed, next_attempt_at, cv_name,
+  consent_at, delete_after`;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const toMessage = (r: any): Message => ({
+  id: Number(r.id),
+  name: r.name,
+  email: r.email,
+  topic: r.topic,
+  message: r.message,
+  details: r.details ?? [],
+  createdAt: r.created_at,
+  read: r.read,
+  emailed: r.emailed,
+  emailPending: r.next_attempt_at !== null,
+  cvName: r.cv_name,
+  consentAt: r.consent_at,
+  deleteAfter: r.delete_after,
+});
+
+/**
+ * How many days a message is kept, as the privacy policy says. An application without consent has no fixed period
+ * until APPLICATION_RETENTION_DAYS is set: null, and the panel shows it.
+ */
+function daysToKeep(m: NewMessage): number | null {
+  if (m.topic !== "application") return 730;
+  if (m.consent) return 365;
+  const days = Number(process.env.APPLICATION_RETENTION_DAYS);
+  return Number.isInteger(days) && days > 0 ? days : null;
 }
 
-export const hasDatabase = () => Boolean(process.env.DATABASE_URL);
-
+/** Saves a message and puts its email in the queue. */
 export async function addMessage(m: NewMessage): Promise<number> {
   const { rows } = await (
     await db()
   ).query(
-    `insert into contact_messages (name, email, topic, message, cv_name, cv)
-     values ($1, $2, $3, $4, $5, $6) returning id`,
-    [m.name, m.email, m.topic, m.message, m.cv?.name ?? null, m.cv?.data ?? null],
+    `insert into contact_messages
+       (name, email, topic, message, details, cv_name, cv, consent_at, consent_text, delete_after, next_attempt_at)
+     values ($1, $2, $3, $4, $5, $6, $7, case when $8::text is null then null else now() end, $8,
+       now() + make_interval(days => $9::int), now())
+     returning id`,
+    [
+      m.name,
+      m.email,
+      m.topic,
+      m.message,
+      JSON.stringify(m.details),
+      m.cv?.name ?? null,
+      m.cv?.data ?? null,
+      m.consent ?? null,
+      daysToKeep(m),
+    ],
   );
   return Number(rows[0].id);
 }
 
-/** How many messages arrived in the last hour: the form's flood limit. */
-export async function recentCount(): Promise<number> {
+/**
+ * Takes the messages whose email is due, and plans the next attempt before this one is made (5 minutes later, then
+ * 20, 80 …): if this instance dies midway the email is still sent. Two instances never take the same message.
+ */
+export async function claimDue(limit = 10): Promise<(Message & { attempt: number })[]> {
   const { rows } = await (
     await db()
   ).query(
-    "select count(*)::int as n from contact_messages where created_at > now() - interval '1 hour'",
+    `update contact_messages set
+       email_attempts = email_attempts + 1,
+       next_attempt_at = now() + interval '5 minutes' * power(4, email_attempts)
+     where id in (
+       select id from contact_messages where next_attempt_at <= now()
+       order by next_attempt_at limit $1 for update skip locked)
+     returning ${COLUMNS}, email_attempts`,
+    [limit],
   );
-  return rows[0].n;
+  return rows.map((r) => ({ ...toMessage(r), attempt: r.email_attempts }));
 }
 
 export async function markEmailed(id: number) {
-  await (await db()).query("update contact_messages set emailed = true where id = $1", [id]);
+  await (
+    await db()
+  ).query(
+    "update contact_messages set emailed = true, next_attempt_at = null, last_error = null where id = $1",
+    [id],
+  );
 }
 
-export async function listMessages(): Promise<Message[]> {
+export async function markFailed(id: number, error: string, giveUp: boolean) {
+  await (
+    await db()
+  ).query(
+    `update contact_messages set last_error = $2,
+       next_attempt_at = case when $3 then null else next_attempt_at end where id = $1`,
+    [id, error.slice(0, 300), giveUp],
+  );
+}
+
+/** One page of messages, newest first; `q` matches a part of the name or email, `id` picks one message instead. */
+export async function listMessages(q: string, page: number, id = 0) {
+  const where = (idAt: string) =>
+    `where (${idAt}::bigint = 0 or id = ${idAt}) and
+       ($1 = '' or strpos(lower(name), lower($1)) > 0 or strpos(lower(email), lower($1)) > 0)`;
+  const pool = await db();
+  const [list, count] = await Promise.all([
+    pool.query(
+      `select ${COLUMNS} from contact_messages ${where("$4")}
+       order by created_at desc, id desc limit $2 offset $3`,
+      [id ? "" : q, PAGE_SIZE, (page - 1) * PAGE_SIZE, id],
+    ),
+    pool.query(
+      `select count(*)::int as total, (count(*) filter (where not read))::int as unread
+       from contact_messages ${where("$2")}`,
+      [id ? "" : q, id],
+    ),
+  ]);
+  return {
+    messages: list.rows.map(toMessage),
+    total: count.rows[0].total as number,
+    unread: count.rows[0].unread as number,
+  };
+}
+
+/** Everything held about one address, for a person who asks for their data. CV files are listed by name. */
+export async function allFrom(email: string): Promise<Message[]> {
   const { rows } = await (
     await db()
   ).query(
-    `select id, name, email, topic, message, created_at, read, emailed, cv_name
-     from contact_messages order by created_at desc limit 500`,
+    `select ${COLUMNS} from contact_messages where lower(email) = lower($1) order by created_at`,
+    [email],
   );
-  return rows.map((r) => ({
-    id: Number(r.id),
-    name: r.name,
-    email: r.email,
-    topic: r.topic,
-    message: r.message,
-    createdAt: r.created_at,
-    read: r.read,
-    emailed: r.emailed,
-    cvName: r.cv_name,
-  }));
+  return rows.map(toMessage);
+}
+
+export async function eraseAllFrom(email: string) {
+  await (await db()).query("delete from contact_messages where lower(email) = lower($1)", [email]);
 }
 
 /** The CV saved with a job application, or null when the message has none. */
@@ -113,4 +182,16 @@ export async function setRead(id: number, read: boolean) {
 
 export async function deleteMessage(id: number) {
   await (await db()).query("delete from contact_messages where id = $1", [id]);
+}
+
+/** The ids of messages past their deletion date; removes them only when `remove` is set. */
+export async function expireMessages(remove: boolean): Promise<number[]> {
+  const { rows } = await (
+    await db()
+  ).query(
+    remove
+      ? "delete from contact_messages where delete_after <= now() returning id"
+      : "select id from contact_messages where delete_after <= now() order by id",
+  );
+  return rows.map((r) => Number(r.id));
 }

@@ -1,15 +1,10 @@
 import type { Metadata, Viewport } from "next";
-import { IconSprite } from "@/components/IconSprite";
-import { SiteFooter } from "@/components/layout/SiteFooter";
-import { SiteHeader } from "@/components/layout/SiteHeader";
-import { SmoothScroll } from "@/components/fx/SmoothScroll";
-import { fontVars } from "./fonts";
-import "./globals.css";
 
 const description =
   "Senior engineers on your team within weeks, or a full product planned, built and run. Risk-free trial, no recruitment fee.";
 
-export const metadata: Metadata = {
+/** The marketing site's metadata, shared by its root layout and by the global 404 page (which renders outside any layout). */
+export const siteMetadata: Metadata = {
   metadataBase: new URL("https://linwerk.com"),
   title: { default: "Linwerk", template: "%s · Linwerk" },
   description,
@@ -40,26 +35,8 @@ export const metadata: Metadata = {
   },
 };
 
-export const viewport: Viewport = {
+export const siteViewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
 };
-
-export default function RootLayout({ children }: LayoutProps<"/">) {
-  return (
-    // rv-js: [data-reveal] text stays hidden until <RevealText> has split it into letters.
-    <html lang="en" className="rv-js" style={fontVars}>
-      <body>
-        <noscript>
-          <style>{`html.rv-js [data-reveal]{visibility:visible!important}`}</style>
-        </noscript>
-        <IconSprite />
-        <SiteHeader />
-        {children}
-        <SiteFooter />
-        <SmoothScroll />
-      </body>
-    </html>
-  );
-}

@@ -1,0 +1,130 @@
+/* The admin panel's stylesheet: Tailwind v4 and the shadcn/ui theme, in Linwerk's colours. It is imported by the
+   admin root layout only, so nothing here reaches the marketing site, and globals.css never reaches the panel. */
+@import "tailwindcss" source(none);
+@import "tw-animate-css";
+
+@source "./";
+@source "../../components/ui";
+@source "../../components/admin";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  /* Brand tokens, the same values as globals.css. */
+  --aubergine-ink: #1b0624;
+  --warm-ash: #766a7c;
+  --stone: #898683;
+  --linen: #f7f7f5;
+  --bone: #edece7;
+  --line: #e3e1dc;
+  --peach: #f8dcc6;
+  --peach-deep: #a5532a;
+  --rose: #f5d6da;
+  --rose-deep: #9b3f55;
+  --lilac: #e8dcef;
+  --lilac-deep: #634a7a;
+  --sage: #dfe7cf;
+  --sage-deep: #506438;
+  --gold: #f8e8c0;
+  --gold-deep: #7f5e12;
+
+  --radius: 0.625rem;
+  --background: var(--linen);
+  --foreground: var(--aubergine-ink);
+  --card: #ffffff;
+  --card-foreground: var(--aubergine-ink);
+  --popover: #ffffff;
+  --popover-foreground: var(--aubergine-ink);
+  --primary: var(--aubergine-ink);
+  --primary-foreground: #ffffff;
+  --secondary: var(--bone);
+  --secondary-foreground: var(--aubergine-ink);
+  --muted: var(--bone);
+  --muted-foreground: #6a5f70;
+  --accent: var(--lilac);
+  --accent-foreground: #3d2a50;
+  --destructive: var(--rose-deep);
+  --border: var(--line);
+  --input: #d6d3cc;
+  --ring: var(--lilac-deep);
+
+  --success: var(--sage-deep);
+  --success-soft: var(--sage);
+  --warning: var(--gold-deep);
+  --warning-soft: var(--gold);
+  --danger-soft: var(--rose);
+  --info: var(--lilac-deep);
+  --info-soft: var(--lilac);
+
+  --chart-1: #634a7a;
+  --chart-2: #9b3f55;
+  --chart-3: #a5532a;
+  --chart-4: #506438;
+  --chart-5: #7f5e12;
+
+  --sidebar: var(--aubergine-ink);
+  --sidebar-foreground: #efe9f2;
+  --sidebar-muted: #b3a5bb;
+  --sidebar-accent: #2e1239;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #34183f;
+}
+
+@theme inline {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger-soft: var(--danger-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-muted: var(--sidebar-muted);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    color-scheme: light;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+}

@@ -1,10 +1,8 @@
-import type { Metadata } from "next";
 import Link from "next/link";
-import { PageScope } from "@/components/layout/PageScope";
+import { PageScope } from "./PageScope";
 
-export const metadata: Metadata = { title: "Page not found" };
-
-export default function NotFound() {
+/** The 404 page's content, shown for notFound() inside the site and for a URL that matches no route. */
+export function NotFoundContent() {
   return (
     <>
       <PageScope page="request" />

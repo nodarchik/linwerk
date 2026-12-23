@@ -1,0 +1,287 @@
+import "server-only";
+import type { AgentId, GrowthEvent, Job, Run, RunStatus, Step } from "@/lib/growth/types";
+import { one, q } from "../db";
+
+const RUN_COLS = `id, job_id, agent, kind, trigger, status, model, title, summary, input, stats, turns, input_tokens,
+  output_tokens, cache_read_tokens, cache_write_tokens, web_searches, cost_usd::float8 as cost_usd, error, started_at,
+  finished_at`;
+
+/** Keeps a stored trace value small: long strings are cut, deep values are kept as they are. */
+export function clip(value: unknown, max = 12_000): unknown {
+  if (value === undefined) return null;
+  const s = typeof value === "string" ? value : JSON.stringify(value);
+  if (s === undefined || s.length <= max) return value;
+  return { clipped: true, chars: s.length, head: s.slice(0, max) };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Events: the activity feed, and the record every dashboard number can be traced to.
+
+export async function logEvent(
+  type: string,
+  summary: string,
+  o: { agent?: string; refType?: string; refId?: number; data?: Record<string, unknown> } = {},
+) {
+  await q(
+    `insert into growth.events (type, agent, summary, ref_type, ref_id, data) values ($1, $2, $3, $4, $5, $6::jsonb)`,
+    [type, o.agent ?? null, summary.slice(0, 500), o.refType ?? null, o.refId ?? null, JSON.stringify(o.data ?? {})],
+  );
+}
+
+export function listEvents(o: { limit?: number; since?: Date; types?: string[] } = {}) {
+  return q<GrowthEvent>(
+    `select * from growth.events
+     where ($1::timestamptz is null or created_at >= $1) and ($2::text[] is null or type = any($2))
+     order by created_at desc, id desc limit $3`,
+    [o.since ?? null, o.types ?? null, o.limit ?? 50],
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Jobs: the queue the orchestrator works through.
+
+export interface NewJob {
+  agent: AgentId | "system";
+  kind: string;
+  payload?: Record<string, unknown>;
+  trigger?: string;
+  priority?: number;
+  runAfter?: Date;
+  /** A second job with the same key is not added: one job per slot, however many ticks plan it. */
+  dedupeKey?: string;
+  maxAttempts?: number;
+}
+
+/** Adds a job. Returns null when a job with the same dedupe key already exists. */
+export function enqueueJob(j: NewJob): Promise<Job | null> {
+  return one<Job>(
+    `insert into growth.jobs (agent, kind, payload, trigger, priority, run_after, dedupe_key, max_attempts)
+     values ($1, $2, $3::jsonb, $4, $5, coalesce($6, now()), $7, $8)
+     on conflict (dedupe_key) do nothing returning *`,
+    [
+      j.agent,
+      j.kind,
+      JSON.stringify(j.payload ?? {}),
+      j.trigger ?? "schedule",
+      j.priority ?? 0,
+      j.runAfter ?? null,
+      j.dedupeKey ?? null,
+      j.maxAttempts ?? 2,
+    ],
+  );
+}
+
+/** Takes the next due job, so that two ticks running at once never take the same one. */
+export function claimJob(o: { id?: number; systemOnly?: boolean } = {}): Promise<Job | null> {
+  return one<Job>(
+    `update growth.jobs set status = 'running', locked_at = now(), attempts = attempts + 1
+     where id = (
+       select id from growth.jobs
+       where status = 'queued' and run_after <= now()
+         and ($1::int is null or id = $1) and (not $2::boolean or agent = 'system')
+       order by priority desc, run_after, id
+       for update skip locked limit 1)
+     returning *`,
+    [o.id ?? null, o.systemOnly ?? false],
+  );
+}
+
+export async function finishJob(id: number, status: "done" | "failed" | "cancelled", error?: string) {
+  await q(
+    `update growth.jobs set status = $2, last_error = $3, locked_at = null, finished_at = now() where id = $1`,
+    [id, status, error?.slice(0, 2000) ?? null],
+  );
+}
+
+/** Puts a failed job back for another try after a delay, or fails it when its tries are used up. */
+export async function retryJob(job: Job, error: string, delaySeconds: number) {
+  if (job.attempts >= job.max_attempts) return finishJob(job.id, "failed", error);
+  await q(
+    `update growth.jobs set status = 'queued', last_error = $2, locked_at = null,
+       run_after = now() + make_interval(secs => $3) where id = $1`,
+    [job.id, error.slice(0, 2000), delaySeconds],
+  );
+}
+
+/** A function that was cut off leaves its job and run marked running; this puts them right. */
+export async function recoverStuck(minutes = 20) {
+  const jobs = await q<{ id: number }>(
+    `update growth.jobs set
+       status = case when attempts >= max_attempts then 'failed' else 'queued' end,
+       finished_at = case when attempts >= max_attempts then now() else null end,
+       last_error = 'The function ended before the job finished', locked_at = null
+     where status = 'running' and locked_at < now() - make_interval(mins => $1) returning id`,
+    [minutes],
+  );
+  await q(
+    `update growth.runs set status = 'error', error = 'The function ended before the run finished', finished_at = now()
+     where status = 'running' and started_at < now() - make_interval(mins => $1)`,
+    [minutes],
+  );
+  return jobs.length;
+}
+
+export function listJobs(o: { status?: string; limit?: number } = {}) {
+  return q<Job>(
+    `select * from growth.jobs where ($1::text is null or status = $1)
+     order by case status when 'running' then 0 when 'queued' then 1 else 2 end, run_after desc, id desc limit $2`,
+    [o.status ?? null, o.limit ?? 50],
+  );
+}
+
+export async function cancelJob(id: number) {
+  await q(
+    `update growth.jobs set status = 'cancelled', finished_at = now() where id = $1 and status = 'queued'`,
+    [id],
+  );
+}
+
+/** How many jobs of a kind are waiting or running: the planner does not pile a second one on top. */
+export async function activeJobs(agent: string, kind?: string): Promise<number> {
+  const row = await one<{ n: number }>(
+    `select count(*)::int as n from growth.jobs
+     where agent = $1 and ($2::text is null or kind = $2) and status in ('queued', 'running')`,
+    [agent, kind ?? null],
+  );
+  return row?.n ?? 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Leases: a named lock with an expiry, for work that must not run twice at once (sending, reading the mailbox).
+
+export async function acquireLease(name: string, seconds: number): Promise<boolean> {
+  const row = await one(
+    `insert into growth.kv (key, value) values ($1, jsonb_build_object('until', now() + make_interval(secs => $2)))
+     on conflict (key) do update set value = excluded.value, updated_at = now()
+       where (growth.kv.value->>'until')::timestamptz < now()
+     returning key`,
+    [`lease:${name}`, seconds],
+  );
+  return row !== null;
+}
+
+export async function releaseLease(name: string) {
+  await q(
+    `update growth.kv set value = jsonb_build_object('until', now() - interval '1 second') where key = $1`,
+    [`lease:${name}`],
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Runs and their steps: the trace of everything an agent did.
+
+export async function createRun(r: {
+  jobId?: number | null;
+  agent: AgentId;
+  kind: string;
+  trigger: string;
+  model: string;
+  title: string;
+  input?: Record<string, unknown>;
+}): Promise<Run> {
+  const row = await one<Run>(
+    `insert into growth.runs (job_id, agent, kind, trigger, model, title, input)
+     values ($1, $2, $3, $4, $5, $6, $7::jsonb) returning ${RUN_COLS}`,
+    [r.jobId ?? null, r.agent, r.kind, r.trigger, r.model, r.title, JSON.stringify(clip(r.input ?? {}))],
+  );
+  return row!;
+}
+
+export async function addStep(
+  runId: number,
+  seq: number,
+  s: { type: Step["type"]; name?: string; input?: unknown; output?: unknown; ok?: boolean; ms?: number },
+) {
+  await q(
+    `insert into growth.steps (run_id, seq, type, name, input, output, ok, ms)
+     values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8)`,
+    [
+      runId,
+      seq,
+      s.type,
+      s.name ?? null,
+      JSON.stringify(clip(s.input)),
+      JSON.stringify(clip(s.output)),
+      s.ok ?? true,
+      s.ms === undefined ? null : Math.round(s.ms),
+    ],
+  );
+}
+
+export interface RunTotals {
+  turns: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  webSearches: number;
+  costUsd: number;
+}
+
+/** Writes the totals so far; called after every model turn so a run that is cut off still shows what it spent. */
+export async function saveRunProgress(runId: number, t: RunTotals, model?: string) {
+  await q(
+    `update growth.runs set turns = $2, input_tokens = $3, output_tokens = $4, cache_read_tokens = $5,
+       cache_write_tokens = $6, web_searches = $7, cost_usd = $8, model = coalesce($9, model) where id = $1`,
+    [
+      runId,
+      t.turns,
+      t.inputTokens,
+      t.outputTokens,
+      t.cacheReadTokens,
+      t.cacheWriteTokens,
+      t.webSearches,
+      t.costUsd,
+      model ?? null,
+    ],
+  );
+}
+
+export async function finishRun(
+  runId: number,
+  r: { status: RunStatus; summary?: string; error?: string; stats?: Record<string, number> },
+) {
+  await q(
+    `update growth.runs set status = $2, summary = $3, error = $4, stats = $5::jsonb, finished_at = now() where id = $1`,
+    [
+      runId,
+      r.status,
+      r.summary?.slice(0, 8000) ?? null,
+      r.error?.slice(0, 4000) ?? null,
+      JSON.stringify(r.stats ?? {}),
+    ],
+  );
+}
+
+export function listRuns(o: { agent?: string; limit?: number; since?: Date; offset?: number } = {}) {
+  return q<Run>(
+    `select ${RUN_COLS} from growth.runs
+     where ($1::text is null or agent = $1) and ($2::timestamptz is null or started_at >= $2)
+     order by started_at desc, id desc limit $3 offset $4`,
+    [o.agent ?? null, o.since ?? null, o.limit ?? 50, o.offset ?? 0],
+  );
+}
+
+export function getRun(id: number) {
+  return one<Run>(`select ${RUN_COLS} from growth.runs where id = $1`, [id]);
+}
+
+export function listSteps(runId: number) {
+  return q<Step>(`select * from growth.steps where run_id = $1 order by seq, id`, [runId]);
+}
+
+/** Model spend since the start of the current UTC day. */
+export async function spendToday(): Promise<number> {
+  const row = await one<{ usd: number }>(
+    `select coalesce(sum(cost_usd), 0)::float8 as usd from growth.runs
+     where started_at >= date_trunc('day', now() at time zone 'utc') at time zone 'utc'`,
+  );
+  return row?.usd ?? 0;
+}
+
+/** The last run of each agent, for the status cards. */
+export function lastRuns() {
+  return q<Run>(
+    `select distinct on (agent) ${RUN_COLS} from growth.runs order by agent, started_at desc, id desc`,
+  );
+}

@@ -1,5 +1,6 @@
 import "server-only";
-import { Pool } from "pg";
+import type { Pool } from "pg";
+import { getPool, hasDatabase } from "./db";
 
 /** A contact-form message as the admin panel shows it. */
 export interface Message {
@@ -21,14 +22,11 @@ export type NewMessage = Pick<Message, "name" | "email" | "topic" | "message"> &
   cv?: { name: string; data: Buffer };
 };
 
-let pool: Pool | undefined;
 let ready: Promise<unknown> | undefined;
 
 /** The database, with the table made on first use. Throws when DATABASE_URL is not set. */
 async function db(): Promise<Pool> {
-  const url = process.env.DATABASE_URL;
-  if (!url) throw new Error("DATABASE_URL is not set");
-  pool ??= new Pool({ connectionString: url, max: 3 });
+  const pool = getPool();
   ready ??= pool
     .query(
       `create table if not exists contact_messages (
@@ -52,7 +50,7 @@ async function db(): Promise<Pool> {
   return pool;
 }
 
-export const hasDatabase = () => Boolean(process.env.DATABASE_URL);
+export { hasDatabase };
 
 export async function addMessage(m: NewMessage): Promise<number> {
   const { rows } = await (

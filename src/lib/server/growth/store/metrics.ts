@@ -1,0 +1,254 @@
+import "server-only";
+import { one, q } from "../db";
+
+/** What happened between two moments. Every number is a count of rows, so each can be traced on its own page. */
+export interface Totals {
+  companies: number;
+  qualified: number;
+  contacts: number;
+  drafted: number;
+  sent: number;
+  bounced: number;
+  /** People who were sent at least one message. */
+  contacted: number;
+  /** People who wrote back (out-of-office and bounces not counted). */
+  replied: number;
+  /** People whose reply was interest, a question or a referral. */
+  positive: number;
+  unsubscribes: number;
+  meetings: number;
+  won: number;
+  blog: number;
+  linkedin: number;
+  runs: number;
+  failedRuns: number;
+  spend: number;
+}
+
+export async function totals(from: Date, to: Date): Promise<Totals> {
+  const row = await one<Totals>(
+    `select
+      (select count(*)::int from growth.companies where created_at >= $1 and created_at < $2) as companies,
+      (select count(*)::int from growth.companies where created_at >= $1 and created_at < $2
+         and fit_score is not null and stage <> 'disqualified') as qualified,
+      (select count(*)::int from growth.contacts where created_at >= $1 and created_at < $2) as contacts,
+      (select count(*)::int from growth.emails where direction = 'out' and created_at >= $1 and created_at < $2) as drafted,
+      (select count(*)::int from growth.emails where direction = 'out' and status in ('sent', 'bounced')
+         and sent_at >= $1 and sent_at < $2) as sent,
+      (select count(*)::int from growth.emails where direction = 'out' and status = 'bounced'
+         and sent_at >= $1 and sent_at < $2) as bounced,
+      (select count(distinct contact_id)::int from growth.emails where direction = 'out'
+         and status in ('sent', 'bounced') and sent_at >= $1 and sent_at < $2) as contacted,
+      (select count(distinct contact_id)::int from growth.emails where direction = 'in' and kind = 'inbound'
+         and received_at >= $1 and received_at < $2) as replied,
+      (select count(distinct contact_id)::int from growth.emails where direction = 'in' and kind = 'inbound'
+         and classification in ('interested', 'question', 'referral')
+         and received_at >= $1 and received_at < $2) as positive,
+      (select count(*)::int from growth.suppressions where reason = 'unsubscribed'
+         and created_at >= $1 and created_at < $2) as unsubscribes,
+      (select count(*)::int from growth.events where type = 'company.stage' and data->>'stage' = 'meeting'
+         and created_at >= $1 and created_at < $2) as meetings,
+      (select count(*)::int from growth.events where type = 'company.stage' and data->>'stage' = 'won'
+         and created_at >= $1 and created_at < $2) as won,
+      (select count(*)::int from growth.content where channel = 'blog' and status = 'published'
+         and published_at >= $1 and published_at < $2) as blog,
+      (select count(*)::int from growth.content where channel = 'linkedin' and status = 'published'
+         and published_at >= $1 and published_at < $2) as linkedin,
+      (select count(*)::int from growth.runs where started_at >= $1 and started_at < $2) as runs,
+      (select count(*)::int from growth.runs where started_at >= $1 and started_at < $2
+         and status in ('error', 'refused')) as "failedRuns",
+      (select coalesce(sum(cost_usd), 0)::float8 from growth.runs where started_at >= $1 and started_at < $2) as spend`,
+    [from, to],
+  );
+  return row!;
+}
+
+export interface DailyPoint {
+  /** The day, as YYYY-MM-DD in the report time zone. */
+  day: string;
+  companies: number;
+  sent: number;
+  replies: number;
+  positive: number;
+  spend: number;
+  runs: number;
+}
+
+/** One point per day for the last `days` days, in the given time zone, with empty days as zeros. */
+export function daily(days: number, tz: string) {
+  return q<DailyPoint>(
+    `with d as (
+       select generate_series(
+         date_trunc('day', now() at time zone $2) - make_interval(days => $1 - 1),
+         date_trunc('day', now() at time zone $2), interval '1 day') as day)
+     select to_char(d.day, 'YYYY-MM-DD') as day,
+       (select count(*)::int from growth.companies x
+          where date_trunc('day', x.created_at at time zone $2) = d.day) as companies,
+       (select count(*)::int from growth.emails x where x.direction = 'out' and x.status in ('sent', 'bounced')
+          and date_trunc('day', x.sent_at at time zone $2) = d.day) as sent,
+       (select count(*)::int from growth.emails x where x.direction = 'in' and x.kind = 'inbound'
+          and date_trunc('day', x.received_at at time zone $2) = d.day) as replies,
+       (select count(*)::int from growth.emails x where x.direction = 'in' and x.kind = 'inbound'
+          and x.classification in ('interested', 'question', 'referral')
+          and date_trunc('day', x.received_at at time zone $2) = d.day) as positive,
+       (select coalesce(sum(x.cost_usd), 0)::float8 from growth.runs x
+          where date_trunc('day', x.started_at at time zone $2) = d.day) as spend,
+       (select count(*)::int from growth.runs x
+          where date_trunc('day', x.started_at at time zone $2) = d.day) as runs
+     from d order by d.day`,
+    [days, tz],
+  );
+}
+
+export function funnel() {
+  return q<{ stage: string; n: number }>(
+    `select stage, count(*)::int as n from growth.companies group by stage`,
+  );
+}
+
+export interface Breakdown {
+  key: string;
+  contacted: number;
+  replied: number;
+  positive: number;
+}
+
+const BREAKDOWN = (expr: string, join = "") => `
+  select coalesce(${expr}, 'none') as key,
+    count(distinct o.contact_id)::int as contacted,
+    count(distinct r.contact_id)::int as replied,
+    count(distinct r.contact_id) filter (where r.classification in ('interested', 'question', 'referral'))::int as positive
+  from growth.emails o ${join}
+  left join growth.emails r on r.contact_id = o.contact_id and r.direction = 'in' and r.kind = 'inbound'
+    and r.received_at >= o.sent_at
+  where o.direction = 'out' and o.status in ('sent', 'bounced') and o.sent_at >= $1 and o.sent_at < $2
+  group by 1 order by contacted desc`;
+
+/** Replies by the segment of the company written to. */
+export function bySegment(from: Date, to: Date) {
+  return q<Breakdown>(BREAKDOWN("c.segment", "left join growth.companies c on c.id = o.company_id"), [from, to]);
+}
+
+/** Replies by the message variant the outreach agent labelled. Only first touches, where the variant is the test. */
+export function byVariant(from: Date, to: Date) {
+  return q<Breakdown>(
+    BREAKDOWN("o.variant").replace("where o.direction", "where o.step = 0 and o.direction"),
+    [from, to],
+  );
+}
+
+/** Replies by the country of the person written to. */
+export function byCountry(from: Date, to: Date) {
+  return q<Breakdown>(
+    BREAKDOWN(
+      "coalesce(k.country, c.country)",
+      "left join growth.contacts k on k.id = o.contact_id left join growth.companies c on c.id = o.company_id",
+    ),
+    [from, to],
+  );
+}
+
+export interface AgentStat {
+  agent: string;
+  runs: number;
+  ok: number;
+  failed: number;
+  spend: number;
+  tokens: number;
+  avg_seconds: number | null;
+}
+
+export function agentStats(from: Date) {
+  return q<AgentStat>(
+    `select agent, count(*)::int as runs,
+       count(*) filter (where status = 'ok')::int as ok,
+       count(*) filter (where status in ('error', 'refused'))::int as failed,
+       coalesce(sum(cost_usd), 0)::float8 as spend,
+       coalesce(sum(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens), 0)::float8 as tokens,
+       avg(extract(epoch from (finished_at - started_at)))::float8 as avg_seconds
+     from growth.runs where started_at >= $1 group by agent`,
+    [from],
+  );
+}
+
+/** What is waiting for a person. */
+export interface Pending {
+  emails: number;
+  blocked: number;
+  approved: number;
+  content: number;
+  lessons: number;
+  playbooks: number;
+  handoffs: number;
+  failed: number;
+}
+
+export async function pending(): Promise<Pending> {
+  const row = await one<Pending>(
+    `select
+      (select count(*)::int from growth.emails where direction = 'out' and status = 'pending_approval') as emails,
+      (select count(*)::int from growth.emails where direction = 'out' and status = 'blocked') as blocked,
+      (select count(*)::int from growth.emails where direction = 'out' and status = 'approved') as approved,
+      (select count(*)::int from growth.content where status = 'pending_approval') as content,
+      (select count(*)::int from growth.lessons where status = 'proposed') as lessons,
+      (select count(*)::int from growth.playbooks where status = 'proposed') as playbooks,
+      (select count(*)::int from growth.handoffs where status = 'open') as handoffs,
+      (select count(*)::int from growth.emails where direction = 'out' and status = 'failed') as failed`,
+  );
+  return row!;
+}
+
+/** What people changed or refused in the agents' work: the strongest signal the coach has. */
+export interface Feedback {
+  edited: { id: number; subject: string; original: string; final: string; segment: string | null }[];
+  rejected: { id: number; subject: string; body: string; reason: string | null; segment: string | null }[];
+  contentEdited: { id: number; channel: string; title: string }[];
+  contentRejected: { id: number; channel: string; title: string; reason: string | null }[];
+}
+
+export async function feedback(from: Date, limit = 12): Promise<Feedback> {
+  const [edited, rejected, contentEdited, contentRejected] = await Promise.all([
+    q<Feedback["edited"][number]>(
+      `select e.id, e.subject, e.original_body as original, e.body_text as final, c.segment
+       from growth.emails e left join growth.companies c on c.id = e.company_id
+       where e.direction = 'out' and e.updated_at >= $1 and e.original_body is not null
+         and e.status in ('approved', 'sending', 'sent')
+         and position(e.original_body in e.body_text) = 0
+       order by e.updated_at desc limit $2`,
+      [from, limit],
+    ),
+    q<Feedback["rejected"][number]>(
+      `select e.id, e.subject, e.body_text as body, e.reject_reason as reason, c.segment
+       from growth.emails e left join growth.companies c on c.id = e.company_id
+       where e.direction = 'out' and e.status = 'rejected' and e.updated_at >= $1
+       order by e.updated_at desc limit $2`,
+      [from, limit],
+    ),
+    q<Feedback["contentEdited"][number]>(
+      `select id, channel, title from growth.content
+       where updated_at >= $1 and original_body is not null and original_body <> body
+         and status in ('approved', 'published') order by updated_at desc limit $2`,
+      [from, limit],
+    ),
+    q<Feedback["contentRejected"][number]>(
+      `select id, channel, title, reject_reason as reason from growth.content
+       where status = 'rejected' and updated_at >= $1 order by updated_at desc limit $2`,
+      [from, limit],
+    ),
+  ]);
+  return { edited, rejected, contentEdited, contentRejected };
+}
+
+/** Recent replies with the message they answered, for the coach to read. */
+export function replySamples(from: Date, limit = 15) {
+  return q<{ classification: string | null; reply: string; subject: string; sent: string | null; segment: string | null }>(
+    `select r.classification, left(r.body_text, 600) as reply, r.subject,
+       (select left(o.body_text, 900) from growth.emails o where o.contact_id = r.contact_id and o.direction = 'out'
+          and o.status = 'sent' and o.sent_at <= r.received_at order by o.sent_at desc limit 1) as sent,
+       c.segment
+     from growth.emails r left join growth.companies c on c.id = r.company_id
+     where r.direction = 'in' and r.kind = 'inbound' and r.received_at >= $1
+     order by r.received_at desc limit $2`,
+    [from, limit],
+  );
+}

@@ -1,0 +1,300 @@
+/**
+ * The growth system's tables, in the Postgres schema `growth` (the website's own table, contact_messages, stays in
+ * `public`). Migrations run in order, once each, on first use; add a new entry instead of editing an old one.
+ */
+export const MIGRATIONS: { id: number; sql: string }[] = [
+  {
+    id: 1,
+    sql: `
+create table growth.settings (
+  key text primary key,
+  value jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+-- Small pieces of state the orchestrator keeps between ticks (mailbox cursors, the tick lease).
+create table growth.kv (
+  key text primary key,
+  value jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+create table growth.jobs (
+  id integer generated always as identity primary key,
+  agent text not null,
+  kind text not null,
+  payload jsonb not null default '{}'::jsonb,
+  status text not null default 'queued' check (status in ('queued','running','done','failed','cancelled')),
+  trigger text not null default 'schedule',
+  priority integer not null default 0,
+  run_after timestamptz not null default now(),
+  attempts integer not null default 0,
+  max_attempts integer not null default 3,
+  locked_at timestamptz,
+  last_error text,
+  dedupe_key text unique,
+  created_at timestamptz not null default now(),
+  finished_at timestamptz
+);
+create index jobs_due_idx on growth.jobs (run_after, priority desc, id) where status = 'queued';
+create index jobs_recent_idx on growth.jobs (created_at desc);
+
+create table growth.runs (
+  id integer generated always as identity primary key,
+  job_id integer references growth.jobs(id) on delete set null,
+  agent text not null,
+  kind text not null,
+  trigger text not null default 'schedule',
+  status text not null default 'running' check (status in ('running','ok','error','stopped','refused')),
+  model text,
+  title text,
+  summary text,
+  input jsonb,
+  stats jsonb not null default '{}'::jsonb,
+  turns integer not null default 0,
+  input_tokens integer not null default 0,
+  output_tokens integer not null default 0,
+  cache_read_tokens integer not null default 0,
+  cache_write_tokens integer not null default 0,
+  web_searches integer not null default 0,
+  cost_usd numeric(12,6) not null default 0,
+  error text,
+  started_at timestamptz not null default now(),
+  finished_at timestamptz
+);
+create index runs_agent_idx on growth.runs (agent, started_at desc);
+create index runs_time_idx on growth.runs (started_at desc);
+
+create table growth.steps (
+  id integer generated always as identity primary key,
+  run_id integer not null references growth.runs(id) on delete cascade,
+  seq integer not null,
+  type text not null,
+  name text,
+  input jsonb,
+  output jsonb,
+  ok boolean not null default true,
+  ms integer,
+  created_at timestamptz not null default now()
+);
+create index steps_run_idx on growth.steps (run_id, seq);
+
+create table growth.companies (
+  id integer generated always as identity primary key,
+  name text not null,
+  domain text not null unique,
+  website text,
+  country text,
+  region text,
+  city text,
+  industry text,
+  size text,
+  summary text,
+  segment text,
+  signals jsonb not null default '[]'::jsonb,
+  fit_score integer,
+  fit_reason text,
+  stage text not null default 'new',
+  source text,
+  source_url text,
+  notes text,
+  is_demo boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index companies_stage_idx on growth.companies (stage, fit_score desc);
+
+create table growth.contacts (
+  id integer generated always as identity primary key,
+  company_id integer not null references growth.companies(id) on delete cascade,
+  full_name text,
+  first_name text,
+  title text,
+  email text unique,
+  email_kind text,
+  email_source text,
+  email_status text not null default 'unverified',
+  linkedin_url text,
+  country text,
+  status text not null default 'new',
+  sequence_step integer not null default 0,
+  last_contacted_at timestamptz,
+  next_step_at timestamptz,
+  notes text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index contacts_company_idx on growth.contacts (company_id);
+create index contacts_status_idx on growth.contacts (status, next_step_at);
+
+create table growth.suppressions (
+  id integer generated always as identity primary key,
+  kind text not null check (kind in ('email','domain')),
+  value text not null,
+  reason text not null,
+  note text,
+  created_at timestamptz not null default now(),
+  unique (kind, value)
+);
+
+create table growth.campaigns (
+  id integer generated always as identity primary key,
+  name text not null,
+  segment text not null,
+  offer text not null,
+  brief text not null default '',
+  status text not null default 'active',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (segment, offer)
+);
+
+create table growth.emails (
+  id integer generated always as identity primary key,
+  contact_id integer references growth.contacts(id) on delete set null,
+  company_id integer references growth.companies(id) on delete set null,
+  campaign_id integer references growth.campaigns(id) on delete set null,
+  run_id integer references growth.runs(id) on delete set null,
+  direction text not null check (direction in ('out','in')),
+  kind text not null default 'sequence',
+  step integer,
+  variant text,
+  subject text not null default '',
+  body_text text not null default '',
+  original_body text,
+  from_addr text,
+  to_addr text,
+  status text not null,
+  guard jsonb,
+  classification text,
+  transport text,
+  provider_id text,
+  message_id text,
+  in_reply_to text,
+  reject_reason text,
+  error text,
+  send_after timestamptz,
+  sent_at timestamptz,
+  received_at timestamptz,
+  replied_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index emails_status_idx on growth.emails (status, send_after);
+create index emails_contact_idx on growth.emails (contact_id, created_at);
+create index emails_time_idx on growth.emails (created_at desc);
+create unique index emails_message_id_idx on growth.emails (message_id) where message_id is not null;
+
+create table growth.handoffs (
+  id integer generated always as identity primary key,
+  kind text not null,
+  contact_id integer references growth.contacts(id) on delete cascade,
+  company_id integer references growth.companies(id) on delete cascade,
+  email_id integer references growth.emails(id) on delete set null,
+  run_id integer references growth.runs(id) on delete set null,
+  title text not null,
+  brief text not null default '',
+  draft text,
+  status text not null default 'open' check (status in ('open','done','dismissed')),
+  created_at timestamptz not null default now(),
+  closed_at timestamptz
+);
+create index handoffs_open_idx on growth.handoffs (status, created_at desc);
+
+create table growth.content (
+  id integer generated always as identity primary key,
+  run_id integer references growth.runs(id) on delete set null,
+  channel text not null check (channel in ('blog','linkedin')),
+  status text not null default 'draft',
+  pillar text,
+  title text not null,
+  slug text unique,
+  summary text,
+  body jsonb not null default '[]'::jsonb,
+  original_body jsonb,
+  tag text,
+  minutes integer,
+  img text,
+  keyword text,
+  author text,
+  sources jsonb not null default '[]'::jsonb,
+  guard jsonb,
+  external_id text,
+  external_url text,
+  metrics jsonb not null default '{}'::jsonb,
+  reject_reason text,
+  scheduled_at timestamptz,
+  published_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index content_status_idx on growth.content (channel, status, scheduled_at);
+
+create table growth.lessons (
+  id integer generated always as identity primary key,
+  agent text not null,
+  scope text not null,
+  lesson text not null,
+  evidence text not null default '',
+  confidence real not null default 0.5,
+  status text not null default 'proposed' check (status in ('proposed','active','retired')),
+  run_id integer references growth.runs(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index lessons_agent_idx on growth.lessons (agent, status);
+
+create table growth.playbooks (
+  id integer generated always as identity primary key,
+  agent text not null,
+  version integer not null,
+  body text not null,
+  change_note text not null default '',
+  status text not null default 'proposed' check (status in ('proposed','active','retired')),
+  created_by text not null default 'seed',
+  created_at timestamptz not null default now(),
+  unique (agent, version)
+);
+
+create table growth.experiments (
+  id integer generated always as identity primary key,
+  name text not null,
+  hypothesis text not null,
+  metric text not null default 'positive_reply_rate',
+  variants jsonb not null default '[]'::jsonb,
+  status text not null default 'running' check (status in ('running','concluded')),
+  result text,
+  created_at timestamptz not null default now(),
+  concluded_at timestamptz
+);
+
+create table growth.reports (
+  id integer generated always as identity primary key,
+  run_id integer references growth.runs(id) on delete set null,
+  kind text not null,
+  title text not null,
+  question text,
+  body_md text not null default '',
+  metrics jsonb not null default '{}'::jsonb,
+  period_start timestamptz,
+  period_end timestamptz,
+  emailed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index reports_time_idx on growth.reports (kind, created_at desc);
+
+create table growth.events (
+  id integer generated always as identity primary key,
+  type text not null,
+  agent text,
+  summary text not null,
+  ref_type text,
+  ref_id integer,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+create index events_time_idx on growth.events (created_at desc);
+create index events_type_idx on growth.events (type, created_at desc);
+`,
+  },
+];

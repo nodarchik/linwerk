@@ -1,0 +1,59 @@
+import "server-only";
+import type { Report } from "@/lib/growth/types";
+import { one, q } from "../db";
+
+export async function addReport(r: {
+  run_id?: number | null;
+  kind: "daily" | "ask";
+  title: string;
+  question?: string | null;
+  body_md: string;
+  metrics?: Record<string, unknown>;
+  period_start?: Date | null;
+  period_end?: Date | null;
+}): Promise<Report> {
+  const row = await one<Report>(
+    `insert into growth.reports (run_id, kind, title, question, body_md, metrics, period_start, period_end)
+     values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8) returning *`,
+    [
+      r.run_id ?? null,
+      r.kind,
+      r.title.slice(0, 200),
+      r.question ?? null,
+      r.body_md,
+      JSON.stringify(r.metrics ?? {}),
+      r.period_start ?? null,
+      r.period_end ?? null,
+    ],
+  );
+  return row!;
+}
+
+/** Fills in an answer that was created empty when the question was asked. */
+export async function fillReport(id: number, title: string, body: string, runId: number | null) {
+  await q(`update growth.reports set title = $2, body_md = $3, run_id = coalesce($4, run_id) where id = $1`, [
+    id,
+    title.slice(0, 200),
+    body,
+    runId,
+  ]);
+}
+
+export function getReport(id: number) {
+  return one<Report>(`select * from growth.reports where id = $1`, [id]);
+}
+
+export function listReports(o: { kind?: "daily" | "ask"; limit?: number } = {}) {
+  return q<Report>(
+    `select * from growth.reports where ($1::text is null or kind = $1) order by created_at desc, id desc limit $2`,
+    [o.kind ?? null, o.limit ?? 60],
+  );
+}
+
+export function lastDailyReport() {
+  return one<Report>(`select * from growth.reports where kind = 'daily' order by created_at desc, id desc limit 1`);
+}
+
+export async function markEmailed(id: number) {
+  await q(`update growth.reports set emailed_at = now() where id = $1`, [id]);
+}

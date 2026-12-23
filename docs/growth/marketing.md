@@ -1,0 +1,558 @@
+# Marketing strategy: blog and LinkedIn
+
+Written 23 December 2026 for the owners of Linwerk. It covers the twelve weeks from 11 January to 2 April 2027. Weeks are numbered as in the [growth strategy](strategy.md#the-90-day-plan), where week 1 starts on 4 January, so this document covers weeks 2 to 13.
+
+## Summary
+
+1. **Content is here to earn trust, not traffic.** Someone gets a cold email or a referral and looks the company up. What they find decides whether they answer. Judge every piece by whether it would help that person.
+2. **Fix the website before publishing more.** The site states a headcount, client names, certifications, partnerships and awards that nobody has confirmed. A buyer who checks one and finds it wrong will not believe the articles. Confirm each one with a document or take it down. This is the first job, and only people can do it.
+3. **Publish one article and three LinkedIn posts a week.** The marketing agent drafts them and people approve them. Keep the agent in "review" mode for the full twelve weeks.
+4. **Founders post from their own profiles as well.** The evidence favours people over company pages for engagement, and less firmly for reach. Nobody has shown that either brings clients to a firm like this one.
+5. **Publish LinkedIn posts by hand for now.** LinkedIn's terms on automated posting are unclear, and the system's API route sends text only, which is the weakest format on a company page.
+6. **Collect client reviews and case studies before trying any other channel.** They are what buyers of services check, and an agent cannot produce them.
+7. **Expect little from search in 90 days.** Judge the first quarter on what prospects say, how much editing the drafts need, and how much real proof has been collected.
+
+### What to do first
+
+| Order | Action                                                                                                                                   | Who                                         | By                                                    |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | ----------------------------------------------------- |
+| 1     | Decide on every unconfirmed claim on the site ([list](#what-cannot-be-claimed-until-confirmed)): confirm it with a document or remove it | Founder decides, developer changes the site | Decisions by 8 January, website changed by 15 January |
+| 2     | Name one technical reviewer and one final approver for content                                                                           | Founder                                     | 8 January                                             |
+| 3     | Complete the founders' LinkedIn profiles and the company page, with real photographs                                                     | Founder                                     | 8 January                                             |
+| 4     | Fix the article page and links ([list](#site-fixes-before-11-january))                                                                   | Developer                                   | 8 January                                             |
+| 5     | Ask two past clients whether a prospect may call them                                                                                    | Founder                                     | Ask by 15 January, agreed by 29 January               |
+| 6     | Ask past clients for an honest review on Clutch                                                                                          | Sales lead                                  | Requests sent by 22 January                           |
+| 7     | Publish the first article and posts                                                                                                      | Marketing agent drafts, people approve      | Week of 11 January                                    |
+
+### How far to trust the evidence
+
+- All the planned research files were available. The researchers could open almost no source pages, so nearly every figure below comes from a search extract. Open the linked page before quoting a figure in public.
+- Most LinkedIn and search figures are correlations in a tool vendor's own customer data.
+- No survey was found on how buyers choose a software outsourcing or staff augmentation provider. This document borrows from surveys of B2B buyers in general.
+- Nothing was found on how Gulf buyers use content. Everything here about the Gulf rests on less evidence than the rest.
+- "Assumption:" marks a statement with no source behind it. Titles, workloads, review steps and targets are recommendations, not findings.
+
+## The audience and what it needs to see
+
+The readers are the decision-makers in the five segments the scout looks for: CTOs, heads of engineering, founders, delivery directors, CIOs, and the people they forward a link to.
+
+### What the evidence says
+
+| Finding                                                                                                                                        | Source and limits                                                                                                                                                                                                               | What we do about it                                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| The vendor a buyer favours before first contact wins 82% of the time. Buyers first speak to sellers about 59% of the way through.              | [6sense 2026](https://6sense.com/buyer-experience-report-2026). Vendor survey of B2B purchases in general.                                                                                                                      | Most of the judging happens on the site and LinkedIn, without us.         |
+| 38% of people who hired a B2B service provider started with AI and 40% with a search engine. 67% read reviews before making contact.           | [Clutch, December 2026](https://www.businesswire.com/news/home/20261217225648/en/Clutch-Report-B2B-Buyers-Now-Start-Their-Provider-Search-in-AI-Almost-as-Often-as-Google), 576 people. Clutch sells reviews.                   | Get independent reviews. Write pages that answer a question directly.     |
+| Buyers who started with AI checked credentials before contact more often than other buyers: 56% against 31%.                                   | [Same survey](https://www.businesswire.com/news/home/20261217225648/en/Clutch-Report-B2B-Buyers-Now-Start-Their-Provider-Search-in-AI-Almost-as-Often-as-Google).                                                               | Anything on the site must survive a check.                                |
+| Asked what builds trust, 56% chose showing an understanding of their challenges and 14% chose showing product strength.                        | [Edelman-LinkedIn 2026](https://www.edelman.com/expertise/Business-Marketing/2026-b2b-thought-leadership-report), 1,135 managers and above. Wording approximate. No Middle East market in the sample; LinkedIn has an interest. | Write about the buyer's problem, not about us.                            |
+| 57% want original research or data, and 51% want context and human judgement that AI answers may lack.                                         | [Same report](https://www.edelman.com/expertise/Business-Marketing/2026-b2b-thought-leadership-report).                                                                                                                         | An engineer adds an opinion or an example to every article.               |
+| 44% said poor or missing thought leadership contributed to a vendor being dropped.                                                             | [Same report](https://www.edelman.com/expertise/Business-Marketing/2026-b2b-thought-leadership-report). Only evaluations still open or ended without a choice.                                                                  | A weak article can cost more than no article. Reject freely.              |
+| Buyers found these materials helpful: product documents 53%, demonstrations 45%, past performance 43%, proof of concept 42%, case studies 41%. | [Ipsos, August 2026](https://www.ipsos.com/sites/default/files/Ipsos%20B2B%20Buyer%20Journey%20Report%208.18.26%20launch.pdf), 288 US decision-makers, not a random sample.                                                     | Show how the work is done. The trial and the audit are our demonstration. |
+| Technology buyers ranked vendor marketing collateral last among the sources they consulted. The vendor's website was named by 42%.             | [TrustRadius 2026](https://hginsights.com/news/trustradius-2026-b2b-buying-disconnect-report-reveals-ai-has-changed-how-buyers-research-but-not-what-they-trust/), software product buyers.                                     | No brochures. Useful pages only.                                          |
+| Referrals are the main source of new clients for small professional services firms: 73% get most of their new business that way.               | [RSW/US 2025](https://www.rswus.com/survey/rsw-us-2025-professional-services-new-business-survey-report/). Included software firms, with no separate result for them.                                                           | Content supports a referral or an email. It does not replace either.      |
+
+### What a buyer must be able to answer in five minutes
+
+This checklist is our reading of the evidence above, not a survey result.
+
+1. **Who are these people?** Real names, faces and working LinkedIn profiles.
+2. **Have they done this before?** At least one case study with a client who will confirm it.
+3. **Does anyone else vouch for them?** Reviews on a site the company does not control.
+4. **Do they understand my problem?** An article that describes the reader's situation and says something useful about it.
+5. **What happens if it goes wrong?** The trial, the warranty and the contract terms, in plain words.
+6. **Is anybody there?** A recent article and recent posts.
+
+Today, content can only fix the fourth and the sixth. The first three need people.
+
+## The message
+
+### One line
+
+> **Senior engineers you can check before you commit.**
+
+This is a proposal for the founders to accept or change. It rests on approved facts: matched CVs first, a trial for each engineer, no recruitment fee, and an audit as a small first step. It gives buyers something to test. For a longer version, use the `oneLiner` already in the fact sheet (`src/lib/growth/settings.ts`).
+
+### Four proof themes
+
+| Theme                             | What may be said today (approved facts)                                                                                                                                      | What would make it stronger                             |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| **A low-risk start**              | Each engineer starts with a risk-free trial, on the terms set out in the contract. There is no recruitment fee.                                                              | The trial terms on the website, in full                 |
+| **Stated times**                  | Matched CVs within two business days; engineers working in two weeks; a project quote within two business days; an audit report in two weeks after the repository is shared. | The agency's own record of how often it met these times |
+| **Responsibility after delivery** | Delivered projects carry a 90-day warranty after launch. Projects start with one to two weeks of discovery.                                                                  | One client who will say how the warranty worked         |
+| **Judgement you can read**        | The articles themselves, including the ones that tell a buyer to hire instead                                                                                                | Named engineers behind them                             |
+
+There is a gap for the "Teams shipping AI features" segment. The stack lists LLMs and agents, but no approved fact says what the agency has done with them. Until one is confirmed, articles in that pillar show competence through advice only.
+
+**A way to fill the gap without a client's permission:** describe the growth system itself. The agency has built agents that draft its own marketing, with a person approving what goes out. A founder can write about how it works, what it costs and where it fails, once it has run for a few weeks. The marketing agent may not claim measurements of the agency's own, so a person writes this one.
+
+### What cannot be claimed until confirmed
+
+The fact sheet lists these as unverified, and the agents may not repeat them:
+
+- year of founding, headcount, number of projects, clients and countries, retention, and the share of senior engineers
+- security and quality certifications
+- cloud and commerce partnerships
+- awards and rankings
+- client names and logos
+
+The website also shows three items that the unverified list leaves out: a staff turnover figure and two more awards (Awwwards and The Manifest). Treat them the same way, and add them to `unverifiedClaims`. The developer must also add both names to the award pattern in `src/lib/growth/quality.ts`. The list alone does not block them.
+
+**The launch article contradicts two of these claims.** "We're open: senior engineers, on your terms", dated 3 November 2026, presents the company as newly opened. The same site says that it was founded in 2021 and has delivered 300 projects. A buyer who reads both will doubt both. The founder confirms the founding date by 8 January. Then either the article is rewritten, or the claims come off the site.
+
+The site also says that code and IP belong to the client from day one, while its terms say the rights pass once the related fees are paid. The founder agrees one wording with the lawyer by 22 January, then adds it to `approvedClaims`. Buyers ask about ownership, and at present the agents may not answer.
+
+**To confirm a claim:** the founder finds the document (certificate, contract, partner listing, signed permission), files it, and moves the sentence from `unverifiedClaims` to `approvedClaims`. No document means it comes off the website.
+
+## The four content pillars
+
+The pillars are those in `DEFAULT_PILLARS`. Each has seven article titles and three post titles. Titles phrased as questions are deliberate: in one study, pages whose titles and paragraphs matched the question asked [were cited more often by AI assistants](https://arxiv.org/pdf/2610.15033) (a preprint; an association, not a proven cause).
+
+### 1. The real cost and speed of engineering capacity (`hiring-economics`)
+
+**Purpose:** help a buyer decide how to add engineers, even when the answer is not us.
+**Questions it answers:** Should I hire, use a freelancer, or bring in a team? What does waiting cost? How will I know in a few weeks whether it is working?
+**Mainly for:** funded scale-ups; agencies short of capacity.
+
+| #   | Type    | Title                                                    |
+| --- | ------- | -------------------------------------------------------- |
+| 1   | Article | Hire, contract or embed: how to add engineering capacity |
+| 2   | Article | What should a trial with an outside engineer prove?      |
+| 3   | Article | How can an agency take on work its bench cannot staff?   |
+| 4   | Article | How to work out what an unfilled engineering role costs  |
+| 5   | Article | How long until a new senior engineer is productive?      |
+| 6   | Article | When should you hire instead of using an outside team?   |
+| 7   | Article | What is in the monthly rate for an embedded engineer?    |
+| 8   | Post    | Notice periods: the delay missing from the hiring plan   |
+| 9   | Post    | A new engineer costs your team time before saving any    |
+| 10  | Post    | Questions to settle before you open another role         |
+
+### 2. How senior teams actually deliver (`delivery-craft`)
+
+**Purpose:** show how the work is done, so that a buyer can picture working with us.
+**Questions it answers:** How do I replace an old system without stopping the business? What do I get from discovery? Will I be able to run this without you?
+**Mainly for:** mid-market modernisation; also Gulf programmes.
+
+| #   | Type    | Title                                                       |
+| --- | ------- | ----------------------------------------------------------- |
+| 1   | Article | How do you replace a legacy system without stopping work?   |
+| 2   | Article | How should an outside team hand your system back?           |
+| 3   | Article | What should a discovery phase give you?                     |
+| 4   | Article | Why do software estimates slip, and what helps?             |
+| 5   | Article | What does a warranty on delivered software cover?           |
+| 6   | Article | How do senior engineers join a codebase they did not write? |
+| 7   | Article | How to plan the switch from an old system to a new one      |
+| 8   | Post    | The migration plan that forgot the reports                  |
+| 9   | Post    | What a useful weekly status update says                     |
+| 10  | Post    | Agree how scope will change before it changes               |
+
+### 3. Building with AI in production (`ai-in-production`)
+
+**Purpose:** show that we know what happens after the demo.
+**Questions it answers:** Is this feature good enough to ship? What will it cost each month? What must a person still check?
+**Mainly for:** teams shipping AI features. It matters to others too: [83% of leaders in Deloitte's 2024 survey](https://www2.deloitte.com/content/dam/Deloitte/us/Documents/consulting/us-global-outsourcing-survey-2024-report.pdf) expected vendors to bring AI capabilities (large companies).
+
+| #   | Type    | Title                                                 |
+| --- | ------- | ----------------------------------------------------- |
+| 1   | Article | How do you know an AI feature is ready to ship?       |
+| 2   | Article | What does an AI feature cost to run?                  |
+| 3   | Article | Which actions of an AI agent should a person approve? |
+| 4   | Article | How should senior engineers review AI-written code?   |
+| 5   | Article | How to build an evaluation set from real failures     |
+| 6   | Article | When is retrieval the wrong choice for an AI feature? |
+| 7   | Article | How do you limit what an AI agent can do?             |
+| 8   | Post    | What stands between an AI demo and an AI feature      |
+| 9   | Post    | Where AI does not save engineering time               |
+| 10  | Post    | Ask your vendor who reads the code its AI writes      |
+
+### 4. Guides for the buyer (`buyer-guides`)
+
+**Purpose:** give a buyer the questions to ask any vendor, including us.
+**Questions it answers:** How do I check a company I have never met? Which pricing model suits me? What must the contract say?
+**Mainly for:** every segment. This is the pillar a cold prospect is most likely to need.
+
+| #   | Type    | Title                                                              |
+| --- | ------- | ------------------------------------------------------------------ |
+| 1   | Article | How do you check a software vendor you have never met?             |
+| 2   | Article | How should a Gulf company vet a foreign software team?             |
+| 3   | Article | Fixed price or time and materials: how to choose                   |
+| 4   | Article | What should a development contract say about IP?                   |
+| 5   | Article | How to run a code audit before you buy or rebuild                  |
+| 6   | Article | What security questions should you ask an outside team?            |
+| 7   | Article | How do you work with a team in another time zone?                  |
+| 8   | Post    | Read the exit clause before the price                              |
+| 9   | Post    | What to ask a vendor's past client                                 |
+| 10  | Post    | "Who exactly will do the work?" and what a good answer sounds like |
+
+The contract and IP article needs a founder's facts and a lawyer's check before it is published.
+
+## The blog
+
+### Cadence
+
+One article a week, which is the system's default. Do not raise it in the first quarter.
+
+- Only 13.9% of bloggers in [Orbit Media's 2026 survey](https://customerthink.com/research-round-up-new-insights-on-blog-performance-and-blogging-practices/) report strong results, the lowest in its twelve years. Having a human editor went with nearly twice that rate; using AI on its own did not go with better results. These are self-reports.
+- One study found that sites publishing nine or more posts a month [grew faster](https://stratabeat.com/blogging-frequency/). It covers SaaS firms, comes from an agency that sells content, and is low-confidence. It is not a reason to publish more here.
+- Google treats producing many pages without adding value as [scaled content abuse](https://developers.google.com/search/docs/essentials/spam-policies), however they are made. AI use itself is not banned.
+
+### Article types
+
+The agent's playbook holds three templates.
+
+| Type                | When to use it                          | What a person must add                                           |
+| ------------------- | --------------------------------------- | ---------------------------------------------------------------- |
+| Guide for the buyer | The reader has a decision to make       | The mistake they have seen most often                            |
+| Comparison          | The reader is weighing options          | When our own offer is the wrong choice                           |
+| Field note          | A point about how work goes in practice | The experience itself. The agent has none and may not invent any |
+
+### Structure
+
+The same page has to serve search engines, AI assistants and a busy reader. The agent's instructions already ask for this shape:
+
+1. A title that is the buyer's question, in the buyer's words. Under 60 characters where possible; the code refuses more than 80.
+2. Two or three sentences directly under it that answer the question in full.
+3. Headings that are mostly questions, with the answer in the first sentence below each.
+4. 900 to 1,500 words. The code refuses an article under 800 or over 1,800.
+5. A summary of 60 to 200 characters for the search result.
+6. At most one pointer to how the agency works, at the end.
+
+**What not to spend time on:**
+
+- **`llms.txt`, chunked content and special markup for AI.** Google says its AI features [need none of them](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide). Of the sites that had an `llms.txt` file, [97% got no requests for it](https://ahrefs.com/blog/llmstxt-study/) in May 2026.
+- **FAQ blocks and summary boxes added for AI's sake.** They [were not associated with more citations](https://arxiv.org/pdf/2610.15033). Being found by the search behind the assistant explained far more. Keep the opening answer because it helps readers.
+- **"Generative engine optimisation" services.** A benchmark found most such methods [largely ineffective and often harmful](https://papers.neurips.cc/paper_files/paper/2025/file/27aa3aeff0f8460a7b43d30fa6c5c032-Paper-Datasets_and_Benchmarks_Track.pdf). Ordinary search work did better.
+
+Traffic is the wrong target in any case. Google users clicked a result in [8% of visits that showed an AI summary](https://www.pewresearch.org/short-reads/2025/07/22/google-users-are-less-likely-to-click-on-links-when-an-ai-summary-appears-in-the-results/), against 15% without one (900 US adults, March 2025).
+
+### Sourcing rules
+
+The code enforces most of these. A person enforces the rest.
+
+- Every figure needs a source that a reader can open. The agent must record the sentence it read the figure in, and the reviewer sees both side by side.
+- At least one source is required, and a warning appears below two. Aim for two from different publishers.
+- Name the source and its year in the sentence. Say when the publisher sells what the figure recommends.
+- No client stories, not even anonymous ones, until a case study is confirmed.
+- No figure about the agency that is not on the fact sheet.
+- Never use a review platform's name, a certification's name or a cloud partnership in an article. The claim check refuses these words wherever they stand, even in a sentence about the market. So the Clutch survey used above cannot be cited by name in an article, and the article on security questions has to avoid naming certificates.
+
+### Who reviews
+
+| Step | Who                                    | What they do                                                                                                                                            | Time (assumption) |
+| ---- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| 1    | Marketing agent                        | Plans, researches, writes and passes the code checks                                                                                                    | None for people   |
+| 2    | Technical reviewer (a senior engineer) | Opens each source and compares each figure with the quoted sentence. Corrects anything an engineer would object to. Adds one example, caveat or opinion | 60 minutes        |
+| 3    | Final approver (founder)               | Reads it as a prospect would. Checks every statement about the agency. Approves, edits or rejects with a reason                                         | 30 minutes        |
+
+This review is not a formality, for two reasons:
+
+- Since 1 October 2026 Google's guidance calls [manual fact-checking before publishing](https://developers.google.com/search/docs/fundamentals/using-gen-ai-content) critical for AI-generated content, titles and descriptions included.
+- EU rules require a label on AI-generated text that informs the public on matters of public interest, unless a person has reviewed it and someone holds editorial responsibility. [Cursory approval does not count](https://digital-strategy.ec.europa.eu/en/faqs/transparency-obligations-under-article-50-ai-act). No official example covers a company blog, so a real review by a named person, with a record, is the safe route.
+
+How the system behaves, from the code:
+
+- **Give a reason when you reject.** The agent reads recent rejections and their reasons before it plans and writes, and the coach turns them into lessons.
+- **A rejected article leaves the week empty.** The agent does not write a replacement by itself that week. The sales lead or the developer must start the article job by hand, or the week is skipped. Posts are different: a rejected post is replaced on Wednesday or Friday at 10:00.
+- **Approval is close to final.** The content functions do not edit or withdraw a piece once it is published. A correction then needs an engineer.
+- **"Auto" would affect articles only.** An article would be scheduled for 10:00 Tbilisi time on the next free weekday unless someone pulls it. LinkedIn posts wait for a person in either mode.
+
+### Reusing an article
+
+| When                              | Use                                                                 | Who                |
+| --------------------------------- | ------------------------------------------------------------------- | ------------------ |
+| The next week                     | One LinkedIn post carrying a single finding from it                 | Marketing agent    |
+| Same week                         | A post in a founder's own words, if they have a view on the subject | Founder            |
+| When a prospect asks the question | A link in a reply                                                   | Sales lead         |
+| After a first call                | A follow-up with the one article that fits what was discussed       | Sales lead         |
+| After six months (assumption)     | Check the figures, update and republish                             | Technical reviewer |
+
+The last row has some support: pages cited by AI assistants were on average [25.7% newer than ordinary search results](https://ahrefs.com/blog/do-ai-assistants-prefer-to-cite-fresh-content/), although still nearly three years old.
+
+### Site fixes before 11 January
+
+Found in the code on 23 December 2026. The developer should check each one, since the site is being changed.
+
+- The launch article and the claims about 2021 and 300 projects cannot both stay ([why](#what-cannot-be-claimed-until-confirmed)). This one waits for the founder's decision and is done by 15 January.
+- The article page shows no author. The list of sources was added on 23 December. The author should be the named reviewer who takes responsibility, with a link to their profile.
+- The home page shows two fixed cards for the first two articles. New ones appear only on the `/blog` page, which the footer and the home page now link to. Show the latest articles on the home page.
+- The LinkedIn link in the footer goes to linkedin.com, not to the company page.
+- The people cards on the home page carry placeholder roles and skills. Use real people or remove the cards.
+
+## LinkedIn
+
+### Company page or founders' profiles
+
+| Question                          | What the evidence says                                                                                                                                                                                                                                                     | Confidence                                                        |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Who reaches more people?          | [AuthoredUp](https://authoredup.com/blog/how-to-use-linkedin-for-business): median impressions of 1,006 for profile posts and 659 for page posts, counting only posts above 100. [Metricool](https://metricool.com/linkedin-trends/): about equal on average, 818 and 832. | Medium; the two disagree                                          |
+| Who gets more engagement?         | [Metricool](https://metricool.com/linkedin-trends/): a 63% higher engagement rate for profiles. [AuthoredUp](https://authoredup.com/blog/how-to-use-linkedin-for-business): pages slightly higher, 2.59% against 2.36%.                                                    | Medium; also mixed                                                |
+| Closest to our kind of company?   | [RevBoss](https://revboss.com/founder-led-marketing-benchmarks): 520 median impressions for founders and 244 for company pages, at 28 B2B companies.                                                                                                                       | Low; only 80 page posts, and the firm sells founder-led marketing |
+| Does resharing work as well?      | Employees' own posts got 7.7 times the engagement of a plain reshare, according to a [summary of the van der Blom report](https://pettauer.net/en/linkedin-company-pages-in-2026-what-the-november-algorithm-update-shows/).                                               | Low; second-hand                                                  |
+| How far does a new page reach?    | A page post reached about 1.6% of followers in mid-2026, per [the same summary](https://pettauer.net/en/linkedin-company-pages-in-2026-what-the-november-algorithm-update-shows/).                                                                                         | Low; second-hand                                                  |
+| Do founders' posts bring clients? | Nobody has shown it for a services firm. [Half of 300 B2B software and AI companies](https://www.growthunhinged.com/p/2026-state-of-b2b-gtm-report) use founder and employee posting as a channel, which shows use and not results.                                        | Unknown                                                           |
+
+**What we do:**
+
+- **The company page is the record.** It has to look alive when someone checks it. All three weekly posts go there.
+- **The founder's profile is the voice.** Each week the founder takes the post they have most to say about, rewrites it in their own words and publishes it from their own profile. They do not press "repost".
+- **Start with one founder.** Add a second when the first has kept it up for six weeks.
+
+LinkedIn says that posts it identifies as generic AI content [will not spread beyond the author's own network](https://news.linkedin.com/2026/keeping-conversations-real-on-linkedin), and that AI help is fine when the author's own voice and view remain. This is why the founder rewrites the draft and does not paste it.
+
+### Formats
+
+- **Put a picture on page posts.** Text-only posts do worst or near worst on company pages in both datasets: [0.83% engagement against 2.89% for images](https://authoredup.com/blog/employee-advocacy-tools), and [3.50% against 4.70%](https://www.socialinsider.io/social-media-benchmarks/linkedin) (links, at 2.50%, are lower there). Use a diagram, a real photograph or a plain table. A person makes or picks it, because the agent writes text only.
+- **Do not default to carousels.** On personal profiles, images led below about 5,000 followers, and documents [pulled ahead mainly above about 20,000](https://authoredup.com/blog/best-performing-content-on-linkedin).
+- **Avoid links in founders' posts.** Link posts got 27% fewer impressions than average on profiles but [51% more on pages](https://metricool.com/linkedin-trends/). For pages, [another source](https://pettauer.net/en/linkedin-company-pages-in-2026-what-the-november-algorithm-update-shows/) reports the opposite.
+- **Skip LinkedIn articles.** They had lower median reach than plain posts on profiles, [596 against 921](https://authoredup.com/blog/linkedin-articles-vs-posts).
+
+The agent rotates five post formats and uses none twice in a week: field note, a number explained, a myth corrected, how we work, and a buyer's checklist. The code refuses posts that are under 200 or over 3,000 characters, carry more than one link or three hashtags, or ask for likes and shares.
+
+### Cadence
+
+Three posts a week on the page and one on a founder's profile. This is inside the [two to five a week that Buffer recommends](https://buffer.com/resources/how-often-to-post-on-linkedin/), based on over two million posts from a scheduling vendor. The page posts go out on Tuesday, Wednesday and Thursday. Assumption: mornings on these days suit readers in Europe and the Gulf. No reliable evidence on the best time was collected.
+
+### How posts are approved and published
+
+LinkedIn's rules point in two directions:
+
+- Its API terms forbid using the APIs ["to automate posting"](https://www.linkedin.com/legal/l/api-terms-of-use), and its [developer AI policy](https://learn.microsoft.com/en-us/linkedin/marketing/developer-ai-policy?view=li-lms-2026-10) restricts automated posting of AI-generated content without a person's involvement.
+- It also offers an [official posting API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-09), and its marketing blog says page posts [can be scheduled with partner tools](https://www.linkedin.com/business/marketing/blog/linkedin-pages/how-to-schedule-posts-on-your-companys-linkedin-page) (an old, undated page).
+
+LinkedIn does not say where approved posting ends and automated posting begins. The system therefore holds every post for a person, whatever the agent's mode.
+
+**For the twelve weeks:**
+
+1. The marketing agent writes the week's three posts on Monday at 10:00 and saves them for approval.
+2. After that, still on Monday, the founder reads, edits and approves each one, one at a time and not in bulk. The technical reviewer stands in when the founder is away.
+3. On Tuesday, Wednesday and Thursday the founder copies one approved text into LinkedIn, adds the picture and publishes it. The stand-in is the same.
+4. On Wednesday and Friday at 10:00 the agent writes only replacements for posts that were rejected.
+
+Until API credentials are set, approved posts simply wait to be published by hand.
+
+**Whether to connect the API later.** Posting to a company page needs LinkedIn's [Community Management API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/community-management-overview?view=li-lms-2026-09): a registered legal organisation, a verified page and an [app review with a screen recording](https://learn.microsoft.com/en-us/linkedin/marketing/community-management-app-review?view=li-lms-2026-11). Our publisher sends text without pictures. Copying three posts a week takes minutes, so the gain is small. If you want it, first ask LinkedIn's developer support in writing whether approval of each post by a person satisfies its terms.
+
+### How the founders engage by hand
+
+About 20 minutes each working day. The amounts are assumptions; adjust them to what the founder will keep doing.
+
+| How often                   | Action                                                                                                                                                                                                                    |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Daily                       | Answer every comment on our posts, in the founder's own words                                                                                                                                                             |
+| Daily                       | Leave two or three useful comments on posts by people in the target segments. Add a fact, a caveat or an experience. Never mention the service                                                                            |
+| Tuesday and Thursday, 10:30 | Write and send connection notes by hand: five a week from 15 March ([how many, and to whom](outreach-plan.md#linkedin-notes-and-the-shared-quota)). The outreach agent drafts few or none. Read and edit any that it does |
+| Weekly                      | Rewrite and publish one post                                                                                                                                                                                              |
+| Weekly                      | Tell the sales lead who has started a real conversation                                                                                                                                                                   |
+
+**Germany, Austria, Poland and Spain.** Cold email is blocked there and in several other countries. What is left is a connection request that a person sends by hand, and it must not sell anything. **Send no notes to people in Germany until the lawyer agrees. If the system drafts one, dismiss it.** A German appeal court [treated LinkedIn and Xing messages as electronic mail](https://medien-internet-und-recht.de/volltext.php?mir_dok_id=3302) that needs prior consent. Because it relied on an EU ruling, other countries that require consent may follow. Content, comments and referrals carry more weight in these markets because the direct routes are closed.
+
+### What not to do
+
+- **No automation on any personal account:** no extensions, bots, automatic comments, likes, invitations or messages. LinkedIn [bans them](https://www.linkedin.com/help/linkedin/answer/a1341387/prohibited-software-and-extensions?lang=en) and may restrict or close the account.
+- **No scraping,** and no list of people who liked or commented. LinkedIn bars using data from its marketing APIs [to find prospects or create leads](https://learn.microsoft.com/en-us/linkedin/marketing/restricted-use-cases?view=li-lms-2026-11).
+- **No engagement pods and no bait.** LinkedIn says it is [working to make pods ineffective](https://news.linkedin.com/2026/ImprovingTheFeed) and to limit bait and automated comments.
+- **No comments written by AI and pasted in.** The founder's judgement is the point.
+- **No invented experiences in a founder's name.** If it did not happen, it does not go in a first-person post.
+
+## Distribution beyond the two channels
+
+In priority order. Start the next one only when the one above it is running.
+
+| Order | Channel                 | What to do                                                                                                                                          | Who                                      | Why, and why not more                                                                                                                                                                                                                                                                                                                                   |
+| ----- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | **Review platforms**    | Open one free profile, on Clutch. Ask past clients for honest reviews by 22 January, and have three live by 12 March. GoodFirms can wait until then | Sales lead                               | 67% of buyers in Clutch's survey [read reviews first](https://www.businesswire.com/news/home/20261217225648/en/Clutch-Report-B2B-Buyers-Now-Start-Their-Provider-Search-in-AI-Almost-as-Often-as-Google). No neutral source says how many clients such profiles bring                                                                                   |
+| 2     | **Guest contributions** | One a month from 8 February: a partner agency's blog, a trade publication, a podcast. A named engineer writes or speaks                             | Founder arranges it                      | Mentions of a brand on other sites went with [visibility in Google's AI answers](https://ahrefs.com/blog/ai-brand-visibility-correlations/) more than links did (correlation, established brands). Google says [chasing inauthentic mentions](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide) helps less than it seems to |
+| 3     | **Communities**         | Pick one or two where CTOs or agency owners already talk. Answer questions for a month before linking to anything                                   | Technical reviewer                       | Assumption: no evidence was collected on which communities work                                                                                                                                                                                                                                                                                         |
+| 4     | **Newsletter**          | Consider it after 2 April, and only if people ask to be kept informed                                                                               | Marketing agent drafts, founder approves | See below                                                                                                                                                                                                                                                                                                                                               |
+
+**Rules for reviews**
+
+- Clutch accepts reviews only from current or former clients, for projects in progress or [finished within the past two years](https://help.clutch.co/en/knowledge/how-clutch-verifies-reviews). It treats a review paid for being positive [as fake](https://clutch.co/resources/clutch-commitment-to-authentic-reviews).
+- US rules ban incentives that depend on a review being positive, [even if disclosed](https://www.ftc.gov/business-guidance/resources/consumer-reviews-testimonials-rule-questions-answers). How far this reaches B2B reviews was not checked. Offer nothing.
+- Agents must never write, edit or suggest the text of a review.
+- Do not pay for placement yet. Clutch lists [sponsors first, then verified firms](https://clutch.co/methodology), but no public price list for sponsorship was found and nothing shows what it returns.
+- Do not expect directories to win AI citations. [The evidence is mixed](https://sourcerankai.com/research/what-ai-engines-cite/) and comes from interested parties.
+
+**A newsletter is a separate project.** The system has no newsletter feature. It would need a sign-up form, recorded consent, an unsubscribe route and a change to the privacy policy. It would go only to people who asked for it, because the site's email service [forbids unsolicited mail](https://resend.com/legal/acceptable-use). Never add cold prospects to it.
+
+## How content supports outreach
+
+### Which article backs which segment
+
+| Segment                           | First article                                                      | Second article                                               | What it should settle                                        |
+| --------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------ |
+| Funded scale-ups hiring engineers | Hire, contract or embed: how to add engineering capacity (week 3)  | What should a trial with an outside engineer prove? (week 8) | Bringing people in need not delay the permanent hires        |
+| Agencies short of capacity        | How can an agency take on work its bench cannot staff? (week 6)    | What should a trial with an outside engineer prove? (week 8) | Who manages the engineer and who speaks to the client        |
+| Mid-market, old systems           | How do you replace a legacy system without stopping work? (week 7) | How should an outside team hand your system back? (week 10)  | The business keeps running, and the knowledge stays in-house |
+| Teams shipping AI features        | How do you know an AI feature is ready to ship? (week 4)           | What does an AI feature cost to run? (week 9)                | We know what follows the demo                                |
+| Gulf companies                    | How should a Gulf company vet a foreign software team? (week 5)    | Fixed price or time and materials: how to choose (week 11)   | How to check us from a distance                              |
+| Everyone                          | How do you check a software vendor you have never met? (week 2)    | What should a discovery phase give you? (week 13)            | The reader has the right questions to ask us                 |
+
+The order puts one article behind every segment by week 7. The starter list has 17 scale-ups, 16 AI teams, 12 Gulf companies, 11 agencies and 10 mid-market companies.
+
+The Gulf article matters more than its share suggests. The system blocks cold email to Saudi Arabia and Qatar, and in the UAE allows only general company addresses. There, being found and being referred do more of the work.
+
+### Where links go
+
+- **Not in cold emails by default.** The outreach agent is told that no link is needed, at most one is allowed, and it does not see the list of articles. One vendor reports [fewer replies to emails with two or more links](https://www.lemlist.com/blog/links-in-cold-email) than to those with none (low confidence). The article is there for the reader who looks us up.
+- **In replies, by a person.** When a prospect asks something an article answers, the sales lead adds the link while approving the reply.
+- **In the third email, only as a deliberate test.** If you want to know whether a link helps, change nothing else and wait for about 100 people on each side. That is the coach agent's own threshold for reading anything into a difference.
+
+No source was found that measures whether content raises reply rates. This plan assumes it helps and checks the assumption by asking people.
+
+### What a prospect sees
+
+| Step                             | What they see                                                  | What must be true                                                                                                      |
+| -------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| 1. The email footer              | Sender's name, title, company, postal address and opt-out link | The sender is a real person who works here                                                                             |
+| 2. The sender's LinkedIn profile | Photograph, role, recent posts                                 | The profile names the company, and the last post is under two weeks old                                                |
+| 3. The email's domain            | A separate outreach domain                                     | It forwards to the main website, so it does not look like an imitation (recommendation; check with whoever sets it up) |
+| 4. The website                   | Home, About, the blog                                          | No unconfirmed claims, real people, an article for their situation                                                     |
+| 5. An independent source         | A review profile                                               | At least three genuine reviews by 12 March (target, not a benchmark)                                                   |
+
+## Twelve-week calendar
+
+**Before 11 January:** the actions in the first table of this document.
+
+**How to use it**
+
+- Dates are the Monday of each week, and the numbers are those of the strategy. The article is drafted on Tuesday and should be approved by Wednesday.
+- **Post 1 comes from last week's article.** The agent writes all three posts on Monday, before the week's own article exists. It builds one of them on the latest article that was published through the system. In week 2 there is none, because the launch article on the site was not made by the system, so all three posts come from ideas. If an article was rejected or is still waiting, the agent takes another idea.
+- **(F)** marks the post the founder also rewrites for their own profile. Swap it for another if they have more to say there.
+- Formats: **FN** field note, **NE** a number explained, **MC** a myth corrected, **HW** how we work, **BC** buyer's checklist. Pillars: **H** hiring economics, **D** delivery craft, **A** AI in production, **B** buyer guides.
+- **The marketing agent does not read this file.** It plans each week from the segments, the pillars and past results. To steer it, the technical reviewer puts the titles for the next two weeks into its playbook every Friday, the first time on 8 January.
+- **If the playbook was missed,** there are 90 minutes to correct the plan: the agent makes it on Monday at 08:30 and writes the posts at 10:00. The technical reviewer corrects the open ideas in that time.
+- The plan may change. If a prospect asks a better question, write that article instead.
+
+| Week       | Pillar | Article                                                   | Post 1 (from last week's article)                                              | Post 2                                                                    | Post 3                                                                 |
+| ---------- | ------ | --------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| 2: 11 Jan  | B      | How do you check a software vendor you have never met?    | No article yet, so from an idea: Read the exit clause before the price (BC, B) | Why each engineer starts with a trial (HW, H)                             | The first week when nobody owns onboarding (FN, D) **(F)**             |
+| 3: 18 Jan  | H      | Hire, contract or embed: how to add engineering capacity  | Checks you can make before the first call (BC, B)                              | More engineers do not rescue a late project by themselves (MC, D)         | Where AI does not save engineering time (FN, A) **(F)**                |
+| 4: 25 Jan  | A      | How do you know an AI feature is ready to ship?           | How long technical roles take to fill, and what the figure leaves out (NE, H)  | What we need from you to quote in two business days (HW, B)               | Notice periods: the delay missing from the hiring plan (FN, H) **(F)** |
+| 5: 1 Feb   | B      | How should a Gulf company vet a foreign software team?    | Questions to answer before an AI feature goes live (BC, A)                     | Why a project starts with discovery (HW, D)                               | What stands between an AI demo and an AI feature (FN, A) **(F)**       |
+| 6: 8 Feb   | H      | How can an agency take on work its bench cannot staff?    | What to ask a foreign team before the contract (BC, B)                         | How many vendors buyers compare, and how to keep the list short (NE, B)   | The migration plan that forgot the reports (FN, D) **(F)**             |
+| 7: 15 Feb  | D      | How do you replace a legacy system without stopping work? | What to settle before an outside engineer meets your client (BC, H)            | AI tools do not turn a junior into a senior (MC, A)                       | Ask your vendor who reads the code its AI writes (FN, A) **(F)**       |
+| 8: 22 Feb  | H      | What should a trial with an outside engineer prove?       | Running old and new side by side: the weeks nobody budgets for (FN, D) **(F)** | What a 90-day warranty after launch is for (HW, D)                        | What to ask a vendor's past client (BC, B)                             |
+| 9: 1 Mar   | A      | What does an AI feature cost to run?                      | What to write down before a trial starts (BC, H)                               | Hiring against training: one published comparison, read carefully (NE, H) | The day rate is not the price (MC, B) **(F)**                          |
+| 10: 8 Mar  | D      | How should an outside team hand your system back?         | What drives the monthly bill of an AI feature (FN, A) **(F)**                  | A longer document is not a better handover (MC, D)                        | What buyers expect vendors to do with AI (NE, A)                       |
+| 11: 15 Mar | B      | Fixed price or time and materials: how to choose          | Why companies bring work back in-house (NE, D)                                 | Security questions that get useful answers (BC, B)                        | The first month of an embedded engineer (FN, H) **(F)**                |
+| 12: 22 Mar | A      | Which actions of an AI agent should a person approve?     | A fixed price moves the risk; it does not remove it (MC, B)                    | No recruitment fee, and what you pay for instead (HW, H)                  | What a useful weekly status update says (FN, D) **(F)**                |
+| 13: 29 Mar | D      | What should a discovery phase give you?                   | Actions an AI agent should not take alone (BC, A)                              | US software job postings after a year of growth (NE, H)                   | How to turn a vendor down (FN, B) **(F)**                              |
+
+The calendar gives each pillar three articles. The post from the last article, "What you should hold in your hands when discovery ends", opens the next calendar. Assumptions to check: Ramadan is expected from about 8 February to 9 March 2027, which is why the Gulf article comes before it. Easter Monday falls on 29 March in much of Europe, so publish later in week 13.
+
+### Starting evidence for the articles
+
+These sources are already in the research. The agent and the reviewer must still open each page. Where none is listed, the research found nothing. The code still refuses an article without a source, so the agent has to find one for a supporting point. The main argument then comes from the reviewer's experience, and the article should say so.
+
+| Week | Sources to start from                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 2    | [6sense 2026](https://6sense.com/buyer-experience-report-2026) on favourites chosen before contact; [Ipsos](https://www.ipsos.com/sites/default/files/Ipsos%20B2B%20Buyer%20Journey%20Report%208.18.26%20launch.pdf) on useful materials                                                                                                                                                                     |
+| 3    | [Ashby](https://www.ashbyhq.com/talent-trends-report/reports/recruiting-operations-benchmarks-talent-trends): a median of 75 days from opening a technical job to the first hire, among its customers; [Bitkom](https://www.bitkom.org/sites/main/files/2026-09/bitkom-studienbericht-arbeitsmarkt-it-fachkraefte-2026.pdf): 18% of German companies with IT positions increasingly use external specialists |
+| 4    | [Anthropic on evaluations](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents): 20 to 50 tasks drawn from real failures are a good start                                                                                                                                                                                                                                                 |
+| 5    | [Saudi Gazette](https://saudigazette.com.sa/article/659065/saudi-arabia/saudi-arabia-permits-exemptions-to-enable-government-contracting-with-international-companies-lacking-regional-headquarters) on the regional headquarters rule for government contracts; [timeanddate.com](https://www.timeanddate.com/time/zone/georgia/tbilisi) on UTC+4. Evidence on Gulf buyers is thin                          |
+| 6    | [SparkToro 2025](https://sparktoro.com/blog/digital-agency-new-business-still-a-concern-referrals-still-rule-for-lead-gen-and-are-sales-pipelines-finally-recovering/): 15% of agencies named partner referrals as their top source; for post 2, [6sense 2025](https://6sense.com/science-of-b2b/buyer-experience-report-2025): about five vendors evaluated                                                 |
+| 7    | [Ensono](https://www.ensono.com/wp-content/uploads/2025/09/2025_Ensono_ModernizationReport_092325_US.pdf): 95% of organisations surveyed use at least one partner to modernise. Ensono sells this service                                                                                                                                                                                                    |
+| 8    | None on trials                                                                                                                                                                                                                                                                                                                                                                                               |
+| 9    | None. Use the model providers' own price pages. For post 2, [Linux Foundation 2025](https://training.linuxfoundation.org/wp-content/uploads/2025/06/LFEducation_Tech_Talent_Report_Global_2025.pdf): 8.4 months to hire and onboard, 5.2 to upskill. The foundation sells training                                                                                                                           |
+| 10   | [Whitelane UK and Ireland](https://whitelane.com/uki-2026/): among reasons for cutting external providers, 62% cite keeping critical knowledge in-house. Large companies. For post 3, [Deloitte 2024](https://www2.deloitte.com/content/dam/Deloitte/us/Documents/consulting/us-global-outsourcing-survey-2024-report.pdf)                                                                                   |
+| 11   | None on pricing models.                                                                                                                                                                                                                                                                                                                                                                                      |
+| 12   | [OpenAI on human review](https://developers.openai.com/api/docs/guides/agents/guardrails-approvals); [Anthropic on building agents](https://www.anthropic.com/engineering/building-effective-agents)                                                                                                                                                                                                         |
+| 13   | None on discovery. For post 2, [Indeed Hiring Lab](https://hiringlab.indeed.com/2026/11/12/2026-q3-us-tech-labor-market-update/): US software postings up 23.8% in a year and still 19.2% below February 2020                                                                                                                                                                                                |
+
+## Measurement
+
+### The constraint
+
+The privacy and cookie policies say that the website uses no analytics, advertising or social media trackers and sets no cookies. The code also refuses links with tracking parameters. Keep it that way. It is a promise to visitors, and breaking it would undo what the content is for. We will know less about who reads what, and we will ask people instead.
+
+### What to track
+
+| When             | What                                                                                                         | Where from                                                        | Who                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- | ---------------------------------------- |
+| Weekly           | Articles and posts published against plan (one and three)                                                    | Morning report and admin panel                                    | Chief agent reports it, founder reads it |
+| Weekly           | Drafts approved without changes, edited and rejected, with reasons                                           | Admin panel                                                       | Technical reviewer                       |
+| Weekly           | Days a finished article waited for approval                                                                  | Admin panel                                                       | Founder                                  |
+| Weekly           | Impressions and comments on page and founder posts; comments from people in target roles                     | LinkedIn's own statistics, copied by hand into a sheet            | Founder                                  |
+| Every first call | "What did you look at before you replied?" and "How did you hear about us?" Record the answer in their words | The person on the call                                            | Sales lead                               |
+| Monthly          | Replies or calls that mention an article, a post or the site                                                 | Replies and call notes                                            | Sales lead                               |
+| Monthly          | Search queries, impressions and average position                                                             | Search engine webmaster tools                                     | Developer                                |
+| Monthly          | Reviews, confirmed case studies and claims moved to the approved list                                        | A short list kept by the founder                                  | Founder                                  |
+| Monthly          | Ten buyer questions typed into two or three AI assistants: are we named, and is what they say true?          | By hand, with neutral questions; also look up the company by name | Technical reviewer                       |
+
+Notes:
+
+- Assumption: webmaster tools can be verified through a DNS record and add no script to the site. The developer should confirm this before setting them up.
+- The database has a field for a post's results, but nothing in the system fills it yet, so LinkedIn numbers are kept by hand.
+- Server request counts by page are acceptable if the host already provides them without a script. A tool that adds a script or a cookie is not, unless the policies change first.
+- Assumption: a free-text "How did you hear about us?" field on the request form would help. It would need a line in the privacy policy.
+
+### What to expect in twelve weeks
+
+These are not targets for the agent. They show how small the numbers will be, so that nobody abandons the plan or scales it up on noise.
+
+**LinkedIn impressions**
+
+| Input                        | Cautious                                                                                                                                                                          | Expected                                                                     | Strong                                                                                    |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Page posts published         | 24 (assumption: a third are rejected or missed)                                                                                                                                   | 36                                                                           | 36                                                                                        |
+| Impressions per page post    | About 3: 1.6% of 200 followers ([reach share](https://pettauer.net/en/linkedin-company-pages-in-2026-what-the-november-algorithm-update-shows/); follower count is an assumption) | 244 ([RevBoss](https://revboss.com/founder-led-marketing-benchmarks) median) | 659 ([AuthoredUp](https://authoredup.com/blog/how-to-use-linkedin-for-business) median)   |
+| Founder posts published      | 8 (assumption)                                                                                                                                                                    | 12                                                                           | 12                                                                                        |
+| Impressions per founder post | 100 (assumption)                                                                                                                                                                  | 520 ([RevBoss](https://revboss.com/founder-led-marketing-benchmarks) median) | 1,006 ([AuthoredUp](https://authoredup.com/blog/how-to-use-linkedin-for-business) median) |
+| **Total**                    | **About 900**                                                                                                                                                                     | **About 15,000**                                                             | **About 36,000**                                                                          |
+
+The published medians come from established accounts, and AuthoredUp leaves out posts with 100 impressions or fewer. A new page will probably sit nearer the cautious column.
+
+**Search**
+
+| Input                                            | Cautious                                                                                                                           | Expected                                                                                                                                      | Strong                                               |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Articles published                               | 12                                                                                                                                 | 12                                                                                                                                            | 12                                                   |
+| Share of pages in Google's top ten within a year | 1.74% ([Ahrefs](https://ahrefs.com/blog/how-long-does-it-take-to-rank-in-google-and-how-old-are-top-ranking-pages/), random pages) | 6.11% ([Ahrefs](https://ahrefs.com/blog/how-long-does-it-take-to-rank-in-google-and-how-old-are-top-ranking-pages/), non-empty English pages) | 15% (assumption: narrow questions, careful articles) |
+| **Articles in the top ten after a year**         | **0.2**                                                                                                                            | **0.7**                                                                                                                                       | **1.8**                                              |
+
+**Enquiries that name content as the reason:** 0, 1 and 3 in the three cases. These are assumptions. No benchmark was found for a small agency, nor for the time from a first post to a first lead.
+
+### What counts as working after 90 days
+
+Decide in the week 13 review (29 March to 2 April 2027), together with the rest of the [strategy](strategy.md). The thresholds are our own.
+
+| Test     | Working                                                                                                                                                                   | Not working, and what to do                                                 |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Rhythm   | At least 9 of 12 articles and 30 of 36 posts published, none unreviewed. A rejected article usually costs its week, so a skipped week with a good reason is not a failure | People are the bottleneck. Halve the volume; do not switch to "auto"        |
+| Quality  | In weeks 10 to 13, most drafts need only small edits                                                                                                                      | The coach's lessons are not working. Rewrite the marketing playbook by hand |
+| Accuracy | No published error about a figure or about the agency                                                                                                                     | Stop publishing until the review step is fixed                              |
+| Use      | At least a third of first calls mention something the person read, or a prospect asks for more                                                                            | Ask what they looked for and did not find. Write that next                  |
+| Proof    | At least two confirmed case studies and three genuine reviews                                                                                                             | Move the founder's content time to this until it is done                    |
+| Audience | People in target roles comment on or answer the founder's posts in most weeks                                                                                             | Change the subjects, not the frequency                                      |
+
+If there were fewer than six first calls, the "Use" test says nothing yet. Extend it by a quarter.
+
+**Do not count as success:** follower numbers, total impressions, number of articles, or being named once by an AI assistant.
+
+## What only people can do
+
+The agents cannot do these. Without them, the content has nothing behind it.
+
+| Task                                                                                                                                              | Who                                            | Done when                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| **Confirm or remove the claims on the site.** One document per claim                                                                              | Founder                                        | Decided by 8 January. Every number, badge and logo on the site has a file behind it by 15 January           |
+| **Case studies.** Choose two projects, get written permission, agree which facts and numbers may be used, and have the client read the final text | Founder, with the engineer who did the work    | First by 5 March, second by 2 April                                                                         |
+| **References.** Ask two past clients whether a prospect may call them                                                                             | Founder                                        | Two names agreed by 29 January                                                                              |
+| **Reviews.** Ask past clients, offer nothing, and suggest no wording                                                                              | Sales lead                                     | Requests sent by 22 January, three live by 12 March                                                         |
+| **Photographs.** The actual team at work. No stock pictures and no generated faces                                                                | Founder                                        | On the site and profiles by 22 January                                                                      |
+| **Names and faces.** Decide who appears by name, with their agreement, and link their profiles                                                    | Founder                                        | At least one founder and two engineers by 22 January                                                        |
+| **Opinions.** An engineer tells the reviewer, in a few minutes, what they disagree with in the draft                                              | Technical reviewer asks one engineer each week | Every article carries at least one point a person added                                                     |
+| **Conversations.** Comments, connection notes, calls                                                                                              | Founder                                        | As set out above                                                                                            |
+| **Decisions.** The one-line message, the trial terms, the wording on IP, and which claims are true                                                | Founder                                        | The message and the claims by 8 January; the trial terms and the IP wording, with the lawyer, by 22 January |
+
+### Time it takes
+
+| Work each week                                              | Who                | Hours (assumption) |
+| ----------------------------------------------------------- | ------------------ | ------------------ |
+| Review the article                                          | Technical reviewer | 1.0                |
+| Final read of the article                                   | Founder            | 0.5                |
+| Approve three posts, add pictures, publish                  | Founder            | 0.5                |
+| Rewrite one post                                            | Founder            | 0.75               |
+| Engage by hand, 20 minutes a day, connection notes included | Founder            | 1.7                |
+| **Total**                                                   |                    | **About 4.5**      |
+
+That is about 53 hours over twelve weeks, before case studies and reviews. The founder's share is about 3.5 hours a week. The [strategy](strategy.md#what-the-agents-do-and-what-people-do) adds it to the founder's other work and says what to cut first. If that is not enough, publish an article every two weeks and one or two posts a week. The settings are `linkedinPerWeek` and `blogPerWeek`; for an article every two weeks, set `blogPerWeek` to 0 in the weeks between. Do not cut the review.

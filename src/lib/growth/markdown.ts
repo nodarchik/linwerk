@@ -20,11 +20,13 @@ export type Block =
   | { t: "pre"; v: string }
   | { t: "hr" };
 
-const SAFE_LINK = /^(?:https?:\/\/|mailto:|\/(?!\/))/i;
+// A site link is one slash: browsers read "//" and "/\\" as another host.
+const SAFE_LINK = /^(?:https?:\/\/|mailto:|\/(?![/\\]))/i;
 
 export function parseInline(s: string): Inline[] {
   const out: Inline[] = [];
-  const re = /(`[^`]+`)|\*\*([^*]+)\*\*|__([^_]+)__|\*([^*\s][^*]*)\*|\[([^\]]+)\]\(([^)\s]+)\)/g;
+  const re =
+    /(`[^`]+`)|\*\*([^*]+)\*\*|__([^_]+)__|\*([^*\s][^*]*)\*|\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g;
   let last = 0;
   for (const m of s.matchAll(re)) {
     if (m.index > last) out.push({ t: "text", v: s.slice(last, m.index) });
@@ -65,7 +67,11 @@ export function parseMarkdown(md: string): Block[] {
     }
     const h = line.match(/^(#{1,4})\s+(.*)$/);
     if (h) {
-      blocks.push({ t: "h", level: Math.min(3, h[1].length) as 1 | 2 | 3, v: parseInline(h[2].replace(/\s+#+\s*$/, "")) });
+      blocks.push({
+        t: "h",
+        level: Math.min(3, h[1].length) as 1 | 2 | 3,
+        v: parseInline(h[2].replace(/\s+#+\s*$/, "")),
+      });
       i += 1;
       continue;
     }
@@ -74,10 +80,15 @@ export function parseMarkdown(md: string): Block[] {
       i += 1;
       continue;
     }
-    if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1] ?? "") && (lines[i + 1] ?? "").includes("-")) {
+    if (
+      /^\s*\|.*\|\s*$/.test(line) &&
+      /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1] ?? "") &&
+      (lines[i + 1] ?? "").includes("-")
+    ) {
       const head = cells(line);
       const rows: Inline[][][] = [];
-      for (i += 2; i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i]); i += 1) rows.push(cells(lines[i]));
+      for (i += 2; i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i]); i += 1)
+        rows.push(cells(lines[i]));
       blocks.push({ t: "table", head, rows });
       continue;
     }
@@ -89,22 +100,42 @@ export function parseMarkdown(md: string): Block[] {
       while (i < lines.length && re.test(lines[i])) {
         let text = lines[i].match(re)![1];
         // A wrapped line belongs to the item above it.
-        for (i += 1; i < lines.length && /^\s{2,}\S/.test(lines[i]) && !bullet.test(lines[i]) && !numbered.test(lines[i]); i += 1) {
+        for (
+          i += 1;
+          i < lines.length &&
+          /^\s{2,}\S/.test(lines[i]) &&
+          !bullet.test(lines[i]) &&
+          !numbered.test(lines[i]);
+          i += 1
+        ) {
           text += ` ${lines[i].trim()}`;
         }
         items.push(parseInline(text));
+        // A blank line between two items does not end the list: a numbered list would start again at 1.
+        let next = i;
+        while (next < lines.length && !lines[next].trim()) next += 1;
+        if (re.test(lines[next] ?? "")) i = next;
       }
       blocks.push({ t: re === bullet ? "ul" : "ol", items });
       continue;
     }
     if (/^\s*>/.test(line)) {
       const body: string[] = [];
-      for (; i < lines.length && /^\s*>/.test(lines[i]); i += 1) body.push(lines[i].replace(/^\s*>\s?/, ""));
+      for (; i < lines.length && /^\s*>/.test(lines[i]); i += 1)
+        body.push(lines[i].replace(/^\s*>\s?/, ""));
       blocks.push({ t: "quote", v: parseInline(body.join(" ")) });
       continue;
     }
     const para: string[] = [];
-    for (; i < lines.length && lines[i].trim() && !/^(?:#{1,4}\s|```|\s*[-*+]\s|\s*\d+[.)]\s|\s*>|\s*\|)/.test(lines[i]); i += 1) {
+    for (
+      ;
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^(?:#{1,4}\s|```|\s*[-*+]\s|\s*\d+[.)]\s|\s*>|\s*\||\s*(?:-{3,}|\*{3,})\s*$)/.test(
+        lines[i],
+      );
+      i += 1
+    ) {
       para.push(lines[i].trim());
     }
     if (!para.length) {

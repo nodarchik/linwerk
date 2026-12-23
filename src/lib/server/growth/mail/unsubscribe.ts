@@ -10,7 +10,9 @@ const secret = () => process.env.GROWTH_SECRET ?? "";
 export const hasSecret = () => secret().length >= 16;
 
 const sign = (contactId: number, email: string) =>
-  createHmac("sha256", secret()).update(`unsubscribe.${contactId}.${email.toLowerCase()}`).digest("base64url");
+  createHmac("sha256", secret())
+    .update(`unsubscribe.${contactId}.${email.toLowerCase()}`)
+    .digest("base64url");
 
 /** The token in a person's unsubscribe link. It names the contact and proves the link came from us. */
 export function unsubscribeToken(contactId: number, email: string): string {
@@ -23,11 +25,14 @@ export function unsubscribeUrl(baseUrl: string, contactId: number, email: string
 }
 
 /** The address a token is for, or null when the token is not one of ours. Changes nothing. */
-export async function readToken(token: string): Promise<{ contactId: number; email: string } | null> {
+export async function readToken(
+  token: string,
+): Promise<{ contactId: number; email: string } | null> {
   if (!hasSecret()) return null;
-  const [id, mac] = token.split(".");
+  const [, id, mac] = /^(\d{1,10})\.([\w-]+)$/.exec(token) ?? [];
   const contactId = Number(id);
-  if (!Number.isInteger(contactId) || contactId <= 0 || !mac) return null;
+  // Above the column's range the query would fail instead of finding nobody.
+  if (!mac || contactId <= 0 || contactId > 2_147_483_647) return null;
   const contact = await getContact(contactId);
   if (!contact?.email) return null;
   const want = Buffer.from(sign(contactId, contact.email));
@@ -48,7 +53,10 @@ export async function stopContact(
 ) {
   await suppress("email", email, reason, how);
   const cancelled = await cancelUnsent(contactId, reason);
-  await setContactStatus(contactId, reason === "bounced" ? "bounced" : reason === "manual" ? "do_not_contact" : "unsubscribed");
+  await setContactStatus(
+    contactId,
+    reason === "bounced" ? "bounced" : reason === "manual" ? "do_not_contact" : "unsubscribed",
+  );
   await logEvent(`contact.${reason}`, `${email.replace(/^[^@]*/, "***")} ${reason} (${how})`, {
     refType: "contact",
     refId: contactId,

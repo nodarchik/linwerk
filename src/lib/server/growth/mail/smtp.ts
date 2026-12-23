@@ -30,6 +30,8 @@ export async function sendSmtp(box: Mailbox, mail: OutgoingMail): Promise<SentMa
     host: box.smtp.host,
     port: box.smtp.port,
     secure: box.smtp.port === 465,
+    // Without this a server that does not offer STARTTLS would be sent the password in the clear.
+    requireTLS: box.smtp.port === 587,
     auth: { user: box.user, pass: box.pass },
     connectionTimeout: 15_000,
     greetingTimeout: 15_000,

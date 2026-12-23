@@ -1,0 +1,573 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, test } from "node:test";
+import type { Settings } from "@/lib/growth/settings";
+import type { Company, Contact, Email, GrowthEvent, Handoff } from "@/lib/growth/types";
+import type { ModelMessage, ModelRequest } from "@/lib/server/growth/llm/model";
+import { call, reply, scripted } from "./fake-model";
+import { resetDatabase } from "./helpers";
+
+before(resetDatabase);
+after(async () => {
+  const { getPool } = await import("@/lib/server/db");
+  await getPool().end();
+});
+beforeEach(async () => {
+  const { q } = await import("@/lib/server/growth/db");
+  await q(
+    `truncate growth.companies, growth.contacts, growth.emails, growth.handoffs, growth.events, growth.campaigns,
+       growth.suppressions, growth.runs, growth.steps, growth.playbooks, growth.settings restart identity cascade`,
+  );
+});
+
+const load = async () => ({
+  ...(await import("@/lib/server/growth/agents/outreach")),
+  ...(await import("@/lib/server/growth/llm/loop")),
+  ...(await import("@/lib/server/growth/db")),
+  crm: await import("@/lib/server/growth/store/crm"),
+  store: await import("@/lib/server/growth/store/emails"),
+});
+
+type Change = { autonomy?: "review" | "auto"; outreach?: Partial<Settings["outreach"]> };
+
+/** Settings for a test. The second reading is off unless a test asks for it, so scripts stay short. */
+async function settingsWith(c: Change = {}): Promise<Settings> {
+  const { getSettings } = await import("@/lib/server/growth/store/settings");
+  const s = await getSettings();
+  return {
+    ...s,
+    sender: {
+      ...s.sender,
+      name: "Test Sender",
+      title: "Director",
+      postalAddress: "1 Test Street, Testville",
+    },
+    agents: { ...s.agents, outreach: { ...s.agents.outreach, autonomy: c.autonomy ?? "review" } },
+    outreach: { ...s.outreach, llmReview: false, ...c.outreach },
+  };
+}
+
+let n = 0;
+async function company(over: Partial<Company> = {}): Promise<Company> {
+  const { crm } = await load();
+  const i = ++n;
+  return (
+    await crm.upsertCompany({
+      name: `Sample ${i}`,
+      domain: `sample${i}.example`,
+      country: "GB",
+      industry: "Logistics software",
+      size: "51-200",
+      summary:
+        "Sells route planning software to hauliers. It is moving its planner to a new platform.",
+      segment: "scaleup-hiring",
+      signals: [
+        {
+          type: "hiring",
+          detail: "Four backend roles are open",
+          url: `https://sample${i}.example/jobs`,
+          date: "2026-12-01",
+        },
+      ],
+      fit_score: 80,
+      fit_reason: "Hiring ahead of a platform move",
+      ...over,
+      qualify: true,
+    })
+  ).company;
+}
+
+async function person(c: Company, over: Partial<Contact> = {}): Promise<Contact> {
+  const { crm } = await load();
+  return (
+    await crm.upsertContact({
+      company_id: c.id,
+      full_name: "Test Person",
+      title: "CTO",
+      email: `test.person${++n}@${c.domain}`,
+      email_kind: "named",
+      ...over,
+    })
+  ).contact;
+}
+
+const BODY = `Hello Test,
+
+I saw that you have four backend roles open while the planner is moving to a new platform. I suppose that leaves the current team covering both the move and the everyday work.
+
+We place senior engineers in a client's team, under its own management. Each one starts with a risk-free trial, and there is no recruitment fee.
+
+Would a pair of extra hands be useful while you hire?`;
+
+const draft = (contact: Contact, over: Record<string, unknown> = {}) =>
+  call("save_draft", {
+    contact_id: contact.id,
+    step: 0,
+    subject: "Backend roles and the planner move",
+    body: BODY,
+    variant: "Fact first",
+    why: "Four open roles during a platform move.",
+    ...over,
+  });
+
+const verdict = (v: "pass" | "revise" | "reject", issues: string[] = []) =>
+  reply(JSON.stringify({ verdict: v, issues }));
+
+/** Runs today's outreach against a script and returns what is in the database afterwards. */
+async function run(
+  settings: Settings,
+  script: (ModelMessage | ((r: ModelRequest) => ModelMessage))[],
+) {
+  const { outreachRun, runLoop, q } = await load();
+  const plan = await outreachRun(settings);
+  assert.ok(plan, "there is somebody to write to");
+  const model = scripted(script);
+  const result = await runLoop({
+    ...plan,
+    trigger: "test",
+    deadline: Date.now() + 60_000,
+    client: model.client,
+  });
+  assert.equal(result.status, "ok", result.error);
+  assert.equal(model.left(), 0, "the whole script was used");
+  return {
+    plan,
+    result,
+    requests: model.requests,
+    emails: await q<Email>("select * from growth.emails order by id"),
+    handoffs: await q<Handoff>("select * from growth.handoffs order by id"),
+    events: await q<GrowthEvent>("select * from growth.events order by id"),
+  };
+}
+
+/** The tool results the model was given in its nth request. */
+const resultsIn = (r: ModelRequest) =>
+  r.messages.at(-1)!.content as { is_error?: boolean; content: string }[];
+const peopleIn = (task: string) =>
+  JSON.parse(task.slice(task.indexOf("\n[")).trim()) as Record<string, unknown>[];
+
+/** Marks a person's first email as sent, with the real footer, so that the next touch is due. */
+async function sendFirst(c: Company, k: Contact, settings: Settings) {
+  const { crm, store } = await load();
+  const { composeBody, footer } = await import("@/lib/server/growth/mail/compose");
+  const email = await store.createOutbound({
+    contact_id: k.id,
+    company_id: c.id,
+    step: 0,
+    subject: "Backend roles and the planner move",
+    body_text: BODY,
+    to_addr: k.email!,
+    status: "approved",
+    guard: { ok: true, blocks: [], warnings: [] },
+  });
+  await store.markSent(email.id, {
+    from: "sender@outreach.example",
+    transport: "dry_run",
+    messageId: `<${email.id}@outreach.example>`,
+    body: composeBody(BODY, footer(settings, k, c, "https://outreach.example/u/1")),
+  });
+  await store.advanceSequence(k.id, 0, new Date(Date.now() - 1000));
+  await crm.advanceCompanyStage(c.id, "contacted");
+}
+
+test("a first email that passes waits for approval, with its verdict and campaign", async () => {
+  const { crm, q } = await load();
+  const c = await company();
+  const k = await person(c);
+  const out = await run(await settingsWith(), [reply([draft(k)]), reply("Wrote one.")]);
+
+  assert.equal(out.emails.length, 1);
+  const [e] = out.emails;
+  assert.equal(e.status, "pending_approval");
+  assert.equal(e.step, 0);
+  assert.equal(e.to_addr, k.email);
+  assert.equal(e.body_text, BODY);
+  assert.equal(e.variant, "fact-first", "the label is normalised, so that results group");
+  assert.equal(e.run_id, out.result.runId);
+  assert.equal(e.send_after, null);
+  assert.equal(e.guard?.ok, true);
+  assert.deepEqual(e.guard?.blocks, []);
+  assert.match(e.guard?.policy ?? "", /GB: allow/);
+  const [campaign] = await q("select * from growth.campaigns");
+  assert.equal(e.campaign_id, campaign.id);
+  assert.equal(campaign.segment, "scaleup-hiring");
+  assert.equal(campaign.offer, "outstaffing");
+  assert.deepEqual(out.result.stats, { drafts_written: 1 });
+  assert.equal(out.events[0].type, "email.drafted");
+  assert.equal((await crm.contactsForFirstTouch(65, 10)).length, 0, "they are not offered twice");
+});
+
+test("the model is given the research, the angle and the rules, and nothing volatile in the system prompt", async () => {
+  const { outreachRun, seedPlaybook } = await load();
+  const { addPlaybook } = await import("@/lib/server/growth/store/learning");
+  await addPlaybook({
+    agent: "outreach",
+    body: seedPlaybook,
+    change_note: "first",
+    created_by: "seed",
+    activate: true,
+  });
+  const settings = await settingsWith();
+  const c = await company();
+  const k = await person(c);
+  const nl = await company({ country: "NL" });
+  const box = await person(nl, {
+    full_name: null,
+    title: null,
+    email: `info@${nl.domain}`,
+    email_kind: "role",
+  });
+
+  const plan = await outreachRun(settings);
+  const people = peopleIn(plan!.task);
+  const named = people.find((p) => p.contact_id === k.id)!;
+  assert.equal(named.address, "named person");
+  assert.equal(named.first_name, "Test");
+  assert.equal(named.write, "email 1 of 3");
+  assert.equal(named.lead_with, settings.segments[0].angle);
+  assert.equal((named.offer as { key: string }).key, "outstaffing");
+  const { signals } = named.research as Pick<Company, "signals">;
+  assert.deepEqual(signals, c.signals, "each signal comes with its page and date");
+  const shared = people.find((p) => p.contact_id === box.id)!;
+  assert.equal(shared.address, "general mailbox");
+  assert.match(String(shared.what_is_allowed), /general address/);
+  assert.ok(!plan!.task.includes(k.email!), "the address itself is not needed to write the email");
+
+  assert.ok(plan!.system.includes(seedPlaybook.trim()));
+  for (const s of settings.segments)
+    assert.ok(seedPlaybook.includes(`- ${s.key}:`), `the playbook has an ask for ${s.key}`);
+  assert.ok(seedPlaybook.trim().split(/\s+/).length < 500);
+  await company().then((x) => person(x));
+  assert.equal(
+    (await outreachRun(settings))!.system,
+    plan!.system,
+    "the prompt cache holds between runs",
+  );
+});
+
+test("on auto the email is approved for sending at once, unless the country asks for a person", async () => {
+  const settings = await settingsWith({ autonomy: "auto" });
+  const gb = await person(await company());
+  const fi = await person(await company({ country: "FI" }));
+  const out = await run(settings, [reply([draft(gb), draft(fi)]), reply("Wrote two.")]);
+  const by = new Map(out.emails.map((e) => [e.contact_id, e]));
+  assert.equal(by.get(gb.id)?.status, "approved");
+  assert.ok(by.get(gb.id)!.send_after!.getTime() <= Date.now());
+  assert.equal(by.get(fi.id)?.status, "pending_approval");
+  assert.equal(by.get(fi.id)?.guard?.needsReview, true);
+});
+
+test("an unapproved claim comes back as an error and the corrected draft is saved", async () => {
+  const k = await person(await company());
+  const bad = BODY.replace("We place", "We are 150+ engineers, ISO 27001 certified. We place");
+  const out = await run(await settingsWith(), [
+    reply([draft(k, { body: bad })]),
+    (r) => {
+      const [res] = resultsIn(r);
+      assert.equal(res.is_error, true);
+      assert.match(res.content, /150\+ engineers/);
+      assert.match(res.content, /iso 27001/);
+      assert.match(res.content, /attempt 1 of 3/);
+      return reply([draft(k)]);
+    },
+    reply("Fixed."),
+  ]);
+  assert.equal(out.emails.length, 1);
+  assert.equal(out.emails[0].body_text, BODY);
+  assert.equal(out.emails[0].status, "pending_approval");
+});
+
+test("a figure from the company's own research may be quoted", async () => {
+  const k = await person(
+    await company({
+      signals: [
+        {
+          type: "launch",
+          detail: "Went live with 340 customers",
+          url: "https://sample.example/n",
+          date: "2026-11-20",
+        },
+      ],
+    }),
+  );
+  const out = await run(await settingsWith(), [
+    reply([
+      draft(k, {
+        body: BODY.replace("I saw that", "I read that you now serve 340 customers, and that"),
+      }),
+    ]),
+    reply("Done."),
+  ]);
+  assert.equal(out.emails[0].status, "pending_approval");
+  // 20 is only in the signal's date, so it does not excuse a claim about Linwerk.
+  const { checkEmailCopy } = await import("@/lib/server/growth/guards");
+  const { getCompany } = await import("@/lib/server/growth/store/crm");
+  const claim = checkEmailCopy(
+    { subject: "Launch", body: BODY.replace("We place", "We are 20 engineers and place"), step: 0 },
+    { contact: k, company: (await getCompany(k.company_id))! },
+    await settingsWith(),
+  );
+  assert.match(claim.blocks.join(), /20 engineers/);
+});
+
+test("a signature or opt-out wording in the body is sent back", async () => {
+  const k = await person(await company());
+  const out = await run(await settingsWith(), [
+    reply([
+      draft(k, {
+        body: `${BODY}\n\nBest regards,\nTest Sender\n1 Test Street, Testville\nReply unsubscribe to stop.`,
+      }),
+    ]),
+    (r) => {
+      const { content } = resultsIn(r)[0];
+      assert.match(content, /signature/);
+      assert.match(content, /postal address/);
+      assert.match(content, /unsubscribing/);
+      return reply([draft(k)]);
+    },
+    reply("Fixed."),
+  ]);
+  assert.equal(out.emails.length, 1);
+});
+
+test("three failed attempts leave a blocked draft for a person and close the matter", async () => {
+  const k = await person(await company());
+  const bad = (i: number) =>
+    draft(k, {
+      body: BODY.replace("We place", `Attempt ${i}: we are ISO 27001 certified and place`),
+    });
+  const out = await run(await settingsWith({ autonomy: "auto" }), [
+    reply([bad(1)]),
+    reply([bad(2)]),
+    reply([bad(3)]),
+    (r) => {
+      assert.match(resultsIn(r)[0].content, /"status":"blocked".*Go on with the next person/);
+      return reply([draft(k)]);
+    },
+    (r) => {
+      assert.equal(resultsIn(r)[0].is_error, true, "a fourth attempt is refused");
+      return reply("Moved on.");
+    },
+  ]);
+  assert.equal(out.emails.length, 1);
+  assert.equal(out.emails[0].status, "blocked");
+  assert.match(out.emails[0].body_text, /Attempt 3/);
+  assert.equal(out.emails[0].guard?.ok, false);
+  assert.match(out.emails[0].guard!.blocks.join(), /iso 27001/);
+  assert.deepEqual(out.result.stats, { drafts_blocked: 1 });
+});
+
+test("the second reading can send a draft back; its verdict decides what is saved", async () => {
+  const k = await person(await company());
+  const out = await run(await settingsWith({ autonomy: "auto", outreach: { llmReview: true } }), [
+    reply([draft(k)]),
+    (r) => {
+      const sent = JSON.stringify(r.messages);
+      assert.match(sent, /Four backend roles are open/, "the reviewer sees the research record");
+      assert.ok(r.format, "the reviewer answers in a fixed form");
+      return verdict("revise", ["The second paragraph fits any company."]);
+    },
+    (r) => {
+      assert.match(resultsIn(r)[0].content, /Reviewer: The second paragraph fits any company\./);
+      return reply([draft(k)]);
+    },
+    verdict("pass"),
+    reply("Done."),
+  ]);
+  assert.equal(out.emails.length, 1);
+  assert.equal(out.emails[0].status, "approved");
+});
+
+test("when the second reading cannot run, the draft waits for a person even on auto", async () => {
+  const k = await person(await company());
+  const out = await run(await settingsWith({ autonomy: "auto", outreach: { llmReview: true } }), [
+    reply([draft(k)]),
+    reply("not json"),
+    reply("Done."),
+  ]);
+  assert.equal(out.emails[0].status, "pending_approval");
+  assert.match(out.emails[0].guard!.warnings.join(), /could not run/);
+});
+
+test("nobody in a country that blocks email is an email target; a LinkedIn note becomes a task for a person", async () => {
+  const c = await company({ country: "DE" });
+  const withAddress = await person(c, { full_name: "Test Mailbox" });
+  const k = await person(c, {
+    email: null,
+    email_kind: null,
+    linkedin_url: "https://www.linkedin.com/in/test-person",
+  });
+  const note =
+    "Hello Test, I read that four backend roles are open during your platform move. I run an engineering company and would like to connect.";
+  const out = await run(await settingsWith(), [
+    reply([
+      draft(k),
+      call("save_linkedin_note", {
+        contact_id: k.id,
+        note: note + " x".repeat(150),
+        why: "Too long.",
+      }),
+      draft(withAddress),
+    ]),
+    (r) => {
+      const res = resultsIn(r);
+      assert.ok(res.every((x) => x.is_error));
+      assert.match(res[0].content, /save_linkedin_note/);
+      assert.match(res[1].content, /cuts a note at 300/);
+      assert.match(res[2].content, /not on today's list/);
+      return reply([
+        call("save_linkedin_note", {
+          contact_id: k.id,
+          note,
+          why: "Four open roles\nduring a move.",
+        }),
+      ]);
+    },
+    reply("One note."),
+  ]);
+  const people = peopleIn(out.plan.task);
+  assert.deepEqual(
+    people.map((p) => [p.contact_id, p.write]),
+    [[k.id, "a LinkedIn note"]],
+  );
+  assert.equal(out.emails.length, 0);
+  assert.equal(out.handoffs.length, 1);
+  const [h] = out.handoffs;
+  assert.equal(h.kind, "linkedin_touch");
+  assert.equal(h.contact_id, k.id);
+  assert.equal(h.draft, note);
+  assert.equal(h.brief.split("\n").length, 2);
+  assert.match(h.brief, /linkedin\.com\/in\/test-person/);
+  const { outreachRun } = await load();
+  assert.equal(await outreachRun(await settingsWith()), null, "they are not offered again");
+});
+
+test("a follow-up sees the earlier email without its footer and stays in its thread", async () => {
+  const settings = await settingsWith();
+  const c = await company();
+  const k = await person(c);
+  await sendFirst(c, k, settings);
+  const body =
+    "Another thought on the planner move: the first weeks often go into finding out what the old code does. We can do that as a code audit, with a written report in two weeks.\n\nWould that be useful before the new hires start?";
+  const out = await run(settings, [
+    reply([draft(k, { step: 0, body })]),
+    (r) => {
+      assert.match(resultsIn(r)[0].content, /the step is 1, not 0/);
+      return reply([
+        draft(k, { step: 1, subject: "Something else", body, variant: "other-offer" }),
+      ]);
+    },
+    reply("Done."),
+  ]);
+  const [p] = peopleIn(out.plan.task);
+  assert.equal(p.step, 1);
+  assert.equal(p.last_touch, false);
+  const earlier = p.emails_so_far as { from: string; body: string }[];
+  assert.equal(earlier.length, 1);
+  assert.equal(earlier[0].from, "us");
+  assert.equal(earlier[0].body, BODY, "the text as written, without signature and opt-out");
+  const saved = out.emails.at(-1)!;
+  assert.equal(saved.step, 1);
+  assert.equal(saved.subject, "Backend roles and the planner move", "the thread's subject is kept");
+  assert.equal(saved.status, "pending_approval");
+});
+
+test("a draft the team rejected is shown with the reason", async () => {
+  const { store, outreachRun } = await load();
+  const k = await person(await company());
+  const settings = await settingsWith();
+  const out = await run(settings, [reply([draft(k)]), reply("Done.")]);
+  await store.rejectEmail(out.emails[0].id, "Too formal for a start-up.");
+  const [p] = peopleIn((await outreachRun(settings))!.task);
+  assert.match(JSON.stringify(p.drafts_the_team_rejected), /Too formal for a start-up/);
+});
+
+test("someone who unsubscribes while the run is going is not written to", async () => {
+  const { crm } = await load();
+  const k = await person(await company());
+  const { outreachRun, runLoop, q } = await load();
+  const plan = await outreachRun(await settingsWith({ autonomy: "auto" }));
+  await crm.suppress("email", k.email!, "unsubscribed");
+  const model = scripted([reply([draft(k)]), reply("Moved on.")]);
+  await runLoop({ ...plan!, trigger: "test", deadline: Date.now() + 60_000, client: model.client });
+  assert.match(resultsIn(model.requests[1])[0].content, /suppression list/);
+  assert.equal((await q("select 1 from growth.emails")).length, 0);
+});
+
+test("the list: follow-ups first, a limit per company, a third at most for LinkedIn", async () => {
+  const { outreachRun } = await load();
+  const settings = await settingsWith({ outreach: { draftsPerRun: 6 } });
+  // Twenty-five people nobody may email, ranked above everyone else, must not hide the ones below them.
+  const de = await company({ country: "DE", fit_score: 99 });
+  for (let i = 0; i < 25; i++) await person(de, { full_name: `Test Blocked ${i}` });
+  const crowded = await company({ fit_score: 95 });
+  for (let i = 0; i < 4; i++) await person(crowded, { full_name: `Test Crowd ${i}` });
+  const old = await company({ fit_score: 70 });
+  const due = await person(old);
+  await sendFirst(old, due, settings);
+  for (let i = 0; i < 4; i++) {
+    const c = await company({ country: "DE", fit_score: 75 });
+    await person(c, {
+      email: null,
+      email_kind: null,
+      linkedin_url: `https://www.linkedin.com/in/test-${i}`,
+    });
+  }
+  const people = peopleIn((await outreachRun(settings))!.task);
+  assert.equal(people[0].contact_id, due.id);
+  assert.deepEqual(
+    people.map((p) => p.write),
+    ["email 2 of 3", "email 1 of 3", "email 1 of 3", "a LinkedIn note", "a LinkedIn note"],
+  );
+});
+
+test("with nobody to write to there is no run", async () => {
+  const { crm, outreachRun } = await load();
+  const settings = await settingsWith();
+  assert.equal(await outreachRun(settings), null, "an empty pipeline");
+  await person(await company({ fit_score: 20 }));
+  const c = await company();
+  await person(c);
+  await crm.suppress("domain", c.domain, "manual");
+  await person(
+    (
+      await crm.upsertCompany({
+        name: "Demo",
+        domain: "demo.example",
+        country: "GB",
+        fit_score: 90,
+        qualify: true,
+        is_demo: true,
+      })
+    ).company,
+  );
+  assert.equal(
+    await outreachRun(settings),
+    null,
+    "a poor fit, a suppressed company and a demo company",
+  );
+});
+
+test("skipping postpones the person and records the reason", async () => {
+  const { crm, outreachRun } = await load();
+  const settings = await settingsWith();
+  const fresh = await person(await company());
+  const c = await company();
+  const mid = await person(c);
+  await sendFirst(c, mid, settings);
+  const out = await run(settings, [
+    reply([
+      call("skip", { contact_id: fresh.id, reason: "The only signal has no date." }),
+      call("skip", { contact_id: mid.id, reason: "Nothing new to add." }),
+    ]),
+    reply("Skipped both."),
+  ]);
+  const days = async (id: number) =>
+    ((await crm.getContact(id))!.next_step_at!.getTime() - Date.now()) / 86_400_000;
+  assert.ok((await days(fresh.id)) > 29);
+  assert.ok((await days(mid.id)) > 6);
+  const events = out.events.filter((e) => e.type === "contact.skipped");
+  assert.equal(events.length, 2);
+  assert.match(events[0].summary, /The only signal has no date/);
+  assert.equal(out.emails.length, 1, "only the email sent earlier");
+  assert.equal(await outreachRun(settings), null, "neither is offered again tomorrow");
+});

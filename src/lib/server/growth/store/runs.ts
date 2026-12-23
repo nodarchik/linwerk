@@ -1,6 +1,6 @@
 import "server-only";
 import type { AgentId, GrowthEvent, Job, Run, RunStatus, Step } from "@/lib/growth/types";
-import { one, q } from "../db";
+import { one, q, tx } from "../db";
 
 const RUN_COLS = `id, job_id, agent, kind, trigger, status, model, title, summary, input, stats, turns, input_tokens,
   output_tokens, cache_read_tokens, cache_write_tokens, web_searches, cost_usd::float8 as cost_usd, error, started_at,
@@ -146,6 +146,89 @@ export async function activeJobs(agent: string, kind?: string): Promise<number> 
   return row?.n ?? 0;
 }
 
+/** The jobs that are waiting or running, as "agent/kind". */
+export async function busyJobs(): Promise<string[]> {
+  const rows = await q<{ job: string }>(
+    `select distinct agent || '/' || kind as job from growth.jobs where status in ('queued', 'running')`,
+  );
+  return rows.map((r) => r.job);
+}
+
+/** How many jobs are running, and how many could start now. */
+export async function jobCounts(): Promise<{ running: number; ready: number }> {
+  const row = await one<{ running: number; ready: number }>(
+    `select count(*) filter (where status = 'running')::int as running,
+       count(*) filter (where status = 'queued' and run_after <= now())::int as ready
+     from growth.jobs where status in ('queued', 'running')`,
+  );
+  return row!;
+}
+
+/**
+ * Takes the next due job, or the one named by `id` (due or not), unless `maxRunning` jobs run already. A job also
+ * waits while another of the same agent runs, because both would work on the same people or the same week; kinds in
+ * `parallel` concern one item each and are exempt. Callers queue on a lock, so two ticks cannot both take the last
+ * free place.
+ */
+export function claimRunnable(o: {
+  maxRunning: number;
+  parallel: string[];
+  id?: number;
+  /** Kinds that must not start now. */
+  except?: string[];
+}): Promise<Job | null> {
+  return tx(async (client) => {
+    await client.query(`select pg_advisory_xact_lock(hashtext('linwerk.growth.claim'))`);
+    const { rows } = await client.query<Job>(
+      `update growth.jobs set status = 'running', locked_at = now(), attempts = attempts + 1
+       where id = (
+         select j.id from growth.jobs j
+         where j.status = 'queued' and (j.id = $1 or ($1::int is null and j.run_after <= now()))
+           and j.kind <> all($2::text[])
+           and (j.kind = any($3::text[]) or not exists (
+             select 1 from growth.jobs r
+             where r.status = 'running' and r.agent = j.agent and r.kind <> all($3::text[])))
+           and (select count(*) from growth.jobs r where r.status = 'running') < $4
+         order by j.priority desc, j.run_after, j.id limit 1)
+         -- Looked at again under the row lock: a person may cancel the job in this very moment.
+         and status = 'queued'
+       returning *`,
+      [o.id ?? null, o.except ?? [], o.parallel, o.maxRunning],
+    );
+    return rows[0] ?? null;
+  });
+}
+
+/** Puts a claimed job back untouched, because nothing may run at the moment. It does not count as a try. */
+export async function releaseJob(id: number, reason: string) {
+  await q(
+    `update growth.jobs set status = 'queued', attempts = greatest(attempts - 1, 0), locked_at = null, last_error = $2
+     where id = $1 and status = 'running'`,
+    [id, reason],
+  );
+}
+
+/** Cancels scheduled jobs that could not start for hours, so that a standstill is not followed by all of them at once. */
+export async function dropStaleJobs(hours: number): Promise<number> {
+  const rows = await q(
+    `update growth.jobs set status = 'cancelled', finished_at = now(),
+       last_error = 'Its time had passed before it could run'
+     where status = 'queued' and trigger = 'schedule' and run_after < now() - make_interval(hours => $1) returning id`,
+    [hours],
+  );
+  return rows.length;
+}
+
+/** A job that is still waiting to do this (with any payload when none is given), so it is not queued twice. */
+export function waitingJob(agent: string, kind: string, payload?: Record<string, unknown>) {
+  return one<Job>(
+    `select * from growth.jobs where agent = $1 and kind = $2 and status = 'queued'
+       and ($3::jsonb is null or payload = $3::jsonb)
+     order by id limit 1`,
+    [agent, kind, payload ? JSON.stringify(payload) : null],
+  );
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Leases: a named lock with an expiry, for work that must not run twice at once (sending, reading the mailbox).
 
@@ -284,4 +367,43 @@ export function lastRuns() {
   return q<Run>(
     `select distinct on (agent) ${RUN_COLS} from growth.runs order by agent, started_at desc, id desc`,
   );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Closed periods, for the reports.
+
+export interface PeriodFilter {
+  from: Date;
+  to: Date;
+  agent?: string;
+  limit?: number;
+}
+
+export function runsBetween(o: PeriodFilter) {
+  return q<Run>(
+    `select ${RUN_COLS} from growth.runs
+     where started_at >= $1 and started_at < $2 and ($3::text is null or agent = $3)
+     order by started_at desc, id desc limit $4`,
+    [o.from, o.to, o.agent ?? null, o.limit ?? 50],
+  );
+}
+
+/** Events of a period; `except` leaves out routine types that would crowd out the notable ones. */
+export function eventsBetween(o: PeriodFilter & { except?: string[] }) {
+  return q<GrowthEvent>(
+    `select * from growth.events
+     where created_at >= $1 and created_at < $2 and ($3::text is null or agent = $3) and type <> all($4::text[])
+     order by created_at desc, id desc limit $5`,
+    [o.from, o.to, o.agent ?? null, o.except ?? [], o.limit ?? 50],
+  );
+}
+
+/** How many events of each type a period had. */
+export async function eventCounts(from: Date, to: Date): Promise<Record<string, number>> {
+  const rows = await q<{ type: string; n: number }>(
+    `select type, count(*)::int as n from growth.events where created_at >= $1 and created_at < $2
+     group by type order by type`,
+    [from, to],
+  );
+  return Object.fromEntries(rows.map((r) => [r.type, r.n]));
 }

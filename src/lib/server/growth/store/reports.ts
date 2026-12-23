@@ -57,3 +57,23 @@ export function lastDailyReport() {
 export async function markEmailed(id: number) {
   await q(`update growth.reports set emailed_at = now() where id = $1`, [id]);
 }
+
+/** The morning reports already stored for the day that starts at a moment, newest first. */
+export function dailyReportsFor(periodStart: Date) {
+  return q<Report>(
+    `select * from growth.reports where kind = 'daily' and period_start = $1 order by id desc`,
+    [periodStart],
+  );
+}
+
+/** Questions without an answer that no job is going to answer any more. */
+export function abandonedQuestions(minutes: number) {
+  return q<Report>(
+    `select r.* from growth.reports r
+     where r.kind = 'ask' and r.body_md = '' and r.created_at < now() - make_interval(mins => $1)
+       and not exists (select 1 from growth.jobs j where j.agent = 'chief' and j.kind = 'ask'
+         and j.status in ('queued', 'running') and j.payload->>'report_id' = r.id::text)
+     order by r.id limit 50`,
+    [minutes],
+  );
+}

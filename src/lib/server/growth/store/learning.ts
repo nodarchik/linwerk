@@ -94,6 +94,27 @@ export function addPlaybook(p: {
   });
 }
 
+/** The agents that have a playbook in any version. */
+export async function agentsWithPlaybook(): Promise<string[]> {
+  const rows = await q<{ agent: string }>(`select distinct agent from growth.playbooks`);
+  return rows.map((r) => r.agent);
+}
+
+/** Stores version 1 of an agent's playbook and puts it in force. False when the agent has one already. */
+export function addFirstPlaybook(agent: AgentId, body: string): Promise<boolean> {
+  return tx(async (client) => {
+    // The same lock as addPlaybook: two first ticks at once must not store two first versions.
+    await client.query(`select pg_advisory_xact_lock(hashtext($1))`, [`linwerk.growth.playbook.${agent}`]);
+    const { rowCount } = await client.query(
+      `insert into growth.playbooks (agent, version, body, change_note, status, created_by)
+       select $1::text, 1, $2::text, 'First version', 'active', 'seed'
+       where not exists (select 1 from growth.playbooks where agent = $1)`,
+      [agent, body.trim()],
+    );
+    return rowCount === 1;
+  });
+}
+
 /** Puts a version in force (a proposed one, or an old one to roll back to). */
 export function activatePlaybook(id: number): Promise<void> {
   return tx(async (client) => {

@@ -13,50 +13,160 @@ const CLAIMS: [RegExp, string][] = [
   [/\bCyber Essentials\b/gi, "a certification"],
   [/\b(?:HIPAA|GDPR|PCI[\s-]?DSS)[\s-](?:certified|compliant)\b/gi, "a compliance claim"],
   [/\b(?:Clutch|GoodFirms)\b/gi, "an award or ranking"],
-  [/\b(?:AWS|Amazon|Google Cloud|GCP|Microsoft|Azure|Shopify)\s+(?:certified\s+|premier\s+|select\s+|solutions?\s+)?partner(?:s|ship)?\b/gi, "a partnership"],
-  [/\b(?:LVMH|Bulgari|Dior|Hennessy|Louis Vuitton|Mo[eë]t|Sephora|TAG Heuer|Tiffany)\b/gi, "a client name"],
-  [/\b\d[\d,.]*\s?\+?\s?(?:senior\s+)?(?:engineers|specialists|developers|experts|clients|customers|projects|countries)\b/gi, "a company figure"],
-  [/\b\d{1,3}(?:\.\d+)?\s?%/g, "a percentage"],
+  [
+    /\b(?:AWS|Amazon|Google Cloud|Google|GCP|Microsoft|Azure|Shopify)\s+(?:(?:certified|premier|select|gold|silver|advanced|official|authori[sz]ed|consulting|technology|services?|solutions?|tier)[\s-]+){0,3}partner(?:s|ship)?\b/gi,
+    "a partnership",
+  ],
+  [
+    /\b(?:LVMH|Bulgari|Dior|Hennessy|Louis Vuitton|Mo[eë]t|Sephora|TAG Heuer|Tiffany)\b/gi,
+    "a client name",
+  ],
+  [
+    /\b\d[\d,.]*\s?\+?\s?(?:(?:senior|software|full[- ]stack|back[- ]?end|front[- ]?end|mobile|in[- ]house|vetted|skilled|experienced|happy|enterprise|successful|completed|delivered)\s+){0,3}(?:engineers|specialists|developers|experts|clients|customers|projects|countries)\b/gi,
+    "a company figure",
+  ],
+  [
+    /\b\d[\d,.]*\+?[\s-](?:person|strong|engineer)[\s-](?:team|company|firm)\b/gi,
+    "a company figure",
+  ],
+  [/\bteam of (?:over |more than |about )?\d[\d,.]*\+?/gi, "a company figure"],
+  [/\b\d{1,3}(?:\.\d+)?\s?(?:%|percent\b|per cent\b)/gi, "a percentage"],
+  [
+    /\b\d{1,2}\s?\+?[\s-]?years?['’]?[\s-](?:of\s+)?(?:\w+\s+)?(?:experience|in (?:business|the (?:industry|market)))\b/gi,
+    "a figure for years in business",
+  ],
+  [
+    /\b(?:a|two|three) decades? (?:of|in) (?:\w+\s+)?(?:experience|business)\b/gi,
+    "a figure for years in business",
+  ],
   [/\b(?:since|founded in|established in)\s+(?:19|20)\d{2}\b/gi, "a founding date"],
-  [/\b(?:award[- ]winning|#\s?1\b|number one|top[- ]rated|market[- ]leading|trusted by|industry[- ]leading)/gi, "a superlative"],
+  [
+    /(?:\baward[- ]winning|(?<![\w#])#\s?1\b|\bnumber one\b|\btop[- ]rated|\bmarket[- ]leading|\btrusted by|\bindustry[- ]leading)/gi,
+    "a superlative",
+  ],
 ];
 
-const SHORTENERS = /\b(?:bit\.ly|tinyurl\.com|t\.co|lnkd\.in|goo\.gl|ow\.ly|rebrand\.ly|buff\.ly)\b/i;
+/** The kinds of claim that are a number, which may be the other party's own number. */
+const FIGURES = new Set([
+  "a company figure",
+  "a percentage",
+  "a founding date",
+  "a figure for years in business",
+]);
+
+/** A sentence that speaks of Linwerk, so a figure in it is ours and not a fact about the market. */
+const ABOUT_US =
+  /\b(?:linwerk|our (?:[\w+,.-]+ ){0,3}(?:team|company|firm|agency|bench|staff|clients?|customers?|engineers|developers|specialists|experts|projects|retention)|we(?:['’]ve| have| are| now)?(?: already)? (?:a team of|more than|over|\d|employ|serve|served|delivered|completed|shipped|built|worked|work with|count|been))/i;
+
+const SHORTENERS =
+  /\b(?:bit\.ly|tinyurl\.com|t\.co|lnkd\.in|goo\.gl|ow\.ly|rebrand\.ly|buff\.ly)\b/i;
+const TRACKING =
+  /[?&](?:utm_[a-z]+|mc_eid|fbclid|gclid|msclkid|_hsenc|_hsmi|mkt_tok|li_fat_id|igshid)=/i;
+const LINK = /(?:https?:\/\/|\bwww\.)\S+/gi;
 const PLACEHOLDER =
-  /\{\{|\}\}|\[(?:first[ _]?name|last[ _]?name|name|company|title|role|signal|x|\.\.\.)[^\]]*\]|<(?:first[ _]?name|name|company)>|\b(?:INSERT|TODO|TBD|XXX|lorem ipsum)\b/i;
+  /\{\{|\}\}|\[(?:first[ _]?name|last[ _]?name|name|company|title|role|signal|your|their|insert|recipient|industry|x|\.\.\.)[^\]]*\]|\{\s*(?:(?:first|last|full|company|contact)[ _]?)?(?:name|company|title|role)\s*\}|<(?:first[ _]?name|name|company)>|\blorem ipsum\b/i;
+/** Notes a writer leaves for later. Only in capitals: "insert" and "todo" are ordinary words. */
+const MARKERS = /\b(?:INSERT|TODO|TBD|XXX)\b/;
 const SPAM_SUBJECT =
-  /\b(?:free|guarantee[ds]?|act now|limited time|urgent|risk[- ]free|winner|cash|100%|discount|cheap|last chance)\b|!!|\$\$/i;
+  /\b(?:free|guarantee[ds]?|act now|limited time|urgent|risk[- ]free|winner|cash|discount|cheap|last chance)\b|\b100%|!!|\$\$/i;
 const CLICHES =
   /\b(?:in today'?s (?:fast[- ]paced|digital|ever[- ]changing)|game[- ]chang(?:er|ing)|unlock (?:the )?(?:power|potential)|delve|leverage synerg|revolutioni[sz]e|cutting[- ]edge|seamless(?:ly)?|hope this (?:email|message) finds you well|i hope you'?re doing well|quick question|touch(?:ing)? base|circle back|pick your brain)\b/i;
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ");
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export const wordCount = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
+
+const unfilled = (s: string) => PLACEHOLDER.test(s) || MARKERS.test(s);
+
+/** The phrase as whole words: "50 engineers" on the approved list does not approve "0 engineers" or the reverse. */
+const hasPhrase = (text: string, phrase: string) =>
+  new RegExp(
+    `(?<![\\p{L}\\p{N}]|\\p{N}[.,])${escapeRe(phrase)}(?![\\p{L}\\p{N}]|[.,]\\p{N})`,
+    "u",
+  ).test(text);
+
+const approvedText = (facts: FactSheet) =>
+  norm(facts.approvedClaims.join(" \n ") + " \n " + facts.offers.map((o) => o.pitch).join(" \n "));
+
+/** The numbers in a research record, each whole. Dates give only their year, so a month is not a head count. */
+function figuresIn(context: string): Set<string> {
+  const text = context
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/\b((?:19|20)\d{2})-\d{2}(?:-\d{2})?/g, "$1 ");
+  return new Set((text.match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => n.replace(/,/g, "")));
+}
+
+/** Whether a number in a claim is the other party's, as their research record has it. */
+function isTheirs(hit: string, what: string, context: string, figures: Set<string>): boolean {
+  if (!FIGURES.has(what)) return false;
+  const figure = hit.match(/\d+(?:[.,]\d+)*/)?.[0].replace(/,/g, "");
+  if (!figure || !figures.has(figure)) return false;
+  // A percentage has to be one there too: "40 open roles" does not support "40%".
+  return (
+    what !== "a percentage" ||
+    new RegExp(`(?<![\\d.,])${escapeRe(figure)}\\s?(?:%|percent|per cent)`, "i").test(context)
+  );
+}
+
+/** Every claim in the text that the approved list does not carry, with its kind. */
+function findClaims(text: string, facts: FactSheet, context = ""): Map<string, string> {
+  const approved = approvedText(facts);
+  const figures = figuresIn(context);
+  const found = new Map<string, string>();
+  for (const [re, what] of CLAIMS) {
+    for (const m of text.matchAll(re)) {
+      const hit = norm(m[0]).trim();
+      if (!hasPhrase(approved, hit) && !isTheirs(hit, what, context, figures)) found.set(hit, what);
+    }
+  }
+  return found;
+}
+
+const claimMessages = (found: Map<string, string>) =>
+  [...found].map(([hit, what]) => `"${hit}" is ${what} that is not on the approved fact sheet`);
+
+function forbiddenProblems(text: string, facts: FactSheet): string[] {
+  const approved = approvedText(facts);
+  return facts.forbiddenTerms.flatMap((term) => {
+    const t = norm(term).trim();
+    if (!t || hasPhrase(approved, t)) return [];
+    // Plurals count, and "best-in-class" is "best in class".
+    const re = new RegExp(
+      `(?<![\\w-])${escapeRe(t).replace(/ /g, "[\\s-]+")}(?:s|es)?(?![\\w-])`,
+      "i",
+    );
+    return re.test(text) ? [`"${term}" is on the list of words not to use`] : [];
+  });
+}
 
 /**
  * Statements about Linwerk that are not on the approved list. `context` is what is known about the other party
  * (their funding, their open roles): a figure that comes from there is theirs, not a claim of ours.
  */
 export function claimProblems(text: string, facts: FactSheet, context = ""): string[] {
-  const approved = norm(facts.approvedClaims.join(" \n ") + " \n " + facts.offers.map((o) => o.pitch).join(" \n "));
-  const theirs = norm(context);
+  return [...claimMessages(findClaims(text, facts, context)), ...forbiddenProblems(text, facts)];
+}
+
+/**
+ * The same for an article or a post, where most figures are about the market. A figure counts as a claim of ours
+ * when its sentence speaks of Linwerk, or when it is one the fact sheet lists as unconfirmed; names, badges and
+ * superlatives are checked wherever they stand.
+ */
+function contentClaimProblems(text: string, facts: FactSheet): string[] {
+  const unconfirmed = new Set(
+    facts.unverifiedClaims.flatMap((c) =>
+      [...findClaims(c, facts)].filter(([, what]) => what !== "a percentage").map(([hit]) => hit),
+    ),
+  );
   const found = new Map<string, string>();
-  for (const [re, what] of CLAIMS) {
-    for (const m of text.matchAll(re)) {
-      const hit = norm(m[0]).trim();
-      if (approved.includes(hit)) continue;
-      const figure = hit.match(/\d[\d,.]*/)?.[0];
-      if (figure && theirs.includes(figure)) continue;
-      found.set(hit, what);
+  for (const sentence of text.split(/\n+|(?<=[.!?])\s+/)) {
+    for (const [hit, what] of findClaims(sentence, facts)) {
+      if (!FIGURES.has(what) || ABOUT_US.test(sentence) || unconfirmed.has(hit))
+        found.set(hit, what);
     }
   }
-  const out = [...found].map(([hit, what]) => `"${hit}" is ${what} that is not on the approved fact sheet`);
-  for (const term of facts.forbiddenTerms) {
-    if (!term.trim()) continue;
-    const re = new RegExp(`(?<![\\w-])${term.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i");
-    if (re.test(text) && !approved.includes(norm(term))) out.push(`"${term}" is on the list of words not to use`);
-  }
-  return out;
+  return [...claimMessages(found), ...forbiddenProblems(text, facts)];
 }
 
 export interface EmailDraft {
@@ -71,7 +181,10 @@ export interface EmailDraft {
   context: string;
 }
 
-export function lintEmail(d: EmailDraft, facts: FactSheet): Pick<GuardVerdict, "blocks" | "warnings"> {
+export function lintEmail(
+  d: EmailDraft,
+  facts: FactSheet,
+): Pick<GuardVerdict, "blocks" | "warnings"> {
   const blocks: string[] = [];
   const warnings: string[] = [];
   const subject = d.subject.trim();
@@ -81,8 +194,10 @@ export function lintEmail(d: EmailDraft, facts: FactSheet): Pick<GuardVerdict, "
   const reply = d.step === null;
 
   if (!subject) blocks.push("The subject is empty");
-  if (subject.length > 78) blocks.push(`The subject is ${subject.length} characters; keep it under 78`);
-  else if (subject.length > 50) warnings.push(`The subject is ${subject.length} characters; under 50 reads better on a phone`);
+  if (subject.length > 78)
+    blocks.push(`The subject is ${subject.length} characters; keep it under 78`);
+  else if (subject.length > 50)
+    warnings.push(`The subject is ${subject.length} characters; under 50 reads better on a phone`);
   if (first && /^\s*(?:re|fwd?|aw|tr)\s*:/i.test(subject)) {
     blocks.push('A first email must not pretend to be a reply or a forward ("Re:", "Fwd:")');
   }
@@ -92,16 +207,21 @@ export function lintEmail(d: EmailDraft, facts: FactSheet): Pick<GuardVerdict, "
   }
 
   if (!body) blocks.push("The body is empty");
-  if (/<\/?[a-z][^>]*>/i.test(body)) blocks.push("The body contains HTML; emails go out as plain text");
-  if (PLACEHOLDER.test(`${subject}\n${body}`)) blocks.push("An unfilled placeholder is left in the text");
+  if (/<\/?[a-z][^>]*>/i.test(body))
+    blocks.push("The body contains HTML; emails go out as plain text");
+  if (unfilled(`${subject}\n${body}`)) blocks.push("An unfilled placeholder is left in the text");
 
-  const links = body.match(/https?:\/\/\S+/gi) ?? [];
-  if (links.length > 1) blocks.push(`${links.length} links in the body; one at most (the unsubscribe link is added for you)`);
+  const links = body.match(LINK) ?? [];
+  if (links.length > 1)
+    blocks.push(
+      `${links.length} links in the body; one at most (the unsubscribe link is added for you)`,
+    );
   if (SHORTENERS.test(body)) blocks.push("A link shortener hides where the link goes");
-  if (/[?&](?:utm_[a-z]+|mc_eid|fbclid|gclid)=/i.test(body)) {
+  if (TRACKING.test(body)) {
     blocks.push("Tracking parameters on a link (the privacy policy promises no tracking)");
   }
-  if (/\b(?:attached|attachment|see the attached)\b/i.test(body)) warnings.push("Mentions an attachment; none is sent");
+  if (/\b(?:attached|attachment|see the attached)\b/i.test(body))
+    warnings.push("Mentions an attachment; none is sent");
 
   if (first) {
     if (words > 150) blocks.push(`${words} words; a first email is at most 150`);
@@ -114,28 +234,51 @@ export function lintEmail(d: EmailDraft, facts: FactSheet): Pick<GuardVerdict, "
     warnings.push(`${words} words; a reply this long is rarely read to the end`);
   }
 
-  const greeting = body.match(/^(?:hi|hello|hey|dear|good (?:morning|afternoon))[ ,]+([^\s,!.:]+)/i)?.[1];
-  if (greeting && !/^(?:there|team|all|everyone)$/i.test(greeting)) {
-    if (!d.firstName) blocks.push(`Greets "${greeting}", but this is a shared mailbox with no named person`);
-    else if (norm(greeting) !== norm(d.firstName)) blocks.push(`Greets "${greeting}"; the contact's first name is "${d.firstName}"`);
+  // "Hi Anna" or "Hi, Anna," but not "Hi, saw you are hiring".
+  const greeting =
+    body.match(/^(?:hi|hello|hey|dear|good (?:morning|afternoon))[ \t]+([^\s,!.:;]+)/i) ??
+    body.match(
+      /^(?:hi|hello|hey|dear|good (?:morning|afternoon)),[ \t]*([^\s,!.:;]+)(?=[ \t]*(?:[,!:]|\n|$))/i,
+    );
+  const greeted = greeting?.[1];
+  // A first name of two words ("Jean Pierre") is compared whole.
+  const rest = greeting ? norm(body.slice(greeting[0].length - greeting[1].length)) : "";
+  const rightName =
+    !!d.firstName &&
+    new RegExp(`^${escapeRe(norm(d.firstName))}(?![\\p{L}\\p{N}-])`, "u").test(rest);
+  // "Hello Example team," is how a shared mailbox is greeted.
+  const toTeam = /^[^\n,!:]*\bteam\b/i.test(body);
+  if (greeted && !rightName && !toTeam && !/^(?:there|team|all|everyone)$/i.test(greeted)) {
+    if (!d.firstName)
+      blocks.push(`Greets "${greeted}", but this is a shared mailbox with no named person`);
+    else blocks.push(`Greets "${greeted}"; the contact's first name is "${d.firstName}"`);
   }
 
   const tail = body.split("\n").slice(-4).join("\n");
   if (d.senderName && norm(tail).includes(norm(d.senderName))) {
     warnings.push("The body ends with the sender's name; the signature is added automatically");
   }
-  if (/unsubscribe|opt[- ]out/i.test(body)) warnings.push("Mentions unsubscribing; the footer already carries the opt-out");
+  if (/unsubscribe|opt[- ]out/i.test(body))
+    warnings.push("Mentions unsubscribing; the footer already carries the opt-out");
   if (CLICHES.test(body)) warnings.push("Contains a stock phrase that reads as a template");
-  if ((body.match(/\?/g) ?? []).length > 2) warnings.push("More than two questions; ask for one thing");
+  if ((body.match(/\?/g) ?? []).length > 2)
+    warnings.push("More than two questions; ask for one thing");
 
-  blocks.push(...claimProblems(`${subject}\n${body}`, facts, d.context));
+  // The recipient's own name is not a client name, even when it is Tiffany.
+  const claimed =
+    greeting && rightName
+      ? body.slice(greeting[0].length - greeting[1].length + d.firstName!.length)
+      : body;
+  blocks.push(...claimProblems(`${subject}\n${claimed}`, facts, d.context));
   return { blocks, warnings };
 }
 
 /** The plain text of an article's blocks. */
 export function blocksText(blocks: ArticleBlock[]): string {
   return blocks
-    .map((b) => (typeof b === "string" ? b : "h" in b ? b.h : "list" in b ? b.list.join("\n") : b.quote))
+    .map((b) =>
+      typeof b === "string" ? b : "h" in b ? b.h : "list" in b ? b.list.join("\n") : b.quote,
+    )
     .join("\n\n");
 }
 
@@ -147,52 +290,72 @@ export interface BlogDraft {
   sources: { title: string; url: string }[];
 }
 
-export function lintBlog(d: BlogDraft, facts: FactSheet): Pick<GuardVerdict, "blocks" | "warnings"> {
+export function lintBlog(
+  d: BlogDraft,
+  facts: FactSheet,
+): Pick<GuardVerdict, "blocks" | "warnings"> {
   const blocks: string[] = [];
   const warnings: string[] = [];
   const text = blocksText(d.body);
   const words = wordCount(text);
 
   if (!d.title.trim()) blocks.push("The title is empty");
-  if (d.title.length > 80) blocks.push(`The title is ${d.title.length} characters; keep it under 80`);
-  else if (d.title.length > 62) warnings.push(`The title is ${d.title.length} characters; search results cut it near 60`);
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(d.slug)) blocks.push("The slug must be lowercase words joined by hyphens");
+  if (d.title.length > 80)
+    blocks.push(`The title is ${d.title.length} characters; keep it under 80`);
+  else if (d.title.length > 62)
+    warnings.push(`The title is ${d.title.length} characters; search results cut it near 60`);
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(d.slug))
+    blocks.push("The slug must be lowercase words joined by hyphens");
   if (d.slug.length > 70) blocks.push("The slug is longer than 70 characters");
   if (d.summary.length < 60 || d.summary.length > 200) {
     blocks.push(`The summary is ${d.summary.length} characters; it must be between 60 and 200`);
   }
   if (words < 600) blocks.push(`${words} words; an article needs at least 600 to be worth a visit`);
   if (words > 2600) warnings.push(`${words} words; consider splitting it`);
-  if (!d.body.some((b) => typeof b === "object" && "h" in b)) blocks.push("No headings; a reader cannot scan it");
-  if (PLACEHOLDER.test(`${d.title}\n${text}`)) blocks.push("An unfilled placeholder is left in the text");
+  if (!d.body.some((b) => typeof b === "object" && "h" in b))
+    blocks.push("No headings; a reader cannot scan it");
+  if (unfilled(`${d.title}\n${d.summary}\n${text}`))
+    blocks.push("An unfilled placeholder is left in the text");
   if (CLICHES.test(text)) warnings.push("Contains a stock phrase that reads as machine-written");
-  if (d.sources.length < 2) warnings.push("Fewer than two sources; statements of fact about the market need one each");
+  if (d.sources.length < 2)
+    warnings.push("Fewer than two sources; statements of fact about the market need one each");
   for (const s of d.sources) {
-    if (!/^https:\/\/[^\s/]+\.[^\s/]+/.test(s.url)) blocks.push(`The source "${s.title}" has no valid https link`);
+    if (!/^https:\/\/[^\s/]+\.[^\s/]+/.test(s.url))
+      blocks.push(`The source "${s.title}" has no valid https link`);
   }
-  // Figures in an article are about the market, with sources; only names and badges are checked as claims.
-  blocks.push(...claimProblems(`${d.title}\n${d.summary}\n${text}`, facts, text).filter((p) => !p.includes("a percentage")));
+  blocks.push(...contentClaimProblems(`${d.title}\n${d.summary}\n${text}`, facts));
   return { blocks, warnings };
 }
 
-export function lintLinkedIn(text: string, facts: FactSheet): Pick<GuardVerdict, "blocks" | "warnings"> {
+export function lintLinkedIn(
+  text: string,
+  facts: FactSheet,
+): Pick<GuardVerdict, "blocks" | "warnings"> {
   const blocks: string[] = [];
   const warnings: string[] = [];
   const t = text.trim();
   if (t.length < 200) blocks.push(`${t.length} characters; too short to say anything`);
   if (t.length > 3000) blocks.push(`${t.length} characters; LinkedIn's limit is 3,000`);
-  else if (t.length > 1900) warnings.push(`${t.length} characters; posts between 900 and 1,900 are read to the end more often`);
-  const tags = t.match(/(?<![\w/])#[\p{L}\d_]+/gu) ?? [];
+  else if (t.length > 1900)
+    warnings.push(
+      `${t.length} characters; posts between 900 and 1,900 are read to the end more often`,
+    );
+  const tags = t.match(/(?<![\w/])#(?=[\p{L}\d_]*\p{L})[\p{L}\d_]+/gu) ?? [];
   if (tags.length > 3) blocks.push(`${tags.length} hashtags; three at most`);
-  const links = t.match(/https?:\/\/\S+/gi) ?? [];
+  const links = t.match(LINK) ?? [];
   if (links.length > 1) blocks.push("More than one link");
-  if (links.length === 1) warnings.push("A link in the post lowers its reach; consider putting it in the first comment");
+  if (links.length === 1)
+    warnings.push("A link in the post lowers its reach; consider putting it in the first comment");
   if (SHORTENERS.test(t)) blocks.push("A link shortener hides where the link goes");
-  if (PLACEHOLDER.test(t)) blocks.push("An unfilled placeholder is left in the text");
+  if (TRACKING.test(t))
+    blocks.push("Tracking parameters on a link (the privacy policy promises no tracking)");
+  if (unfilled(t)) blocks.push("An unfilled placeholder is left in the text");
   if (CLICHES.test(t)) warnings.push("Contains a stock phrase that reads as machine-written");
-  if (/^[\s\S]{0,160}\b(?:excited|thrilled|proud|delighted|humbled) to (?:announce|share)\b/i.test(t)) {
+  if (
+    /^[\s\S]{0,160}\b(?:excited|thrilled|proud|delighted|humbled) to (?:announce|share)\b/i.test(t)
+  ) {
     warnings.push('Opens with "excited to announce"; lead with the point');
   }
-  blocks.push(...claimProblems(t, facts, t).filter((p) => !p.includes("a percentage")));
+  blocks.push(...contentClaimProblems(t, facts));
   return { blocks, warnings };
 }

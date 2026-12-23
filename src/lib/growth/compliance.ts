@@ -1,4 +1,4 @@
-import { FREE_MAIL, isRoleAddress, regionOf, ruleFor } from "./compliance-rules";
+import { FREE_MAIL, isRoleAddress, looksPersonal, regionOf, ruleFor } from "./compliance-rules";
 import type { Settings } from "./settings";
 import type { Company, Contact, GuardVerdict } from "./types";
 
@@ -38,19 +38,29 @@ export function judgeRecipient(f: RecipientFacts, settings: Settings): GuardVerd
   const domain = email.split("@")[1] ?? "";
   const country = f.contact.country ?? f.company.country;
   const rule = ruleFor(country);
+  // "role" on the record is what an agent concluded, so it is not taken for an address shaped like a person's name.
+  const generalMailbox =
+    isRoleAddress(email) || (f.contact.email_kind === "role" && !looksPersonal(email));
 
   if (!email || !domain) blocks.push("No email address");
   if (f.suppressed) blocks.push(`On the suppression list (${f.suppressed})`);
   if (f.contact.email_status === "invalid" || f.contact.email_status === "bounced") {
     blocks.push("The address is known to be invalid");
   }
-  if (f.contact.email_status === "risky") warnings.push("The address could not be verified (risky)");
+  if (f.contact.email_status === "risky")
+    warnings.push("The address could not be verified (risky)");
 
   if (f.isReply) {
     if (f.contact.status === "unsubscribed" || f.contact.status === "do_not_contact") {
       blocks.push(STOPPED[f.contact.status]);
     }
-    return { ok: blocks.length === 0, blocks, warnings, policy: "Reply to a message they sent", needsReview: false };
+    return {
+      ok: blocks.length === 0,
+      blocks,
+      warnings,
+      policy: "Reply to a message they sent",
+      needsReview: false,
+    };
   }
 
   if (domain && FREE_MAIL.has(domain)) {
@@ -58,10 +68,13 @@ export function judgeRecipient(f: RecipientFacts, settings: Settings): GuardVerd
   }
   if (STOPPED[f.contact.status]) blocks.push(STOPPED[f.contact.status]);
 
-  if (!settings.regions[regionOf(country)]) blocks.push(`The region ${regionOf(country)} is switched off in settings`);
+  if (!settings.regions[regionOf(country)])
+    blocks.push(`The region ${regionOf(country)} is switched off in settings`);
   if (rule.policy === "block") {
-    blocks.push(`${country ?? "Unknown country"}: unsolicited email needs prior consent (${rule.law})`);
-  } else if (rule.policy === "role_only" && email && !isRoleAddress(email) && f.contact.email_kind !== "role") {
+    blocks.push(
+      `${country ?? "Unknown country"}: unsolicited email needs prior consent (${rule.law})`,
+    );
+  } else if (rule.policy === "role_only" && email && !generalMailbox) {
     blocks.push(
       `${country ?? "Unknown country"}: only a company's published general address may be emailed, not a named person (${rule.law})`,
     );
@@ -69,12 +82,17 @@ export function judgeRecipient(f: RecipientFacts, settings: Settings): GuardVerd
   if (!country) warnings.push("The country is unknown, so the most careful rule was applied");
 
   const touches = settings.outreach.sequenceDays.length;
-  if (f.step >= touches) blocks.push(`The sequence allows ${touches} emails; this would be number ${f.step + 1}`);
+  if (f.step >= touches)
+    blocks.push(`The sequence allows ${touches} emails; this would be number ${f.step + 1}`);
   if (f.step === 0 && f.othersContacted >= settings.outreach.maxContactsPerCompany) {
-    blocks.push(`${f.othersContacted} people at this company have already been contacted (the limit is ${settings.outreach.maxContactsPerCompany})`);
+    blocks.push(
+      `${f.othersContacted} people at this company have already been contacted (the limit is ${settings.outreach.maxContactsPerCompany})`,
+    );
   }
   if ((f.company.fit_score ?? 0) < settings.scout.minFitScore) {
-    blocks.push(`The fit score ${f.company.fit_score ?? "is missing"} is below the bar of ${settings.scout.minFitScore}`);
+    blocks.push(
+      `The fit score ${f.company.fit_score ?? "is missing"} is below the bar of ${settings.scout.minFitScore}`,
+    );
   }
   if (["won", "lost", "disqualified", "meeting"].includes(f.company.stage)) {
     blocks.push(`The company is marked "${f.company.stage}"`);
@@ -94,7 +112,9 @@ export function senderProblems(settings: Settings): string[] {
   const out: string[] = [];
   if (!settings.sender.name.trim()) out.push("Settings: the sender's name is empty");
   if (!settings.sender.postalAddress.trim()) {
-    out.push("Settings: the postal address is empty (CAN-SPAM and UK and EU rules require one in every email)");
+    out.push(
+      "Settings: the postal address is empty (CAN-SPAM and UK and EU rules require one in every email)",
+    );
   }
   return out;
 }

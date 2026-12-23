@@ -275,3 +275,30 @@ ${json(
     input: { companies: companies.map((c) => c.domain) },
   };
 }
+
+/** The first version of the playbook: tactics the coach may revise. The rules above are not in it. */
+export const seedPlaybook = `### Where to look, by segment
+- scaleup-hiring: funding news of the last six months, by country and by sector, then the company's careers page. Several engineering roles open at once, or one advertised for weeks, turns a funding story into a need.
+- agency-overflow: the news pages and case studies of agencies and studios, for newly announced clients, and their job pages, for contractors and freelancers.
+- midmarket-modernisation: the trade press of one industry at a time, for programmes that replace or move a core system, and for the appointment of a new CIO or head of digital.
+- ai-product: product blogs and changelogs that announce an assistant, an agent or document processing, and job posts for the people who would run it in production.
+- gulf-digital: regional business news, for new platforms, licences and expansion into another Gulf market, then the company's own site to see who builds for it.
+
+### How to search
+- Put the event, the place and the year in the query, and the kind of company rather than a name.
+- When a query brings nothing useful, change one thing: the country first, then the event. After two empty tries, move to another kind of signal.
+- Prefer the company's own page or an established publication to a directory or a list of top companies. Such lists hold the names every vendor already writes to.
+
+### Judging a signal
+- Two independent signals are worth more than one that sounds strong.
+- When the only signal is more than six months old, look for a newer one before you save the company.
+- Open roles in a stack Linwerk works in count for more than a general hiring page.
+
+### Choosing people
+- In a company of up to about 100 people, the founder or the CTO decides. In a larger one the head or VP of engineering usually owns the need, and the CTO approves it.
+- In an agency, look for the person who answers for delivery before the managing director.
+- A team page, a conference programme or the author line of an engineering article is better evidence of who does the job today than a profile found by job title.
+
+### Writing the record
+- The summary says what they sell and to whom, then why they may need engineers now, in words that could be read back to them.
+- The detail of a signal names the figure, the role or the product as the page gives it.`;

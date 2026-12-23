@@ -17,8 +17,10 @@ export function footer(
   const s = settings.sender;
   const region = regionOf(contact.country ?? company.country);
   const lines = [s.name, [s.title, s.company].filter(Boolean).join(", "), s.postalAddress];
-  const source = contact.email_source?.startsWith("http")
-    ? `I found this address on ${new URL(contact.email_source).hostname.replace(/^www\./, "")}.`
+  const at = contact.email_source;
+  const host = at?.startsWith("http") && URL.canParse(at) ? new URL(at).hostname : null;
+  const source = host
+    ? `I found this address on ${host.replace(/^www\./, "")}.`
     : "I found this address in public business sources.";
   const out = [
     lines.filter(Boolean).join("\n"),
@@ -26,7 +28,9 @@ export function footer(
     `Not relevant? Reply "unsubscribe" or use ${unsubscribeUrl} and I will not write again.`,
   ];
   if (region === "EU" || region === "UK") {
-    out.push(`${source} How we handle data: ${settings.sender.website.replace(/\/+$/, "")}/privacy`);
+    out.push(
+      `${source} How we handle data: ${settings.sender.website.replace(/\/+$/, "")}/privacy`,
+    );
   }
   return out.join("\n");
 }

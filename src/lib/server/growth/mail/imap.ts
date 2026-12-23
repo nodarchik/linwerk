@@ -15,12 +15,49 @@ const HEADERS = [
   "precedence",
   "x-autoreply",
   "x-autorespond",
-  "x-auto-response-suppress",
   "x-failed-recipients",
   "content-type",
 ];
 
-const refs = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : typeof v === "string" ? v.split(/\s+/) : []);
+const refs = (v: unknown): string[] =>
+  Array.isArray(v) ? v.map(String) : typeof v === "string" ? v.split(/\s+/) : [];
+
+/** A header as text. The parser splits Content-Type and its kin into a value and parameters. */
+function headerText(v: unknown): string {
+  if (typeof v === "string") return v;
+  const s = v as { value?: unknown; params?: Record<string, string> };
+  if (typeof s?.value !== "string") return JSON.stringify(v);
+  return [s.value, ...Object.entries(s.params ?? {}).map(([k, p]) => `${k}=${p}`)].join("; ");
+}
+
+/** One message as the rules read it, or null when it names no sender. */
+export async function toRawMail(
+  source: Buffer | string,
+  to: string,
+  received?: Date,
+): Promise<RawMail | null> {
+  const mail = await simpleParser(source, { skipHtmlToText: false, skipImageLinks: true });
+  const from = mail.from?.value[0];
+  if (!from?.address) return null;
+  const headers: Record<string, string> = {};
+  for (const name of HEADERS) {
+    const v = mail.headers.get(name);
+    if (v !== undefined) headers[name] = headerText(v);
+  }
+  return {
+    messageId: mail.messageId ?? null,
+    inReplyTo: mail.inReplyTo ?? null,
+    references: refs(mail.references),
+    from: from.address.toLowerCase(),
+    fromName: from.name ?? "",
+    to,
+    subject: mail.subject ?? "",
+    text: (mail.text ?? "").slice(0, 40_000),
+    headers,
+    // A nonsense Date header parses to an invalid date, which the database would refuse on every read.
+    date: mail.date && !Number.isNaN(mail.date.getTime()) ? mail.date : (received ?? new Date()),
+  };
+}
 
 /**
  * Reads the messages that arrived in a mailbox's inbox since the cursor, oldest first. The first read of a mailbox
@@ -52,7 +89,8 @@ export async function fetchNew(
       if (!inbox) throw new Error("The inbox could not be opened");
       const uidValidity = String(inbox.uidValidity);
       const end = Number(inbox.uidNext) - 1;
-      if (!cursor || cursor.uidValidity !== uidValidity) return { mails: [], cursor: { uidValidity, lastUid: end } };
+      if (!cursor || cursor.uidValidity !== uidValidity)
+        return { mails: [], cursor: { uidValidity, lastUid: end } };
       if (end <= cursor.lastUid) return { mails: [], cursor };
 
       const mails: RawMail[] = [];
@@ -66,26 +104,14 @@ export async function fetchNew(
         if (msg.uid <= cursor.lastUid) continue;
         lastUid = Math.max(lastUid, msg.uid);
         if (!msg.source) continue;
-        const mail = await simpleParser(msg.source, { skipHtmlToText: false, skipImageLinks: true });
-        const from = mail.from?.value[0];
-        if (!from?.address) continue;
-        const headers: Record<string, string> = {};
-        for (const name of HEADERS) {
-          const v = mail.headers.get(name);
-          if (v !== undefined) headers[name] = typeof v === "string" ? v : JSON.stringify(v);
+        const received = msg.internalDate instanceof Date ? msg.internalDate : undefined;
+        try {
+          const mail = await toRawMail(msg.source, box.address, received);
+          if (mail) mails.push(mail);
+        } catch (err) {
+          // A message that cannot be parsed never will be; stopping here would hide everything after it.
+          console.error(`[growth] message ${msg.uid} in ${box.address} could not be read`, err);
         }
-        mails.push({
-          messageId: mail.messageId ?? null,
-          inReplyTo: mail.inReplyTo ?? null,
-          references: refs(mail.references),
-          from: from.address.toLowerCase(),
-          fromName: from.name ?? "",
-          to: box.address,
-          subject: mail.subject ?? "",
-          text: (mail.text ?? "").slice(0, 40_000),
-          headers,
-          date: mail.date ?? (msg.internalDate instanceof Date ? msg.internalDate : new Date()),
-        });
       }
       // UIDs in the range that no longer exist (deleted mail) leave lastUid behind; the range itself was read.
       return { mails, cursor: { uidValidity, lastUid: Math.max(lastUid, to) } };

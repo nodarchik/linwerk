@@ -124,6 +124,28 @@ export function dueToPublish(limit = 5) {
   );
 }
 
+/** Approved pieces due at a given moment. The publisher reads all of them: LinkedIn posts that wait
+    for a person to copy them stay approved, and a short list would let them hide the articles behind. */
+export function dueBy(at: Date, limit = 1000) {
+  return q<ContentItem>(
+    `select * from growth.content
+     where status = 'approved' and coalesce(scheduled_at, $1) <= $1
+     order by scheduled_at nulls first, id limit $2`,
+    [at, limit],
+  );
+}
+
+/** Takes a piece that could not be published out of the queue and back to a person, with the reason.
+    It is tried again only when someone approves it again. */
+export async function holdFailedPublish(id: number, reason: string): Promise<boolean> {
+  const row = await one(
+    `update growth.content set status = 'pending_approval', reject_reason = $2, updated_at = now()
+     where id = $1 and status = 'approved' returning id`,
+    [id, reason.slice(0, 1000)],
+  );
+  return row !== null;
+}
+
 /** Published blog articles, newest first: the website reads these. */
 export function publishedPosts() {
   return q<ContentItem>(

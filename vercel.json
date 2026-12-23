@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "growth-tick": {
+      "schedule": "*/5 * * * *",
+      "path": "/api/growth/tick",
+      "requestMethod": "GET"
+    }
+  }
+}

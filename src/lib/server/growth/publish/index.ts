@@ -1,0 +1,158 @@
+import "server-only";
+import { revalidatePath } from "next/cache";
+import { getArticle } from "@/data/articles";
+import type { Settings } from "@/lib/growth/settings";
+import type { ContentItem } from "@/lib/growth/types";
+import { kvGet, kvSet } from "../db";
+import { dueBy, getContent, holdFailedPublish, markPublished } from "../store/content";
+import { acquireLease, logEvent, releaseLease } from "../store/runs";
+import { isKilled } from "../store/settings";
+import { hasLinkedIn, LinkedInError, publishLinkedInPost } from "./linkedin";
+
+/* The publish queue: approved pieces whose time has come. It only publishes; a LinkedIn post is
+   approved by a person and never here, because LinkedIn's API terms forbid automated posting. */
+
+const LEASE_SECONDS = 300;
+/** A backlog goes out over several runs, not in one burst and not past the function's time limit. */
+const MAX_LINKEDIN_PER_RUN = 5;
+
+export interface PublishReport {
+  blog: number;
+  linkedin: number;
+  /** LinkedIn posts that are due but have no credentials to go through: a person posts them. */
+  waiting: number;
+  errors: string[];
+  skipped?: string;
+}
+
+interface Options {
+  now?: Date;
+  fetch?: typeof fetch;
+  revalidate?: (path: string) => void;
+}
+
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+function revalidateSite(path: string) {
+  try {
+    revalidatePath(path);
+  } catch (err) {
+    // Outside a Next request (a script, a test) there is no page cache to refresh.
+    if (!message(err).includes("static generation store missing")) throw err;
+  }
+}
+
+function note(item: ContentItem, type: string, summary: string, data?: Record<string, unknown>) {
+  return logEvent(type, summary, { agent: "marketing", refType: "content", refId: item.id, data });
+}
+
+async function hold(item: ContentItem, reason: string, report: PublishReport) {
+  await holdFailedPublish(item.id, reason);
+  report.errors.push(`${item.title}: ${reason}`);
+  await note(item, "content.failed", `Not published: "${item.title}". ${reason}`);
+}
+
+async function publishArticle(item: ContentItem, report: PublishReport, o: Options) {
+  const { slug } = item;
+  // Either way the website would never show it, so "published" would not be true.
+  if (!slug) return hold(item, "The article has no slug, so it has no address.", report);
+  if (getArticle(slug)) {
+    return hold(item, `The slug "${slug}" belongs to an article built into the site.`, report);
+  }
+  if (!(await markPublished(item.id))) return;
+  report.blog++;
+  for (const path of [`/blog/${slug}`, "/blog", "/"]) {
+    try {
+      (o.revalidate ?? revalidateSite)(path);
+    } catch (err) {
+      report.errors.push(
+        `${item.title}: published, but ${path} was not refreshed: ${message(err)}`,
+      );
+    }
+  }
+  await note(item, "content.published", `Article published: "${item.title}"`);
+}
+
+async function publishPost(item: ContentItem, report: PublishReport, o: Options) {
+  // The list was read before the earlier posts went out; a person may have pulled this one since.
+  const fresh = await getContent(item.id);
+  if (fresh?.status !== "approved") return;
+
+  // Set before the call and cleared once its outcome is stored. Finding it set means a run was cut
+  // off in between, and the post may be live: posting it again is for a person to decide.
+  const marker = `publish:linkedin:${item.id}`;
+  if (await kvGet(marker)) {
+    const reason =
+      "An earlier attempt did not finish. Check LinkedIn before approving this post again.";
+    await hold(fresh, reason, report);
+    return kvSet(marker, null);
+  }
+
+  const text = fresh.body.filter((block) => typeof block === "string").join("\n\n");
+  if (!text.trim()) return hold(fresh, "The post has no text.", report);
+
+  await kvSet(marker, { startedAt: new Date().toISOString() });
+  let post: { id: string; url: string };
+  try {
+    post = await publishLinkedInPost(text, { fetch: o.fetch });
+  } catch (err) {
+    const unsure = err instanceof LinkedInError && err.maybePosted;
+    const check = unsure
+      ? " It may have been posted all the same: check LinkedIn before approving it again."
+      : "";
+    await hold(fresh, `${message(err)}${check}`, report);
+    return kvSet(marker, null);
+  }
+
+  const marked = await markPublished(item.id, { externalId: post.id, externalUrl: post.url });
+  await kvSet(marker, null);
+  if (!marked) {
+    const reason = `Posted to LinkedIn (${post.url}), but it was no longer approved here.`;
+    report.errors.push(`${item.title}: ${reason}`);
+    return note(item, "content.failed", `"${item.title}": ${reason}`, { url: post.url });
+  }
+  report.linkedin++;
+  await note(item, "content.published", `LinkedIn post published: "${item.title}"`, {
+    url: post.url,
+  });
+}
+
+/** Publishes what is due. A failure is reported and logged, and the other pieces still go out. */
+export async function publishDue(settings: Settings, o: Options = {}): Promise<PublishReport> {
+  const report: PublishReport = { blog: 0, linkedin: 0, waiting: 0, errors: [] };
+  const stopped = "The kill switch is on";
+  if (settings.killSwitch) return { ...report, skipped: stopped };
+  if (!(await acquireLease("publish", LEASE_SECONDS))) {
+    return { ...report, skipped: "Another run is publishing" };
+  }
+  try {
+    let posts = 0;
+    for (const item of await dueBy(o.now ?? new Date())) {
+      try {
+        if (item.channel === "linkedin") {
+          if (!hasLinkedIn()) {
+            report.waiting++;
+            continue;
+          }
+          if (posts >= MAX_LINKEDIN_PER_RUN) continue;
+        }
+        // Read again for each piece: the switch may be thrown while a run is under way.
+        if (await isKilled()) return { ...report, skipped: stopped };
+        if (item.channel === "blog") {
+          await publishArticle(item, report, o);
+        } else {
+          posts++;
+          await publishPost(item, report, o);
+        }
+      } catch (err) {
+        report.errors.push(`${item.title}: ${message(err)}`);
+        await note(item, "content.failed", `Publishing "${item.title}" failed: ${message(err)}`)
+          // The database may be what failed; the report still carries the error.
+          .catch(() => {});
+      }
+    }
+    return report;
+  } finally {
+    await releaseLease("publish");
+  }
+}

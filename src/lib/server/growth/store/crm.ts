@@ -201,6 +201,21 @@ export function companiesToEnrich(limit: number) {
   );
 }
 
+/**
+ * The same, without the companies that enough research runs have been given and left unsaved. They would otherwise
+ * come first in every run, and the scout would never get back to looking for new companies.
+ */
+export function companiesLeftToEnrich(limit: number, tries = 3) {
+  return q<Company>(
+    `select * from growth.companies c
+     where c.stage = 'new' and c.fit_score is null
+       and (select count(*) from growth.runs r where r.agent = 'scout' and r.kind = 'enrich'
+              and r.status in ('ok', 'stopped') and r.input->'companies' ? c.domain) < $2
+     order by c.created_at, c.id limit $1`,
+    [limit, tries],
+  );
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Contacts
 
@@ -299,6 +314,15 @@ export async function postponeContact(id: number, days: number) {
   );
 }
 
+/** The same for someone never written to: next_step_at then says when they may be offered to the outreach agent again. */
+export async function postponeNewContact(id: number, days: number) {
+  await q(
+    `update growth.contacts set next_step_at = now() + make_interval(days => $2), updated_at = now()
+     where id = $1 and status = 'new'`,
+    [id, days],
+  );
+}
+
 /** How many people at a company have been written to, or have a message waiting to go. */
 export async function contactedAtCompany(companyId: number, exceptContactId?: number): Promise<number> {
   const row = await one<{ n: number }>(
@@ -378,6 +402,19 @@ export async function resumeSequence(id: number, days: number) {
        updated_at = now() where id = $1 and status = 'replied'`,
     [id, days],
   );
+}
+
+/**
+ * Notes when a person who asked for "later" may be written to again. The sequence stays stopped: the date is for a
+ * person to act on, and postponeContact does not apply because it only moves someone who is still in a sequence.
+ */
+export async function setComeBackDate(id: number, days: number): Promise<Date | null> {
+  const row = await one<{ next_step_at: Date }>(
+    `update growth.contacts set next_step_at = now() + make_interval(days => $2), updated_at = now()
+     where id = $1 and status = 'replied' returning next_step_at`,
+    [id, days],
+  );
+  return row?.next_step_at ?? null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

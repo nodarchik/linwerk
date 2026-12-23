@@ -61,6 +61,18 @@ export async function sendNotice(n: Notice) {
  * Emails the team itself (the morning report, an alert). Only ever to our own people: Resend's terms forbid cold
  * outreach, so nothing addressed to a prospect goes through here.
  */
-export async function sendTeamEmail(m: { subject: string; text: string; html: string; to?: string[] }) {
-  await resend({ to: m.to?.length ? m.to : teamRecipients(), subject: m.subject, text: m.text, html: m.html });
+export async function sendTeamEmail(m: {
+  subject: string;
+  text: string;
+  html: string;
+  to?: string[];
+}) {
+  // A blank entry in the settings would make Resend refuse the whole message.
+  const to = m.to?.map((s) => s.trim()).filter(Boolean);
+  await resend({
+    to: to?.length ? to : teamRecipients(),
+    subject: m.subject,
+    text: m.text,
+    html: m.html,
+  });
 }

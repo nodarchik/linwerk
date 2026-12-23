@@ -252,3 +252,52 @@ export function replySamples(from: Date, limit = 15) {
     [from, limit],
   );
 }
+
+/** The moments a span of local days starts and ends: from midnight of `fromDay` to midnight after `toDay` (YYYY-MM-DD). */
+export async function localPeriod(fromDay: string, toDay: string, tz: string): Promise<{ from: Date; to: Date }> {
+  const row = await one<{ from: Date; to: Date }>(
+    `select ($1::date::timestamp at time zone $3) as "from",
+       (($2::date + 1)::timestamp at time zone $3) as "to"`,
+    [fromDay, toDay, tz],
+  );
+  return row!;
+}
+
+/** agentStats for a closed period, with the runs a limit stopped counted apart from failures. */
+export function agentStatsBetween(from: Date, to: Date) {
+  return q<{ agent: string; runs: number; ok: number; stopped: number; failed: number; spend: number }>(
+    `select agent, count(*)::int as runs,
+       count(*) filter (where status = 'ok')::int as ok,
+       count(*) filter (where status = 'stopped')::int as stopped,
+       count(*) filter (where status in ('error', 'refused'))::int as failed,
+       coalesce(sum(cost_usd), 0)::float8 as spend
+     from growth.runs where started_at >= $1 and started_at < $2 group by agent order by agent`,
+    [from, to],
+  );
+}
+
+/** How many of the messages counted as sent were a rehearsal and never left. */
+export async function dryRunSent(from: Date, to: Date): Promise<number> {
+  const row = await one<{ n: number }>(
+    `select count(*)::int as n from growth.emails where direction = 'out' and status in ('sent', 'bounced')
+       and transport = 'dry_run' and sent_at >= $1 and sent_at < $2`,
+    [from, to],
+  );
+  return row?.n ?? 0;
+}
+
+/** What is due to happen before a moment: approved emails, follow-ups to be written, approved content to publish. */
+export async function dueBefore(until: Date): Promise<{ emails: number; followUps: number; content: number }> {
+  const row = await one<{ emails: number; followUps: number; content: number }>(
+    `select
+      (select count(*)::int from growth.emails where direction = 'out' and status = 'approved'
+         and coalesce(send_after, now()) < $1) as emails,
+      (select count(*)::int from growth.contacts k where k.status = 'in_sequence' and k.next_step_at < $1
+         and not exists (select 1 from growth.emails e where e.contact_id = k.id and e.direction = 'out'
+                           and e.status in ('draft', 'blocked', 'pending_approval', 'approved', 'sending'))) as "followUps",
+      (select count(*)::int from growth.content where status = 'approved'
+         and coalesce(scheduled_at, now()) < $1) as content`,
+    [until],
+  );
+  return row!;
+}

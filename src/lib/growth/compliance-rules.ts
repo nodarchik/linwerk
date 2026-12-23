@@ -44,7 +44,8 @@ export const COUNTRY_RULES: Record<string, CountryRule> = {
     review: false,
     law: "CAN-SPAM Act (15 U.S.C. 7701)",
     note: "Opt-out regime. Truthful headers and subject, a valid postal address, a working opt-out honoured within 10 business days.",
-    source: "https://www.ftc.gov/business-guidance/resources/can-spam-act-compliance-guide-business",
+    source:
+      "https://www.ftc.gov/business-guidance/resources/can-spam-act-compliance-guide-business",
   },
   GB: {
     policy: "allow",
@@ -73,7 +74,8 @@ export const COUNTRY_RULES: Record<string, CountryRule> = {
     review: false,
     law: "Marketing Act (2008:486) s. 19 and 20",
     note: "Prior consent is required only for natural persons; legal entities and employer-provided addresses may be contacted. Sole traders count as individuals.",
-    source: "https://schjodt.com/news/marketing-emails-and-consent-key-takeaways-from-recent-court-ruling",
+    source:
+      "https://schjodt.com/news/marketing-emails-and-consent-key-takeaways-from-recent-court-ruling",
   },
   FI: {
     policy: "allow",
@@ -87,7 +89,8 @@ export const COUNTRY_RULES: Record<string, CountryRule> = {
     review: true,
     law: "Telecommunicatiewet art. 11.7",
     note: "Unsolicited commercial email needs prior consent; the business exception is limited to contact details a company has published for that purpose.",
-    source: "https://www.acm.nl/nl/publicaties/publicatie/10143/Uitleg-aan-marktpartijen-over-spamverbod-en-telemarketingregels-2011",
+    source:
+      "https://www.acm.nl/nl/publicaties/publicatie/10143/Uitleg-aan-marktpartijen-over-spamverbod-en-telemarketingregels-2011",
   },
   BE: {
     policy: "role_only",
@@ -115,7 +118,8 @@ export const COUNTRY_RULES: Record<string, CountryRule> = {
     review: true,
     law: "Marketing Control Act s. 15",
     note: "Consent is required for natural persons, which includes a named employee's address.",
-    source: "https://schjodt.com/news/marketing-emails-and-consent-key-takeaways-from-recent-court-ruling",
+    source:
+      "https://schjodt.com/news/marketing-emails-and-consent-key-takeaways-from-recent-court-ruling",
   },
   DE: {
     policy: "block",
@@ -157,7 +161,8 @@ export const COUNTRY_RULES: Record<string, CountryRule> = {
     review: true,
     law: "Marketing Practices Act s. 10",
     note: "Prior consent for email marketing; sources disagree on a business exception, so the stricter reading applies.",
-    source: "https://forbrugerombudsmanden.dk/media/46522/2016-guidance-unsolicited-communications-with-specific-customers.pdf",
+    source:
+      "https://forbrugerombudsmanden.dk/media/46522/2016-guidance-unsolicited-communications-with-specific-customers.pdf",
   },
   AE: {
     policy: "role_only",
@@ -187,7 +192,8 @@ export const COUNTRY_RULES: Record<string, CountryRule> = {
     review: true,
     law: "Communications Law s. 30A",
     note: "Advertising email needs prior written consent. The law allows one message to a business asking whether it agrees to receive offers; that is a person's decision, not an automated one.",
-    source: "https://www.law.co.il/en/news/2016/08/19/israeli-anti-spam-law-amended-for-first-time/",
+    source:
+      "https://www.law.co.il/en/news/2016/08/19/israeli-anti-spam-law-amended-for-first-time/",
   },
   CA: {
     policy: "role_only",
@@ -206,7 +212,9 @@ export const COUNTRY_RULES: Record<string, CountryRule> = {
 };
 
 const EEA = new Set(
-  "AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO".split(" "),
+  "AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO".split(
+    " ",
+  ),
 );
 const MENA = new Set("AE SA QA BH KW OM IL JO EG TR LB MA TN DZ IQ".split(" "));
 
@@ -229,9 +237,14 @@ export function ruleFor(country: string | null | undefined): CountryRule {
 
 /** Mail providers used by individuals: an address there is not a corporate subscriber's. */
 export const FREE_MAIL = new Set(
-  "gmail.com googlemail.com yahoo.com yahoo.co.uk outlook.com hotmail.com live.com msn.com icloud.com me.com aol.com proton.me protonmail.com gmx.de gmx.net web.de mail.com yandex.com yandex.ru mail.ru zoho.com hey.com fastmail.com t-online.de orange.fr free.fr wanadoo.fr libero.it".split(
-    " ",
-  ),
+  "gmail.com googlemail.com yahoo.com yahoo.co.uk outlook.com hotmail.com live.com msn.com icloud.com me.com aol.com proton.me protonmail.com gmx.de gmx.net web.de mail.com yandex.com yandex.ru mail.ru zoho.com hey.com fastmail.com t-online.de orange.fr free.fr wanadoo.fr libero.it"
+    .split(" ")
+    .concat(
+      // The same providers under their national domains, and the UK and US internet providers' mailboxes.
+      "hotmail.co.uk live.co.uk outlook.ie btinternet.com btopenworld.com talktalk.net blueyonder.co.uk ntlworld.com yahoo.ie yahoo.fr yahoo.de yahoo.it yahoo.es hotmail.fr hotmail.de hotmail.it hotmail.es live.fr live.nl live.it live.se outlook.fr outlook.de outlook.es outlook.it ymail.com rocketmail.com mac.com pm.me tutanota.com tuta.io gmx.at gmx.ch laposte.net sfr.fr comcast.net verizon.net att.net sbcglobal.net cox.net".split(
+        " ",
+      ),
+    ),
 );
 
 const ROLE_LOCAL = new Set(
@@ -240,15 +253,93 @@ const ROLE_LOCAL = new Set(
   ),
 );
 
-/** Whether the address is a shared company mailbox (info@ ...) and not a named person. */
+/** Words that may stand beside a role word without making the address a person's: info-de@, sales.team@. */
+const QUALIFIERS = new Set(
+  "uk gb us usa de fr nl it es at pl be se fi dk no ie ch pt ae eu emea en global team desk office group dept department".split(
+    " ",
+  ),
+);
+
+/** Words of a general mailbox that is not on the role list, such as customer.service@. */
+const GENERAL_WORDS = new Set(
+  "customer customers client clients service services relations general new development".split(" "),
+);
+
+const localWords = (email: string) =>
+  (email.split("@")[0]?.toLowerCase() ?? "")
+    .replace(/\+.*$/, "")
+    .split(/[._-]+/)
+    .filter(Boolean);
+
+/**
+ * Whether the address is a shared company mailbox (info@ ...) and not a named person. Every word of it has to belong
+ * to a mailbox: "hi.nguyen@" and "hr.smith@" are people, although they start with a role word.
+ */
 export function isRoleAddress(email: string): boolean {
   const local = email.split("@")[0]?.toLowerCase() ?? "";
-  return ROLE_LOCAL.has(local.replace(/[.\-_+].*$/, "")) || ROLE_LOCAL.has(local);
+  if (ROLE_LOCAL.has(local)) return true;
+  const words = localWords(email)
+    .map((w) => w.replace(/\d+$/, ""))
+    .filter(Boolean);
+  return (
+    words.some((w) => ROLE_LOCAL.has(w)) &&
+    words.every((w) => ROLE_LOCAL.has(w) || QUALIFIERS.has(w))
+  );
+}
+
+/** Whether the address has the shape of a person's name, first.last@ or j_smith@. */
+export function looksPersonal(email: string): boolean {
+  const words = (email.split("@")[0]?.toLowerCase() ?? "").replace(/\+.*$/, "").split(/[._]+/);
+  return (
+    words.length > 1 &&
+    words.every((w) => /^[a-z][a-z'-]*$/.test(w)) &&
+    !words.some((w) => ROLE_LOCAL.has(w) || QUALIFIERS.has(w) || GENERAL_WORDS.has(w))
+  );
 }
 
 /** Rough local time offset (hours from UTC) of a country's business centre, for the send window. */
 export const UTC_OFFSET: Record<string, number> = {
-  US: -5, CA: -5, GB: 0, IE: 0, PT: 0, FR: 1, NL: 1, BE: 1, LU: 1, DE: 1, AT: 1, CH: 1, IT: 1, ES: 1, PL: 1, CZ: 1,
-  SK: 1, HU: 1, SI: 1, HR: 1, DK: 1, SE: 1, NO: 1, MT: 1, FI: 2, EE: 2, LV: 2, LT: 2, GR: 2, BG: 2, RO: 2, CY: 2,
-  IL: 2, EG: 2, JO: 3, TR: 3, SA: 3, QA: 3, BH: 3, KW: 3, AE: 4, OM: 4, GE: 4,
+  US: -5,
+  CA: -5,
+  GB: 0,
+  IE: 0,
+  PT: 0,
+  FR: 1,
+  NL: 1,
+  BE: 1,
+  LU: 1,
+  DE: 1,
+  AT: 1,
+  CH: 1,
+  IT: 1,
+  ES: 1,
+  PL: 1,
+  CZ: 1,
+  SK: 1,
+  HU: 1,
+  SI: 1,
+  HR: 1,
+  DK: 1,
+  SE: 1,
+  NO: 1,
+  MT: 1,
+  FI: 2,
+  EE: 2,
+  LV: 2,
+  LT: 2,
+  GR: 2,
+  BG: 2,
+  RO: 2,
+  CY: 2,
+  IL: 2,
+  EG: 2,
+  JO: 3,
+  TR: 3,
+  SA: 3,
+  QA: 3,
+  BH: 3,
+  KW: 3,
+  AE: 4,
+  OM: 4,
+  GE: 4,
 };

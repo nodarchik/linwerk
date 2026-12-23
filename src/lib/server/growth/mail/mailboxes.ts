@@ -48,7 +48,10 @@ export function readMailboxes(raw = process.env.OUTREACH_MAILBOXES): MailboxConf
   if (!parsed.success) {
     // Paths only: the values are credentials and must not reach a log or a screen.
     const where = parsed.error.issues.map((i) => i.path.join(".") || "(root)").join(", ");
-    return { mailboxes: [], problem: `OUTREACH_MAILBOXES has missing or wrong fields at: ${where}` };
+    return {
+      mailboxes: [],
+      problem: `OUTREACH_MAILBOXES has missing or wrong fields at: ${where}`,
+    };
   }
   return {
     mailboxes: parsed.data.map((m) => ({

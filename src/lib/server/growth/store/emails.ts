@@ -166,6 +166,8 @@ export async function dueToSend(limit: number): Promise<Sendable[]> {
     `select e.* from growth.emails e
      where e.direction = 'out' and e.status = 'approved' and coalesce(e.send_after, now()) <= now()
        and e.contact_id is not null and e.company_id is not null
+       -- Demo data shows approved emails; none of them may ever reach a mail server.
+       and not exists (select 1 from growth.companies c where c.id = e.company_id and c.is_demo)
      order by e.send_after nulls first, e.id limit $1`,
     [limit],
   );
@@ -225,6 +227,25 @@ export async function markCancelled(id: number, reason: string) {
   await q(
     `update growth.emails set status = 'cancelled', reject_reason = $2, updated_at = now() where id = $1`,
     [id, reason.slice(0, 1000)],
+  );
+}
+
+/** The recipient's server refused the address while we were handing the message over: a bounce like any other. */
+export async function markBouncedAtSend(id: number, from: string, error: string) {
+  await q(
+    `update growth.emails set status = 'bounced', sent_at = now(), from_addr = $2, transport = 'smtp', error = $3,
+       updated_at = now() where id = $1 and status = 'sending'`,
+    [id, from, error.slice(0, 2000)],
+  );
+}
+
+/** Holds back the follow-ups already written for someone who is away, approved or not. */
+export async function postponeUnsent(contactId: number, until: Date) {
+  await q(
+    `update growth.emails set send_after = greatest(coalesce(send_after, now()), $2), updated_at = now()
+     where contact_id = $1 and direction = 'out' and kind = 'sequence'
+       and status in ('draft', 'blocked', 'pending_approval', 'approved')`,
+    [contactId, until],
   );
 }
 
@@ -312,6 +333,11 @@ export async function classify(id: number, classification: ReplyClass) {
   await q(`update growth.emails set classification = $2, updated_at = now() where id = $1`, [id, classification]);
 }
 
+/** Files a received message as the notice it turned out to be, so it is not counted among people's replies. */
+export async function refileInbound(id: number, kind: "bounce" | "auto") {
+  await q(`update growth.emails set kind = $2, updated_at = now() where id = $1 and direction = 'in'`, [id, kind]);
+}
+
 export async function markReplied(id: number) {
   await q(`update growth.emails set replied_at = now(), updated_at = now() where id = $1`, [id]);
 }
@@ -391,6 +417,16 @@ export async function closeHandoff(id: number, status: "done" | "dismissed") {
   await q(`update growth.handoffs set status = $2, closed_at = now() where id = $1`, [id, status]);
 }
 
+/** How many people at a company a LinkedIn note has been written for (notes a person dismissed do not count). */
+export async function linkedinTouchesAtCompany(companyId: number): Promise<number> {
+  const row = await one<{ n: number }>(
+    `select count(distinct contact_id)::int as n from growth.handoffs
+     where company_id = $1 and kind = 'linkedin_touch' and status <> 'dismissed'`,
+    [companyId],
+  );
+  return row?.n ?? 0;
+}
+
 /** Whether a person already has an open handoff of a kind, so the agent does not raise it twice. */
 export async function hasOpenHandoff(contactId: number, kind: Handoff["kind"]): Promise<boolean> {
   const row = await one(
@@ -398,4 +434,38 @@ export async function hasOpenHandoff(contactId: number, kind: Handoff["kind"]): 
     [contactId, kind],
   );
   return row !== null;
+}
+
+/** Adds to an open handoff what was found or written after it was raised. Fields left out are kept. */
+export async function updateHandoff(id: number, h: { brief?: string; draft?: string }) {
+  await q(`update growth.handoffs set brief = coalesce($2, brief), draft = coalesce($3, draft) where id = $1`, [
+    id,
+    h.brief ?? null,
+    h.draft ?? null,
+  ]);
+}
+
+/** Dismisses the open handoffs about one message, when a newer reading of it replaces them. */
+export async function dismissHandoffsForEmail(emailId: number) {
+  await q(
+    `update growth.handoffs set status = 'dismissed', closed_at = now() where email_id = $1 and status = 'open'`,
+    [emailId],
+  );
+}
+
+/**
+ * Replies that nobody has read: not classified, never handed to a person, and either without a job that would read
+ * them or waiting for one for longer than `minutes`.
+ */
+export function unreadReplies(minutes: number) {
+  return q<Email>(
+    `select e.* from growth.emails e
+     where e.direction = 'in' and e.kind = 'inbound' and e.classification is null
+       and not exists (select 1 from growth.handoffs h where h.email_id = e.id)
+       and (e.created_at < now() - make_interval(mins => $1) or not exists (
+         select 1 from growth.jobs j where j.agent = 'inbox' and j.kind = 'triage' and j.status in ('queued', 'running')
+           and j.payload->>'email_id' = e.id::text))
+     order by e.id limit 50`,
+    [minutes],
+  );
 }

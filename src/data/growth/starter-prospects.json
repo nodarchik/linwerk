@@ -1,1 +1,1496 @@
-[]
+[
+  {
+    "name": "Codebase Technologies",
+    "domain": "codebtech.com",
+    "website": "https://www.codebtech.com",
+    "country": "AE",
+    "city": "Dubai",
+    "industry": "Banking software",
+    "size": "51-200",
+    "segment": "ai-product",
+    "summary": "Vendor of the Digibanc digital banking platform. New financing is earmarked for market expansion and AI in its banking technology.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "Initial $5m Sharia-compliant financing facility from Shorooq to expand and build AI capabilities",
+        "url": "https://www.wamda.com/2026/12/codebase-technologies-secures-5-million-accelerate-ai-adoption-banking",
+        "date": "2026-12-16"
+      }
+    ],
+    "source_url": "https://www.wamda.com/2026/12/codebase-technologies-secures-5-million-accelerate-ai-adoption-banking",
+    "checked": "2026-12"
+  },
+  {
+    "name": "ConX Digital",
+    "domain": "conx.digital",
+    "website": "https://conx.digital",
+    "country": "AE",
+    "city": "Dubai",
+    "industry": "Digital consultancy (Salesforce, AI)",
+    "size": "11-50",
+    "segment": "agency-overflow",
+    "summary": "Dubai-based Salesforce consultancy founded in 2022, widening into generative and agentic AI. The Claude partner-network admission could not be confirmed, so the signal is a job posting only.",
+    "signals": [
+      {
+        "type": "hiring",
+        "detail": "Salesforce Senior Solution Engineer (presales) role on a job board; the company page reports no active listings, so this is a weak signal",
+        "url": "https://freehire.me/jobs/salesforce-senior-solution-engineer-presales-conx-digital-u7lsez2i",
+        "date": ""
+      }
+    ],
+    "source_url": "https://www.consultancy-me.com/news/14991/conx-digital-admitted-into-anthropics-claude-partner-network",
+    "checked": "2026-12"
+  },
+  {
+    "name": "CredibleX",
+    "domain": "crediblex.io",
+    "website": "https://www.crediblex.io",
+    "country": "AE",
+    "city": "Abu Dhabi",
+    "industry": "Fintech (SME lending)",
+    "size": "11-50",
+    "segment": "gulf-digital",
+    "summary": "Licensed embedded SME lender offering credit through partner platforms. Completed its Series A with a bank investor, which points to more partner integrations.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "Series A completed with an undisclosed investment from Citi",
+        "url": "https://www.wamda.com/2026/12/citi-backs-uae-fintech-crediblex-series-round",
+        "date": "2026-12-09"
+      }
+    ],
+    "source_url": "https://www.wamda.com/2026/12/citi-backs-uae-fintech-crediblex-series-round",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Keyper",
+    "domain": "realkeyper.com",
+    "website": "https://www.realkeyper.com",
+    "country": "AE",
+    "city": "Dubai",
+    "industry": "Proptech",
+    "size": "11-50",
+    "segment": "gulf-digital",
+    "summary": "Lets tenants pay annual rent monthly and offers property management software. Series A funds scaling of its digital real estate infrastructure.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$11m Series A led by Speedinvest",
+        "url": "https://www.wamda.com/2026/07/keyper-raises-11-million-series-digitise-uae-rental-market",
+        "date": "2026-07"
+      }
+    ],
+    "source_url": "https://www.wamda.com/2026/07/keyper-raises-11-million-series-digitise-uae-rental-market",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Sarwa",
+    "domain": "sarwa.co",
+    "website": "https://sarwa.co",
+    "country": "AE",
+    "city": "Abu Dhabi",
+    "industry": "Fintech (investing)",
+    "size": "",
+    "segment": "gulf-digital",
+    "summary": "Investing, trading and savings app. Fresh Series C for UAE expansion and advanced trading products implies a larger build roadmap.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$40m Series C led by Portage, with Tencent and Inovia Capital",
+        "url": "https://www.wamda.com/2026/12/sarwa-secures-40-million-series-c-led-portage",
+        "date": "2026-12-07"
+      }
+    ],
+    "source_url": "https://www.wamda.com/2026/12/sarwa-secures-40-million-series-c-led-portage",
+    "checked": "2026-12"
+  },
+  {
+    "name": "SUDO Consultants",
+    "domain": "sudoconsultants.com",
+    "website": "https://sudoconsultants.com",
+    "country": "AE",
+    "city": "Dubai",
+    "industry": "Cloud consultancy",
+    "size": "",
+    "segment": "agency-overflow",
+    "summary": "AWS consulting partner with offices in Dubai and Riyadh. Reported fast consulting growth may stretch delivery capacity.",
+    "signals": [
+      {
+        "type": "programme",
+        "detail": "Publicly set out a 2027 plan to move AI from pilot to production in Dubai; self-reported AWS AI Services Competency (December 2026 press release)",
+        "url": "https://prsync.com/sudo-consultants/sudo-consultants-sets-out-its--plan-for-moving-ai-from-pilot-to-production-in-dubai-5210864/",
+        "date": "2026-12"
+      },
+      {
+        "type": "award",
+        "detail": "Named AWS Rising Star Consulting Partner of the Year 2026 (partner-content article; an award for consulting growth, not a named client win)",
+        "url": "https://www.khaleejtimes.com/business/aws-recognises-sudo-consultants-as-rising-star-consulting-partner-of-the-year-2026",
+        "date": "2026-10-23"
+      }
+    ],
+    "source_url": "https://www.khaleejtimes.com/business/aws-recognises-sudo-consultants-as-rising-star-consulting-partner-of-the-year-2026",
+    "checked": "2026-12"
+  },
+  {
+    "name": "XEBO.ai",
+    "domain": "xebo.ai",
+    "website": "https://www.xebo.ai",
+    "country": "AE",
+    "city": "Dubai",
+    "industry": "AI customer experience SaaS",
+    "size": "51-200",
+    "segment": "ai-product",
+    "summary": "AI-driven customer and employee experience platform. Raised a Series A to deepen agentic AI features and expand in the GCC and US.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$10.5m Series A from Emirates Growth Fund for agentic AI, GCC growth and US entry",
+        "url": "https://yourstory.com/2026/11/xeboai-bags-10-million-funding-from-emirates-growth-fund",
+        "date": "2026-11-26"
+      }
+    ],
+    "source_url": "https://yourstory.com/2026/11/xeboai-bags-10-million-funding-from-emirates-growth-fund",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Ziina",
+    "domain": "ziina.com",
+    "website": "https://ziina.com",
+    "country": "AE",
+    "city": "Dubai",
+    "industry": "Fintech (payments)",
+    "size": "51-200",
+    "segment": "gulf-digital",
+    "summary": "Payments wallet and merchant tools, building accounts, SME credit and consumer finance products after its Series B. Job boards list backend, platform and mobile roles.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$52m Series B co-led by Altos Ventures and Spice Expeditions; to add virtual IBANs, multi-currency accounts and SME credit",
+        "url": "https://techstartups.com/2026/11/30/dubai-fintech-startup-ziina-raises-52m-in-series-b-funding-after-18x-revenue-growth/",
+        "date": "2026-11-30"
+      },
+      {
+        "type": "hiring",
+        "detail": "Backend, platform, full-stack and Android engineering roles listed on job boards",
+        "url": "https://jobs.mevp.com/companies/ziina/jobs/80637933-senior-platform-engineer-infrastructure",
+        "date": ""
+      }
+    ],
+    "source_url": "https://techstartups.com/2026/11/30/dubai-fintech-startup-ziina-raises-52m-in-series-b-funding-after-18x-revenue-growth/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Smeetz",
+    "domain": "smeetz.com",
+    "website": "https://smeetz.com",
+    "country": "CH",
+    "city": "Lausanne",
+    "industry": "Ticketing and commerce software",
+    "size": "",
+    "segment": "scaleup-hiring",
+    "summary": "Ticketing, payments and marketing platform for leisure and cultural venues. New round ahead of a larger Series A.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "CHF 5.5M Series A2, second closing expected by end of January 2027",
+        "url": "https://www.digitalmusicnews.com/2026/11/23/smeetz-funding-november-2026/",
+        "date": "2026-11-23"
+      }
+    ],
+    "source_url": "https://www.digitalmusicnews.com/2026/11/23/smeetz-funding-november-2026/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Procuros",
+    "domain": "procuros.io",
+    "website": "https://procuros.io",
+    "country": "DE",
+    "city": "Hamburg",
+    "industry": "B2B integration software",
+    "size": "",
+    "segment": "scaleup-hiring",
+    "summary": "Infrastructure for automated B2B trade and supply-chain data exchange. New Series A for expansion and AI development.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "EUR 20M Series A led by XAnge, for AI-native supply chain connectivity and international expansion",
+        "url": "https://tech.eu/2026/10/06/autonomous-b2b-trade-gets-a-boost-as-procuros-raises-eur20m/",
+        "date": "2026-10-06"
+      }
+    ],
+    "source_url": "https://tech.eu/2026/10/06/autonomous-b2b-trade-gets-a-boost-as-procuros-raises-eur20m/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Reonic",
+    "domain": "reonic.com",
+    "website": "https://reonic.com",
+    "country": "DE",
+    "city": "Berlin",
+    "industry": "Renewable energy installer software",
+    "size": "51-200",
+    "segment": "scaleup-hiring",
+    "summary": "AI operating system for solar, battery and heat-pump installers. New Series B to fund AI development and new segments and markets.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "Series B of more than EUR 40M led by Lazard Elaia Capital",
+        "url": "https://sifted.eu/articles/exclusive-reonic-raises-40-million-in-series-b-backed-by-lazard-elaia-capital-and-acton-capital/",
+        "date": "2026-12-01"
+      }
+    ],
+    "source_url": "https://sifted.eu/articles/exclusive-reonic-raises-40-million-in-series-b-backed-by-lazard-elaia-capital-and-acton-capital/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Turbine Kreuzberg",
+    "domain": "turbinekreuzberg.com",
+    "website": "https://turbinekreuzberg.com",
+    "country": "DE",
+    "city": "Berlin",
+    "industry": "Technology agency",
+    "size": "51-200",
+    "segment": "agency-overflow",
+    "summary": "Owner-run technology agency in Berlin (founded 1997) hiring solution architects, developers and delivery staff.",
+    "signals": [
+      {
+        "type": "hiring",
+        "detail": "Open Solution Architect role",
+        "url": "https://www.stepstone.de/stellenangebote--Solution-Architect-Berlin-Deutschland-Turbine-Kreuzberg-GmbH--12890406-inline.html",
+        "date": "2026-10"
+      },
+      {
+        "type": "hiring",
+        "detail": "Open senior developer roles",
+        "url": "https://turbinekreuzberg.com/de/jobs/senior-developer-lead",
+        "date": ""
+      }
+    ],
+    "source_url": "https://www.stepstone.de/stellenangebote--Solution-Architect-Berlin-Deutschland-Turbine-Kreuzberg-GmbH--12890406-inline.html",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Claimlane",
+    "domain": "claimlane.com",
+    "website": "https://claimlane.com",
+    "country": "DK",
+    "city": "Copenhagen",
+    "industry": "Aftersales and warranty software",
+    "size": "",
+    "segment": "ai-product",
+    "summary": "AI agents for warranty claims and product aftersales. Series A to scale in the US.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "EUR 5.6M Series A led by Verb Ventures, with Skagerak Capital and Vendep Capital, to scale AI agents and US operations",
+        "url": "https://tech.eu/2026/11/05/claimlane-bags-eur56m-to-turn-product-claims-into-business-value/",
+        "date": "2026-11-05"
+      }
+    ],
+    "source_url": "https://tech.eu/2026/11/05/claimlane-bags-eur56m-to-turn-product-claims-into-business-value/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Pandektes",
+    "domain": "pandektes.com",
+    "website": "https://pandektes.com",
+    "country": "DK",
+    "city": "Copenhagen",
+    "industry": "Legal data platform",
+    "size": "51-200",
+    "segment": "scaleup-hiring",
+    "summary": "Legal research and data infrastructure. Series A to expand in Europe and North America and open an API to other legal tech firms.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "EUR 13.5M Series A led by Alstin Capital",
+        "url": "https://techfundingnews.com/pandektes-raises-13-5m-series-a-alstin-legal-data-lexisnexis/",
+        "date": "2026-10-05"
+      }
+    ],
+    "source_url": "https://techfundingnews.com/pandektes-raises-13-5m-series-a-alstin-legal-data-lexisnexis/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Axis",
+    "domain": "axisapp.com",
+    "website": "https://axisapp.com",
+    "country": "EG",
+    "city": "Cairo",
+    "industry": "Fintech (digital wallet)",
+    "size": "",
+    "segment": "scaleup-hiring",
+    "summary": "Licensed wallet and business payouts fintech preparing to launch merchant wallet acceptance in early 2027.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$34.5m Series A led by EBRD ($12m equity), with Al Mada Ventures and SANAD Fund for MSME co-leading, to scale its wallet and launch Axis Acceptance in Q1 2027",
+        "url": "https://thepaypers.com/fintech/news/egypts-axis-raises-usd-345-mln-in-ebrd-led-series-a",
+        "date": "2026-12-15"
+      }
+    ],
+    "source_url": "https://www.fintechfutures.com/venture-capital-funding/axis-34-5m-series-a-egypt",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Bokra",
+    "domain": "bokra.com",
+    "website": "https://www.bokra.com",
+    "country": "EG",
+    "city": "Cairo",
+    "industry": "Fintech (Sharia-compliant investing)",
+    "size": "",
+    "segment": "scaleup-hiring",
+    "summary": "Savings and investment app raising a pre-Series A to enter Nigeria in 2027, which means multi-market platform work.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$7.4m pre-Series A led by Sawari Ventures, subject to regulator approval; Nigeria launch targeted H1 2027",
+        "url": "https://www.wamda.com/2026/12/egyptian-fintech-bokra-secures-7-4-million-led-sawari-ventures",
+        "date": "2026-12-16"
+      }
+    ],
+    "source_url": "https://www.wamda.com/2026/12/egyptian-fintech-bokra-secures-7-4-million-led-sawari-ventures",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Trella",
+    "domain": "trella.app",
+    "website": "https://www.trella.app",
+    "country": "EG",
+    "city": "Cairo",
+    "industry": "Logistics software (freight marketplace)",
+    "size": "",
+    "segment": "gulf-digital",
+    "summary": "Digital freight marketplace in Egypt, Saudi Arabia and the UAE, investing in its network and AI logistics tools after new funding.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$22m pre-Series C co-led by Beltone Venture Capital and Verod-Kepple Africa Ventures",
+        "url": "https://www.zawya.com/en/business/trella-pockets-22mln-in-pre-series-c-funding-to-expand-regional-operations-2621605",
+        "date": "2026-11-29"
+      }
+    ],
+    "source_url": "https://www.zawya.com/en/business/trella-pockets-22mln-in-pre-series-c-funding-to-expand-regional-operations-2621605",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Telpark",
+    "domain": "telpark.com",
+    "website": "https://telpark.com",
+    "country": "ES",
+    "city": "Madrid",
+    "industry": "Parking and mobility",
+    "size": "",
+    "segment": "midmarket-modernisation",
+    "summary": "Iberian parking and mobility operator with consumer and business apps. New technology chief joined the management committee.",
+    "signals": [
+      {
+        "type": "leadership",
+        "detail": "New Chief Technology and Information Officer",
+        "url": "https://www.cio.com/article/4260401/alberto-baselga-nuevo-director-de-tecnologia-e-informacion-de-telpark.html",
+        "date": "2026-12"
+      }
+    ],
+    "source_url": "https://www.cio.com/article/4260401/alberto-baselga-nuevo-director-de-tecnologia-e-informacion-de-telpark.html",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Zinco",
+    "domain": "zinco.ai",
+    "website": "https://zinco.ai",
+    "country": "ES",
+    "city": "Madrid",
+    "industry": "AI-enabled professional services",
+    "size": "201-500",
+    "segment": "ai-product",
+    "summary": "Acquires accounting and advisory firms and runs them on its own AI platform. New Series A partly to develop that platform.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "EUR 23.28M (about USD 25M) Series A led by Left Lane Capital, to fund acquisitions and develop its AI platform",
+        "url": "https://www.eu-startups.com/2026/12/madrids-zinco-raises-e23-28-million-in-series-a-funding-to-expand-ai-powered-professional-services-for-european-smes/",
+        "date": "2026-12-15"
+      },
+      {
+        "type": "hiring",
+        "detail": "Open role: Full Stack Engineer",
+        "url": "https://careers.zinco.ai/jobs/full-stack-engineer-af332312-2694-4868-b954-1eb4718cc217",
+        "date": ""
+      }
+    ],
+    "source_url": "https://www.eu-startups.com/2026/12/madrids-zinco-raises-e23-28-million-in-series-a-funding-to-expand-ai-powered-professional-services-for-european-smes/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Dotfile",
+    "domain": "dotfile.com",
+    "website": "https://dotfile.com",
+    "country": "FR",
+    "city": "Paris",
+    "industry": "Compliance software (KYB/AML)",
+    "size": "",
+    "segment": "scaleup-hiring",
+    "summary": "Business verification and anti-money-laundering platform. New Series A supports US expansion.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "USD 12M (about EUR 11M) Series A",
+        "url": "https://www.eu-startups.com/2026/12/paris-based-dotfile-raises-e11-04-million-to-scale-ai-powered-compliance-and-expand-into-the-us/",
+        "date": "2026-12-08"
+      },
+      {
+        "type": "hiring",
+        "detail": "About page links to open positions",
+        "url": "https://www.dotfile.com/about",
+        "date": ""
+      }
+    ],
+    "source_url": "https://www.eu-startups.com/2026/12/paris-based-dotfile-raises-e11-04-million-to-scale-ai-powered-compliance-and-expand-into-the-us/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Hello Pomelo",
+    "domain": "hello-pomelo.com",
+    "website": "https://hello-pomelo.com",
+    "country": "FR",
+    "city": "Paris",
+    "industry": "Digital and software agency",
+    "size": "51-200",
+    "segment": "agency-overflow",
+    "summary": "Web, mobile, data, AI and ERP agency with offices in France and Barcelona, recruiting product staff.",
+    "signals": [
+      {
+        "type": "hiring",
+        "detail": "Product Engineer role in Barcelona",
+        "url": "https://freehire.me/jobs/product-engineer-hello-pomelo-gr5dwbxu",
+        "date": "2026-10-14"
+      }
+    ],
+    "source_url": "https://freehire.me/jobs/product-engineer-hello-pomelo-gr5dwbxu",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Apadmi",
+    "domain": "apadmi.com",
+    "website": "https://apadmi.com",
+    "country": "GB",
+    "city": "Manchester",
+    "industry": "Mobile product agency",
+    "size": "",
+    "segment": "agency-overflow",
+    "summary": "Mobile app agency that recently delivered a major retailer's first native app.",
+    "signals": [
+      {
+        "type": "client_win",
+        "detail": "Built Matalan's first fully native mobile app",
+        "url": "https://retailtechinnovationhub.com/home/2026/10/19/apadmi-works-with-matalan-to-build-clothing-and-homewares-retailers-first-fully-native-mobile-app",
+        "date": "2026-10-19"
+      }
+    ],
+    "source_url": "https://retailtechinnovationhub.com/home/2026/10/19/apadmi-works-with-matalan-to-build-clothing-and-homewares-retailers-first-fully-native-mobile-app",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Leeds Building Society",
+    "domain": "leedsbuildingsociety.co.uk",
+    "website": "https://leedsbuildingsociety.co.uk",
+    "country": "GB",
+    "city": "Leeds",
+    "industry": "Financial services",
+    "size": "",
+    "segment": "midmarket-modernisation",
+    "summary": "Building society replacing its legacy core banking platform with Mambu, a partnership announced in April 2024 with Accenture as implementation partner.",
+    "signals": [
+      {
+        "type": "programme",
+        "detail": "Core banking platform replacement with Mambu under way (partnership announced April 2024; pilot digital savings product live in 2025)",
+        "url": "https://mambu.com/insights/press/leeds-building-society-partners-with-mambu-to-modernise-its-core-banking-systems",
+        "date": "2024-04-19"
+      }
+    ],
+    "source_url": "https://mambu.com/insights/press/leeds-building-society-partners-with-mambu-to-modernise-its-core-banking-systems",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Open GI",
+    "domain": "opengi.co.uk",
+    "website": "https://opengi.co.uk",
+    "country": "GB",
+    "city": "",
+    "industry": "Insurance software",
+    "size": "",
+    "segment": "midmarket-modernisation",
+    "summary": "Software provider to UK general insurance, rebuilding its leadership with a new technology and product chief.",
+    "signals": [
+      {
+        "type": "leadership",
+        "detail": "New Chief Technology and Product Officer appointed (reported October 2026) as part of a technology and product leadership rebuild",
+        "url": "https://insurance-edge.net/2026/10/26/job-moves-and-senior-appointments-26-10-2026/",
+        "date": "2026-10-26"
+      }
+    ],
+    "source_url": "https://insurance-edge.net/2026/10/26/job-moves-and-senior-appointments-26-10-2026/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Teciem",
+    "domain": "teciem.com",
+    "website": "https://teciem.com",
+    "country": "GB",
+    "city": "London",
+    "industry": "Treasury and capital markets software",
+    "size": "",
+    "segment": "midmarket-modernisation",
+    "summary": "Treasury and capital markets software company; new CTO to lead global engineering and platform strategy across AI, cloud and security.",
+    "signals": [
+      {
+        "type": "leadership",
+        "detail": "New Chief Technology Officer appointed in October 2026 to lead global engineering and platform strategy across AI, cloud and security",
+        "url": "https://teciem.com/press/accelerating-growth-with-cto-and-cco-appointment/",
+        "date": "2026-10-01"
+      }
+    ],
+    "source_url": "https://teciem.com/press/accelerating-growth-with-cto-and-cco-appointment/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Waracle",
+    "domain": "waracle.com",
+    "website": "https://waracle.com",
+    "country": "GB",
+    "city": "Dundee",
+    "industry": "Digital product consultancy",
+    "size": "201-500",
+    "segment": "agency-overflow",
+    "summary": "Scottish app and software consultancy with several engineering and QA roles open.",
+    "signals": [
+      {
+        "type": "hiring",
+        "detail": "Mid-level backend developer role; senior backend, DevOps, QA and Head of Engineering roles also listed",
+        "url": "https://jobs.womenintech.co.uk/jobs/583881835-mid-level-backend-developer-at-waracle",
+        "date": "2026-08-25"
+      }
+    ],
+    "source_url": "https://jobs.womenintech.co.uk/jobs/583881835-mid-level-backend-developer-at-waracle",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Tines",
+    "domain": "tines.com",
+    "website": "https://tines.com",
+    "country": "IE",
+    "city": "Dublin",
+    "industry": "Workflow automation software",
+    "size": "",
+    "segment": "scaleup-hiring",
+    "summary": "Workflow and AI automation platform. Has announced 100 new Irish jobs including product and engineering roles.",
+    "signals": [
+      {
+        "type": "hiring",
+        "detail": "100 roles over two years in Ireland across product, engineering, sales and operations (roles over two years, not 100 open vacancies)",
+        "url": "https://www.irishtimes.com/business/2026/10/12/tech-company-tines-to-create-100-jobs-in-ireland-over-two-years-and-open-new-facility/",
+        "date": "2026-10-12"
+      }
+    ],
+    "source_url": "https://www.irishtimes.com/business/2026/10/12/tech-company-tines-to-create-100-jobs-in-ireland-over-two-years-and-open-new-facility/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Sibill",
+    "domain": "sibill.com",
+    "website": "https://sibill.com",
+    "country": "IT",
+    "city": "Milan",
+    "industry": "Accounting and finance software",
+    "size": "51-200",
+    "segment": "scaleup-hiring",
+    "summary": "AI finance and accounting platform for SMEs and accounting firms. New Series B for automation and product development.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "EUR 25.6M Series B",
+        "url": "https://www.fintechfutures.com/venture-capital-funding/sibill-25-6m-series-b",
+        "date": "2026-12-15"
+      },
+      {
+        "type": "hiring",
+        "detail": "Company careers page invites applications for open positions",
+        "url": "https://sibill.com/lavora-con-noi/",
+        "date": ""
+      }
+    ],
+    "source_url": "https://www.fintechfutures.com/venture-capital-funding/sibill-25-6m-series-b",
+    "checked": "2026-12"
+  },
+  {
+    "name": "invoiceQ",
+    "domain": "invoiceq.com",
+    "website": "https://invoiceq.com",
+    "country": "JO",
+    "city": "Amman",
+    "industry": "E-invoicing and tax compliance SaaS",
+    "size": "51-200",
+    "segment": "gulf-digital",
+    "summary": "E-invoicing platform serving businesses across eight Arab markets. New funding for expansion means more tax authority integrations to build.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$5m Series A led by Manara Ventures and Next Ventures",
+        "url": "https://www.wamda.com/2026/11/jordanian-fintech-invoiceq-raises-5-million-oversubscribed-series-a",
+        "date": "2026-11"
+      }
+    ],
+    "source_url": "https://www.wamda.com/2026/11/jordanian-fintech-invoiceq-raises-5-million-oversubscribed-series-a",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Ace Waves",
+    "domain": "acewaves.com",
+    "website": "https://acewaves.com",
+    "country": "LT",
+    "city": "Kaunas",
+    "industry": "AI customer service",
+    "size": "11-50",
+    "segment": "ai-product",
+    "summary": "AI agents for consumer brands' customer support. New funding for US and UK expansion and more engineering and product staff.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "USD 10M round",
+        "url": "https://www.globenewswire.com/news-release/2026/11/30/3411646/0/en/ace-waves-raises-10-million-to-expand-across-the-us-and-uk.html",
+        "date": "2026-11-30"
+      },
+      {
+        "type": "hiring",
+        "detail": "Senior Software Engineer (TypeScript, Node.js, React), Kaunas or Vilnius",
+        "url": "https://www.shecodes.io/jobs/senior-software-engineer-ace-waves-ace5ac",
+        "date": ""
+      }
+    ],
+    "source_url": "https://www.globenewswire.com/news-release/2026/11/30/3411646/0/en/ace-waves-raises-10-million-to-expand-across-the-us-and-uk.html",
+    "checked": "2026-12"
+  },
+  {
+    "name": "GoDutch",
+    "domain": "godutch.com",
+    "website": "https://godutch.com",
+    "country": "NL",
+    "city": "Amsterdam",
+    "industry": "Fintech",
+    "size": "",
+    "segment": "scaleup-hiring",
+    "summary": "Financial operating system for SMEs and freelancers. Raised a Series A to scale and expand into Germany and Spain.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "Series A of more than EUR 12M, over EUR 5M of it crowdfunded",
+        "url": "https://www.eu-startups.com/2026/12/amsterdams-godutch-raises-over-e12-million-in-series-a-including-over-e5-million-crowdfunded-in-24-hours/",
+        "date": "2026-12-16"
+      },
+      {
+        "type": "hiring",
+        "detail": "Open role: Senior Backend Engineer (Fintech Platform), Amsterdam",
+        "url": "https://godutch.teamtailor.com/jobs/7115962-senior-backend-engineer-fintech-platform",
+        "date": ""
+      }
+    ],
+    "source_url": "https://www.eu-startups.com/2026/12/amsterdams-godutch-raises-over-e12-million-in-series-a-including-over-e5-million-crowdfunded-in-24-hours/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Hypersolid",
+    "domain": "hypersolid.com",
+    "website": "https://hypersolid.com",
+    "country": "NL",
+    "city": "Amsterdam",
+    "industry": "Digital agency",
+    "size": "201-500",
+    "segment": "agency-overflow",
+    "summary": "Dutch digital agency group formed in 2024 from Triple, code d'azur, Wonderland and Connect2Crowd; hiring senior full-stack developers.",
+    "signals": [
+      {
+        "type": "hiring",
+        "detail": "Senior Full-Stack Developer (React/Next.js, Node.js, AWS)",
+        "url": "https://careers.hypersolid.com/o/full-stack-developer",
+        "date": ""
+      }
+    ],
+    "source_url": "https://careers.hypersolid.com/o/full-stack-developer",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Viktor",
+    "domain": "viktor.com",
+    "website": "https://viktor.com",
+    "country": "PL",
+    "city": "Warsaw",
+    "industry": "AI agents",
+    "size": "51-200",
+    "segment": "ai-product",
+    "summary": "AI coworker for Slack and Microsoft Teams. USD 100M Series B led by DST Global at a reported USD 2B valuation; about 50+ staff hiring product and engineering roles.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "USD 100M Series B led by DST Global",
+        "url": "https://viktor.com/blog/viktor-series-b",
+        "date": "2026-12-07"
+      },
+      {
+        "type": "hiring",
+        "detail": "Product and engineering roles advertised in Warsaw and Munich",
+        "url": "https://viktor.com/careers/product-manager",
+        "date": ""
+      }
+    ],
+    "source_url": "https://viktor.com/blog/viktor-series-b",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Almosafer",
+    "domain": "almosafer.com",
+    "website": "https://www.almosafer.com",
+    "country": "SA",
+    "city": "Riyadh",
+    "industry": "Travel tech",
+    "size": "",
+    "segment": "gulf-digital",
+    "summary": "Saudi travel company (part of Seera Group) running a cloud ERP and data programme with AI-driven forecasting and automation.",
+    "signals": [
+      {
+        "type": "programme",
+        "detail": "Announced migration of ERP to RISE with SAP on AWS to unify data and add analytics, automation and AI",
+        "url": "https://news.sap.com/mena/2026/09/almosafer-joins-forces-with-sap-and-amazon-web-services-to-accelerate-digital-transformation-power-next-phase-of-growth-in-saudi-arabias-travel-tourism-sector/",
+        "date": "2026-09-01"
+      }
+    ],
+    "source_url": "https://news.sap.com/mena/2026/09/almosafer-joins-forces-with-sap-and-amazon-web-services-to-accelerate-digital-transformation-power-next-phase-of-growth-in-saudi-arabias-travel-tourism-sector/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Autobia",
+    "domain": "autobia.sa",
+    "website": "https://autobia.sa",
+    "country": "SA",
+    "city": "Dammam",
+    "industry": "B2B auto parts marketplace",
+    "size": "",
+    "segment": "gulf-digital",
+    "summary": "B2B auto parts procurement, logistics and financing platform. Series A funds expansion, fulfilment and dynamic pricing technology.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$12m Series A led by Artal Capital",
+        "url": "https://www.wamda.com/2026/10/saudi-autotech-autobia-raises-12-million-series-a-led-artal-capital",
+        "date": "2026-10-11"
+      }
+    ],
+    "source_url": "https://www.wamda.com/2026/10/saudi-autotech-autobia-raises-12-million-series-a-led-artal-capital",
+    "checked": "2026-12"
+  },
+  {
+    "name": "erad",
+    "domain": "erad.co",
+    "website": "https://erad.co",
+    "country": "SA",
+    "city": "Riyadh",
+    "industry": "Fintech (SME financing)",
+    "size": "",
+    "segment": "gulf-digital",
+    "summary": "Sharia-compliant SME financing platform in Saudi Arabia and the UAE, scaling across the GCC after its Series A.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$22m Series A led by MEVP",
+        "url": "https://erad.co/en/blog/erad-raises-22-million-series-a-led-by-mevp",
+        "date": "2026-09-28"
+      }
+    ],
+    "source_url": "https://erad.co/en/blog/erad-raises-22-million-series-a-led-by-mevp",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Foodics",
+    "domain": "foodics.com",
+    "website": "https://www.foodics.com",
+    "country": "SA",
+    "city": "Riyadh",
+    "industry": "Restaurant tech SaaS",
+    "size": "501-1000",
+    "segment": "ai-product",
+    "summary": "Restaurant management and payments platform hiring for AI agent infrastructure and AI-assisted testing.",
+    "signals": [
+      {
+        "type": "hiring",
+        "detail": "AI Evaluation Engineer",
+        "url": "https://apply.workable.com/foodics/j/847E8362C4/",
+        "date": "2026-12-07"
+      },
+      {
+        "type": "hiring",
+        "detail": "AI Engineer to build backend services for Foodics AI agents",
+        "url": "https://freehire.me/jobs/ai-engineer-foodics-dtw4kbow",
+        "date": "2026-10-14"
+      }
+    ],
+    "source_url": "https://apply.workable.com/foodics/j/847E8362C4/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Hazen.ai",
+    "domain": "hazen.ai",
+    "website": "https://hazen.ai",
+    "country": "SA",
+    "city": "",
+    "industry": "AI computer vision (road safety)",
+    "size": "11-50",
+    "segment": "ai-product",
+    "summary": "Computer vision systems for traffic monitoring and enforcement. Series A funds platform development, international expansion and team growth.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "Series A led by IMPACT46 (undisclosed per Wamda; some outlets report $8m)",
+        "url": "https://www.wamda.com/2026/12/saudi-deeptech-hazenai-raises-series-a-funding-led-impact46",
+        "date": "2026-12-14"
+      }
+    ],
+    "source_url": "https://www.wamda.com/2026/12/saudi-deeptech-hazenai-raises-series-a-funding-led-impact46",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Mawj",
+    "domain": "mawj.ai",
+    "website": "https://mawj.ai",
+    "country": "SA",
+    "city": "Riyadh",
+    "industry": "AI customer service",
+    "size": "",
+    "segment": "ai-product",
+    "summary": "Arabic and English AI voice and messaging agents for customer service, integrating with client systems. Fresh Series A to scale.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "Series A led by SEEDRA Ventures with Impact46 and Sharaka Capital",
+        "url": "https://tbreak.com/mawj-series-a-ai-customer-service/",
+        "date": "2026-11-26"
+      }
+    ],
+    "source_url": "https://tbreak.com/mawj-series-a-ai-customer-service/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Mnzil",
+    "domain": "mnzil.com",
+    "website": "https://mnzil.com",
+    "country": "SA",
+    "city": "",
+    "industry": "Proptech (workforce housing)",
+    "size": "",
+    "segment": "gulf-digital",
+    "summary": "Workforce housing platform bundling accommodation, transport and catering. Rapid growth after a large Series B suggests platform build-out.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$61.4m Series B led by BECO Capital",
+        "url": "https://www.wamda.com/2026/12/saudi-proptech-mnzil-secures-61-4-million-series-b-led-beco-capital",
+        "date": "2026-12-16"
+      }
+    ],
+    "source_url": "https://www.wamda.com/2026/12/saudi-proptech-mnzil-secures-61-4-million-series-b-led-beco-capital",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Moneymoon",
+    "domain": "moneymoon.sa",
+    "website": "https://moneymoon.sa",
+    "country": "SA",
+    "city": "Riyadh",
+    "industry": "Fintech (P2P lending)",
+    "size": "",
+    "segment": "gulf-digital",
+    "summary": "Sharia-compliant peer-to-peer consumer lending platform investing in AI credit assessment and new financing products.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "SAR 23m (about $6m) Series A led by SIB Capital's fund",
+        "url": "https://www.wamda.com/2026/12/saudi-arabia-moneymoon-raises-6-million-scale-p2p-lending",
+        "date": "2026-12-20"
+      }
+    ],
+    "source_url": "https://www.wamda.com/2026/12/saudi-arabia-moneymoon-raises-6-million-scale-p2p-lending",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Salla",
+    "domain": "salla.com",
+    "website": "https://salla.com",
+    "country": "SA",
+    "city": "Makkah",
+    "industry": "E-commerce SaaS",
+    "size": "",
+    "segment": "ai-product",
+    "summary": "E-commerce store platform with a dedicated AI team and several engineering openings, while reportedly preparing for a 2027 listing.",
+    "signals": [
+      {
+        "type": "hiring",
+        "detail": "Senior AI Fullstack Engineer (TypeScript/React) for the Salla AI team",
+        "url": "https://apply.workable.com/salla/jobs/view/625C569F92.md",
+        "date": "2026-12-21"
+      },
+      {
+        "type": "hiring",
+        "detail": "Engineering Manager, Catalog",
+        "url": "https://apply.workable.com/salla/jobs/view/BFD45F914F.md",
+        "date": "2026-07-23"
+      }
+    ],
+    "source_url": "https://apply.workable.com/salla/jobs/view/625C569F92.md",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Sirdab",
+    "domain": "sirdab.co",
+    "website": "https://sirdab.co",
+    "country": "SA",
+    "city": "Riyadh",
+    "industry": "Logistics platform",
+    "size": "",
+    "segment": "gulf-digital",
+    "summary": "Platform for warehousing, trucking and e-commerce fulfilment, expanding across the GCC after its Series A.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$10m Series A co-led by Elm and BECO Capital",
+        "url": "https://www.wamda.com/en/2026/09/sirdab-raises-10-million-series-expand-gcc",
+        "date": "2026-09-06"
+      }
+    ],
+    "source_url": "https://www.wamda.com/en/2026/09/sirdab-raises-10-million-series-expand-gcc",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Tandem Health",
+    "domain": "tandemhealth.ai",
+    "website": "https://tandemhealth.ai",
+    "country": "SE",
+    "city": "Stockholm",
+    "industry": "Healthcare AI",
+    "size": "201-500",
+    "segment": "ai-product",
+    "summary": "AI clinical assistant expanding into an AI-native clinic operating system across Europe.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "USD 100M Series B",
+        "url": "https://tech.eu/2026/09/14/swedish-healthtech-tandem-health-scores-100m-series-b-led-by-eus-eur5bn-tech-startup-fund/",
+        "date": "2026-09-14"
+      }
+    ],
+    "source_url": "https://tech.eu/2026/09/14/swedish-healthtech-tandem-health-scores-100m-series-b-led-by-eus-eur5bn-tech-startup-fund/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "AscellaHealth",
+    "domain": "ascellahealth.com",
+    "website": "https://ascellahealth.com",
+    "country": "US",
+    "city": "Berwyn, PA",
+    "industry": "Specialty pharmacy services",
+    "size": "",
+    "segment": "midmarket-modernisation",
+    "summary": "Specialty pharmacy and healthcare services company shifting to a connected technology platform, with a newly created CTO role.",
+    "signals": [
+      {
+        "type": "leadership",
+        "detail": "Created a Chief Technology Officer role covering platform development, data strategy and architecture",
+        "url": "https://www.mychesco.com/a/news/business/executives/ascellahealth-creates-cto-role-to-drive-platform-expansion/",
+        "date": "2026-09"
+      }
+    ],
+    "source_url": "https://www.mychesco.com/a/news/business/executives/ascellahealth-creates-cto-role-to-drive-platform-expansion/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Assembly Health",
+    "domain": "assembly.health",
+    "website": "https://assembly.health",
+    "country": "US",
+    "city": "Chicago, IL",
+    "industry": "Healthcare revenue cycle management",
+    "size": "",
+    "segment": "midmarket-modernisation",
+    "summary": "Tech-enabled revenue cycle services firm that has grown by acquisition. A new CTO leads AI, software engineering and platform modernisation.",
+    "signals": [
+      {
+        "type": "leadership",
+        "detail": "New Chief Technology Officer appointed over engineering, AI, data and modernisation",
+        "url": "https://assembly.health/assembly-health-appoints-david-millen-as-chief-technology-officer/",
+        "date": "2026-08-06"
+      }
+    ],
+    "source_url": "https://assembly.health/assembly-health-appoints-david-millen-as-chief-technology-officer/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Atomic Object",
+    "domain": "atomicobject.com",
+    "website": "https://atomicobject.com",
+    "country": "US",
+    "city": "Grand Rapids, MI",
+    "industry": "Custom software consultancy",
+    "size": "100+",
+    "segment": "agency-overflow",
+    "summary": "Employee-owned software design and development consultancy with offices in Michigan, Chicago and Raleigh. Is recruiting developer-consultants.",
+    "signals": [
+      {
+        "type": "hiring",
+        "detail": "Careers page recruits developers and developer-consultants for Grand Rapids, Ann Arbor, Raleigh and Chicago; senior postings seen on job boards, some since removed",
+        "url": "https://atomicobject.com/careers",
+        "date": ""
+      }
+    ],
+    "source_url": "https://atomicobject.com/careers",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Axle",
+    "domain": "axle.insure",
+    "website": "https://axle.insure",
+    "country": "US",
+    "city": "Atlanta, GA",
+    "industry": "Insurtech",
+    "size": "",
+    "segment": "scaleup-hiring",
+    "summary": "AI-native insurance clearinghouse with teams in Atlanta and New York. Series A is meant to expand engineering and go-to-market.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$17.5M Series A led by Base10 Partners; plans to expand engineering and go-to-market teams",
+        "url": "https://www.axle.insure/blog/announcing-our-17-5m-series-a-led-by-base10",
+        "date": "2026-08-11"
+      },
+      {
+        "type": "hiring",
+        "detail": "Reported plan to grow headcount and the Atlanta team",
+        "url": "https://hypepotamus.com/axle-series-a-hiring-atlanta/",
+        "date": "2026-08"
+      }
+    ],
+    "source_url": "https://www.axle.insure/blog/announcing-our-17-5m-series-a-led-by-base10",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Cedar",
+    "domain": "cedar.com",
+    "website": "https://cedar.com",
+    "country": "US",
+    "city": "New York, NY",
+    "industry": "Healthcare billing software",
+    "size": "",
+    "segment": "ai-product",
+    "summary": "Patient financial engagement platform for healthcare providers. Launched a suite of AI billing agents and says it is actively deploying new agentic workflows.",
+    "signals": [
+      {
+        "type": "launch",
+        "detail": "Launched the Kora Platform, a suite of AI agents for patient billing by voice and text",
+        "url": "https://hitconsultant.net/2026/08/13/cedar-launches-kora-platform-agentic-patient-financial-engagement/",
+        "date": "2026-08-13"
+      }
+    ],
+    "source_url": "https://hitconsultant.net/2026/08/13/cedar-launches-kora-platform-agentic-patient-financial-engagement/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Classy Llama",
+    "domain": "classyllama.com",
+    "website": "https://classyllama.com",
+    "country": "US",
+    "city": "Springfield, MO",
+    "industry": "E-commerce agency",
+    "size": "",
+    "segment": "agency-overflow",
+    "summary": "Replatforming agency for mid-market e-commerce on Adobe Commerce and Shopify. Is integrating an acquired agency, which adds B2B and automotive commerce work.",
+    "signals": [
+      {
+        "type": "launch",
+        "detail": "Acquired FindCanary, a Wisconsin ecommerce agency; deal effective 1 October 2026, with team integration through end of 2026",
+        "url": "https://www.prweb.com/releases/classy-llama-acquires-findcanary-strengthening-its-position-as-a-leading-ecommerce-agency-302958292.html",
+        "date": "2026-10-01"
+      }
+    ],
+    "source_url": "https://www.prweb.com/releases/classy-llama-acquires-findcanary-strengthening-its-position-as-a-leading-ecommerce-agency-302958292.html",
+    "checked": "2026-12"
+  },
+  {
+    "name": "DataBahn",
+    "domain": "databahn.ai",
+    "website": "https://databahn.ai",
+    "country": "US",
+    "city": "Dallas, TX",
+    "industry": "Data pipeline software",
+    "size": "",
+    "segment": "ai-product",
+    "summary": "Agentic data pipeline platform for security and observability data. Series B is going into R&D and product.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$40M Series B led by Insight Partners to accelerate R&D and product innovation",
+        "url": "https://www.databahn.ai/press-releases/databahn-raises-40-million-series-b-led-by-insight-partners",
+        "date": "2026-07-30"
+      }
+    ],
+    "source_url": "https://www.databahn.ai/press-releases/databahn-raises-40-million-series-b-led-by-insight-partners",
+    "checked": "2026-12"
+  },
+  {
+    "name": "DockYard",
+    "domain": "dockyard.com",
+    "website": "https://dockyard.com",
+    "country": "US",
+    "city": "Boston, MA",
+    "industry": "Digital product consultancy",
+    "size": "",
+    "segment": "agency-overflow",
+    "summary": "Remote-first product consultancy for web and mobile apps. A contract senior React Native role suggests it is topping up capacity with contractors.",
+    "signals": [
+      {
+        "type": "hiring",
+        "detail": "Posting for Sr. React Native Developer (Contract), remote in the US",
+        "url": "https://dockyard.breezy.hr/p/f98d8a302ca6-sr-react-native-developer-contract",
+        "date": ""
+      }
+    ],
+    "source_url": "https://dockyard.breezy.hr/p/f98d8a302ca6-sr-react-native-developer-contract",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Earnix",
+    "domain": "earnix.com",
+    "website": "https://earnix.com",
+    "country": "US",
+    "city": "Boston, MA",
+    "industry": "Insurance pricing and underwriting software",
+    "size": "",
+    "segment": "ai-product",
+    "summary": "Pricing, rating and underwriting software for insurers. Launched a catalogue of AI agents on its orchestration platform.",
+    "signals": [
+      {
+        "type": "launch",
+        "detail": "Launched Agent Hub with more than 25 insurance-specific AI agents and apps",
+        "url": "https://earnix.com/newsroom/press-releases/earnix-brings-agentic-ai-to-insurance-decisioning/",
+        "date": "2026-09-17"
+      }
+    ],
+    "source_url": "https://earnix.com/newsroom/press-releases/earnix-brings-agentic-ai-to-insurance-decisioning/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Gather AI",
+    "domain": "gather.ai",
+    "website": "https://gather.ai",
+    "country": "US",
+    "city": "Pittsburgh, PA",
+    "industry": "Warehouse automation software",
+    "size": "51-200",
+    "segment": "scaleup-hiring",
+    "summary": "Computer-vision inventory monitoring for warehouses using drones and material handling equipment. Has a range of engineering postings following a Series B raised to hire engineers.",
+    "signals": [
+      {
+        "type": "hiring",
+        "detail": "Job board shows postings including Senior/Staff Full Stack Engineer, Senior ML Engineer and Senior Frontend Engineer",
+        "url": "https://job-boards.greenhouse.io/gatherai/jobs/5185947007",
+        "date": ""
+      },
+      {
+        "type": "funding",
+        "detail": "$40M Series B to expand customers and hire more engineers (older than the six-month window)",
+        "url": "https://techcrunch.com/2026/02/09/gather-ai-maker-of-curious-warehouse-drones-lands-40m-led-by-keith-blocks-firm/",
+        "date": "2026-02-09"
+      }
+    ],
+    "source_url": "https://job-boards.greenhouse.io/gatherai/jobs/5185947007",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Go.AI",
+    "domain": "go.ai",
+    "website": "https://go.ai",
+    "country": "US",
+    "city": "Chicago, IL",
+    "industry": "On-premises AI infrastructure",
+    "size": "",
+    "segment": "scaleup-hiring",
+    "summary": "On-premises AI hardware and software for regulated industries. Series A is earmarked for growing engineering headcount.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$85M Series A led by Updata Partners, to expand engineering, product and go-to-market",
+        "url": "https://go.ai/company/press/series-a-funding",
+        "date": "2026-09-22"
+      },
+      {
+        "type": "hiring",
+        "detail": "Announced acquisition of Choji.ai to add agent technology and engineering talent; Series A funding engineering team expansion",
+        "url": "https://go.ai/company/press/go-ai-to-acquire-choji",
+        "date": "2026-12-17"
+      }
+    ],
+    "source_url": "https://go.ai/company/press/series-a-funding",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Hatz AI",
+    "domain": "hatz.ai",
+    "website": "https://hatz.ai",
+    "country": "US",
+    "city": "New York, NY",
+    "industry": "AI platform for managed service providers",
+    "size": "",
+    "segment": "scaleup-hiring",
+    "summary": "AI platform that managed service providers resell to small and medium businesses. Raised a Series A to recruit engineering and research talent.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$24M Series A led by Nadia Partners, funding platform development and engineering hiring",
+        "url": "https://pulse2.com/hatz-ai-24-million-series-a-expands-ai-platform-for-managed-service-providers/",
+        "date": "2026-11-12"
+      },
+      {
+        "type": "hiring",
+        "detail": "Open roles include Senior Software Engineer, Fullstack and Forward Deployed Engineer",
+        "url": "https://www.hatz.ai/en/job-post-senior-engineer",
+        "date": ""
+      }
+    ],
+    "source_url": "https://pulse2.com/hatz-ai-24-million-series-a-expands-ai-platform-for-managed-service-providers/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Kalepa",
+    "domain": "kalepa.com",
+    "website": "https://kalepa.com",
+    "country": "US",
+    "city": "New York, NY",
+    "industry": "Insurance underwriting software",
+    "size": "",
+    "segment": "scaleup-hiring",
+    "summary": "AI underwriting platform for commercial insurers. Raised a Series B, is reported to plan doubling headcount in 2027 and lists engineering roles.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$75M Series B at a $470M valuation led by Updata Partners",
+        "url": "https://kalepa.com/news-posts/kalepa-raises-75-million-series-b",
+        "date": "2026-11-05"
+      },
+      {
+        "type": "hiring",
+        "detail": "Careers page lists Staff Applied AI Engineer, Director of Engineering and Senior Backend Software Engineer",
+        "url": "https://kalepa.com/careers",
+        "date": ""
+      }
+    ],
+    "source_url": "https://kalepa.com/news-posts/kalepa-raises-75-million-series-b",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Keller Logistics Group",
+    "domain": "kellerlogistics.com",
+    "website": "https://kellerlogistics.com",
+    "country": "US",
+    "city": "Defiance, OH",
+    "industry": "Third-party logistics",
+    "size": "",
+    "segment": "midmarket-modernisation",
+    "summary": "Asset-based 3PL with trucking, warehousing and freight affiliates. Appointed a CTO to set technology strategy across all of them.",
+    "signals": [
+      {
+        "type": "leadership",
+        "detail": "New Chief Technology Officer appointed to lead technology strategy and execution across four operating companies",
+        "url": "https://www.prnewswire.com/news-releases/keller-logistics-group-names-mel-hudson-nowak-chief-technology-officer-to-drive-3pl-innovation-302838314.html",
+        "date": "2026-07-30"
+      }
+    ],
+    "source_url": "https://www.prnewswire.com/news-releases/keller-logistics-group-names-mel-hudson-nowak-chief-technology-officer-to-drive-3pl-innovation-302838314.html",
+    "checked": "2026-12"
+  },
+  {
+    "name": "LERETA",
+    "domain": "lereta.com",
+    "website": "https://lereta.com",
+    "country": "US",
+    "city": "Pomona, CA",
+    "industry": "Mortgage tax and flood services",
+    "size": "",
+    "segment": "midmarket-modernisation",
+    "summary": "Property tax and flood data services for mortgage lenders. A new CTO is charged with platform modernisation, cloud and AI-enabled engineering.",
+    "signals": [
+      {
+        "type": "leadership",
+        "detail": "New Chief Technology Officer appointed to lead platform modernisation and cloud strategy",
+        "url": "https://www.citybiz.co/article/892453/lereta-names-khurram-malik-cto-to-lead-technology-modernization/",
+        "date": "2026-08-19"
+      }
+    ],
+    "source_url": "https://www.citybiz.co/article/892453/lereta-names-khurram-malik-cto-to-lead-technology-modernization/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Mutual Benefit Group",
+    "domain": "mutualbenefitgroup.com",
+    "website": "https://mutualbenefitgroup.com",
+    "country": "US",
+    "city": "Huntingdon, PA",
+    "industry": "Property and casualty insurance",
+    "size": "",
+    "segment": "midmarket-modernisation",
+    "summary": "Regional mutual insurer building a new cloud core platform and entering a new state, which implies integration and delivery work.",
+    "signals": [
+      {
+        "type": "programme",
+        "detail": "Selected Duck Creek policy, billing, producer portal and data products for a greenfield platform, launching in Delaware",
+        "url": "https://www.duckcreek.com/resource/press-releases/mutual-benefit-group-selects-duck-creek-to-power-greenfield-platform/",
+        "date": "2026-10-27"
+      }
+    ],
+    "source_url": "https://www.duckcreek.com/resource/press-releases/mutual-benefit-group-selects-duck-creek-to-power-greenfield-platform/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "North.cloud",
+    "domain": "north.cloud",
+    "website": "https://north.cloud",
+    "country": "US",
+    "city": "New York, NY",
+    "industry": "Cloud and AI spend management",
+    "size": "11-50",
+    "segment": "scaleup-hiring",
+    "summary": "Platform for monitoring and optimising cloud, AI and data spend. Says it is scaling engineering and product after its Series B.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$60M Series B led by PeakSpan Capital",
+        "url": "https://north.cloud/blog/north-series-b",
+        "date": "2026-10-15"
+      },
+      {
+        "type": "hiring",
+        "detail": "Company states it is hiring across engineering, product and go-to-market",
+        "url": "https://north.cloud/blog/north-series-b",
+        "date": "2026-10"
+      }
+    ],
+    "source_url": "https://north.cloud/blog/north-series-b",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Parts Town",
+    "domain": "partstown.com",
+    "website": "https://partstown.com",
+    "country": "US",
+    "city": "Addison, IL",
+    "industry": "Parts distribution and e-commerce",
+    "size": "",
+    "segment": "midmarket-modernisation",
+    "summary": "Technology-driven distributor of OEM equipment parts. A new CIO takes over technology strategy, including automation and AI tools.",
+    "signals": [
+      {
+        "type": "leadership",
+        "detail": "New Chief Information Officer appointed to develop and execute technology strategy",
+        "url": "https://www.digitalcommerce360.com/2026/10/21/parts-town-cio/",
+        "date": "2026-10-21"
+      }
+    ],
+    "source_url": "https://www.digitalcommerce360.com/2026/10/21/parts-town-cio/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "RapidCanvas",
+    "domain": "rapidcanvas.ai",
+    "website": "https://rapidcanvas.ai",
+    "country": "US",
+    "city": "Austin, TX",
+    "industry": "Enterprise AI platform",
+    "size": "51-200",
+    "segment": "ai-product",
+    "summary": "Builds and runs AI applications for enterprises. Raised a Series B for field AI engineering and go-to-market, and then announced an acquisition.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$29M Series B led by Vertex Ventures SEA & India; investing in field AI engineering in the US, Brazil and India",
+        "url": "https://www.rapidcanvas.ai/newsroom/rapidcanvas-raises-29m-series-b-to-bring-fortune-100-grade-ai-to-every-enterprise",
+        "date": "2026-10-16"
+      },
+      {
+        "type": "launch",
+        "detail": "Acquired Entytle, an industrial aftermarket AI company",
+        "url": "https://www.rapidcanvas.ai/newsroom/rapidcanvas-acquires-entytle-to-bring-ai-driven-execution-to-the-industrial-aftermarket",
+        "date": "2026-10"
+      }
+    ],
+    "source_url": "https://www.rapidcanvas.ai/newsroom/rapidcanvas-raises-29m-series-b-to-bring-fortune-100-grade-ai-to-every-enterprise",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Simplistic",
+    "domain": "simplistic.com",
+    "website": "https://simplistic.com",
+    "country": "US",
+    "city": "Denver, CO",
+    "industry": "E-commerce consultancy",
+    "size": "",
+    "segment": "agency-overflow",
+    "summary": "Shopify Plus and agentic commerce consultancy that took private equity investment and is expanding by acquisition.",
+    "signals": [
+      {
+        "type": "launch",
+        "detail": "Acquired Tiide Commerce (Amazon and TikTok Shop agency), first acquisition since Rallyday Partners invested",
+        "url": "https://pulse2.com/simplistic-acquires-tiide-commerce-to-expand-amazon-and-tiktok-shop-services/",
+        "date": "2026-09-21"
+      }
+    ],
+    "source_url": "https://pulse2.com/simplistic-acquires-tiide-commerce-to-expand-amazon-and-tiktok-shop-services/",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Stuut",
+    "domain": "stuut.ai",
+    "website": "https://stuut.ai",
+    "country": "US",
+    "city": "New York, NY",
+    "industry": "Accounts receivable automation",
+    "size": "51-200",
+    "segment": "ai-product",
+    "summary": "AI agents for order-to-cash: collections, cash application and disputes. Series B funds expansion into further financial workflows.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$52.5M Series B led by Insight Partners, ten months after its Series A",
+        "url": "https://www.stuut.ai/blog/why-we-raised-series-b",
+        "date": "2026-10-07"
+      }
+    ],
+    "source_url": "https://www.stuut.ai/blog/why-we-raised-series-b",
+    "checked": "2026-12"
+  },
+  {
+    "name": "Yardstik",
+    "domain": "yardstik.com",
+    "website": "https://yardstik.com",
+    "country": "US",
+    "city": "Minneapolis, MN",
+    "industry": "Workforce screening software",
+    "size": "",
+    "segment": "scaleup-hiring",
+    "summary": "Background screening and post-hire monitoring platform. New Series B funds further product development in fraud prevention and monitoring; no engineering openings were confirmed.",
+    "signals": [
+      {
+        "type": "funding",
+        "detail": "$30M Series B led by Harbert Growth Partners to accelerate new fraud prevention and monitoring technology",
+        "url": "https://yardstik.com/news-articles/yardstik-raises-30m-in-series-b/",
+        "date": "2026-08-27"
+      }
+    ],
+    "source_url": "https://yardstik.com/news-articles/yardstik-raises-30m-in-series-b/",
+    "checked": "2026-12"
+  }
+]

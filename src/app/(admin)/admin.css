@@ -68,6 +68,9 @@
   --sidebar-accent: #2e1239;
   --sidebar-accent-foreground: #ffffff;
   --sidebar-border: #34183f;
+  --sidebar-primary: var(--lilac);
+  --sidebar-primary-foreground: var(--aubergine-ink);
+  --sidebar-ring: #b9a3cc;
 }
 
 @theme inline {
@@ -115,6 +118,9 @@
   --color-sidebar-accent: var(--sidebar-accent);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
 }
 
 @layer base {
@@ -128,3 +134,4 @@
     @apply bg-background text-foreground font-sans antialiased;
   }
 }
+

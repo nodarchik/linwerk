@@ -19,6 +19,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // shadcn/ui components are added by its CLI (npx shadcn add) and kept as shipped, so that they can be updated
+    // the same way; they are not held to this project's lint rules.
+    "src/components/ui/**",
+    "src/hooks/use-mobile.ts",
   ]),
 ]);
 

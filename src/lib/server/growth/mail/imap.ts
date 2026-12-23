@@ -10,6 +10,9 @@ export interface Cursor {
   lastUid: number;
 }
 
+/** A message with its number in the mailbox, by which a person can find it there. */
+export type FetchedMail = RawMail & { uid?: number };
+
 const HEADERS = [
   "auto-submitted",
   "precedence",
@@ -67,7 +70,7 @@ export async function fetchNew(
   box: Mailbox,
   cursor: Cursor | null,
   limit = 40,
-): Promise<{ mails: RawMail[]; cursor: Cursor }> {
+): Promise<{ mails: FetchedMail[]; cursor: Cursor }> {
   if (!box.imap) throw new Error(`${box.address} has no IMAP server configured`);
   const client = new ImapFlow({
     host: box.imap.host,
@@ -93,7 +96,7 @@ export async function fetchNew(
         return { mails: [], cursor: { uidValidity, lastUid: end } };
       if (end <= cursor.lastUid) return { mails: [], cursor };
 
-      const mails: RawMail[] = [];
+      const mails: FetchedMail[] = [];
       let lastUid = cursor.lastUid;
       const to = Math.min(end, cursor.lastUid + limit);
       for await (const msg of client.fetch(
@@ -107,7 +110,7 @@ export async function fetchNew(
         const received = msg.internalDate instanceof Date ? msg.internalDate : undefined;
         try {
           const mail = await toRawMail(msg.source, box.address, received);
-          if (mail) mails.push(mail);
+          if (mail) mails.push({ ...mail, uid: msg.uid });
         } catch (err) {
           // A message that cannot be parsed never will be; stopping here would hide everything after it.
           console.error(`[growth] message ${msg.uid} in ${box.address} could not be read`, err);

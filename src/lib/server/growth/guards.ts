@@ -1,6 +1,6 @@
 import "server-only";
 import { judgeRecipient } from "@/lib/growth/compliance";
-import { isRoleAddress } from "@/lib/growth/compliance-rules";
+import { mailboxKind } from "@/lib/growth/compliance-rules";
 import { lintEmail } from "@/lib/growth/quality";
 import type { Settings } from "@/lib/growth/settings";
 import type { Company, Contact, GuardVerdict } from "@/lib/growth/types";
@@ -21,8 +21,9 @@ export async function checkRecipient(
   const { contact, company } = target;
   const [suppressed, othersContacted] = await Promise.all([
     contact.email ? isSuppressed(contact.email) : null,
-    // Only a first email opens a new conversation at the company, so only that one counts against the limit.
-    step === 0 && !o.isReply ? contactedAtCompany(company.id, contact.id) : 0,
+    // Only a first email opens a new conversation at the company, so only that one counts against the limit. Drafts
+    // that wait for approval count too, or a run would write to more people there than may be written to.
+    step === 0 && !o.isReply ? contactedAtCompany(company.id, contact.id, { drafts: true }) : 0,
   ]);
   return judgeRecipient(
     { contact, company, step, suppressed, othersContacted, isReply: o.isReply },
@@ -30,9 +31,12 @@ export async function checkRecipient(
   );
 }
 
-/** Whether an address is read by whoever is on duty and not by one known person. */
+/**
+ * Whether an address is read by whoever is on duty and not by one known person, so that it is greeted without a name.
+ * This is about the words of a message only: whether it may be sent at all never rests on the "role" label.
+ */
 export const isSharedMailbox = (c: Pick<Contact, "email" | "email_kind" | "full_name">) =>
-  c.email !== null && (c.email_kind === "role" || !c.full_name || isRoleAddress(c.email));
+  c.email !== null && (c.email_kind === "role" || !c.full_name || mailboxKind(c.email) !== "named");
 
 /**
  * What is known about a company in words, for the claim check: a figure found here is theirs and may be quoted.

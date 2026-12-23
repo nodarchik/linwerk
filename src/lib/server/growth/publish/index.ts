@@ -4,7 +4,7 @@ import { getArticle } from "@/data/articles";
 import type { Settings } from "@/lib/growth/settings";
 import type { ContentItem } from "@/lib/growth/types";
 import { kvGet, kvSet } from "../db";
-import { dueBy, getContent, holdFailedPublish, markPublished } from "../store/content";
+import { DEMO_AUTHOR, dueBy, getContent, holdFailedPublish, markPublished } from "../store/content";
 import { acquireLease, logEvent, releaseLease } from "../store/runs";
 import { isKilled } from "../store/settings";
 import { hasLinkedIn, LinkedInError, publishLinkedInPost } from "./linkedin";
@@ -117,6 +117,19 @@ async function publishPost(item: ContentItem, report: PublishReport, o: Options)
   });
 }
 
+/**
+ * Publishes one approved piece and adds the outcome to the report. publishDue is the way in: it holds the lease and
+ * checks the kill switch. This is exported because it is the last gate before the site and LinkedIn, and the refusal
+ * of demo content must hold whoever calls it.
+ */
+export async function publishItem(item: ContentItem, report: PublishReport, o: Options = {}) {
+  if (item.author === DEMO_AUTHOR) {
+    report.errors.push(`${item.title}: demo content is never published`);
+    return;
+  }
+  return item.channel === "blog" ? publishArticle(item, report, o) : publishPost(item, report, o);
+}
+
 /** Publishes what is due. A failure is reported and logged, and the other pieces still go out. */
 export async function publishDue(settings: Settings, o: Options = {}): Promise<PublishReport> {
   const report: PublishReport = { blog: 0, linkedin: 0, waiting: 0, errors: [] };
@@ -138,12 +151,8 @@ export async function publishDue(settings: Settings, o: Options = {}): Promise<P
         }
         // Read again for each piece: the switch may be thrown while a run is under way.
         if (await isKilled()) return { ...report, skipped: stopped };
-        if (item.channel === "blog") {
-          await publishArticle(item, report, o);
-        } else {
-          posts++;
-          await publishPost(item, report, o);
-        }
+        if (item.channel === "linkedin") posts++;
+        await publishItem(item, report, o);
       } catch (err) {
         report.errors.push(`${item.title}: ${message(err)}`);
         await note(item, "content.failed", `Publishing "${item.title}" failed: ${message(err)}`)

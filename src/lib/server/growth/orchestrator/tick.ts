@@ -6,6 +6,7 @@ import { ensureSchema, kvGet, kvSet } from "../db";
 import { pollInboxes, type InboundReport } from "../mail/inbound";
 import { sendDue, type SendReport } from "../mail/sender";
 import { publishDue, type PublishReport } from "../publish";
+import { comeBacksDaily, purgeDaily, type ComeBackReport, type PurgeReport } from "../retention";
 import { createHandoff, unreadReplies } from "../store/emails";
 import { abandonedQuestions, fillReport } from "../store/reports";
 import { claimRunnable, dropStaleJobs, jobCounts, recoverStuck, spendToday } from "../store/runs";
@@ -40,6 +41,8 @@ interface Steps {
   inbox: InboundReport;
   send: SendReport;
   publish: PublishReport;
+  retention: PurgeReport;
+  comeBacks: ComeBackReport;
   plan: { queued: string[] };
   run: { jobs: number };
   leftovers: { repliesHandedOver: number; questionsClosed: number };
@@ -129,6 +132,9 @@ export async function tick(o: TickOptions = {}): Promise<TickReport> {
   await step("inbox", () => pollInboxes(o.inbox));
   await step("send", () => sendDue(settings, { now: o.now, ...o.send }));
   await step("publish", () => publishDue(settings, { now: o.now, ...o.publish }));
+  // Once a day each. After the mail is read, so that a reply that has just come in keeps its writer's details.
+  await step("retention", () => purgeDaily(settings, o.now));
+  await step("comeBacks", () => comeBacksDaily(settings, o.now));
 
   // Without a model nothing is planned either, or the slots would pile up until there is one.
   report.held = await standstill(settings, o.client).catch(words);

@@ -44,6 +44,9 @@ export function SiteFooter() {
               <li>
                 <Link href="/careers">Careers</Link>
               </li>
+              <li>
+                <Link href="/blog">Blog</Link>
+              </li>
             </ul>
           </nav>
           <nav className="footer-col" aria-labelledby="f-start">

@@ -15178,3 +15178,8 @@ h2 {
 [data-ap-wait] {
   opacity: 0 !important;
 }
+
+/* an article source may show its address, which has to break to fit a phone */
+.ar-body a {
+  overflow-wrap: anywhere;
+}

@@ -68,6 +68,7 @@ async function add(
     title?: string;
     text?: string;
     scheduled_at?: Date;
+    author?: string;
   } = {},
 ) {
   const { createContent } = await import("@/lib/server/growth/store/content");
@@ -78,6 +79,7 @@ async function add(
     slug: o.slug === undefined ? (channel === "blog" ? "test-article" : null) : o.slug,
     body: [o.text ?? "A synthetic paragraph."],
     scheduled_at: o.scheduled_at,
+    author: o.author,
   });
 }
 
@@ -385,6 +387,44 @@ test("nothing is published while another run holds the lease or the switch is on
   assert.equal((await row(article.id)).status, "approved");
   assert.equal((await row(post.id)).status, "approved");
   assert.equal(await acquireLease("publish", 60), true, "the lease is given back");
+});
+
+test("the demo's content is never due, never published and never on the site", async () => {
+  withLinkedIn();
+  const { clearDemoData } = await import("@/lib/server/growth/demo");
+  const { q } = await import("@/lib/server/growth/db");
+  const store = await import("@/lib/server/growth/store/content");
+  const { publishItem } = await import("@/lib/server/growth/publish");
+  const li = fakeLinkedIn(created());
+  // The worst case: someone approved demo pieces for today, and the article has an address.
+  const article = await add("blog", { slug: "demo-article", author: store.DEMO_AUTHOR });
+  const post = await add("linkedin", { author: store.DEMO_AUTHOR });
+  const real = await add("blog", { slug: "real" });
+  const revalidate = () => assert.fail("no page may be refreshed for a demo piece");
+  const ids = (items: { id: number }[]) => items.map((i) => i.id);
+
+  assert.deepEqual(ids(await store.dueToPublish(100)), [real.id]);
+  assert.deepEqual(ids(await store.dueBy(new Date("2999-01-01"))), [real.id]);
+
+  // Handed over directly, past the queue.
+  const report = { blog: 0, linkedin: 0, waiting: 0, errors: [] as string[] };
+  for (const item of [article, post]) {
+    await publishItem(item, report, { fetch: li.fetch, revalidate });
+    assert.equal((await row(item.id)).status, "approved");
+  }
+  assert.equal(report.blog + report.linkedin, 0);
+  assert.equal(report.errors.length, 2);
+  assert.match(report.errors[0], /demo content is never published/);
+  assert.equal(li.sent.length, 0);
+
+  // Marked as published by some other way, it still does not show on the site.
+  await q("update growth.content set status = 'published', published_at = now()");
+  assert.deepEqual(ids(await store.publishedPosts()), [real.id]);
+  assert.equal(await store.publishedPost("demo-article"), null);
+
+  // The mark is the demo module's own: what it calls demo content is exactly these pieces.
+  await clearDemoData();
+  assert.deepEqual(ids(await store.listContent()), [real.id]);
 });
 
 test("published database articles are listed with the built-in ones, newest first", async () => {

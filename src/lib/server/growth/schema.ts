@@ -297,4 +297,20 @@ create index events_time_idx on growth.events (created_at desc);
 create index events_type_idx on growth.events (type, created_at desc);
 `,
   },
+  {
+    id: 2,
+    sql: `
+-- Who let an email go: 'person' from the admin panel, 'auto' when the agent runs in auto mode. Null until approved.
+alter table growth.emails add column approved_by text;
+-- How many times sending was tried, so a message that keeps failing is not retried for ever.
+alter table growth.emails add column attempts integer not null default 0;
+
+-- UK law lets a company be emailed without consent but not a sole trader; the page is kept as the evidence.
+alter table growth.companies add column legal_form text;
+alter table growth.companies add column legal_form_source text;
+
+-- When a person's details were erased under the retention rule.
+alter table growth.contacts add column purged_at timestamptz;
+`,
+  },
 ];

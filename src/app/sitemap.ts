@@ -19,6 +19,7 @@ const PAGES = [
   "/request",
   "/contact",
   "/privacy",
+  "/privacy/prospects",
   "/terms",
   "/terms-of-use",
   "/cookies",

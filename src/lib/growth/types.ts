@@ -147,6 +147,10 @@ export interface Company {
   city: string | null;
   industry: string | null;
   size: string | null;
+  /** As found by research, for example "Ltd", "LLP" or "GmbH": UK rules treat a company and a sole trader differently. */
+  legal_form: string | null;
+  /** The page the legal form was read on. */
+  legal_form_source: string | null;
   summary: string | null;
   segment: string | null;
   signals: Signal[];
@@ -178,6 +182,8 @@ export interface Contact {
   last_contacted_at: Date | null;
   next_step_at: Date | null;
   notes: string | null;
+  /** When the person's details were erased under the retention rule. */
+  purged_at: Date | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -210,6 +216,10 @@ export interface Email {
   from_addr: string | null;
   to_addr: string | null;
   status: EmailStatus;
+  /** Null until approved: "person" from the admin panel, "auto" when the agent runs in auto mode. */
+  approved_by: "person" | "auto" | null;
+  /** How many times sending was tried. */
+  attempts: number;
   guard: GuardVerdict | null;
   classification: ReplyClass | null;
   transport: string | null;

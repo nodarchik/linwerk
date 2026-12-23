@@ -77,9 +77,14 @@ export interface Settings {
     name: string;
     title: string;
     company: string;
-    /** Required by CAN-SPAM and by EU and UK rules: a real postal address in every commercial email. */
+    /** A real postal address, in every commercial email: CAN-SPAM requires it, and it identifies the sender elsewhere. */
     postalAddress: string;
     website: string;
+    /**
+     * Which emails open with a line that says an AI assistant wrote them (EU AI Act, article 50). auto_only: those no
+     * person approved. always: every email. never: none, a choice to take to a lawyer first.
+     */
+    aiDisclosure: "auto_only" | "always" | "never";
   };
   sending: {
     /** off: approved emails wait. dry_run: they are marked sent without leaving (for a rehearsal). live: they go out. */
@@ -112,6 +117,13 @@ export interface Settings {
     minFitScore: number;
   };
   outreach: {
+    /**
+     * Whether named people may be researched, stored and written to. Off: only companies' general mailboxes are.
+     * Georgia's Law on Personal Data Protection (article 12) requires consent for direct marketing to a natural
+     * person whatever the source of the data, and it appears to cover a Georgian company wherever the recipient
+     * lives. Turn it on only after a Georgian lawyer has confirmed that it may be; the country rules then decide.
+     */
+    namedContacts: boolean;
     draftsPerRun: number;
     /** Day offsets of the touches of one sequence, counted in days after the first email. */
     sequenceDays: number[];
@@ -132,6 +144,13 @@ export interface Settings {
     email: boolean;
     /** Empty uses the recipients of the website forms. */
     recipients: string[];
+  };
+  /** When personal details are erased. The page /privacy/prospects states these periods: change both together. */
+  retention: {
+    /** Days after a person was stored, when nobody has written to them. */
+    neverContactedDays: number;
+    /** Days after the last message to a person who never answered. Below 60 it counts as 60: opt-out links must work. */
+    noResponseDays: number;
   };
   facts: FactSheet;
   prices: Record<string, ModelPrice>;
@@ -281,6 +300,7 @@ export const DEFAULT_SETTINGS: Settings = {
     company: "Linwerk",
     postalAddress: "",
     website: "https://linwerk.com",
+    aiDisclosure: "auto_only",
   },
   sending: {
     mode: "off",
@@ -299,7 +319,13 @@ export const DEFAULT_SETTINGS: Settings = {
   regions: { EU: true, UK: true, US: true, MENA: true, OTHER: false },
   segments: DEFAULT_SEGMENTS,
   scout: { companiesPerRun: 6, runsPerDay: 4, minFitScore: 65 },
-  outreach: { draftsPerRun: 6, sequenceDays: [0, 4, 10], maxContactsPerCompany: 2, llmReview: true },
+  outreach: {
+    namedContacts: false,
+    draftsPerRun: 6,
+    sequenceDays: [0, 4, 10],
+    maxContactsPerCompany: 2,
+    llmReview: true,
+  },
   marketing: {
     blogPerWeek: 1,
     linkedinPerWeek: 3,
@@ -307,6 +333,7 @@ export const DEFAULT_SETTINGS: Settings = {
     linkedinVoice: "the Linwerk company page",
   },
   report: { hour: 8, email: true, recipients: [] },
+  retention: { neverContactedDays: 30, noResponseDays: 365 },
   facts: {
     company: "Linwerk",
     oneLiner:

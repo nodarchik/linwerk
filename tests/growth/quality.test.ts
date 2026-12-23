@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   claimProblems,
+  connectionNoteProblems,
   lintBlog,
   lintEmail,
   lintLinkedIn,
+  priceProblems,
   type BlogDraft,
   type EmailDraft,
 } from "@/lib/growth/quality";
@@ -168,6 +170,121 @@ test("the recipient's own figures are theirs, but their record does not excuse o
   );
 });
 
+test("a figure is excused only by the same whole figure of the same kind", () => {
+  const context =
+    "Raised $20M in 2026 and 20 million users since. Grew 20% to 120 staff on 20 November 2026 and November 20, 2026. Runs 24/7 on K20 nodes, 1,200 customers.";
+  for (const sentence of [
+    "We are 20 engineers.",
+    "We have 24 engineers.",
+    "We serve 20k customers.",
+  ]) {
+    assert.notDeepEqual(claimProblems(sentence, sheet, context), [], sentence);
+  }
+  // "junior" and "markets" are not months.
+  assert.deepEqual(
+    claimProblems("Your 12 engineers.", sheet, "It has 12 junior engineers in 9 markets."),
+    [],
+  );
+  for (const sentence of [
+    "With 120 engineers and 20% growth, hiring is hard.",
+    "Your 1200 customers rely on it.",
+    "Your 1.2k customers rely on it.",
+  ]) {
+    assert.deepEqual(claimProblems(sentence, sheet, context), [], sentence);
+  }
+});
+
+test("a price or a rate in an email is blocked unless the fact sheet has it", () => {
+  for (const price of [
+    "It is $40 per hour.",
+    "It is 40 an hour.",
+    "That is €450 per engineer per day.",
+    "From 6,500 EUR/month.",
+    "Our day rate is 450.",
+    "An audit costs £3,000.",
+    "A build starts at USD 20k.",
+    "Expect 1,500 dollars.",
+  ]) {
+    assert.match(blocks({ body: body(price) }), /is a price or an amount/, price);
+    assert.match(blocks({ body: body(price), step: null }), /is a price or an amount/, price);
+  }
+  for (const fine of [
+    "We work 8 hours a day.",
+    "The warranty runs for 90 days.",
+    "CVs arrive in 2 business days.",
+    "Support is there 24 hours a day.",
+  ]) {
+    assert.equal(blocks({ body: body(fine) }), "", fine);
+  }
+  for (const claim of [...sheet.approvedClaims, ...sheet.offers.map((o) => o.pitch)])
+    assert.deepEqual(priceProblems(claim, sheet), [], claim);
+  const priced = {
+    ...sheet,
+    approvedClaims: ["A code audit costs $3,000. Engineers cost $40 per hour."],
+  };
+  assert.deepEqual(priceProblems("A code audit costs $3,000.", priced), []);
+  assert.deepEqual(priceProblems("That is $40 per hour.", priced), []);
+  assert.notDeepEqual(priceProblems("That is $40 per day.", priced), []);
+  assert.notDeepEqual(priceProblems("That is $3,000 per month.", priced), []);
+  assert.notDeepEqual(priceProblems("That is $300.", priced), []);
+});
+
+test("an amount from their research may be quoted back, but not as a price of ours", () => {
+  const context = "Raised $20M in a Series A. Has 40 engineers.";
+  for (const theirs of ["I read that you raised $20M.", "The 20 million dollars you raised."])
+    assert.equal(blocks({ body: body(theirs), context }), "", theirs);
+  for (const wrong of [
+    "I read that you raised $30M.",
+    "I read that you raised €20M.",
+    "It would be $40.",
+    "We charge $20M.",
+  ]) {
+    assert.match(blocks({ body: body(wrong), context }), /price or an amount/, wrong);
+  }
+});
+
+test("a LinkedIn note is a request to connect and carries no pitch, price or link", () => {
+  const problems = (note: string, context = "") => connectionNoteProblems(note, sheet, context);
+  for (const plain of [
+    "Hello Test, I read that four backend roles are open during your platform move. I run an engineering company and would like to connect.",
+    "Hello Test, I saw the talk on evaluating assistants. I lead a software engineering company in Tbilisi and work on the same questions. It would be good to be connected.",
+    "Hello Test, I run a software company and am interested in how teams test assistants. I would like to connect.",
+  ]) {
+    assert.deepEqual(problems(plain), [], plain);
+  }
+  assert.deepEqual(problems("I read about your $20M round. Let us connect.", "Raised $20M."), []);
+  for (const pitch of [
+    "We offer senior engineers.",
+    "We can help you ship faster.",
+    "Linwerk provides engineers.",
+    "Happy to tell you about our services.",
+    "Our senior engineers join within weeks.",
+    "Each starts with a risk-free trial.",
+    "There is no recruitment fee.",
+    "Could we have a quick call?",
+    "Let us schedule a meeting.",
+    "If you need engineers, write to me.",
+    "Would extra engineers be welcome?",
+    "We do white-label work.",
+    "Would you be interested in a second team?",
+  ]) {
+    assert.match(problems(pitch).join(), /as a pitch/, pitch);
+  }
+  for (const link of [
+    "https://a.example",
+    "www.a.example",
+    "a.example/x",
+    "linwerk.com",
+    "me@a.example",
+  ])
+    assert.match(problems(`I am at ${link}`).join(), /A link or an address/, link);
+  // An approved price is still a price.
+  const priced = { ...sheet, approvedClaims: ["Engineers at $40 per hour."] };
+  assert.match(connectionNoteProblems("At $40 per hour.", priced).join(), /states no price/);
+  assert.match(problems("x".repeat(301)).join(), /cuts a note at 300/);
+  assert.match(problems(" ").join(), /empty/);
+});
+
 test("forbidden words are caught with their plurals and hyphens", () => {
   for (const s of [
     "We guarantee it.",
@@ -223,6 +340,7 @@ test("an article may quote market figures but not claim unconfirmed ones about u
   const of = (sentence: string) =>
     lintBlog(article({ body: [{ h: "H" }, words(600), sentence] }), sheet).blocks;
   assert.deepEqual(of("A survey found 40% of teams of 10 engineers miss dates."), []);
+  assert.deepEqual(of("The same survey puts a contractor at $90 per hour."), []);
   for (const sentence of [
     "We have 300 engineers.",
     "Our 40 engineers have done this.",
@@ -231,6 +349,7 @@ test("an article may quote market figures but not claim unconfirmed ones about u
     "We are ISO 27001 certified.",
     "We hold SOC 2.",
     "We are an AWS partner.",
+    "Our rate is $40 per hour.",
   ]) {
     assert.notDeepEqual(of(sentence), [], sentence);
   }

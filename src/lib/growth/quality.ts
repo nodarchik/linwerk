@@ -7,6 +7,9 @@ import type { ArticleBlock, GuardVerdict } from "./types";
  * unfilled templates.
  */
 
+/** Thousands, millions and billions as they are written behind a number: 20k, 1.5M, 3 million. */
+const MAGNITUDE = String.raw`(?:\s?(?:thousand|million|billion)|k|mn?|bn?)\b`;
+
 const CLAIMS: [RegExp, string][] = [
   [/\bISO[\s/-]?(?:IEC[\s-]?)?\d{4,5}\b/gi, "a certification"],
   [/\bSOC[\s-]?2\b/gi, "a certification"],
@@ -22,7 +25,10 @@ const CLAIMS: [RegExp, string][] = [
     "a client name",
   ],
   [
-    /\b\d[\d,.]*\s?\+?\s?(?:(?:senior|software|full[- ]stack|back[- ]?end|front[- ]?end|mobile|in[- ]house|vetted|skilled|experienced|happy|enterprise|successful|completed|delivered)\s+){0,3}(?:engineers|specialists|developers|experts|clients|customers|projects|countries)\b/gi,
+    new RegExp(
+      String.raw`\b\d[\d,.]*(?:${MAGNITUDE})?\s?\+?\s?(?:(?:senior|software|full[- ]stack|back[- ]?end|front[- ]?end|mobile|in[- ]house|vetted|skilled|experienced|happy|enterprise|successful|completed|delivered)\s+){0,3}(?:engineers|specialists|developers|experts|clients|customers|projects|countries)\b`,
+      "gi",
+    ),
     "a company figure",
   ],
   [
@@ -89,24 +95,72 @@ const hasPhrase = (text: string, phrase: string) =>
 const approvedText = (facts: FactSheet) =>
   norm(facts.approvedClaims.join(" \n ") + " \n " + facts.offers.map((o) => o.pitch).join(" \n "));
 
-/** The numbers in a research record, each whole. Dates give only their year, so a month is not a head count. */
-function figuresIn(context: string): Set<string> {
+const CURRENCIES: [RegExp, string][] = [
+  [/^(?:[a-z]{0,3}\$|usd|dollars?)$/i, "$"],
+  [/^(?:€|eur|euros?)$/i, "€"],
+  [/^(?:£|gbp|pounds?)$/i, "£"],
+  [/^(?:₾|gel|lari)$/i, "₾"],
+];
+const CODES = "USD|EUR|GBP|GEL|AED|SAR|QAR|BHD|CAD|CHF|SEK|NOK|DKK|PLN";
+const BEFORE = String.raw`(?:(?:[A-Z]{1,3})?\$|[€£₾]|(?:${CODES})\b)`;
+const AFTER = String.raw`(?:[$€£₾](?!\s?\d)|(?:${CODES}|dollars?|euros?|pounds?|lari|dirhams?|riyals?)\b)`;
+/** A number with everything that gives it its meaning: the currency, the magnitude, the percent sign. */
+const NUMBER = String.raw`(?<![\p{L}\p{N}]|\p{N}[.,/])(?:(?<before>${BEFORE})\s?)?(?<digits>\d+(?:[.,]\d+)*)(?<magnitude>${MAGNITUDE})?(?:\s?(?<after>${AFTER})|\s?(?<percent>%|percent\b|per cent\b))?`;
+
+interface Figure {
+  value: number;
+  kind: "count" | "percent" | "money";
+  /** The currency of an amount of money; null when it has none. */
+  currency: string | null;
+}
+
+/** Whole and scaled, so that "1,200" and "1.2k" are one figure and "20" is none of "2026", "120" and "20 million". */
+function figureOf(g: Record<string, string | undefined>): Figure {
+  const digits = g.digits ?? "";
+  const plain = /^\d{1,3}(?:[.,]\d{3})+$/.test(digits)
+    ? digits.replace(/[.,]/g, "")
+    : digits.replace(/,(?=\d{3}(?!\d))/g, "").replace(",", ".");
+  const unit = g.magnitude?.trim().toLowerCase()[0] ?? "";
+  const scale = unit === "k" || unit === "t" ? 1e3 : unit === "m" ? 1e6 : unit === "b" ? 1e9 : 1;
+  const money = g.before ?? g.after;
+  return {
+    value: Number((Number(plain) * scale).toPrecision(12)),
+    kind: money ? "money" : g.percent ? "percent" : "count",
+    currency: money
+      ? (CURRENCIES.find(([re]) => re.test(money))?.[1] ?? money.toUpperCase().slice(0, 3))
+      : null,
+  };
+}
+
+const MONTH = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?`;
+const DAY_OF_MONTH = new RegExp(
+  String.raw`\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?=${MONTH}(?![\p{L}]))|(?<=\b${MONTH}\s)\d{1,2}(?:st|nd|rd|th)?(?=\s*(?:,|\s\d{4}|[.;)]|$))`,
+  "giu",
+);
+
+/**
+ * The figures in a research record. What only looks like one is left out: digits of a link, of a name such as K8s,
+ * of a ratio such as 24/7, and the day and month of a date. A year stays, since "since 2018" may be quoted.
+ */
+function figuresIn(context: string): Figure[] {
   const text = context
     .replace(/https?:\/\/\S+/g, " ")
-    .replace(/\b((?:19|20)\d{2})-\d{2}(?:-\d{2})?/g, "$1 ");
-  return new Set((text.match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => n.replace(/,/g, "")));
+    .replace(/\b((?:19|20)\d{2})-\d{2}(?:-\d{2})?/g, "$1 ")
+    .replace(DAY_OF_MONTH, " ");
+  return [...text.matchAll(new RegExp(NUMBER, "giu"))]
+    .filter((m) => !/^(?:\p{L}|\p{N}|\/\p{N})/u.test(text.slice(m.index + m[0].length)))
+    .map((m) => figureOf(m.groups ?? {}));
 }
 
 /** Whether a number in a claim is the other party's, as their research record has it. */
-function isTheirs(hit: string, what: string, context: string, figures: Set<string>): boolean {
+function isTheirs(hit: string, what: string, figures: Figure[]): boolean {
   if (!FIGURES.has(what)) return false;
-  const figure = hit.match(/\d+(?:[.,]\d+)*/)?.[0].replace(/,/g, "");
-  if (!figure || !figures.has(figure)) return false;
-  // A percentage has to be one there too: "40 open roles" does not support "40%".
-  return (
-    what !== "a percentage" ||
-    new RegExp(`(?<![\\d.,])${escapeRe(figure)}\\s?(?:%|percent|per cent)`, "i").test(context)
-  );
+  const groups = hit.match(new RegExp(NUMBER, "iu"))?.groups;
+  if (!groups) return false;
+  const { value } = figureOf(groups);
+  // A percentage has to be one there too: "40 open roles" does not support "40%", nor "$20M" or "20%" "20 engineers".
+  const kind = what === "a percentage" ? "percent" : "count";
+  return figures.some((f) => f.kind === kind && f.value === value);
 }
 
 /** Every claim in the text that the approved list does not carry, with its kind. */
@@ -117,7 +171,7 @@ function findClaims(text: string, facts: FactSheet, context = ""): Map<string, s
   for (const [re, what] of CLAIMS) {
     for (const m of text.matchAll(re)) {
       const hit = norm(m[0]).trim();
-      if (!hasPhrase(approved, hit) && !isTheirs(hit, what, context, figures)) found.set(hit, what);
+      if (!hasPhrase(approved, hit) && !isTheirs(hit, what, figures)) found.set(hit, what);
     }
   }
   return found;
@@ -148,6 +202,45 @@ export function claimProblems(text: string, facts: FactSheet, context = ""): str
   return [...claimMessages(findClaims(text, facts, context)), ...forbiddenProblems(text, facts)];
 }
 
+const PER = String.raw`(?:\s+(?:per|an?|each|every)\s+(?:[\w-]+\s+){0,2}?(?:(?:per|an?|each|every)\s+)?|\s?/\s?(?:[a-z]+\s?/\s?)?)`;
+const PRICE = new RegExp(
+  `${NUMBER}(?<rate>${PER}(?:hour|hr|h|day|month|mo)s?\\b)?|(?:hourly|daily|day|monthly)\\s+rates?\\s+(?:is |are |of |at |from |starts? at |starts? from ){0,2}(?<bare>\\d[\\d.,]*\\d|\\d)`,
+  "giu",
+);
+/** Words of a sentence about what something costs: an amount in it is a price, whoever else has the same figure. */
+const COSTS =
+  /\b(?:charg(?:e|es|ed|ing)|rates?|costs?|pric(?:e|es|ed|ing)|fees?|quot(?:e|es|ed)|bill(?:s|ed)?)\b/i;
+
+/**
+ * Prices and rates: an amount in a currency, or a number per hour, day or month. A price is a commitment only a
+ * person makes, so each one has to stand on the fact sheet in the same words. An amount from the research record (a
+ * funding round) is the other party's own and may be quoted back, except in a sentence about costs.
+ */
+export function priceProblems(text: string, facts: FactSheet, context = ""): string[] {
+  const approved = approvedText(facts);
+  const record = norm(context);
+  const theirs = figuresIn(context).filter((f) => f.kind === "money");
+  const found = new Set<string>();
+  for (const sentence of text.split(/\n+|(?<=[.!?])\s+/)) {
+    for (const m of sentence.matchAll(PRICE)) {
+      const g = m.groups ?? {};
+      const figure = g.bare ? null : figureOf(g);
+      if (figure && figure.kind !== "money" && (figure.kind === "percent" || !g.rate)) continue;
+      const hit = norm(m[0]).trim();
+      if (hasPhrase(approved, hit)) continue;
+      const quoted =
+        !COSTS.test(sentence) &&
+        (g.rate || !figure
+          ? hasPhrase(record, hit)
+          : theirs.some((f) => f.value === figure.value && f.currency === figure.currency));
+      if (!quoted) found.add(hit);
+    }
+  }
+  return [...found].map(
+    (hit) => `"${hit}" is a price or an amount that is not on the approved fact sheet`,
+  );
+}
+
 /**
  * The same for an article or a post, where most figures are about the market. A figure counts as a claim of ours
  * when its sentence speaks of Linwerk, or when it is one the fact sheet lists as unconfirmed; names, badges and
@@ -160,13 +253,17 @@ function contentClaimProblems(text: string, facts: FactSheet): string[] {
     ),
   );
   const found = new Map<string, string>();
+  const prices: string[] = [];
   for (const sentence of text.split(/\n+|(?<=[.!?])\s+/)) {
     for (const [hit, what] of findClaims(sentence, facts)) {
       if (!FIGURES.has(what) || ABOUT_US.test(sentence) || unconfirmed.has(hit))
         found.set(hit, what);
     }
+    // A market price is a fact like any other figure; one in a sentence about our costs is an offer.
+    if (ABOUT_US.test(sentence) || (/\b(?:we|our)\b/i.test(sentence) && COSTS.test(sentence)))
+      prices.push(...priceProblems(sentence, facts));
   }
-  return [...claimMessages(found), ...forbiddenProblems(text, facts)];
+  return [...claimMessages(found), ...new Set(prices), ...forbiddenProblems(text, facts)];
 }
 
 export interface EmailDraft {
@@ -269,8 +366,51 @@ export function lintEmail(
     greeting && rightName
       ? body.slice(greeting[0].length - greeting[1].length + d.firstName!.length)
       : body;
-  blocks.push(...claimProblems(`${subject}\n${claimed}`, facts, d.context));
+  const all = `${subject}\n${claimed}`;
+  blocks.push(...claimProblems(all, facts, d.context), ...priceProblems(all, facts, d.context));
   return { blocks, warnings };
+}
+
+/** LinkedIn's own limit for the note that goes with a connection request. */
+export const CONNECTION_NOTE_LIMIT = 300;
+
+const ANY_LINK =
+  /(?:https?:\/\/|\bwww\.)\S+|\b[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\/\S*|\blinwerk\.[a-z]{2,}\b|\S+@\S+\.\S+/i;
+/** What turns a request to connect into an advertisement, even when each word of it is true and approved. */
+const PITCHES: RegExp[] = [
+  /\b(?:we|i|linwerk)(?:['’]d| would| can| could| will|['’]ll| also)*(?: (?:love|like|be able|be happy|be glad)(?: to)?)? (?:offers?|provides?|suppl(?:y|ies)|sells?|speciali[sz]es? in|helps?|support|save|place)\b/i,
+  /\bour (?:[\w-]+ ){0,2}(?:services?|offers?|offerings?|solutions?|rates?|prices?|pricing|packages?|engineers|developers|specialists|clients?|customers?|case stud(?:y|ies)|portfolio|trial)\b/i,
+  /\b(?:risk[- ]free|free (?:trial|audit|consultation|quote)|no (?:recruitment )?fees?|discount|no obligation|warranty)\b/i,
+  /\b(?:outstaff\w*|outsourc\w*|staff augmentation|white[- ]label)\b/i,
+  /\b(?:book|schedule|arrange|set up|hop on|jump on|have|open to|free for)\b[^.!?\n]{0,20}\b(?:call|meeting|demo|chat)\b/i,
+  /\b(?:quick|short|brief|\d+[- ]min(?:ute)?s?) (?:call|chat|demo|meeting)\b/i,
+  /\b(?:if|when(?:ever)?|should) you(?:['’]re| are| ever)? (?:need|require|want|look(?:ing)? for)\b/i,
+  /\b(?:extra|additional|more|available|spare) (?:senior |software |backend |frontend )*(?:engineers|developers|hands|capacity)\b/i,
+  /\b(?:(?:you|be) interested in|would (?:it|this) (?:help|be useful)|could (?:help|support) you|(?:help|support) (?:you|your))\b/i,
+];
+
+/**
+ * What stops a LinkedIn note from being a plain request to connect. A German appeal court treats an unsolicited
+ * LinkedIn message as email advertising, on reasoning that rests on an EU ruling, so a note carries no offer, no
+ * link and no price in any country. `context` is the research: an amount found there is the other party's own.
+ */
+export function connectionNoteProblems(note: string, facts: FactSheet, context = ""): string[] {
+  const out: string[] = [];
+  const text = note.trim();
+  if (!text) out.push("The note is empty");
+  if (text.length > CONNECTION_NOTE_LIMIT)
+    out.push(`${text.length} characters; LinkedIn cuts a note at ${CONNECTION_NOTE_LIMIT}`);
+  if (ANY_LINK.test(text)) out.push("A link or an address; a connection request carries none");
+  // An approved price is still a price, so the fact sheet's approvals do not count here.
+  if (priceProblems(text, { ...facts, approvedClaims: [], offers: [] }, context).length)
+    out.push("An amount of money or a rate; a connection request states no price");
+  const pitch = PITCHES.map((re) => text.match(re)?.[0]).filter((hit) => hit !== undefined);
+  if (pitch.length) {
+    out.push(
+      `${pitch.map((hit) => `"${hit}"`).join(", ")} ${pitch.length === 1 ? "reads" : "read"} as a pitch. Say only who you are and the professional reason to connect`,
+    );
+  }
+  return out;
 }
 
 /** The plain text of an article's blocks. */

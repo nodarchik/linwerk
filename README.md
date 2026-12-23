@@ -12,22 +12,47 @@ Other scripts: `npm run build`, `npm run start`, `npm run lint`, `npm run format
 
 ## Routes
 
-| Route             | Notes                                                        |
-| ----------------- | ------------------------------------------------------------ |
-| `/`               | Home                                                         |
-| `/services`       | Services, integrations sphere, FAQ schema                    |
-| `/industries`     | Industries, FAQ schema                                       |
-| `/about`          | About us, dot globe                                          |
-| `/careers`        | Open roles board (filters and search), FAQ schema            |
-| `/careers/[slug]` | A role, statically generated from `src/data/jobs.ts`         |
-| `/blog/[slug]`    | An article, statically generated from `src/data/articles.ts` |
-| `/request`        | Request engineers form; posts to `/api/request`              |
-| `/contact`        | Contact form; posts to `/api/contact`                        |
-| `/admin`          | Admin panel: messages from all forms, behind a password      |
+| Route                     | Notes                                                                        |
+| ------------------------- | ---------------------------------------------------------------------------- |
+| `/`                       | Home                                                                         |
+| `/services`               | Services, integrations sphere, FAQ schema                                    |
+| `/industries`             | Industries, FAQ schema                                                       |
+| `/technologies`           | What the engineers work with                                                 |
+| `/pricing`                | Pricing models, FAQ                                                          |
+| `/security-compliance`    | Security and compliance                                                      |
+| `/about`                  | About us, dot globe                                                          |
+| `/careers`                | Open roles board (filters and search), FAQ schema                            |
+| `/careers/[slug]`         | A role, statically generated from `src/data/jobs.ts`                         |
+| `/blog`                   | Every article, built-in and published from the database; refreshed hourly    |
+| `/blog/[slug]`            | An article: from `src/data/articles.ts`, or from the database with sources   |
+| `/request`                | Request engineers form; posts to `/api/request`                              |
+| `/contact`                | Contact form; posts to `/api/contact`                                        |
+| `/privacy`, `/cookies`    | Privacy policy, cookie policy                                                |
+| `/terms`, `/terms-of-use` | Terms and conditions, terms of use                                           |
+| `/privacy/prospects`      | The notice for business contacts, linked from outreach email                 |
+| `/unsubscribe`            | Confirmation page behind the unsubscribe link in outreach email              |
+| `/api/growth/unsubscribe` | POST unsubscribes (one-click and the page's button); GET only shows the page |
+| `/api/growth/tick`        | One turn of the growth system; Vercel calls it with `CRON_SECRET`            |
+| `/sitemap.xml`            | Public pages, roles and articles, written on each request                    |
+| `/robots.txt`             | Keeps crawlers out of `/admin`, `/api` and `/unsubscribe`                    |
+| `/admin`                  | Admin panel, behind a password: the overview                                 |
+| `/admin/messages`         | Messages from all website forms                                              |
+| `/admin/pipeline`         | Companies and contacts                                                       |
+| `/admin/outreach`         | Outreach emails and their approval                                           |
+| `/admin/inbox`            | Replies                                                                      |
+| `/admin/content`          | Articles and LinkedIn posts                                                  |
+| `/admin/agents`           | The agents; each run's trace is at `/admin/runs/[id]`                        |
+| `/admin/reports`          | Daily reports                                                                |
+| `/admin/learning`         | Lessons and playbooks                                                        |
+| `/admin/settings`         | Settings of the growth system                                                |
 
-Every page is prerendered. The design links to `/privacy`, `/terms`, `/terms-of-use`, `/cookies`,
-`/pricing`, `/technologies` and `/security-compliance`, which do not exist yet; those links are kept, are not
-prefetched, and land on `not-found.tsx`.
+Most pages are prerendered when the site is built. These are not, or not only:
+
+- `/blog` and the built-in articles are prerendered and then regenerated hourly; publishing an article also refreshes
+  `/blog`.
+- An article from the database is rendered on its first request and cached the same way, so publishing needs no
+  redeploy. An unknown article slug gets a 404.
+- `/unsubscribe`, `/sitemap.xml`, the admin panel and everything under `/api` run on each request.
 
 ## Layout of the code
 
@@ -75,10 +100,10 @@ Pictures are pre-sized WebP and SVG files in `public/`, served as they are with 
 
 ## Deploying
 
-The project deploys to Vercel with the default Next.js settings. The pages are static; the three forms (contact,
-request engineers, and the apply dialog on each role page, which posts to `/api/apply`) and the admin panel run on
-the server and need these environment variables. All three forms save into the same table and the same inbox; a
-job application keeps its CV (PDF or Word, up to 4 MB) in the table and attaches it to the email.
+The project deploys to Vercel with the default Next.js settings. The three forms (contact, request engineers, and
+the apply dialog on each role page, which posts to `/api/apply`) and the admin panel run on the server and need these
+environment variables. All three forms save into the same table and the same inbox; a job application keeps its CV
+(PDF or Word, up to 4 MB) in the table and attaches it to the email.
 
 | Variable         | For                                                                                  |
 | ---------------- | ------------------------------------------------------------------------------------ |

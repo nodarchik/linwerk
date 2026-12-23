@@ -119,9 +119,9 @@ const COMPANIES: Row[] = [
   ["Lanternfish Example Analytics", "US", "Denver", "Data platform", "51-200", "ai-product", "engaged", 90, 22],
   ["Juniper Example Payments", "GB", "London", "Fintech", "201-500", "scaleup-hiring", "engaged", 87, 15],
   ["Verdigris Example Retail", "FR", "Lyon", "Retail", "1001-5000", "midmarket-modernisation", "engaged", 78, 12],
-  ["Saltmarsh Example Partners", "SE", "Malmö", "IT consultancy", "51-200", "agency-overflow", "engaged", 76, 9],
+  ["Saltmarsh Example Partners", "IE", "Galway", "IT consultancy", "51-200", "agency-overflow", "engaged", 76, 9],
   ["Dunescape Example Fintech", "AE", "Abu Dhabi", "Fintech", "51-200", "gulf-digital", "engaged", 83, 6],
-  ["Polderwerk Example Software", "NL", "Utrecht", "Software", "201-500", "ai-product", "engaged", 74, 4],
+  ["Polderwerk Example Software", "BE", "Antwerp", "Software", "201-500", "ai-product", "engaged", 74, 4],
   ["Basalt Example Robotics", "US", "Pittsburgh", "Robotics", "51-200", "scaleup-hiring", "contacted", 85, 19],
   ["Kestrel Example Mobility", "US", "Chicago", "Mobility", "201-500", "scaleup-hiring", "contacted", 79, 17],
   ["Bramble Example Commerce", "US", "Portland", "E-commerce", "51-200", "ai-product", "contacted", 77, 13],
@@ -131,13 +131,13 @@ const COMPANIES: Row[] = [
   ["Copperfield Example Foods", "IE", "Cork", "Food distribution", "501-1000", "midmarket-modernisation", "contacted", 69, 7],
   ["Aubepine Example Conseil", "FR", "Nantes", "IT consultancy", "51-200", "agency-overflow", "contacted", 70, 5],
   ["Fjellbris Example Cloud", "SE", "Gothenburg", "Cloud software", "51-200", "scaleup-hiring", "contacted", 82, 4],
-  ["Windmolen Example Freight", "NL", "Rotterdam", "Freight", "501-1000", "midmarket-modernisation", "contacted", 68, 2],
+  ["Windmolen Example Freight", "BE", "Bruges", "Freight", "501-1000", "midmarket-modernisation", "contacted", 68, 2],
   ["Oasisline Example Property", "AE", "Sharjah", "Real estate", "201-500", "gulf-digital", "contacted", 80, 1],
   ["Hopvine Example Media", "BE", "Ghent", "Media", "51-200", "ai-product", "contacted", 66, 1],
   ["Orchard Example Robotics", "US", "Seattle", "Robotics", "51-200", "scaleup-hiring", "qualified", 89],
   ["Pennywhistle Example Labs", "GB", "Cambridge", "Biotech software", "11-50", "ai-product", "qualified", 84],
   ["Mistral Gate Example Atelier", "FR", "Paris", "Product studio", "11-50", "agency-overflow", "qualified", 76],
-  ["Cipresso Example Assicura", "IT", "Milan", "Insurance", "1001-5000", "midmarket-modernisation", "qualified", 73],
+  ["Cipresso Example Assicura", "SI", "Koper", "Insurance", "1001-5000", "midmarket-modernisation", "qualified", 73],
   ["Kupferberg Example Werke", "DE", "Stuttgart", "Manufacturing", "1001-5000", "midmarket-modernisation", "qualified", 81],
   ["Solmar Example Logística", "ES", "Valencia", "Logistics", "201-500", "midmarket-modernisation", "qualified", 70],
   ["Palmcrest Example Pay", "SA", "Riyadh", "Fintech", "201-500", "gulf-digital", "qualified", 86],
@@ -912,7 +912,7 @@ async function seedQueue(now: Date, firms: Firm[], campaigns: Map<string, number
   const failed = await make("Lumenpath", 1, "approved");
   await claimForSending(failed.id);
   await markFailed(failed.id, "Demo: the mail server refused the connection.");
-  const sending = await make("Fjellbris", 1, "approved");
+  const sending = await make("Aubepine", 1, "approved");
   await claimForSending(sending.id);
   const cancelled = await make("Cobalt", 1, "approved");
   await markCancelled(cancelled.id, "A colleague replied first");

@@ -29,7 +29,10 @@ const load = async () => ({
 
 type Change = { autonomy?: "review" | "auto"; outreach?: Partial<Settings["outreach"]> };
 
-/** Settings for a test. The second reading is off unless a test asks for it, so scripts stay short. */
+/**
+ * Settings for a test. The second reading is off unless a test asks for it, so scripts stay short, and named people
+ * may be written to, which the default settings do not allow: most tests are about what happens to one person.
+ */
 async function settingsWith(c: Change = {}): Promise<Settings> {
   const { getSettings } = await import("@/lib/server/growth/store/settings");
   const s = await getSettings();
@@ -42,7 +45,7 @@ async function settingsWith(c: Change = {}): Promise<Settings> {
       postalAddress: "1 Test Street, Testville",
     },
     agents: { ...s.agents, outreach: { ...s.agents.outreach, autonomy: c.autonomy ?? "review" } },
-    outreach: { ...s.outreach, llmReview: false, ...c.outreach },
+    outreach: { ...s.outreach, llmReview: false, namedContacts: true, ...c.outreach },
   };
 }
 
@@ -57,6 +60,8 @@ async function company(over: Partial<Company> = {}): Promise<Company> {
       country: "GB",
       industry: "Logistics software",
       size: "51-200",
+      legal_form: "Ltd",
+      legal_form_source: `https://sample${i}.example/legal`,
       summary:
         "Sells route planning software to hauliers. It is moving its planner to a new platform.",
       segment: "scaleup-hiring",
@@ -89,6 +94,15 @@ async function person(c: Company, over: Partial<Contact> = {}): Promise<Contact>
     })
   ).contact;
 }
+
+const mailbox = (c: Company, over: Partial<Contact> = {}) =>
+  person(c, {
+    full_name: null,
+    title: null,
+    email: `info@${c.domain}`,
+    email_kind: "role",
+    ...over,
+  });
 
 const BODY = `Hello Test,
 
@@ -209,13 +223,7 @@ test("the model is given the research, the angle and the rules, and nothing vola
   const settings = await settingsWith();
   const c = await company();
   const k = await person(c);
-  const nl = await company({ country: "NL" });
-  const box = await person(nl, {
-    full_name: null,
-    title: null,
-    email: `info@${nl.domain}`,
-    email_kind: "role",
-  });
+  const box = await mailbox(await company({ country: "BE" }));
 
   const plan = await outreachRun(settings);
   const people = peopleIn(plan!.task);
@@ -229,7 +237,7 @@ test("the model is given the research, the angle and the rules, and nothing vola
   assert.deepEqual(signals, c.signals, "each signal comes with its page and date");
   const shared = people.find((p) => p.contact_id === box.id)!;
   assert.equal(shared.address, "general mailbox");
-  assert.match(String(shared.what_is_allowed), /general address/);
+  assert.match(String(shared.what_is_allowed), /Only a general mailbox/);
   assert.ok(!plan!.task.includes(k.email!), "the address itself is not needed to write the email");
 
   assert.ok(plan!.system.includes(seedPlaybook.trim()));
@@ -435,7 +443,8 @@ test("nobody in a country that blocks email is an email target; a LinkedIn note 
   assert.equal(h.kind, "linkedin_touch");
   assert.equal(h.contact_id, k.id);
   assert.equal(h.draft, note);
-  assert.equal(h.brief.split("\n").length, 2);
+  assert.equal(h.brief.split("\n").length, 3, "who, why now, and how to send it");
+  assert.match(h.brief, /waits until they have accepted/);
   assert.match(h.brief, /linkedin\.com\/in\/test-person/);
   const { outreachRun } = await load();
   assert.equal(await outreachRun(await settingsWith()), null, "they are not offered again");
@@ -570,4 +579,183 @@ test("skipping postpones the person and records the reason", async () => {
   assert.match(events[0].summary, /The only signal has no date/);
   assert.equal(out.emails.length, 1, "only the email sent earlier");
   assert.equal(await outreachRun(settings), null, "neither is offered again tomorrow");
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Who may be written to at all
+
+const plain = BODY.replace("Hello Test,", "Hello,");
+const toolNames = (plan: { tools: { name: string }[] }) => plan.tools.map((t) => t.name);
+
+test("with named people switched off only general mailboxes are written to, and no LinkedIn note is drafted", async () => {
+  const { outreachRun } = await load();
+  const off = await settingsWith({ outreach: { namedContacts: false } });
+  const us = await company({ country: "US" });
+  await person(us, { full_name: "Test Named" });
+  await person(us, {
+    full_name: null,
+    title: null,
+    email: `jane@${us.domain}`,
+    email_kind: "role",
+  });
+  await person(await company({ country: "US" }), {
+    email: null,
+    email_kind: null,
+    linkedin_url: "https://www.linkedin.com/in/test-person",
+  });
+  assert.equal(await outreachRun(off), null, "nobody but named people is in the pipeline");
+
+  const box = await mailbox(us);
+  const out = await run(off, [
+    (r) => {
+      assert.ok(!r.system.toString().includes("## LinkedIn notes"));
+      return reply([draft(box, { body: plain })]);
+    },
+    reply("Wrote one."),
+  ]);
+  assert.deepEqual(toolNames(out.plan), ["save_draft", "skip"]);
+  assert.match(out.plan.system, /Named people are not contacted at present/);
+  const people = peopleIn(out.plan.task);
+  assert.deepEqual(
+    people.map((p) => [p.contact_id, p.address, p.name]),
+    [[box.id, "general mailbox", null]],
+  );
+  assert.match(String(people[0].what_is_allowed), /in any country/);
+  assert.equal(out.emails[0].to_addr, box.email);
+  assert.equal(out.emails[0].status, "pending_approval");
+
+  const on = await outreachRun(await settingsWith());
+  assert.deepEqual(toolNames(on!), ["save_draft", "save_linkedin_note", "skip"]);
+  assert.match(on!.system, /## LinkedIn notes/);
+});
+
+test("switching named people off stops a sequence that is under way", async () => {
+  const { outreachRun } = await load();
+  const c = await company({ country: "US" });
+  const k = await person(c);
+  await sendFirst(c, k, await settingsWith());
+  assert.ok(await outreachRun(await settingsWith()));
+  assert.equal(await outreachRun(await settingsWith({ outreach: { namedContacts: false } })), null);
+});
+
+test("a British company is written to only once its legal form is on record", async () => {
+  const { crm, outreachRun } = await load();
+  const settings = await settingsWith({ outreach: { namedContacts: false } });
+  const c = await company({ legal_form: null, legal_form_source: null });
+  await mailbox(c);
+  assert.equal(await outreachRun(settings), null);
+  const again = (form: string) =>
+    crm.upsertCompany({
+      name: c.name,
+      domain: c.domain,
+      legal_form: form,
+      legal_form_source: `https://${c.domain}/terms`,
+    });
+  await again("Sole trader");
+  assert.equal(await outreachRun(settings), null);
+  await again("Private limited company");
+  assert.ok(await outreachRun(settings));
+});
+
+test("a company in a segment that is switched off gets neither a first email, a follow-up nor a note", async () => {
+  const { outreachRun } = await load();
+  const on = await settingsWith();
+  const c = await company({ segment: "agency-overflow" });
+  const due = await person(c);
+  await sendFirst(c, due, on);
+  await person(await company({ segment: "agency-overflow" }));
+  await person(await company({ segment: "agency-overflow" }), {
+    email: null,
+    email_kind: null,
+    linkedin_url: "https://www.linkedin.com/in/test-person",
+  });
+  assert.equal(peopleIn((await outreachRun(on))!.task).length, 3);
+  const off = {
+    ...on,
+    segments: on.segments.map((s) => (s.key === "agency-overflow" ? { ...s, enabled: false } : s)),
+  };
+  assert.equal(await outreachRun(off), null);
+
+  const other = await person(await company());
+  assert.deepEqual(
+    peopleIn((await outreachRun(off))!.task).map((p) => p.contact_id),
+    [other.id],
+    "the other segments go on",
+  );
+});
+
+test("a paused campaign is left out, also for people whose first email belonged to it", async () => {
+  const { crm, outreachRun, q } = await load();
+  const settings = await settingsWith();
+  const pause = (id: number, status = "paused") =>
+    q("update growth.campaigns set status = $2 where id = $1", [id, status]);
+  const campaign = await crm.ensureCampaign("scaleup-hiring", "outstaffing", "Test campaign");
+  const fresh = await person(await company());
+  const c = await company();
+  const due = await person(c);
+  await sendFirst(c, due, settings);
+  assert.equal(peopleIn((await outreachRun(settings))!.task).length, 2);
+  await pause(campaign.id);
+  assert.equal(await outreachRun(settings), null);
+  await pause(campaign.id, "active");
+
+  // The segment has moved on to another offer, but this conversation began in a campaign that is now paused.
+  const earlier = await crm.ensureCampaign("scaleup-hiring", "audit", "Earlier campaign");
+  await pause(earlier.id);
+  await q("update growth.emails set campaign_id = $1", [earlier.id]);
+  assert.deepEqual(
+    peopleIn((await outreachRun(settings))!.task).map((p) => p.contact_id),
+    [fresh.id],
+  );
+});
+
+test("a LinkedIn note is a plain request to connect: a pitch, a price or a link is sent back", async () => {
+  const c = await company({
+    country: "US",
+    signals: [
+      {
+        type: "funding",
+        detail: "Raised $20M in a Series A",
+        url: "https://sample.example/n",
+        date: "2026-11-20",
+      },
+    ],
+  });
+  const k = await person(c, {
+    email: null,
+    email_kind: null,
+    linkedin_url: "https://www.linkedin.com/in/test-person",
+  });
+  const note = (text: string) =>
+    call("save_linkedin_note", { contact_id: k.id, note: text, why: "Funding round." });
+  const good =
+    "Hello Test, I read about your $20M round. I run a software engineering company and follow logistics software, so I would like to connect.";
+  const out = await run(await settingsWith(), [
+    reply([
+      note("Hello Test, we offer senior engineers who can join within weeks."),
+      note("Hello Test, more on our services: https://linwerk.example/x"),
+      note("Hello Test, I run an engineering company. Our people cost $40 per hour."),
+      note("Hello Test, I read about your round. Could we have a short call next week?"),
+    ]),
+    (r) => {
+      const res = resultsIn(r);
+      assert.ok(res.every((x) => x.is_error));
+      assert.match(res[0].content, /"we offer" reads as a pitch/);
+      assert.match(res[1].content, /A link or an address/);
+      assert.match(res[1].content, /"our services"/);
+      assert.match(res[2].content, /states no price/);
+      assert.match(res[3].content, /pitch/);
+      return reply([note(good)]);
+    },
+    reply("One note."),
+  ]);
+  const [p] = peopleIn(out.plan.task);
+  assert.match(String(p.what_is_allowed), /plain request to connect/);
+  assert.equal(
+    "offer" in p || "lead_with" in p,
+    false,
+    "nothing to sell is handed over for a note",
+  );
+  assert.equal(out.handoffs.length, 1);
+  assert.equal(out.handoffs[0].draft, good);
 });

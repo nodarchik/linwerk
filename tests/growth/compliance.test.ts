@@ -2,15 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { judgeRecipient, senderProblems, type RecipientFacts } from "@/lib/growth/compliance";
 import {
+  COUNTRY_RULES,
   FREE_MAIL,
+  isCorporateBody,
   isRoleAddress,
-  looksPersonal,
+  mailboxKind,
+  recipientRule,
   regionOf,
   ruleFor,
 } from "@/lib/growth/compliance-rules";
 import { DEFAULT_SETTINGS, mergeSettings, type Settings } from "@/lib/growth/settings";
 
-const settings: Settings = DEFAULT_SETTINGS;
+/** As shipped: named people are switched off. */
+const defaults: Settings = DEFAULT_SETTINGS;
+/** With named people switched on the country table decides, which is what most of these tests are about. */
+const settings: Settings = mergeSettings(defaults, { outreach: { namedContacts: true } });
 const allRegions = mergeSettings(settings, { regions: { OTHER: true } });
 
 interface Over {
@@ -32,7 +38,14 @@ function facts(country: string | null, over: Over = {}): RecipientFacts {
       country: null,
       ...over.contact,
     },
-    company: { country, fit_score: 80, stage: "qualified", ...over.company },
+    company: {
+      country,
+      fit_score: 80,
+      stage: "qualified",
+      legal_form: "Ltd",
+      legal_form_source: "https://acme.example/legal",
+      ...over.company,
+    },
     step: over.step ?? 0,
     suppressed: over.suppressed ?? null,
     othersContacted: over.othersContacted ?? 0,
@@ -42,64 +55,250 @@ function facts(country: string | null, over: Over = {}): RecipientFacts {
 
 const general = { email: "info@acme.example", email_kind: "role" as const };
 
-test("a named address may be emailed in the US, the UK and France", () => {
-  for (const country of ["US", "GB", "FR", "us"]) {
-    const v = judgeRecipient(facts(country), settings);
-    assert.equal(v.ok, true, `${country}: ${v.blocks.join("; ")}`);
-    assert.equal(v.needsReview, false, country);
-  }
+const why = (f: RecipientFacts, s: Settings = settings) => judgeRecipient(f, s).blocks.join(" | ");
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The setting for named people
+
+test("named people are off by default, also for settings saved before the switch existed", () => {
+  assert.equal(defaults.outreach.namedContacts, false);
+  const saved = { outreach: { draftsPerRun: 9, sequenceDays: [0, 5] }, regions: { UK: false } };
+  const merged = mergeSettings(defaults, saved);
+  assert.equal(merged.outreach.namedContacts, false);
+  assert.equal(merged.outreach.draftsPerRun, 9);
+  assert.equal(
+    mergeSettings(defaults, { outreach: { namedContacts: true } }).outreach.namedContacts,
+    true,
+  );
 });
 
-test("Germany, Austria, Poland and Spain are blocked, for a general mailbox too", () => {
-  for (const country of ["DE", "AT", "PL", "ES"]) {
-    for (const contact of [{}, general]) {
-      const v = judgeRecipient(facts(country, { contact }), settings);
-      assert.equal(v.ok, false, country);
-      assert.match(v.blocks.join(), /prior consent/);
+test("with the setting off every address that is not a general mailbox is blocked, in every country", () => {
+  for (const country of [...Object.keys(COUNTRY_RULES), "EE", "ZZ", null]) {
+    for (const contact of [{}, { email: "jane@acme.example", email_kind: "role" as const }]) {
+      assert.match(
+        why(facts(country, { contact }), defaults),
+        /outreach\.namedContacts is off/,
+        `${country}`,
+      );
     }
   }
+  // Someone already in a sequence when it is switched off gets no further email either.
+  const mid = facts("US", { step: 1, contact: { status: "in_sequence" } });
+  assert.equal(judgeRecipient(mid, settings).ok, true);
+  assert.equal(judgeRecipient(mid, defaults).ok, false);
+  // General mailboxes go on, and so do answers to people who wrote to us.
+  assert.equal(why(facts("US", { contact: general }), defaults), "");
+  assert.equal(why(facts("US", { isReply: true, contact: { status: "replied" } }), defaults), "");
 });
 
-test("the Netherlands, Italy and the Emirates allow only a general mailbox, with a person's review", () => {
-  for (const country of ["NL", "IT", "AE"]) {
-    const named = judgeRecipient(facts(country), settings);
-    assert.equal(named.ok, false, country);
-    assert.match(named.blocks.join(), /general address/);
-    const role = judgeRecipient(facts(country, { contact: general }), settings);
+// ---------------------------------------------------------------------------------------------------------------------
+// The country table
+
+test("with the setting on a named address may be emailed where the table allows it", () => {
+  const review = { US: false, us: false, GB: false, IE: true, FR: true, FI: true };
+  for (const [country, needsReview] of Object.entries(review)) {
+    const v = judgeRecipient(facts(country), settings);
+    assert.equal(v.ok, true, `${country}: ${v.blocks.join("; ")}`);
+    assert.equal(v.needsReview, needsReview, country);
+  }
+});
+
+test("some countries allow only a general mailbox, with a person's review", () => {
+  for (const country of [
+    "SE",
+    "BE",
+    "NO",
+    "AE",
+    "BH",
+    "CA",
+    "EE",
+    "HR",
+    "HU",
+    "LT",
+    "LU",
+    "LV",
+    "SI",
+    "SK",
+  ]) {
+    assert.match(
+      why(facts(country), allRegions),
+      /only a company's published general address/,
+      country,
+    );
+    const role = judgeRecipient(facts(country, { contact: general }), allRegions);
     assert.equal(role.ok, true, `${country}: ${role.blocks.join("; ")}`);
     assert.equal(role.needsReview, true, country);
   }
 });
 
-test("a person's address is not a general mailbox because it starts with a role word or is labelled role", () => {
-  for (const email of [
-    "hi.nguyen@acme.example",
-    "hr.smith@acme.example",
-    "info.jones@acme.example",
+test("consent countries, and those nobody has checked, are blocked for a general mailbox too", () => {
+  const consent = "DE AT CH PL ES DK IT NL CZ GR RO MT SA QA OM IL GE";
+  const unchecked = "PT BG CY IS LI KW TR EG JO ZZ";
+  for (const country of `${consent} ${unchecked}`.split(" ")) {
+    assert.equal(ruleFor(country).policy, "block", country);
+    for (const contact of [{}, general]) {
+      for (const s of [allRegions, mergeSettings(defaults, { regions: { OTHER: true } })]) {
+        assert.match(why(facts(country, { contact }), s), /no unsolicited email/, country);
+      }
+    }
+  }
+});
+
+test("a missing country is unknown, and unknown is blocked", () => {
+  for (const company of [null, ""]) {
+    const v = judgeRecipient(facts(company, { contact: general }), allRegions);
+    assert.equal(v.ok, false);
+    assert.match(v.blocks.join(), /Unknown country: no unsolicited email/);
+  }
+  // A person's country does not make up for a company whose country nobody knows.
+  assert.match(why(facts(null, { contact: { ...general, country: "US" } }), allRegions), /Unknown/);
+});
+
+test("when the person's country and the company's differ, the stricter rule applies", () => {
+  const of = (person: string | null, company: string, contact = {}) =>
+    judgeRecipient(facts(company, { contact: { ...contact, country: person } }), settings);
+  for (const [person, company] of [
+    ["DE", "US"],
+    ["US", "DE"],
   ]) {
-    assert.equal(isRoleAddress(email), false, email);
-    assert.equal(judgeRecipient(facts("NL", { contact: { email } }), settings).ok, false, email);
+    const v = of(person, company, general);
+    assert.match(v.blocks.join(), /^DE: no unsolicited email/);
+    assert.match(v.policy ?? "", /^DE: block/);
   }
-  // The scout labels any address saved without a name as "role"; the shape of the address still counts.
-  for (const email of ["jan.devries@acme.example", "m_rossi@acme.example"]) {
-    assert.equal(looksPersonal(email), true, email);
-    const v = judgeRecipient(facts("IT", { contact: { email, email_kind: "role" } }), settings);
-    assert.equal(v.ok, false, email);
-  }
-  for (const email of [
-    "info@a.example",
-    "info-de@a.example",
-    "sales.uk@a.example",
-    "contact_us@a.example",
-    "info2@a.example",
+  for (const [person, company] of [
+    ["SE", "US"],
+    ["US", "SE"],
   ]) {
-    assert.equal(isRoleAddress(email), true, email);
+    assert.match(of(person, company).blocks.join(), /^SE: only a company's/);
+    assert.equal(of(person, company, general).ok, true);
   }
-  // A general mailbox that is not on the list is taken from the record.
-  for (const email of ["reservations@acme.example", "customer.service@acme.example"]) {
-    const v = judgeRecipient(facts("NL", { contact: { email, email_kind: "role" } }), settings);
-    assert.equal(v.ok, true, email);
+  // Equally strict countries: a review asked for by either one stands.
+  assert.equal(of("US", "FR").needsReview, true);
+  assert.equal(of("FR", "US").needsReview, true);
+  assert.equal(of(null, "US").needsReview, false);
+  assert.equal(recipientRule(null, "us").country, "US");
+  // A region that is switched off counts for either side as well.
+  const noEu = mergeSettings(settings, { regions: { EU: false } });
+  for (const f of [
+    facts("US", { contact: { country: "FR" } }),
+    facts("FR", { contact: { country: "US" } }),
+  ]) {
+    assert.match(why(f, noEu), /region EU is switched off/);
   }
+});
+
+test("every rule is stated in one or two sentences and names its source", () => {
+  for (const [country, rule] of Object.entries(COUNTRY_RULES)) {
+    assert.ok(rule.law && rule.note, country);
+    assert.match(rule.source, /^https:\/\//, country);
+    assert.ok(rule.note.split(/(?<=[a-z)]\.) (?=[A-Z])/).length <= 2, `${country}: ${rule.note}`);
+    assert.ok(rule.policy === "allow" || rule.review, country);
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The United Kingdom
+
+test("a British recipient needs a corporate legal form on record, with the page it was read on", () => {
+  const gb = (company: Over["company"], contact: Over["contact"] = general) =>
+    why(facts("GB", { company, contact }));
+  for (const s of [settings, defaults]) {
+    assert.equal(why(facts("GB", { contact: general }), s), "");
+  }
+  assert.equal(gb({ legal_form: "LLP" }, {}), "");
+  assert.match(gb({ legal_form: null, legal_form_source: null }), /legal form is not on record/);
+  assert.match(gb({ legal_form: " " }), /legal form is not on record/);
+  assert.match(gb({ legal_form: "Sole trader" }), /"Sole trader" is not known to be a company/);
+  assert.match(gb({ legal_form_source: null }), /page that states the legal form "Ltd" is not/);
+  assert.match(gb({ legal_form_source: "their website" }), /page that states/);
+  // Nobody else is asked for it, unless the person works in the United Kingdom.
+  const bare = { legal_form: null, legal_form_source: null };
+  assert.equal(why(facts("US", { company: bare })), "");
+  assert.match(why(facts("US", { company: bare, contact: { country: "GB" } })), /legal form/);
+  assert.match(why(facts("GB", { company: bare, contact: { country: "US" } })), /legal form/);
+  // A reply to someone who wrote to us is not held up by it.
+  assert.equal(why(facts("GB", { company: bare, isReply: true })), "");
+});
+
+test("a legal form counts as corporate only when it plainly is", () => {
+  for (const form of [
+    "Ltd",
+    "Private limited company (Ltd), registered in England and Wales, company no. 01234567",
+    "PLC",
+    "Limited liability partnership",
+    "LLP",
+    "Community Interest Company",
+    "Company limited by guarantee, not-for-profit",
+    "Charitable incorporated organisation",
+    "NHS Foundation Trust",
+    "Local authority",
+    "Inc.",
+    "GmbH",
+  ]) {
+    assert.equal(isCorporateBody(form), true, form);
+  }
+  for (const form of [
+    null,
+    "",
+    "Sole trader",
+    "Sole proprietorship",
+    "Partnership",
+    "General partnership",
+    "Limited partnership",
+    "Unincorporated association",
+    "Self-employed",
+    "Unknown",
+    "Probably Ltd",
+    "Not a limited company",
+    "Ltd?",
+    "Trading as Acme",
+  ]) {
+    assert.equal(isCorporateBody(form), false, String(form));
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Mailboxes
+
+test("a general mailbox is known by its local part, in several languages", () => {
+  for (const local of `info hello hi contact office sales enquiries inquiries team mail business partnerships
+    general.enquiries new-business contact_us info2 info-de sales.uk info+web INFO
+    kontakt buero vertrieb empfang bonjour accueil commercial contacto ventas oficina
+    contatti ufficio commerciale segreteria verkoop kantoor receptie`.split(/\s+/)) {
+    assert.equal(mailboxKind(`${local}@acme.example`), "general", local);
+    assert.equal(isRoleAddress(`${local}@acme.example`), true, local);
+  }
+});
+
+test("a mailbox for another purpose is blocked everywhere, whatever the label or the setting", () => {
+  for (const local of `jobs careers recruiting hr press media support help billing accounts legal privacy security
+    abuse admin postmaster webmaster noreply no-reply do-not-reply hr-uk press.office customer.service it.support
+    karriere bewerbung presse datenschutz buchhaltung kundenservice recrutement emploi facturation
+    empleo prensa facturacion soporte lavoro stampa assistenza vacatures klantenservice boekhouding`.split(
+    /\s+/,
+  )) {
+    const email = `${local}@acme.example`;
+    assert.equal(mailboxKind(email), "functional", local);
+    for (const s of [settings, defaults]) {
+      const f = facts("US", { contact: { email, email_kind: "role" } });
+      assert.match(why(f, s), /mailbox for another purpose/, local);
+    }
+  }
+});
+
+test("an address on neither list is a person's, whatever label an agent gave it", () => {
+  for (const local of `jane jdoe jane.doe j_smith hi.nguyen hr.smith info.jones ceo reservations uk it 123`.split(
+    " ",
+  )) {
+    const email = `${local}@acme.example`;
+    assert.equal(mailboxKind(email), "named", local);
+    const f = facts("BE", { contact: { email, email_kind: "role" } });
+    assert.match(why(f), /not a named person/, local);
+    assert.match(why(f, defaults), /named person's address/, local);
+  }
+  // The label does no harm the other way round either.
+  const box = { email: "info@acme.example", email_kind: "named" as const };
+  assert.equal(why(facts("BE", { contact: box })), "");
 });
 
 test("personal mailboxes are refused, national variants of the large providers included", () => {
@@ -185,20 +384,7 @@ test("a low fit score or a closed company blocks", () => {
   }
 });
 
-test("an unknown country gets the cautious default", () => {
-  for (const country of [null, "ZZ"]) {
-    assert.equal(ruleFor(country).policy, "role_only");
-    assert.equal(judgeRecipient(facts(country), allRegions).ok, false);
-    const v = judgeRecipient(facts(country, { contact: general }), allRegions);
-    assert.equal(v.ok, true, v.blocks.join("; "));
-    assert.equal(v.needsReview, true);
-    // With the default settings the region "OTHER" is off altogether.
-    assert.equal(judgeRecipient(facts(country, { contact: general }), settings).ok, false);
-  }
-});
-
-test("the person's country decides before the company's, and region switches are respected", () => {
-  assert.equal(judgeRecipient(facts("US", { contact: { country: "DE" } }), settings).ok, false);
+test("region switches are respected", () => {
   const noUk = mergeSettings(settings, { regions: { UK: false } });
   assert.match(judgeRecipient(facts("GB"), noUk).blocks.join(), /region UK is switched off/);
   assert.equal(judgeRecipient(facts("US"), noUk).ok, true);

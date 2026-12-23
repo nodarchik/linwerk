@@ -4,9 +4,10 @@ import { cache } from "react";
 import { ArticleView } from "@/components/blog/ArticleView";
 import { PageFx } from "@/components/fx/PageFx";
 import { PageScope } from "@/components/layout/PageScope";
-import { ARTICLES, type Article } from "@/data/articles";
+import { ARTICLES, getArticle, type Article } from "@/data/articles";
 import { hasDatabase } from "@/lib/server/db";
-import { articleFromContent, findArticle, listArticles } from "@/lib/server/growth/blog";
+import type { ContentSource } from "@/lib/growth/types";
+import { articleFromContent, listArticles } from "@/lib/server/growth/blog";
 import { publishedPost } from "@/lib/server/growth/store/content";
 
 // The articles built into the site are prerendered. One published from the database is rendered on its first request
@@ -17,33 +18,40 @@ export function generateStaticParams() {
   return ARTICLES.map(({ slug }) => ({ slug }));
 }
 
-const CONFIRM_TIMEOUT_MS = 5000;
+const READ_TIMEOUT_MS = 5000;
+
+interface Post {
+  article: Article;
+  /** Only articles from the database declare any. */
+  sources: ContentSource[];
+}
 
 /**
- * The article, once per render. findArticle also finds nothing when the database fails, and a 404 made of that would be
- * cached over a page that exists. So "nothing" is asked for a second time, and there a failure throws: an error is not
- * cached, and a page that is already cached stays.
+ * The article, once per render. A database that fails or does not answer throws here instead of counting as "no such
+ * article": a 404 made of that would be cached over a page that exists. An error is not cached, and a page that is
+ * already cached stays.
  */
-const load = cache(async (slug: string): Promise<Article | undefined> => {
-  const article = await findArticle(slug);
-  if (article || !hasDatabase()) return article;
+const load = cache(async (slug: string): Promise<Post | undefined> => {
+  const builtIn = getArticle(slug);
+  if (builtIn) return { article: builtIn, sources: [] };
+  if (!hasDatabase()) return undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(
       () => reject(new Error("The database did not answer in time")),
-      CONFIRM_TIMEOUT_MS,
+      READ_TIMEOUT_MS,
     );
   });
   try {
     const post = await Promise.race([publishedPost(slug), timeout]);
-    return post ? articleFromContent(post) : undefined;
+    return post ? { article: articleFromContent(post), sources: post.sources } : undefined;
   } finally {
     clearTimeout(timer);
   }
 });
 
 export async function generateMetadata({ params }: PageProps<"/blog/[slug]">): Promise<Metadata> {
-  const article = await load((await params).slug);
+  const article = (await load((await params).slug))?.article;
   return article
     ? {
         title: article.title,
@@ -53,8 +61,9 @@ export async function generateMetadata({ params }: PageProps<"/blog/[slug]">): P
 }
 
 export default async function ArticlePage({ params }: PageProps<"/blog/[slug]">) {
-  const article = await load((await params).slug);
-  if (!article) notFound();
+  const post = await load((await params).slug);
+  if (!post) notFound();
+  const { article, sources } = post;
   const all = await listArticles();
   const next = all[(all.findIndex(({ slug }) => slug === article.slug) + 1) % all.length];
 
@@ -62,7 +71,7 @@ export default async function ArticlePage({ params }: PageProps<"/blog/[slug]">)
     <>
       <PageScope page="article" />
       <main>
-        <ArticleView article={article} next={next} />
+        <ArticleView article={article} next={next} sources={sources} />
       </main>
       <PageFx appear />
     </>

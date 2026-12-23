@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { regionOf } from "@/lib/growth/compliance-rules";
 import { stripQuoted } from "@/lib/growth/inbound";
+import { CONNECTION_NOTE_LIMIT, connectionNoteProblems } from "@/lib/growth/quality";
 import type { Segment, Settings } from "@/lib/growth/settings";
 import type {
   Company,
@@ -11,8 +12,10 @@ import type {
   GuardVerdict,
   Signal,
 } from "@/lib/growth/types";
-import { checkEmailCopy, checkRecipient, isSharedMailbox } from "../guards";
+import { q } from "../db";
+import { checkEmailCopy, checkRecipient, isSharedMailbox, researchContext } from "../guards";
 import { defineTool, ToolError, type ToolDef } from "../llm/tools";
+import { withoutDisclosure } from "../mail/compose";
 import {
   contactedAtCompany,
   contactsForFirstTouch,
@@ -50,8 +53,6 @@ import {
 
 /** Drafts of one email the model may have refused in a run before the last one is left for a person. */
 const MAX_ATTEMPTS = 3;
-/** LinkedIn's own limit for the note that goes with a connection request. */
-const NOTE_LIMIT = 300;
 /** How long a skipped person is left alone. New research takes weeks to appear; a sequence should not lapse. */
 const SKIP_DAYS = { new: 30, inSequence: 7 };
 /** The furthest down a list of candidates a run looks for people it may write to. */
@@ -105,7 +106,31 @@ async function take(
   return out;
 }
 
-/** Today's list: follow-ups that are due, then first emails, then LinkedIn notes for whatever room is left. */
+/**
+ * What a person has paused: segments switched off in settings, and campaigns set to "paused". It stops follow-ups as
+ * well as first emails. A follow-up also stops when the campaign its first email belonged to is paused, which is
+ * another one than today's when the segment's offer has changed since.
+ */
+async function pausedWork(settings: Settings) {
+  const paused = await q<{ id: number; segment: string; offer: string }>(
+    `select id, segment, offer from growth.campaigns where status = 'paused'`,
+  );
+  const ids = new Set(paused.map((c) => c.id));
+  const stopped = new Set(
+    settings.segments
+      .filter((s) => !s.enabled || paused.some((c) => c.segment === s.key && c.offer === s.offer))
+      .map((s) => s.key),
+  );
+  return {
+    company: (c: Company) => c.segment !== null && stopped.has(c.segment),
+    campaign: (id: number | null | undefined) => id != null && ids.has(id),
+  };
+}
+
+/**
+ * Today's list: follow-ups that are due, then first emails, then LinkedIn notes for whatever room is left. A note
+ * goes to a named person, so there are none while named people are switched off.
+ */
 async function pickPeople(settings: Settings, now = new Date()): Promise<Item[]> {
   const total = settings.outreach.draftsPerRun;
   const { minFitScore } = settings.scout;
@@ -120,8 +145,11 @@ async function pickPeople(settings: Settings, now = new Date()): Promise<Item[]>
       closed: null,
     });
 
+  const paused = await pausedWork(settings);
   const due = await take(total, contactsForFollowUp, async (t) => {
-    return (await checkRecipient(t, stepOf(t.contact), settings)).ok;
+    if (paused.company(t.company)) return false;
+    if (!(await checkRecipient(t, stepOf(t.contact), settings)).ok) return false;
+    return !paused.campaign((await firstSent(t.contact.id))?.campaign_id);
   });
   for (const t of due) add("email", t, (await firstSent(t.contact.id))?.subject ?? null);
 
@@ -130,7 +158,7 @@ async function pickPeople(settings: Settings, now = new Date()): Promise<Item[]>
   const pick = (t: Target) => picked.set(t.company.id, (picked.get(t.company.id) ?? 0) + 1);
   const room = async (t: Target, others: number) =>
     others +
-      (await contactedAtCompany(t.company.id, t.contact.id)) +
+      (await contactedAtCompany(t.company.id, t.contact.id, { drafts: true })) +
       (picked.get(t.company.id) ?? 0) <
     settings.outreach.maxContactsPerCompany;
   const resting = (t: Target) => t.contact.next_step_at !== null && t.contact.next_step_at > now;
@@ -139,22 +167,24 @@ async function pickPeople(settings: Settings, now = new Date()): Promise<Item[]>
     total - items.length,
     (limit) => contactsForFirstTouch(minFitScore, limit),
     async (t) => {
-      if (resting(t) || !(await checkRecipient(t, 0, settings)).ok || !(await room(t, 0)))
-        return false;
+      if (resting(t) || paused.company(t.company)) return false;
+      if (!(await checkRecipient(t, 0, settings)).ok || !(await room(t, 0))) return false;
       pick(t);
       return true;
     },
   );
   for (const t of first) add("email", t);
 
+  if (!settings.outreach.namedContacts) return items;
   const notes = await take(
     Math.min(total - items.length, Math.floor(total / 3)),
     (limit) => contactsForLinkedIn(minFitScore, limit),
     async (t) => {
       // The email rules do not apply to a note a person sends, but a region that is off and a company that asked
       // to be left alone do.
-      if (resting(t) || !settings.regions[regionOf(t.contact.country ?? t.company.country)])
-        return false;
+      if (resting(t) || paused.company(t.company)) return false;
+      const countries = [t.contact.country ?? t.company.country, t.company.country];
+      if (countries.some((c) => !settings.regions[regionOf(c)])) return false;
       if ((await knownDomains([t.company.domain])).suppressed.length) return false;
       if (!(await room(t, await linkedinTouchesAtCompany(t.company.id)))) return false;
       pick(t);
@@ -184,13 +214,13 @@ const researchRecord = (c: Company) => ({
 });
 
 /**
- * A sent email as it was written, without the footer mail/compose.ts adds: an example with a signature and an
+ * A sent email as it was written, without the footer (and the line about AI) mail/compose.ts adds: an example with a signature and an
  * unsubscribe line in it would teach the model to write them. Text without a known footer is returned whole.
  */
 function withoutFooter(text: string): string {
   const optOut = text.lastIndexOf('\n\nNot relevant? Reply "unsubscribe"');
   const signature = optOut < 0 ? -1 : text.lastIndexOf("\n\n", optOut - 1);
-  return signature < 0 ? text : text.slice(0, signature).trim();
+  return withoutDisclosure(signature < 0 ? text : text.slice(0, signature).trim());
 }
 
 const threadEntry = (e: Email) => ({
@@ -205,7 +235,7 @@ async function describe(item: Item, settings: Settings) {
   const { contact, company, channel, step } = item;
   const touches = settings.outreach.sequenceDays.length;
   const country = contact.country ?? company.country;
-  const approach = approachFor(country);
+  const approach = approachFor(country, { settings, company: company.country });
   const segment = segmentOf(company, settings);
   const offer = settings.facts.offers.find((o) => o.key === segment?.offer);
   const shared = isSharedMailbox(contact);
@@ -233,14 +263,19 @@ async function describe(item: Item, settings: Settings) {
     title: shared ? null : contact.title,
     country,
     what_is_allowed:
-      channel === "linkedin" && approach.email === "named"
-        ? "No published address is known, so a person approaches them on LinkedIn."
+      channel === "linkedin"
+        ? "A plain request to connect, sent by hand by a teammate: who we are and the professional reason. No offer, no price, no link."
         : approach.note,
     research: researchRecord(company),
     segment: segment?.name ?? "none on record",
-    usual_decision_makers: segment?.titles ?? [],
-    lead_with: segment?.angle ?? "Choose the offer the research supports best.",
-    offer: offer ? { key: offer.key, name: offer.name, pitch: offer.pitch } : null,
+    // A note sells nothing, so its writer is not handed something to sell.
+    ...(channel === "email"
+      ? {
+          usual_decision_makers: segment?.titles ?? [],
+          lead_with: segment?.angle ?? "Choose the offer the research supports best.",
+          offer: offer ? { key: offer.key, name: offer.name, pitch: offer.pitch } : null,
+        }
+      : {}),
     ...(item.threadSubject ? { thread_subject: item.threadSubject } : {}),
     ...(sent.length ? { emails_so_far: sent.map(threadEntry) } : {}),
     ...(rejected.length ? { drafts_the_team_rejected: rejected } : {}),
@@ -459,12 +494,14 @@ const saveDraft = (items: Item[]): ToolDef =>
 const saveLinkedinNote = (items: Item[]): ToolDef =>
   defineTool({
     name: "save_linkedin_note",
-    description: `Saves a connection note for a person on the list who is approached on LinkedIn. It becomes a task for a teammate, who reads it and sends it by hand. At most ${NOTE_LIMIT} characters, spaces included.`,
+    description: `Saves the note that goes with a request to connect, for a person on the list who is approached on LinkedIn. It says who we are and the professional reason for connecting, and nothing commercial: a note with an offer, a price, a link or a proposal to talk is refused. It becomes a task for a teammate, who reads it and sends it by hand. At most ${CONNECTION_NOTE_LIMIT} characters, spaces included.`,
     input: z.object({
       contact_id: z.number(),
       note: z
         .string()
-        .describe(`The note, at most ${NOTE_LIMIT} characters. No link and no signature.`),
+        .describe(
+          `The note, at most ${CONNECTION_NOTE_LIMIT} characters. No offer, no link and no signature.`,
+        ),
       why: z
         .string()
         .describe(
@@ -475,16 +512,17 @@ const saveLinkedinNote = (items: Item[]): ToolDef =>
       const item = open(items, input.contact_id);
       if (item.channel === "email")
         throw new ToolError("This person may be emailed. Use save_draft.");
+      if (!ctx.settings.outreach.namedContacts)
+        throw close(item, "Named people are not contacted at present.");
       const { contact, company } = item;
       const note = input.note.trim();
-      // The rules for a reply are the part of the email checks that suits a note: claims, names and links, no length.
+      // The rules for a reply are the part of the email checks that suits a note: claims, names and holes, no length.
       const { blocks } = checkEmailCopy(
         { subject: "LinkedIn note", body: note, step: null },
         { contact, company },
         ctx.settings,
       );
-      if (note.length > NOTE_LIMIT)
-        blocks.unshift(`${note.length} characters; LinkedIn cuts a note at ${NOTE_LIMIT}`);
+      blocks.unshift(...connectionNoteProblems(note, ctx.settings.facts, researchContext(company)));
       if (blocks.length) {
         throw new ToolError(
           `Not saved. Fix these and call save_linkedin_note again:\n${blocks.map((b) => `- ${b}`).join("\n")}`,
@@ -503,6 +541,7 @@ const saveLinkedinNote = (items: Item[]): ToolDef =>
         brief: [
           `${who} at ${company.name} (${contact.country ?? company.country ?? "country unknown"}): ${contact.linkedin_url}`,
           `Why now: ${oneLine(input.why)}`,
+          "Send it as a request to connect, without adding an offer. Anything commercial waits until they have accepted and shown interest.",
         ].join("\n"),
         draft: note,
       });
@@ -559,8 +598,9 @@ const skip = (items: Item[]): ToolDef =>
 
 async function system(settings: Settings): Promise<string> {
   const days = settings.outreach.sequenceDays;
+  const named = settings.outreach.namedContacts;
   return [
-    `You write the first emails and follow-ups on Linwerk's growth team. A colleague has researched each company; you turn that research into a message to one person there. Your reader is busy, did not ask to hear from you, and decides in a few seconds whether a person wrote this for them. The aim of an email is a one-line answer, not a sale. An email that is not sent costs nothing; a careless one costs that company for good and makes the next emails likelier to be filtered as spam.`,
+    `You write the first emails and follow-ups on Linwerk's growth team. A colleague has researched each company; you turn that research into ${named ? "a message to one person there" : "a message to the general mailbox it publishes"}. Your reader is busy, did not ask to hear from you, and decides in a few seconds whether a person wrote this for them. The aim of an email is a one-line answer, not a sale. An email that is not sent costs nothing; a careless one costs that company for good and makes the next emails likelier to be filtered as spam.`,
     factsBlock(settings),
     `## What makes a message worth answering
 - Build it on one fact from the research record: true, specific, and dated where the record has a date. Say it the way the record does, no more precisely, and place it in time in ordinary words. This fact is the reader's proof that the email is meant for them. One is enough; a list of facts reads as surveillance.
@@ -573,7 +613,7 @@ async function system(settings: Settings): Promise<string> {
 - A first email has 50 to 120 words. Under 25 or over 150 is refused. A follow-up has at most 80; over 110 is refused. Most are read on a phone, on one screen.
 - The subject is a few plain words about their matter, under 50 characters (78 is the limit), as a colleague would write it. Words such as free, guarantee, discount, cheap or urgent are refused in a subject because spam filters look for them.
 - No link is needed. One is the limit, never shortened and without tracking parameters: the website promises not to track people.
-- Greet a named person by the first_name given. Write "Hello," when there is none.
+- ${named ? `Greet a named person by the first_name given. Write "Hello," when there is none.` : `Open with "Hello,": nobody on the list has a name.`}
 - Write as "I" for yourself and "we" for Linwerk. End on your last sentence: the sender's name, title, company, postal address and the opt-out line are added when the email is sent, so a signature or unsubscribe wording in the body would appear twice.
 - Write in English, with American spelling for the United States and British spelling everywhere else.`,
     `## What to leave out, and why
@@ -583,19 +623,24 @@ async function system(settings: Settings): Promise<string> {
 - Anything negative about their product, their team or how long a role has been open. They will feel watched or judged.
 - Figures or facts about Linwerk that are not on the approved list, and facts about the company that are not in its record, even when they seem likely.`,
     `## A general mailbox
-Whoever opens info@ or hello@ is not the person who decides. Write to the company, name no one, say in the first lines which topic it concerns and who usually owns it there (usual_decision_makers helps), and make the ask that they pass it on to that person. It has to make sense to someone who does not work in engineering.`,
+${named ? "" : "Every address on the list is one. Named people are not contacted at present, because Georgia's data protection law may require their consent first, so leave out any name you come across, in the research as well.\n"}Whoever opens info@ or hello@ is not the person who decides. Write to the company, name no one, say in the first lines which topic it concerns and who usually owns it there (usual_decision_makers helps), and make the ask that they pass it on to that person. It has to make sense to someone who does not work in engineering.`,
     `## The sequence
 Each person gets at most ${days.length} emails, ${days.map((d) => `day ${d}`).join(", ")}, and hears nothing more after the last. Follow-ups go out in the same thread, so the earlier email is there to read below yours.
 - Read emails_so_far first. Every follow-up adds one new thing: another consequence of the same fact, another fact from the record, or the other way Linwerk could help. If you took the new thing out and nothing was left, there was no reason to write.
 - Do not summarise or repeat the earlier email, ask whether it was seen, or mention that there was no answer. Silence is an answer they are entitled to give, and a reproach ends any chance of another.
 - When last_touch is true, close politely: one useful thought, a line saying that this is your last email about it, and an open door. Keep it shorter than the others and free of regret.
 - If they have written something (an entry from "them"), respect it: a return date or a named colleague matters more than your plan. Skip them if it says they do not want this.`,
-    `## LinkedIn notes
-Some people may not be emailed under their country's law, or have no published address. For them, write a connection note of at most ${NOTE_LIMIT} characters with save_linkedin_note. A teammate reads it and sends it by hand from their own profile; nothing on LinkedIn is automated, because its terms forbid it and a closed account would cost the founder their network. The note gives the fact and the reason to connect. It does not pitch: it is asking a person to accept a stranger, and the conversation comes after.`,
+    named
+      ? `## LinkedIn notes
+Some people may not be emailed under their country's law, or have no published address. For them, write the note that goes with a request to connect, at most ${CONNECTION_NOTE_LIMIT} characters, with save_linkedin_note. A teammate reads it and sends it by hand from their own profile; nothing on LinkedIn is automated, because its terms forbid it and a closed account would cost the founder their network.
+- It says who the sender is and the professional reason for connecting: the fact from the record, and what in our own work makes it interesting to us.
+- It carries no offer, no description of what Linwerk could do for them, no price, no link and no proposal to talk, in any country. A German appeal court has treated an unsolicited LinkedIn message as advertising email, which needs consent, and its reasoning rests on European law. What is written about offers and asks above is for emails only.
+- Anything commercial waits until the person has accepted and shown interest, and a teammate handles that conversation. Do not announce it in the note either.`
+      : "",
     `## When to skip
 Skip when the record holds nothing both true and specific enough to build on: no real event, only a general description, news too old to matter, or a fact whose link to engineering work you would have to stretch. The same goes for a follow-up with nothing new to add. Skipping is a good result, because it tells the scout what to look for, and it is better than an email that could have gone to anyone.`,
     `## How to work
-Take the people in the order given and finish each one before the next: a run can be cut off at any moment, and saved work is kept. Each person ends with exactly one of save_draft, save_linkedin_note or skip.
+Take the people in the order given and finish each one before the next: a run can be cut off at any moment, and saved work is kept. Each person ends with exactly one of ${named ? "save_draft, save_linkedin_note" : "save_draft"} or skip.
 Use the variants your playbook names. Spread them evenly over the first emails of a run where the record supports them, and label each email with the one you used, since comparing labels is how the team learns what works. When you write to two people at one company, build on different facts or consequences: they talk to each other.
 If a person has drafts_the_team_rejected, a teammate turned those down. Take the reason as a correction; if it says this person should not be contacted, skip.
 If a saved draft comes back with problems, rewrite the sentence that caused them and not just the word. After ${MAX_ATTEMPTS} refused attempts the draft is left for a teammate.
@@ -609,7 +654,10 @@ ${CLOSING}`,
     .join("\n\n");
 }
 
-/** A run that writes the next email, or a LinkedIn note, for the people whose turn it is. Null when there is nobody. */
+/**
+ * A run that writes the next email, or a LinkedIn note, for those whose turn it is. Companies in a segment that is
+ * switched off and in a paused campaign are left out. Null when there is nobody.
+ */
 export async function outreachRun(settings: Settings): Promise<RunPlan | null> {
   const items = await pickPeople(settings);
   if (!items.length) return null;
@@ -625,7 +673,11 @@ export async function outreachRun(settings: Settings): Promise<RunPlan | null> {
 Write to the ${items.length === 1 ? "person" : `${items.length} people`} below, in this order.
 
 ${json(people)}`,
-    tools: [saveDraft(items), saveLinkedinNote(items), skip(items)],
+    tools: [
+      saveDraft(items),
+      ...(settings.outreach.namedContacts ? [saveLinkedinNote(items)] : []),
+      skip(items),
+    ],
     // Page fetches only, no searches: enough to see whether a quoted role or date still stands, for the price of
     // reading one page. A stale fact in the first line loses the reader; new research is the scout's work.
     web: { fetches: 2 },
@@ -673,5 +725,5 @@ Rotate these and use the label as the draft's variant.
 - A launch or migration date: the time between now and that date.
 
 ### LinkedIn note
-Greeting with the first name, the fact in one clause, why it caught your attention as an engineering company, and that you would like to connect. Two or three sentences. No offer and no question about buying.
+A greeting with the first name, who is writing in one clause, the fact and why it interests someone in the same field, and that you would like to connect. Two or three sentences, and nothing about what we sell, what they may need or a call.
 `;

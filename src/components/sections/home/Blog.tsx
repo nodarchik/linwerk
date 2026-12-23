@@ -9,6 +9,9 @@ export function Blog() {
           <h2 id="blog-title" data-reveal="">
             From the blog
           </h2>
+          <Link className="tlink" href="/blog">
+            All articles
+          </Link>
         </div>
         <div className="blog-grid">
           <article className="blog-card">

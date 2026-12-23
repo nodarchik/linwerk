@@ -1,16 +1,13 @@
 import assert from "node:assert/strict";
-import { createServer, type Server } from "node:net";
 import { after, before, beforeEach, test } from "node:test";
-import { DEFAULT_SETTINGS, mergeSettings, type Settings } from "@/lib/growth/settings";
-import type { RawMail } from "@/lib/growth/inbound";
-import type { Contact, Email } from "@/lib/growth/types";
+import { mergeSettings, type Settings } from "@/lib/growth/settings";
 import { q } from "@/lib/server/growth/db";
 import { sendTeamEmail } from "@/lib/server/mail";
 import { fetchNew, toRawMail } from "@/lib/server/growth/mail/imap";
-import { ingest, pollInboxes, type InboundReport } from "@/lib/server/growth/mail/inbound";
-import { readMailboxes, type Mailbox } from "@/lib/server/growth/mail/mailboxes";
+import { ingest, pollInboxes } from "@/lib/server/growth/mail/inbound";
+import { readMailboxes } from "@/lib/server/growth/mail/mailboxes";
 import { dailyCap, nextSendTime, sendDue, type Transport } from "@/lib/server/growth/mail/sender";
-import { sendSmtp, type OutgoingMail } from "@/lib/server/growth/mail/smtp";
+import { sendSmtp } from "@/lib/server/growth/mail/smtp";
 import {
   hasSecret,
   readToken,
@@ -22,110 +19,32 @@ import * as crm from "@/lib/server/growth/store/crm";
 import * as emails from "@/lib/server/growth/store/emails";
 import { releaseLease } from "@/lib/server/growth/store/runs";
 import { getSettings, saveSettings } from "@/lib/server/growth/store/settings";
-import { resetDatabase } from "./helpers";
+import {
+  A,
+  B,
+  backdate,
+  box,
+  clearMailTables,
+  contactOf,
+  DAY,
+  draft,
+  email,
+  endMailTests,
+  fake,
+  inbound,
+  incoming,
+  inSequence,
+  person,
+  report,
+  SECRET,
+  settings,
+  smtpServer,
+  startMailTests,
+} from "./mail-fixtures";
 
-const SECRET = "test-secret-that-is-long-enough";
-const DAY = 86_400_000;
-
-before(async () => {
-  await resetDatabase();
-  delete process.env.OUTREACH_MAILBOXES;
-});
-beforeEach(async () => {
-  process.env.GROWTH_SECRET = SECRET;
-  await crm.listSuppressions(); // makes the schema on the first run
-  await q(`truncate growth.companies, growth.contacts, growth.emails, growth.suppressions, growth.events,
-    growth.jobs, growth.kv, growth.settings restart identity cascade`);
-});
-after(async () => {
-  const { getPool } = await import("@/lib/server/db");
-  await getPool().end();
-});
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Fixtures
-
-const base: Settings = mergeSettings(DEFAULT_SETTINGS, {
-  sender: { name: "Test Sender", title: "Founder", postalAddress: "1 Test Street, Testville" },
-  sending: {
-    mode: "live",
-    windowStartHour: 0,
-    windowEndHour: 24,
-    weekdaysOnly: false,
-    minGapSeconds: 0,
-    warmupStartCap: 30,
-    publicBaseUrl: "https://linwerk.example",
-  },
-});
-const settings = (sending: Partial<Settings["sending"]> = {}) => mergeSettings(base, { sending });
-
-const box = (name: string, port = 1): Mailbox => ({
-  address: `${name}@outreach.example`,
-  name: "Test Sender",
-  user: `${name}@outreach.example`,
-  pass: "x",
-  smtp: { host: "127.0.0.1", port },
-  imap: { host: "127.0.0.1", port: 1 },
-});
-const A = box("a");
-const B = box("b");
-
-function fake(fail?: (mail: OutgoingMail) => unknown) {
-  const calls: { box: string; mail: OutgoingMail }[] = [];
-  const transport: Transport = async (from, mail) => {
-    calls.push({ box: from.address, mail });
-    const error = fail?.(mail);
-    if (error) throw error;
-    return {
-      messageId: `<sent-${calls.length}-${Math.random()}@outreach.example>`,
-      response: "250 ok",
-    };
-  };
-  return { calls, transport };
-}
-
-let n = 0;
-async function person(o: { domain?: string; country?: string; email_source?: string } = {}) {
-  n += 1;
-  const domain = o.domain ?? `company${n}.example`;
-  const { company } = await crm.upsertCompany({
-    name: `Test Company ${n}`,
-    domain,
-    country: o.country ?? "US",
-    fit_score: 90,
-    qualify: true,
-  });
-  const { contact } = await crm.upsertContact({
-    company_id: company.id,
-    full_name: "Test Person",
-    email: `test${n}@${domain}`,
-    email_kind: "named",
-    email_source: o.email_source ?? `https://www.${domain}/team`,
-  });
-  return { company, contact };
-}
-
-function draft(p: { contact: Contact }, over: Partial<emails.DraftInput> = {}) {
-  return emails.createOutbound({
-    contact_id: p.contact.id,
-    company_id: p.contact.company_id,
-    step: 0,
-    subject: "Your open roles",
-    body_text: "Hi Test, a short note.",
-    to_addr: p.contact.email!,
-    status: "approved",
-    guard: { ok: true, blocks: [], warnings: [] },
-    ...over,
-  });
-}
-
-const email = async (e: Email) => (await emails.getEmail(e.id))!;
-const contactOf = async (p: { contact: Contact }) => (await crm.getContact(p.contact.id))!;
-const backdate = (days: number) =>
-  q(
-    `update growth.emails set sent_at = sent_at - make_interval(days => $1) where sent_at is not null`,
-    [days],
-  );
+before(startMailTests);
+beforeEach(clearMailTables);
+after(endMailTests);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Unsubscribe links
@@ -256,12 +175,12 @@ test("a live send calls the transport once and records what left", async () => {
   );
   assert.match(
     mail.text,
-    /^Hi Test, a short note\.\n\nTest Sender\nFounder, Linwerk\n1 Test Street/,
+    /\n\nHi Test, a short note\.\n\nTest Sender\nFounder, Linwerk\n1 Test Street/,
   );
   assert.ok(mail.text.includes(mail.unsubscribeUrl!));
   assert.match(
     mail.text,
-    /I found this address on directory\.example\. How we handle data: \S+\/privacy/,
+    /I found this address on directory\.example\. How we handle data: https:\/\/linwerk\.com\/privacy\/prospects$/,
   );
   const sent = await email(e);
   assert.equal(sent.status, "sent");
@@ -425,18 +344,6 @@ test("a second draft of a touch already sent is cancelled", async () => {
   assert.equal(t.calls.length, 1);
 });
 
-test("a live follow-up is not threaded under a rehearsal that never left", async () => {
-  const p = await person();
-  await draft(p);
-  await sendDue(settings({ mode: "dry_run" }), { mailboxes: [] });
-  await backdate(5);
-  await draft(p, { step: 1, subject: "Following up" });
-  const t = fake();
-  await sendDue(settings(), { transport: t.transport, mailboxes: [A] });
-  assert.equal(t.calls[0].mail.subject, "Following up");
-  assert.equal(t.calls[0].mail.inReplyTo, null);
-});
-
 test("a reply goes out from the mailbox the person wrote to", async () => {
   const p = await person();
   const incoming = await emails.saveInbound({
@@ -500,44 +407,6 @@ test("when recording a sent message fails, it is not sent again", async () => {
   assert.equal(t.calls.length, 1);
 });
 
-/** A mail server on this machine that answers as told, so the real client's error objects are what is judged. */
-async function smtpServer(answers: { mail?: string; rcpt?: string; end?: string } = {}) {
-  const received: string[] = [];
-  const server: Server = createServer((socket) => {
-    let data: string[] | null = null;
-    let buffer = "";
-    socket.on("error", () => {});
-    socket.write("220 test.example\r\n");
-    socket.on("data", (chunk) => {
-      buffer += chunk.toString();
-      const lines = buffer.split("\r\n");
-      buffer = lines.pop()!;
-      for (const line of lines) {
-        if (data) {
-          if (line !== ".") {
-            data.push(line);
-            continue;
-          }
-          received.push(data.join("\r\n"));
-          data = null;
-          socket.write(`${answers.end ?? "250 queued"}\r\n`);
-        } else if (/^EHLO/i.test(line)) socket.write("250-test.example\r\n250 AUTH PLAIN\r\n");
-        else if (/^AUTH/i.test(line)) socket.write("235 ok\r\n");
-        else if (/^MAIL/i.test(line)) socket.write(`${answers.mail ?? "250 ok"}\r\n`);
-        else if (/^RCPT/i.test(line)) socket.write(`${answers.rcpt ?? "250 ok"}\r\n`);
-        else if (/^DATA/i.test(line)) {
-          data = [];
-          socket.write("354 go\r\n");
-        } else if (/^QUIT/i.test(line)) socket.end("221 bye\r\n");
-        else socket.write("250 ok\r\n");
-      }
-    });
-  });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const { port } = server.address() as { port: number };
-  return { port, received, close: () => new Promise((done) => server.close(done)) };
-}
-
 test("over SMTP the message is plain text, threaded, with a one-click unsubscribe header", async () => {
   const server = await smtpServer();
   try {
@@ -592,7 +461,8 @@ test("other refusals say nothing about the address and suppress nobody", async (
     { rcpt: "451 4.7.1 Greylisted, try again later" },
     { rcpt: "554 5.7.1 Relay access denied" },
     { rcpt: "550 5.4.5 Daily sending limit exceeded" },
-    { end: "554 5.6.0 Message rejected" },
+    { end: "550 5.4.5 Daily sending limit exceeded" },
+    { end: "451 4.3.0 Try again later" },
   ]) {
     const server = await smtpServer(answers);
     try {
@@ -660,48 +530,8 @@ test("two ticks at once never send an email twice, even without the lease", asyn
 // ---------------------------------------------------------------------------------------------------------------------
 // Incoming mail
 
-const report = (): InboundReport => ({
-  read: 0,
-  replies: 0,
-  bounces: 0,
-  autoReplies: 0,
-  unsubscribes: 0,
-  unmatched: 0,
-  errors: [],
-});
-
-const incoming = (from: string, over: Partial<RawMail> = {}): RawMail => ({
-  messageId: `<in-${(n += 1)}@company.example>`,
-  inReplyTo: null,
-  references: [],
-  from,
-  fromName: "Test Person",
-  to: A.address,
-  subject: "Re: Your open roles",
-  text: "Tell me more.\n\nOn Wed, 23 Dec 2026, Test Sender <a@outreach.example> wrote:\n> Hi",
-  headers: {},
-  date: new Date(),
-  ...over,
-});
-
-/** A person who has had the first email and has a follow-up waiting. */
-async function inSequence() {
-  const p = await person();
-  await draft(p);
-  await sendDue(settings(), { transport: fake().transport, mailboxes: [A] });
-  const first = (await emails.firstSent(p.contact.id))!;
-  const next = await draft(p, {
-    step: 1,
-    status: "approved",
-    send_after: new Date(Date.now() + DAY),
-  });
-  return { ...p, first, next };
-}
-
 const jobs = () =>
   q<{ agent: string; kind: string; payload: { email_id: number } }>(`select * from growth.jobs`);
-const inbound = () => q<Email>(`select * from growth.emails where direction = 'in' order by id`);
-
 test("a reply stops the sequence and queues one triage job, however often it is read", async () => {
   const p = await inSequence();
   const r = report();

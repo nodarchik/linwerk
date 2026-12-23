@@ -61,7 +61,8 @@ async function only(agents: AgentId[], patch: Record<string, unknown> = {}) {
   const { settings } = await load();
   return settings.saveSettings({
     sender: { name: "Test Sender", title: "Director", postalAddress: "1 Test Street, Testville" },
-    outreach: { llmReview: false },
+    // These tests are about the orchestrator; writing to a named person needs the setting that allows it.
+    outreach: { llmReview: false, namedContacts: true },
     ...patch,
     agents: Object.fromEntries(
       AGENT_IDS.map((a) => [
@@ -86,6 +87,8 @@ async function prospect() {
     country: "GB",
     industry: "Logistics software",
     size: "51-200",
+    legal_form: "Ltd",
+    legal_form_source: `https://${domain}/legal`,
     summary:
       "Sells route planning software to hauliers. It is moving its planner to a new platform.",
     segment: "scaleup-hiring",

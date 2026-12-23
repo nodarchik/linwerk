@@ -9,7 +9,7 @@ import type {
   Offer,
   Signal,
 } from "@/lib/growth/types";
-import { one, q } from "../db";
+import { one, q, tx } from "../db";
 
 /** "https://www.Example.com/path" becomes "example.com". Returns "" when the input holds no usable host. */
 export function normalizeDomain(input: string): string {
@@ -37,6 +37,9 @@ export interface CompanyInput {
   city?: string | null;
   industry?: string | null;
   size?: string | null;
+  legal_form?: string | null;
+  /** The page the legal form was read on. */
+  legal_form_source?: string | null;
   summary?: string | null;
   segment?: string | null;
   signals?: Signal[];
@@ -60,9 +63,9 @@ export async function upsertCompany(c: CompanyInput): Promise<{ company: Company
   const row = await one<Company & { created: boolean }>(
     `insert into growth.companies
        (name, domain, website, country, region, city, industry, size, summary, segment, signals, fit_score,
-        fit_reason, source, source_url, is_demo, stage)
+        fit_reason, source, source_url, is_demo, legal_form, legal_form_source, stage)
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16,
-        case when $17::boolean then 'qualified' else 'new' end)
+        $18, $19, case when $17::boolean then 'qualified' else 'new' end)
      on conflict (domain) do update set
        name = excluded.name,
        website = coalesce(excluded.website, growth.companies.website),
@@ -71,6 +74,13 @@ export async function upsertCompany(c: CompanyInput): Promise<{ company: Company
        city = coalesce(excluded.city, growth.companies.city),
        industry = coalesce(excluded.industry, growth.companies.industry),
        size = coalesce(excluded.size, growth.companies.size),
+       legal_form = coalesce(excluded.legal_form, growth.companies.legal_form),
+       -- The page belongs to the form it states: a new form does not keep the old one's page.
+       legal_form_source = case
+         when excluded.legal_form is null then growth.companies.legal_form_source
+         when excluded.legal_form = growth.companies.legal_form
+           then coalesce(excluded.legal_form_source, growth.companies.legal_form_source)
+         else excluded.legal_form_source end,
        summary = coalesce(excluded.summary, growth.companies.summary),
        segment = coalesce(excluded.segment, growth.companies.segment),
        signals = (
@@ -103,6 +113,8 @@ export async function upsertCompany(c: CompanyInput): Promise<{ company: Company
       c.source_url || null,
       c.is_demo ?? false,
       c.qualify ?? false,
+      c.legal_form?.trim() || null,
+      c.legal_form_source?.trim() || null,
     ],
   );
   const { created, ...company } = row!;
@@ -177,14 +189,22 @@ export async function setCompanyNotes(id: number, notes: string) {
   await q(`update growth.companies set notes = $2, updated_at = now() where id = $1`, [id, notes]);
 }
 
-/** Which of these domains are already in the pipeline or on the suppression list. */
+/**
+ * SQL: whether the suppressed domain in `value` covers a domain. It covers its subdomains too (mail.example.com under
+ * example.com), but not the domain above it, nor one that only ends in the same letters (notexample.com).
+ */
+export const domainCovered = (value: string, domain: string) =>
+  `(${domain} = ${value} or right(${domain}, length(${value}) + 1) = '.' || ${value})`;
+
+/** Which of these domains are already in the pipeline, and which the suppression list covers. */
 export async function knownDomains(domains: string[]): Promise<{ known: string[]; suppressed: string[] }> {
   const list = [...new Set(domains.map(normalizeDomain).filter(Boolean))];
   if (!list.length) return { known: [], suppressed: [] };
   const [known, suppressed] = await Promise.all([
     q<{ domain: string }>(`select domain from growth.companies where domain = any($1)`, [list]),
     q<{ value: string }>(
-      `select value from growth.suppressions where kind = 'domain' and value = any($1)`,
+      `select d as value from unnest($1::text[]) d where exists (
+         select 1 from growth.suppressions s where s.kind = 'domain' and ${domainCovered("s.value", "d")})`,
       [list],
     ),
   ]);
@@ -323,13 +343,24 @@ export async function postponeNewContact(id: number, days: number) {
   );
 }
 
-/** How many people at a company have been written to, or have a message waiting to go. */
-export async function contactedAtCompany(companyId: number, exceptContactId?: number): Promise<number> {
+/**
+ * How many people at a company have been written to, or have an approved message waiting to go. A draft nobody has
+ * approved does not count: it may never go, and at send time it would cancel a colleague's approved first email. Nor
+ * does a bounce, which reached nobody. With `drafts`, people with a message waiting for approval count as well: that
+ * is the number to go by when deciding whether to write one more draft.
+ */
+export async function contactedAtCompany(
+  companyId: number,
+  exceptContactId?: number,
+  o: { drafts?: boolean } = {},
+): Promise<number> {
   const row = await one<{ n: number }>(
     `select count(distinct e.contact_id)::int as n from growth.emails e
      where e.company_id = $1 and e.direction = 'out' and ($2::int is null or e.contact_id <> $2)
-       and e.status in ('pending_approval', 'approved', 'sending', 'sent')`,
-    [companyId, exceptContactId ?? null],
+       -- A failed email with a time of sending was interrupted, and may have arrived: see sender.ts.
+       and (e.status in ('approved', 'sending', 'sent') or (e.status = 'failed' and e.sent_at is not null)
+         or ($3::boolean and e.status = 'pending_approval'))`,
+    [companyId, exceptContactId ?? null, o.drafts ?? false],
   );
   return row?.n ?? 0;
 }
@@ -395,6 +426,35 @@ export async function contactsForLinkedIn(minFit: number, limit: number): Promis
   );
 }
 
+/**
+ * Ends the sequences of everyone else at a company, because one person there has answered. Their unsent emails are
+ * withdrawn; an answer drafted to someone who wrote to us is not part of a sequence and stays. Returns who was
+ * stopped, with the status they had, so that a person can see what to take up again.
+ */
+export async function stopColleagues(
+  companyId: number,
+  exceptContactId: number,
+  reason: string,
+): Promise<{ contacts: { id: number; was: ContactStatus }[]; emails: number }> {
+  return tx(async (client) => {
+    const { rows } = await client.query<{ id: number; was: ContactStatus }>(
+      `with before as (
+         select id, status from growth.contacts
+         where company_id = $1 and id <> $2 and status in ('new', 'queued', 'in_sequence') for update)
+       update growth.contacts k set status = 'finished', next_step_at = null, updated_at = now()
+       from before where k.id = before.id returning k.id, before.status as was`,
+      [companyId, exceptContactId],
+    );
+    const { rowCount } = await client.query(
+      `update growth.emails set status = 'cancelled', reject_reason = $3, updated_at = now()
+       where company_id = $1 and contact_id <> $2 and direction = 'out' and kind = 'sequence'
+         and status in ('draft', 'blocked', 'pending_approval', 'approved')`,
+      [companyId, exceptContactId, reason],
+    );
+    return { contacts: rows.sort((a, b) => a.id - b.id), emails: rowCount ?? 0 };
+  });
+}
+
 /** Puts a person back into their sequence after a pause (an out-of-office note read as a reply). */
 export async function resumeSequence(id: number, days: number) {
   await q(
@@ -407,11 +467,13 @@ export async function resumeSequence(id: number, days: number) {
 /**
  * Notes when a person who asked for "later" may be written to again. The sequence stays stopped: the date is for a
  * person to act on, and postponeContact does not apply because it only moves someone who is still in a sequence.
+ * Someone who was interested and now says "later" is no longer counted as interested. After a no, no date is noted.
  */
 export async function setComeBackDate(id: number, days: number): Promise<Date | null> {
   const row = await one<{ next_step_at: Date }>(
-    `update growth.contacts set next_step_at = now() + make_interval(days => $2), updated_at = now()
-     where id = $1 and status = 'replied' returning next_step_at`,
+    `update growth.contacts set status = 'replied', next_step_at = now() + make_interval(days => $2),
+       updated_at = now()
+     where id = $1 and status in ('replied', 'interested') returning next_step_at`,
     [id, days],
   );
   return row?.next_step_at ?? null;
@@ -438,7 +500,8 @@ export async function isSuppressed(email: string): Promise<string | null> {
   const e = normalizeEmail(email);
   const row = await one<{ reason: string }>(
     `select reason from growth.suppressions
-     where (kind = 'email' and value = $1) or (kind = 'domain' and value = $2) limit 1`,
+     where (kind = 'email' and value = $1) or (kind = 'domain' and ${domainCovered("value", "$2::text")})
+     order by id limit 1`,
     [e, emailDomain(e)],
   );
   return row?.reason ?? null;

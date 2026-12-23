@@ -2,6 +2,9 @@ import "server-only";
 import type { ArticleBlock, ContentItem, ContentSource, ContentStatus, GuardVerdict } from "@/lib/growth/types";
 import { one, q } from "../db";
 
+/** The author the demo module (../demo.ts) puts on every piece it makes. Pieces with it never leave the admin panel. */
+export const DEMO_AUTHOR = "Demo data";
+
 export interface ContentInput {
   run_id?: number | null;
   channel: "blog" | "linkedin";
@@ -114,24 +117,24 @@ export async function markPublished(
   return row !== null;
 }
 
-/** Approved pieces whose time has come. */
+/** Approved pieces whose time has come, without the demo's. */
 export function dueToPublish(limit = 5) {
   return q<ContentItem>(
     `select * from growth.content
-     where status = 'approved' and coalesce(scheduled_at, now()) <= now()
+     where status = 'approved' and coalesce(scheduled_at, now()) <= now() and author is distinct from $2
      order by scheduled_at nulls first, id limit $1`,
-    [limit],
+    [limit, DEMO_AUTHOR],
   );
 }
 
-/** Approved pieces due at a given moment. The publisher reads all of them: LinkedIn posts that wait
+/** Approved pieces due at a given moment, without the demo's. The publisher reads all of them: LinkedIn posts that wait
     for a person to copy them stay approved, and a short list would let them hide the articles behind. */
 export function dueBy(at: Date, limit = 1000) {
   return q<ContentItem>(
     `select * from growth.content
-     where status = 'approved' and coalesce(scheduled_at, $1) <= $1
+     where status = 'approved' and coalesce(scheduled_at, $1) <= $1 and author is distinct from $3
      order by scheduled_at nulls first, id limit $2`,
-    [at, limit],
+    [at, limit, DEMO_AUTHOR],
   );
 }
 
@@ -146,18 +149,21 @@ export async function holdFailedPublish(id: number, reason: string): Promise<boo
   return row !== null;
 }
 
-/** Published blog articles, newest first: the website reads these. */
+/** Published blog articles, newest first: the website reads these, so a demo article is never among them. */
 export function publishedPosts() {
   return q<ContentItem>(
     `select * from growth.content where channel = 'blog' and status = 'published' and slug is not null
+       and author is distinct from $1
      order by published_at desc, id desc limit 200`,
+    [DEMO_AUTHOR],
   );
 }
 
 export function publishedPost(slug: string) {
   return one<ContentItem>(
-    `select * from growth.content where channel = 'blog' and status = 'published' and slug = $1`,
-    [slug],
+    `select * from growth.content where channel = 'blog' and status = 'published' and slug = $1
+       and author is distinct from $2`,
+    [slug, DEMO_AUTHOR],
   );
 }
 

@@ -1,15 +1,17 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { bounceDetails, rawKind, stripQuoted, type RawMail } from "@/lib/growth/inbound";
-import type { Contact } from "@/lib/growth/types";
+import type { Contact, ContactStatus } from "@/lib/growth/types";
 import { kvGet, kvSet } from "../db";
 import {
   advanceCompanyStage,
+  getCompany,
   getContact,
   getContactByEmail,
   postponeContact,
   setContactStatus,
   setEmailStatus,
+  stopColleagues,
   suppress,
 } from "../store/crm";
 import {
@@ -21,7 +23,7 @@ import {
   thread,
 } from "../store/emails";
 import { acquireLease, enqueueJob, logEvent, releaseLease } from "../store/runs";
-import { fetchNew, type Cursor } from "./imap";
+import { fetchNew, type Cursor, type FetchedMail } from "./imap";
 import { readMailboxes, type Mailbox } from "./mailboxes";
 import { stopContact } from "./unsubscribe";
 
@@ -91,8 +93,36 @@ async function optOut(contact: Contact & { email: string }, from: string) {
 }
 
 /**
- * Files one received message and applies what follows from it. A reply stops the sequence at once and is queued
- * for the inbox agent; a bounce, an out-of-office note and an opt-out are settled here by rule.
+ * One person at a company has answered, a no and an opt-out included: nobody else there is written to by the system
+ * any more. An automated email to a colleague of someone who has just answered shows that nobody read the answer.
+ */
+async function pauseColleagues(contact: Contact) {
+  const stopped = await stopColleagues(
+    contact.company_id,
+    contact.id,
+    "A colleague at the company has answered",
+  );
+  if (!stopped.contacts.length && !stopped.emails) return;
+  const company = await getCompany(contact.company_id);
+  await logEvent(
+    "company.sequences_stopped",
+    `${contact.full_name ?? "Someone"} at ${company?.name ?? "the company"} answered, so the system writes to nobody else there: ${stopped.contacts.length} sequence(s) stopped, ${stopped.emails} unsent email(s) withdrawn. A person decides what happens next`,
+    {
+      agent: "inbox",
+      refType: "company",
+      refId: contact.company_id,
+      data: { answered_by: contact.id, stopped: stopped.contacts, emails: stopped.emails },
+    },
+  );
+}
+
+/** What a person has already said, or asked for. A new message is no reason to forget it. */
+const KEPT: ContactStatus[] = ["unsubscribed", "do_not_contact", "interested", "not_interested"];
+
+/**
+ * Files one received message and applies what follows from it. A reply stops the person's sequence and those of their
+ * colleagues at once and is queued for the inbox agent; a bounce, an out-of-office note and an opt-out are settled
+ * here by rule.
  *
  * What follows is applied before the message is filed, so a failure in between is repaired by the next read: a
  * filed message is never acted on again, and an opt-out must not be lost.
@@ -135,10 +165,11 @@ export async function ingest(raw: RawMail, report: InboundReport): Promise<void>
     await postponeUnsent(contact.id, new Date(Date.now() + 5 * 86_400_000));
   } else if (kind === "unsubscribe") {
     await optOut(contact, m.from);
+    await pauseColleagues(contact);
   } else {
     await cancelUnsent(contact.id, "They replied");
-    if (!["unsubscribed", "do_not_contact"].includes(contact.status))
-      await setContactStatus(contact.id, "replied");
+    if (!KEPT.includes(contact.status)) await setContactStatus(contact.id, "replied");
+    await pauseColleagues(contact);
     await advanceCompanyStage(contact.company_id, "engaged");
   }
 
@@ -205,6 +236,69 @@ const emptyReport = (): InboundReport => ({
   errors: [],
 });
 
+/** A message that fails to be filed on this many reads is skipped. */
+const MAX_READS = 3;
+
+/** How often the messages after a mailbox's cursor have failed to be filed, by UID. */
+interface FailedReads {
+  uidValidity: string;
+  reads: Record<string, number>;
+}
+
+/**
+ * Files what one read of a mailbox brought. A message that cannot be filed keeps the cursor where it is, so that it is
+ * read again: it may be an opt-out. After MAX_READS it is skipped, because the cursor would otherwise never move and
+ * everything behind the message would stay unread; a person is told where to find it.
+ */
+async function fileAll(
+  box: Mailbox,
+  mails: FetchedMail[],
+  cursor: Cursor,
+  report: InboundReport,
+): Promise<void> {
+  const key = `imap:${box.address}`;
+  const stored = await kvGet<FailedReads>(`${key}:failed`);
+  const before = stored?.uidValidity === cursor.uidValidity ? stored.reads : {};
+  const reads: Record<string, number> = {};
+  let holding: unknown;
+  for (const mail of mails) {
+    report.read += 1;
+    try {
+      await ingest(mail, report);
+    } catch (err) {
+      // The messages after a failed one are still filed: one of them may be an opt-out.
+      const id = String(mail.uid ?? mail.messageId ?? `${mail.from} ${mail.subject}`);
+      reads[id] = (before[id] ?? 0) + 1;
+      if (reads[id] < MAX_READS) holding ??= err;
+      if (reads[id] !== MAX_READS) continue;
+      console.error(`[growth] message ${id} in ${box.address} is skipped`, err);
+      await logEvent(
+        "mailbox.skipped",
+        `A message in ${box.address} (UID ${mail.uid ?? "unknown"}) could not be filed ${MAX_READS} times and is skipped. Read it in the mailbox: it may be a reply or an opt-out`,
+        {
+          agent: "inbox",
+          data: {
+            mailbox: box.address,
+            uid: mail.uid ?? null,
+            message_id: mail.messageId,
+            error: (err instanceof Error ? err.message : String(err)).slice(0, 500),
+          },
+        },
+      );
+    }
+  }
+  if (stored || Object.keys(reads).length) {
+    const failed: FailedReads = {
+      uidValidity: cursor.uidValidity,
+      reads: holding ? reads : {},
+    };
+    await kvSet(`${key}:failed`, failed);
+  }
+  if (holding) throw holding;
+  // Saved after the messages are filed: a crash in between re-reads them, and filing is idempotent.
+  await kvSet(key, cursor);
+}
+
 /** Reads every outreach mailbox for new mail. One mailbox failing does not stop the others. */
 export async function pollInboxes(
   o: { mailboxes?: Mailbox[]; fetch?: typeof fetchNew } = {},
@@ -216,18 +310,10 @@ export async function pollInboxes(
     return { ...report, skipped: "Another tick is reading the mailboxes" };
   try {
     for (const box of boxes) {
-      const key = `imap:${box.address}`;
       try {
-        const { mails, cursor } = await (o.fetch ?? fetchNew)(box, await kvGet<Cursor>(key));
-        let failure: unknown;
-        for (const mail of mails) {
-          report.read += 1;
-          // The messages after a failed one are still filed: one of them may be an opt-out.
-          await ingest(mail, report).catch((err: unknown) => (failure ??= err));
-        }
-        if (failure) throw failure;
-        // Saved after the messages are filed: a crash in between re-reads them, and filing is idempotent.
-        await kvSet(key, cursor);
+        const cursor = await kvGet<Cursor>(`imap:${box.address}`);
+        const found = await (o.fetch ?? fetchNew)(box, cursor);
+        await fileAll(box, found.mails, found.cursor, report);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         report.errors.push(`${box.address}: ${message}`);

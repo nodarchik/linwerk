@@ -1,8 +1,9 @@
 import type { NextConfig } from "next";
 
-// Every route is static. Cache Components is left off on purpose: with it, an unknown /careers/<slug> or
-// /blog/<slug> is answered from a prerendered shell with status 200 before notFound() runs; without it,
-// `dynamicParams = false` makes those a real 404.
+// Cache Components is left off on purpose: with it, an unknown /careers/<slug> is answered from a prerendered shell
+// with status 200 before notFound() runs; without it, `dynamicParams = false` makes that a real 404. /blog/<slug> cannot
+// use that setting, because articles are published from the database without a redeploy: an unknown slug is rendered on
+// request and gets its 404 from notFound().
 const nextConfig: NextConfig = {
   // The site and the admin panel are two root layouts, so a URL that matches no route has no layout to render a 404
   // in: src/app/global-not-found.tsx is that page.

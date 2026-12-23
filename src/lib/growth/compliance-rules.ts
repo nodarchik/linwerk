@@ -5,9 +5,12 @@ import type { Region } from "./types";
  *
  * allow      a named business contact may be emailed without prior consent, with the footer and opt-out below
  * role_only  only an address the company itself publishes for enquiries (info@, sales@ ...), never a named person
- * block      no unsolicited email; the system drafts a manual LinkedIn or referral approach for a person instead
+ * block      no unsolicited email at all, whether consent is needed or nobody has checked yet
  *
  * `review` means a person must approve every email to that country even when the agent runs on "auto".
+ *
+ * The table is about the recipient's law. Georgia's own law may forbid more than it does, wherever the recipient
+ * lives: see `namedContacts` in settings.ts, which is applied on top of these rules.
  *
  * These are conservative operating defaults drawn from the sources listed, not legal advice. Where sources disagree
  * the stricter reading is used. Have counsel confirm before changing a rule.
@@ -17,6 +20,8 @@ export type Policy = "allow" | "role_only" | "block";
 export interface CountryRule {
   policy: Policy;
   review: boolean;
+  /** Only a corporate body may be emailed, so its legal form has to be on record: see isCorporateBody. */
+  corporateOnly?: boolean;
   law: string;
   note: string;
   source: string;
@@ -26,15 +31,15 @@ const EU_DEFAULT: CountryRule = {
   policy: "role_only",
   review: true,
   law: "ePrivacy Directive art. 13 as implemented nationally; GDPR",
-  note: "No verified national rule on file. Published company addresses only, and a person approves each email.",
+  note: "Secondary sources report that a company's general mailbox may be emailed. No national rule has been read in full, so a person approves each email.",
   source: "https://www.fieldfisher.com/en/insights/eu-e-marketing-requirements",
 };
 
 const OTHER_DEFAULT: CountryRule = {
-  policy: "role_only",
+  policy: "block",
   review: true,
   law: "Local law not assessed",
-  note: "No rule on file for this country. Published company addresses only, and a person approves each email.",
+  note: "The country is unknown or has no rule on file. An address there could be in a country that requires consent, so nobody is emailed until it has been checked.",
   source: "",
 };
 
@@ -50,90 +55,101 @@ export const COUNTRY_RULES: Record<string, CountryRule> = {
   GB: {
     policy: "allow",
     review: false,
+    corporateOnly: true,
     law: "PECR reg. 22 and 23; UK GDPR",
-    note: "Corporate subscribers (companies, LLPs, public bodies) may be emailed without consent. Sole traders and ordinary partnerships need consent, so free-mail addresses are refused. Identify the sender and offer an opt-out; a named work address is personal data, sent on legitimate interests.",
+    note: "Corporate subscribers (companies, LLPs, public bodies) may be emailed without consent, sole traders and ordinary partnerships may not, even at a business address. The company's legal form must therefore be on record, and a named work address is still personal data.",
     source:
       "https://ico.org.uk/for-organisations/direct-marketing-and-privacy-and-electronic-communications/business-to-business-marketing/",
   },
   IE: {
     policy: "allow",
-    review: false,
+    review: true,
     law: "S.I. 336/2011 reg. 13",
-    note: "An address used mainly for the recipient's business may be emailed when the message relates only to that role. Opt-out required.",
-    source: "https://www.irishstatutebook.ie/eli/2011/si/336",
+    note: "An address used mainly for the recipient's business may be emailed when the message relates only to that business. That relevance is a condition of lawfulness and a model judges it, so a person approves each email.",
+    source: "https://www.dataprotection.ie/sites/default/files/uploads/2018-11/SI336of2011.pdf",
   },
   FR: {
     policy: "allow",
-    review: false,
+    review: true,
     law: "Code des postes et des communications électroniques art. L34-5; CNIL guidance",
-    note: "B2B prospecting is exempt from prior consent when the message relates to the recipient's professional role. Tell them where the address came from and offer an opt-out.",
-    source: "https://www.cnil.fr/fr/la-prospection-commerciale-par-courrier-electronique",
+    note: "No prior consent when the message relates to the recipient's job, which a person confirms; they must be told where the address came from and be able to refuse. Since 2026 CNIL also limits addresses deduced from a pattern and tracking pixels, and the system uses neither.",
+    source:
+      "https://www.cnil.fr/fr/la-prospection-commerciale-par-courrier-electronique-sms-mms-et-automate-dappel",
   },
   SE: {
-    policy: "allow",
-    review: false,
+    policy: "role_only",
+    review: true,
     law: "Marketing Act (2008:486) s. 19 and 20",
-    note: "Prior consent is required only for natural persons; legal entities and employer-provided addresses may be contacted. Sole traders count as individuals.",
+    note: "Natural persons must consent; companies are on an opt-out regime. Whether a named employee's address belongs to the person or the employer is unsettled, so only general mailboxes are used.",
     source:
-      "https://schjodt.com/news/marketing-emails-and-consent-key-takeaways-from-recent-court-ruling",
+      "https://www.riksdagen.se/sv/dokument-och-lagar/dokument/svensk-forfattningssamling/marknadsforingslag-2008486_sfs-2008-486/",
   },
   FI: {
     policy: "allow",
     review: true,
-    law: "Information Society Code (917/2014) s. 200 to 202",
-    note: "Legal persons may be emailed unless they have refused, and a named employee only about matters within their job. A person approves each email.",
-    source: "https://asml.fi/wp-content/uploads/2023/12/ASML_B2B_Email_marketing_practice.pdf",
+    law: "Act on Electronic Communications Services (917/2014) s. 200 to 202",
+    note: "Companies may be emailed unless they have refused, and a named employee only when their job is essentially linked to what is offered. A person confirms that link before each email.",
+    source: "https://www.tietosuoja.fi/en/information-and-instructions/direct-marketing/",
   },
   NL: {
-    policy: "role_only",
+    policy: "block",
     review: true,
     law: "Telecommunicatiewet art. 11.7",
-    note: "Unsolicited commercial email needs prior consent; the business exception is limited to contact details a company has published for that purpose.",
+    note: "Companies must consent too. The exception covers only an address the company has itself published to receive such offers; an info@ address on a website is not automatically that, and nothing here can establish it.",
     source:
-      "https://www.acm.nl/nl/publicaties/publicatie/10143/Uitleg-aan-marktpartijen-over-spamverbod-en-telemarketingregels-2011",
+      "https://www.acm.nl/nl/verkoop-aan-consumenten/reclame-en-verleiden/spam-voorkomen-uw-reclame",
   },
   BE: {
     policy: "role_only",
     review: true,
     law: "Code of Economic Law art. XII.13; Royal Decree of 4 April 2003",
-    note: "Impersonal addresses of legal persons (info@, sales@) are exempt from prior consent; a named address is not.",
-    source: "https://www.fieldfisher.com/en/insights/eu-e-marketing-requirements",
+    note: "Impersonal addresses of legal persons (info@, sales@) are exempt from prior consent, and the sender must prove it. A named address is not: the authority confirmed that in January 2025.",
+    source:
+      "https://economie.fgov.be/fr/themes/line/commerce-electronique/spam/questions-frequemment-posees",
   },
   IT: {
-    policy: "role_only",
+    policy: "block",
     review: true,
     law: "Privacy Code art. 130; Garante guidelines on marketing and spam",
-    note: "Opt-in for automated marketing. Legal entities are not data subjects, but a first.last@company address is the employee's personal data.",
-    source: "https://www.garanteprivacy.it/garante/doc.jsp?ID=2554512",
+    note: "Promotional email needs consent, and the rule protects every contracting party, companies included. That a company is not a data subject under the GDPR does not change it.",
+    source: "https://www.garanteprivacy.it/home/docweb/-/docweb-display/docweb/2542348",
   },
   PT: {
-    policy: "role_only",
+    policy: "block",
     review: true,
     law: "Law 41/2004 art. 13-A and 13-B",
-    note: "Legal persons are on an opt-out regime with a national refusal list; named individuals need consent.",
-    source: "https://www.fieldfisher.com/en/insights/eu-e-marketing-requirements",
+    note: "Companies are on an opt-out regime, but the sender must first check a national list of objections. Nothing here checks it; named individuals need consent.",
+    source: "https://www.assoft.org/pt/legislacao/11/lei-no-412004-de-18-de-agosto",
+  },
+  BG: {
+    policy: "block",
+    review: true,
+    law: "Electronic Commerce Act and Electronic Communications Act",
+    note: "A company's general mailbox is reported as allowed, but the sender must first check the national opt-out register. Nothing here checks it.",
+    source: "https://www.dlapiperdataprotection.com/guide.pdf?c=BG",
   },
   NO: {
     policy: "role_only",
     review: true,
     law: "Marketing Control Act s. 15",
-    note: "Consent is required for natural persons, which includes a named employee's address.",
+    note: "Consent is required for natural persons, which is reported to include an employee's own work address; general addresses are allowed. An email that asks for consent is itself marketing.",
     source:
-      "https://schjodt.com/news/marketing-emails-and-consent-key-takeaways-from-recent-court-ruling",
+      "https://www.forbrukertilsynet.no/lov-og-rett/veiledninger-og-retningslinjer/forbrukertilsynets-veiledning-markedsforing-via-e-post-sms-o-l",
   },
   DE: {
     policy: "block",
     review: true,
     law: "UWG s. 7(2) no. 2",
-    note: "Advertising email needs prior express consent, with no general B2B exemption. Competitors and associations send cease-and-desist letters with costs.",
+    note: "Advertising email needs prior express consent, with no general B2B exemption; competitors and associations send cease-and-desist letters with costs. An appeal court (Hamm, 18 U 154/22, 2023) treats an unsolicited LinkedIn message the same way.",
     source: "https://www.gesetze-im-internet.de/uwg_2004/__7.html",
   },
   AT: {
     policy: "block",
     review: true,
     law: "TKG 2021 s. 174",
-    note: "Opt-in for direct marketing email, for consumers and businesses alike.",
-    source: "https://globallawexperts.com/news/section-174-tkg-austria",
+    note: "Consent is needed for consumers and businesses alike, and an email that asks for it is normally prohibited itself.",
+    source:
+      "https://www.wko.at/information-consulting/werbung-marktkommunikation/werbung-per-telefon-fax-e-mail-sms-was-ist-erlaubt",
   },
   CH: {
     policy: "block",
@@ -160,9 +176,60 @@ export const COUNTRY_RULES: Record<string, CountryRule> = {
     policy: "block",
     review: true,
     law: "Marketing Practices Act s. 10",
-    note: "Prior consent for email marketing; sources disagree on a business exception, so the stricter reading applies.",
+    note: "Prior consent for email marketing, whoever receives it: consumer, business or public body.",
+    source: "https://forbrugerombudsmanden.dk/media/1czlccaz/spamvejledningen-2026.pdf",
+  },
+  CZ: {
+    policy: "block",
+    review: true,
+    law: "Act 480/2004 on certain information society services",
+    note: "Commercial email needs consent, and the regulator says the law makes no distinction between recipients. A company's general address is covered too.",
     source:
-      "https://forbrugerombudsmanden.dk/media/46522/2016-guidance-unsolicited-communications-with-specific-customers.pdf",
+      "https://uoou.gov.cz/cinnost/obchodni-sdeleni/casto-kladene-otazky-k-zakonu-c-4802004-sb",
+  },
+  GR: {
+    policy: "block",
+    review: true,
+    law: "Law 3471/2006 art. 11",
+    note: "The consent rule extends to companies, and the authority has fined a sender over a corporate address.",
+    source:
+      "https://www.lawspot.gr/nomika-nea/prostimo-gia-tin-apostoli-newsletter-se-etairiki-dieythynsi-email-kai-se-dieythynsi-poy/",
+  },
+  RO: {
+    policy: "block",
+    review: true,
+    law: "Law 506/2004 art. 12",
+    note: "Prior express consent, and the rule applies to company subscribers as well.",
+    source:
+      "https://lege6.ro/app/document/gu3dsnry/comunicarile-nesolicitate-lege-506-2004?dp=geztombugezds&_fl=1",
+  },
+  MT: {
+    policy: "block",
+    review: true,
+    law: "National rules implementing ePrivacy Directive art. 13",
+    note: "Consent is reported to be needed for natural and legal persons alike. This rests on a secondary source only.",
+    source: "https://revexa.io/en/blog/is-cold-email-legal-in-malta",
+  },
+  CY: {
+    policy: "block",
+    review: true,
+    law: "National rules implementing ePrivacy Directive art. 13, not verified",
+    note: "Secondary sources conflict or could not read the rule. Blocked until it has been checked.",
+    source: "https://revexa.io/en/blog/cold-email-laws-by-country",
+  },
+  IS: {
+    policy: "block",
+    review: true,
+    law: "National rules implementing ePrivacy Directive art. 13, not verified",
+    note: "Secondary sources conflict or could not read the rule. Blocked until it has been checked.",
+    source: "https://revexa.io/en/blog/cold-email-laws-by-country",
+  },
+  LI: {
+    policy: "block",
+    review: true,
+    law: "National rules implementing ePrivacy Directive art. 13, not verified",
+    note: "Secondary sources conflict or could not read the rule. Blocked until it has been checked.",
+    source: "https://revexa.io/en/blog/cold-email-laws-by-country",
   },
   AE: {
     policy: "role_only",
@@ -175,17 +242,39 @@ export const COUNTRY_RULES: Record<string, CountryRule> = {
   SA: {
     policy: "block",
     review: true,
-    law: "Personal Data Protection Law and Implementing Regulations",
+    law: "Personal Data Protection Law art. 25 and Implementing Regulations; telecom regulator's spam rules (Decision 493/1444)",
     note: "Prior opt-in consent for direct marketing; an address taken from the web is not consent.",
     source:
-      "https://resourcehub.bakermckenzie.com/en/resources/global-data-and-cyber-handbook/emea/saudi-arabia/topics/cookies-online-tracking-and-direct-marketing",
+      "https://sdaia.gov.sa/en/SDAIA/about/Documents/Personal%20Data%20English%20V2-23April2023-%20Reviewed-.pdf",
   },
   QA: {
     policy: "block",
     review: true,
     law: "Law 13/2016 (PDPPL) art. 22",
-    note: "Unsolicited direct marketing by electronic communication is prohibited without prior consent.",
-    source: "https://chambers.com/practice-guides",
+    note: "Electronic marketing to an individual is prohibited without prior consent, and a first email that asks for consent is rejected too. Whether a company's general mailbox is covered is not stated.",
+    source:
+      "https://assurance.ncsa.gov.qa/sites/default/files/library/2022-12/Electronic%20Communications%20for%20Direct%20Marketing%20-%20Guideline%20for%20Regulated%20Entities.pdf",
+  },
+  OM: {
+    policy: "block",
+    review: true,
+    law: "Royal Decree 68/2026",
+    note: "Explicit consent is required before commercial material is sent to a data subject.",
+    source: "https://decree.om/2026/rd20260068/",
+  },
+  KW: {
+    policy: "block",
+    review: true,
+    law: "No marketing-consent rule confirmed",
+    note: "No rule could be confirmed either way. Blocked until it has been checked.",
+    source: "https://www.dlapiperdataprotection.com/index.html?t=electronic-marketing&c=KW",
+  },
+  BH: {
+    policy: "role_only",
+    review: true,
+    law: "Personal Data Protection Law (Law 30/2018)",
+    note: "An objection regime: marketing must stop within 10 working days of a request. Published company addresses only, and a person approves each email.",
+    source: "https://www.pdp.gov.bh/en/regulations.html",
   },
   IL: {
     policy: "block",
@@ -205,9 +294,10 @@ export const COUNTRY_RULES: Record<string, CountryRule> = {
   GE: {
     policy: "block",
     review: true,
-    law: "Law of Georgia on Personal Data Protection",
-    note: "Direct marketing requires consent.",
-    source: "https://personaldata.ge/en",
+    law: "Law of Georgia on Personal Data Protection art. 12",
+    note: "Direct marketing to a natural person requires consent whatever the source of the data, public sources included. Supervision is reported to have moved to the State Audit Office in March 2026.",
+    source:
+      "https://pdps.ge/files/content/LAW%20OF%20GEORGIA%20ON%20PERSONAL%20DATA%20PROTECTION_en_1711020422.pdf",
   },
 };
 
@@ -227,12 +317,55 @@ export function regionOf(country: string | null | undefined): Region {
   return "OTHER";
 }
 
-/** The rule for a country (ISO 3166-1 alpha-2). An unknown or missing country gets the most careful default. */
+/** The rule for a country (ISO 3166-1 alpha-2). An unknown or missing country is blocked. */
 export function ruleFor(country: string | null | undefined): CountryRule {
   const c = (country ?? "").toUpperCase();
   if (COUNTRY_RULES[c]) return COUNTRY_RULES[c];
   if (EEA.has(c)) return EU_DEFAULT;
   return OTHER_DEFAULT;
+}
+
+const STRICTNESS: Record<Policy, number> = { allow: 0, role_only: 1, block: 2 };
+
+/**
+ * The rule for a recipient, with the country it comes from. A person's record holds a country only when it differs
+ * from their company's. Then both laws may apply, so the stricter policy is used and either country can ask for a
+ * review or for the company's legal form.
+ */
+export function recipientRule(
+  personCountry: string | null | undefined,
+  companyCountry: string | null | undefined,
+): CountryRule & { country: string | null } {
+  const home = companyCountry?.toUpperCase() || null;
+  const own = personCountry?.toUpperCase() || home;
+  const a = ruleFor(own);
+  const b = ruleFor(home);
+  const [rule, country] = STRICTNESS[b.policy] > STRICTNESS[a.policy] ? [b, home] : [a, own];
+  return {
+    ...rule,
+    country,
+    review: a.review || b.review,
+    corporateOnly: a.corporateOnly || b.corporateOnly,
+  };
+}
+
+/** What makes a legal form no corporate body, or a guess: a sole trader, an ordinary or limited partnership. */
+const NOT_CORPORATE =
+  /\b(?:sole (?:trader|proprietor(?:ship)?|practitioner)|self[- ]employed|freelancer?|individual|unincorporated|unknown|unclear|unconfirmed|probably|likely|presumably|presumed|assumed)\b|\bnot\b(?![- ]for[- ]profit)|\?/i;
+const LIMITED_LIABILITY_PARTNERSHIP = /\b(?:limited liability partnership|llp)\b/i;
+const CORPORATE =
+  /\b(?:ltd|limited|plc|cic|community interest company|unlimited company|company limited|(?:charitable )?incorporated|cio|royal charter|(?:co-?operative|community benefit) society|public (?:body|authority|corporation)|local authority|government (?:department|agency|body)|council|nhs (?:foundation )?trust|inc|corp|corporation|llc|dac|gmbh|sas|sarl|b\.?v)\b/i;
+
+/**
+ * Whether a legal form, as research recorded it, is a corporate body: a company, an LLP or a public body. It has to
+ * say so in words that are known here. Anything else counts as a sole trader or a partnership, whose consent UK law
+ * asks for.
+ */
+export function isCorporateBody(legalForm: string | null | undefined): boolean {
+  const form = legalForm?.trim() ?? "";
+  if (!form || NOT_CORPORATE.test(form)) return false;
+  if (LIMITED_LIABILITY_PARTNERSHIP.test(form)) return true;
+  return !/\bpartnership\b/i.test(form) && CORPORATE.test(form);
 }
 
 /** Mail providers used by individuals: an address there is not a corporate subscriber's. */
@@ -247,55 +380,77 @@ export const FREE_MAIL = new Set(
     ),
 );
 
-const ROLE_LOCAL = new Set(
-  "info contact hello hi office sales enquiries enquiry inquiries inquiry business bizdev partnerships partners team mail admin support press media marketing hr jobs careers general welcome kontakt contato contacto bonjour".split(
-    " ",
-  ),
-);
+const words = (list: string) => new Set(list.split(/\s+/).filter(Boolean));
 
-/** Words that may stand beside a role word without making the address a person's: info-de@, sales.team@. */
-const QUALIFIERS = new Set(
-  "uk gb us usa de fr nl it es at pl be se fi dk no ie ch pt ae eu emea en global team desk office group dept department".split(
-    " ",
-  ),
-);
-
-/** Words of a general mailbox that is not on the role list, such as customer.service@. */
-const GENERAL_WORDS = new Set(
-  "customer customers client clients service services relations general new development".split(" "),
-);
-
-const localWords = (email: string) =>
-  (email.split("@")[0]?.toLowerCase() ?? "")
-    .replace(/\+.*$/, "")
-    .split(/[._-]+/)
-    .filter(Boolean);
+/** Mailboxes a company publishes for anyone who wants to reach it, in the languages of the countries above. */
+const GENERAL = words(`
+  info infos information contact contactus hello hi hey welcome sayhello getintouch general mail email post office
+  reception frontdesk team sales enquiries enquiry inquiries inquiry generalenquiries generalinquiries business
+  bizdev newbusiness businessdevelopment partnerships partnership partners partner
+  kontakt hallo buero büro empfang zentrale sekretariat anfrage anfragen vertrieb verkauf informationen partnerschaften
+  bonjour salut accueil bureau secretariat commercial ventes demandes renseignements courrier equipe partenariats
+  hola contacto oficina ventas comercial informacion consultas correo equipo recepcion
+  ciao contatti contatto ufficio segreteria vendite commerciale informazioni richieste posta
+  kantoor verkoop informatie aanvraag aanvragen receptie zakelijk
+  contato firmapost epost
+`);
 
 /**
- * Whether the address is a shared company mailbox (info@ ...) and not a named person. Every word of it has to belong
- * to a mailbox: "hi.nguyen@" and "hr.smith@" are people, although they start with a role word.
+ * Mailboxes that exist for another purpose. Whoever reads them did not publish them for business offers, so a sales
+ * message there is hard to defend anywhere.
  */
-export function isRoleAddress(email: string): boolean {
-  const local = email.split("@")[0]?.toLowerCase() ?? "";
-  if (ROLE_LOCAL.has(local)) return true;
-  const words = localWords(email)
+const FUNCTIONAL = words(`
+  jobs job careers career recruiting recruitment recruiter hiring talent hr humanresources people applications cv
+  press media pr news newsroom marketing newsletter events
+  support help helpdesk servicedesk service customerservice customerservices customercare customersupport care
+  techsupport itteam itoffice feedback complaints returns orders
+  billing accounts account accounting accountspayable accountsreceivable finance invoice invoices payments payroll
+  legal compliance privacy dpo gdpr dataprotection security abuse admin administrator administration postmaster
+  hostmaster webmaster root noreply donotreply mailerdaemon bounce bounces
+  karriere stellen bewerbung bewerbungen personal personalabteilung presse medien hilfe kundenservice kundendienst
+  rechnung rechnungen buchhaltung recht datenschutz impressum sicherheit verwaltung
+  emploi emplois recrutement carriere carrieres rh candidature candidatures aide assistance serviceclient sav
+  facturation facture factures comptabilite compta juridique rgpd confidentialite securite nepasrepondre
+  empleo trabajo rrhh seleccion prensa ayuda soporte atencionalcliente facturacion facturas contabilidad privacidad
+  seguridad administracion noresponder
+  lavoro lavoraconnoi carriera risorseumane selezione stampa ufficiostampa assistenza aiuto servizioclienti fatture
+  fatturazione contabilita legale sicurezza amministrazione
+  vacatures vacature werkenbij sollicitatie sollicitaties pers hulp klantenservice facturen facturatie boekhouding
+  juridisch beveiliging administratie
+`);
+
+/** Words that may stand beside a mailbox word without making the address a person's: info-de@, sales.team@. */
+const QUALIFIERS = words(`
+  uk gb us usa de fr nl it es at pl be se fi dk no ie ch pt ae eu emea en global team desk office group dept department
+`);
+
+/**
+ * What an address is, by its local part alone and never by the label an agent gave it.
+ *
+ * general     info@, hello@, sales.uk@: the company's own front door
+ * functional  jobs@, support@, privacy@: a mailbox for another purpose, not one to send an offer to
+ * named       everything else. An address on neither list is taken for a person's, because jane@ and jdoe@ look like
+ *             any other word
+ *
+ * Every word of it has to be known: "hi.nguyen@" and "hr.smith@" are people, although they start with a mailbox word.
+ */
+export function mailboxKind(email: string): "general" | "functional" | "named" {
+  const parts = (email.split("@")[0]?.toLowerCase() ?? "")
+    .replace(/\+.*$/, "")
+    .split(/[._-]+/)
     .map((w) => w.replace(/\d+$/, ""))
     .filter(Boolean);
-  return (
-    words.some((w) => ROLE_LOCAL.has(w)) &&
-    words.every((w) => ROLE_LOCAL.has(w) || QUALIFIERS.has(w))
-  );
+  // "no-reply" and "customer.service" are on the lists as one word.
+  const joined = parts.join("");
+  if (FUNCTIONAL.has(joined)) return "functional";
+  if (GENERAL.has(joined)) return "general";
+  if (!parts.every((w) => GENERAL.has(w) || FUNCTIONAL.has(w) || QUALIFIERS.has(w))) return "named";
+  if (parts.some((w) => FUNCTIONAL.has(w))) return "functional";
+  return parts.some((w) => GENERAL.has(w)) ? "general" : "named";
 }
 
-/** Whether the address has the shape of a person's name, first.last@ or j_smith@. */
-export function looksPersonal(email: string): boolean {
-  const words = (email.split("@")[0]?.toLowerCase() ?? "").replace(/\+.*$/, "").split(/[._]+/);
-  return (
-    words.length > 1 &&
-    words.every((w) => /^[a-z][a-z'-]*$/.test(w)) &&
-    !words.some((w) => ROLE_LOCAL.has(w) || QUALIFIERS.has(w) || GENERAL_WORDS.has(w))
-  );
-}
+/** Whether the address is a company's general mailbox, the only kind a sales message may go to without a name. */
+export const isRoleAddress = (email: string) => mailboxKind(email) === "general";
 
 /** Rough local time offset (hours from UTC) of a country's business centre, for the send window. */
 export const UTC_OFFSET: Record<string, number> = {

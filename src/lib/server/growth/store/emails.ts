@@ -1,6 +1,7 @@
 import "server-only";
 import type { Company, Contact, Email, EmailStatus, GuardVerdict, Handoff, ReplyClass } from "@/lib/growth/types";
-import { one, q } from "../db";
+import { one, q, tx } from "../db";
+import { domainCovered } from "./crm";
 
 export interface DraftInput {
   contact_id: number;
@@ -19,12 +20,13 @@ export interface DraftInput {
   send_after?: Date | null;
 }
 
+/** Stores a message. One created already approved was approved by no person: an agent in auto mode wrote it. */
 export async function createOutbound(d: DraftInput): Promise<Email> {
   const row = await one<Email>(
     `insert into growth.emails
        (contact_id, company_id, campaign_id, run_id, direction, kind, step, variant, subject, body_text,
-        original_body, to_addr, status, guard, in_reply_to, send_after)
-     values ($1, $2, $3, $4, 'out', $5, $6, $7, $8, $9, $9, $10, $11, $12::jsonb, $13, $14) returning *`,
+        original_body, to_addr, status, guard, in_reply_to, send_after, approved_by)
+     values ($1, $2, $3, $4, 'out', $5, $6, $7, $8, $9, $9, $10, $11, $12::jsonb, $13, $14, $15) returning *`,
     [
       d.contact_id,
       d.company_id,
@@ -40,6 +42,7 @@ export async function createOutbound(d: DraftInput): Promise<Email> {
       JSON.stringify(d.guard),
       d.in_reply_to ?? null,
       d.send_after ?? null,
+      d.status === "approved" ? "auto" : null,
     ],
   );
   return row!;
@@ -114,11 +117,16 @@ export async function editEmail(id: number, subject: string, body: string, guard
 }
 
 /** Approves a message for sending. Returns false when it was not waiting for approval. */
-export async function approveEmail(id: number, sendAfter: Date | null): Promise<boolean> {
+export async function approveEmail(
+  id: number,
+  sendAfter: Date | null,
+  by: "person" | "auto" = "person",
+): Promise<boolean> {
   const row = await one(
-    `update growth.emails set status = 'approved', send_after = coalesce($2, send_after, now()), updated_at = now()
+    `update growth.emails set status = 'approved', approved_by = $3, send_after = coalesce($2, send_after, now()),
+       updated_at = now()
      where id = $1 and status = 'pending_approval' returning id`,
-    [id, sendAfter],
+    [id, sendAfter, by],
   );
   return row !== null;
 }
@@ -143,12 +151,12 @@ export async function cancelUnsent(contactId: number, reason: string): Promise<n
   return rows.length;
 }
 
-/** The same for every person at a domain. */
+/** The same for every person at a domain or one of its subdomains, as a suppression of the domain covers them. */
 export async function cancelUnsentForDomain(domain: string, reason: string): Promise<number> {
   const rows = await q(
     `update growth.emails set status = 'cancelled', reject_reason = $2, updated_at = now()
      where direction = 'out' and status in ('draft', 'blocked', 'pending_approval', 'approved')
-       and lower(split_part(to_addr, '@', 2)) = $1 returning id`,
+       and ${domainCovered("$1::text", "lower(split_part(to_addr, '@', 2))")} returning id`,
     [domain, reason],
   );
   return rows.length;
@@ -160,7 +168,11 @@ export interface Sendable {
   company: Company;
 }
 
-/** Approved messages whose time has come, oldest first. Reading them does not claim them: see claimForSending. */
+/**
+ * Approved messages whose time has come: answers to people who wrote to us, then the rest, oldest first. Were the
+ * answers not first, a queue of cold emails held back by the daily cap would fill the list and hide them. Reading
+ * them does not claim them: see claimForSending.
+ */
 export async function dueToSend(limit: number): Promise<Sendable[]> {
   const emails = await q<Email>(
     `select e.* from growth.emails e
@@ -168,7 +180,7 @@ export async function dueToSend(limit: number): Promise<Sendable[]> {
        and e.contact_id is not null and e.company_id is not null
        -- Demo data shows approved emails; none of them may ever reach a mail server.
        and not exists (select 1 from growth.companies c where c.id = e.company_id and c.is_demo)
-     order by e.send_after nulls first, e.id limit $1`,
+     order by (e.kind = 'reply') desc, e.send_after nulls first, e.id limit $1`,
     [limit],
   );
   if (!emails.length) return [];
@@ -185,11 +197,19 @@ export async function dueToSend(limit: number): Promise<Sendable[]> {
   });
 }
 
-/** Marks one approved message as being sent. False means another tick took it first. */
-export async function claimForSending(id: number): Promise<boolean> {
+/**
+ * Marks one approved message as being sent, and counts the attempt. False means another tick took it first. The
+ * mailbox is noted now, so that a send that is cut off still counts against that mailbox.
+ */
+export async function claimForSending(
+  id: number,
+  via: { from?: string; transport?: string } = {},
+): Promise<boolean> {
   const row = await one(
-    `update growth.emails set status = 'sending', updated_at = now() where id = $1 and status = 'approved' returning id`,
-    [id],
+    `update growth.emails set status = 'sending', attempts = attempts + 1, from_addr = $2, transport = $3,
+       updated_at = now()
+     where id = $1 and status = 'approved' returning id`,
+    [id, via.from ?? null, via.transport ?? null],
   );
   return row !== null;
 }
@@ -198,11 +218,39 @@ export async function postponeSend(id: number, until: Date) {
   await q(`update growth.emails set send_after = $2, updated_at = now() where id = $1`, [id, until]);
 }
 
+/** Puts a message whose send failed for a passing reason back in the queue. */
 export async function unclaim(id: number, until: Date) {
   await q(
-    `update growth.emails set status = 'approved', send_after = $2, updated_at = now() where id = $1 and status = 'sending'`,
+    `update growth.emails set status = 'approved', send_after = $2, from_addr = null, transport = null,
+       updated_at = now()
+     where id = $1 and status = 'sending'`,
     [id, until],
   );
+}
+
+/** Messages whose send began over `minutes` ago and never ended, because the function was killed. */
+export function interruptedSends(minutes: number) {
+  return q<Email>(
+    `select e.* from growth.emails e
+     where e.direction = 'out' and e.status = 'sending' and e.updated_at < now() - make_interval(mins => $1)
+       -- Demo data shows an email in this state; it is not a send that went wrong.
+       and not exists (select 1 from growth.companies c where c.id = e.company_id and c.is_demo)
+     order by e.id`,
+    [minutes],
+  );
+}
+
+/**
+ * Fails a message whose send was cut off. The moment it was tried is kept in sent_at, because it may have arrived:
+ * this is what makes it count towards the day's limits (see MAY_HAVE_LEFT). False when it was settled meanwhile.
+ */
+export async function markInterrupted(id: number, error: string): Promise<boolean> {
+  const row = await one(
+    `update growth.emails set status = 'failed', error = $2, sent_at = updated_at, updated_at = now()
+     where id = $1 and status = 'sending' returning id`,
+    [id, error],
+  );
+  return row !== null;
 }
 
 export async function markSent(
@@ -259,20 +307,96 @@ export async function advanceSequence(contactId: number, step: number, nextAt: D
   );
 }
 
-/** Messages sent from one mailbox since a moment, and the time of the last one. */
+export interface RehearsalReset {
+  /** Rehearsed emails that no longer count as sent. */
+  emails: number;
+  /** Those of them that answered someone who had written to us, and is still waiting. */
+  answers: number;
+  /** People put back to where they really are in their sequence. */
+  contacts: number;
+  /** Unsent follow-ups withdrawn, because the email they follow never left. */
+  followUps: number;
+}
+
+/**
+ * Undoes what a dry run recorded, or returns null when there is nothing to undo. Its emails no longer count as sent,
+ * and the people it moved along return to their last real email, which for most is the start. Someone who has been
+ * stopped since (they answered, opted out, or a colleague answered) stays stopped.
+ */
+export function resetRehearsal(sequenceDays: number[]): Promise<RehearsalReset | null> {
+  return tx(async (client) => {
+    const { rows: rehearsed } = await client.query<{ contact_id: number | null; kind: string }>(
+      `update growth.emails set status = 'cancelled', reject_reason = 'A rehearsal: this email never left',
+         sent_at = null, updated_at = now()
+       where direction = 'out' and transport = 'dry_run' and status in ('sent', 'bounced')
+       returning contact_id, kind`,
+    );
+    if (!rehearsed.length) return null;
+    const people = rehearsed.filter((e) => e.kind !== "reply" && e.contact_id !== null);
+    const { rows: contacts } = await client.query<{ id: number }>(
+      `update growth.contacts k set
+         status = case when r.step is null then 'new' when r.step + 1 >= cardinality($2::float8[]) then 'finished'
+                       else 'in_sequence' end,
+         sequence_step = coalesce(r.step + 1, 0),
+         last_contacted_at = r.sent_at,
+         -- Null when nothing really left, or when the last touch did.
+         next_step_at = r.sent_at
+           + make_interval(secs => (($2::float8[])[r.step + 2] - ($2::float8[])[r.step + 1]) * 86400),
+         updated_at = now()
+       from growth.contacts c
+       left join lateral (
+         select e.step, e.sent_at from growth.emails e
+         where e.contact_id = c.id and e.direction = 'out' and e.kind = 'sequence' and e.sent_at is not null
+           and e.status in ('sent', 'failed')
+         order by e.step desc limit 1) r on true
+       where c.id = k.id and k.id = any($1) and k.purged_at is null
+         -- Finished before the last touch means stopped, not finished.
+         and (k.status = 'in_sequence' or (k.status = 'finished' and k.sequence_step >= cardinality($2::float8[])))
+       returning k.id`,
+      [people.map((e) => e.contact_id), sequenceDays],
+    );
+    const { rowCount: followUps } = await client.query(
+      `update growth.emails e set status = 'cancelled', updated_at = now(),
+         reject_reason = 'It follows an email that was only rehearsed'
+       from growth.contacts k
+       where k.id = e.contact_id and k.id = any($1) and e.direction = 'out' and e.kind = 'sequence'
+         and e.step > k.sequence_step and e.status in ('draft', 'blocked', 'pending_approval', 'approved')`,
+      [contacts.map((k) => k.id)],
+    );
+    return {
+      emails: rehearsed.length,
+      answers: rehearsed.filter((e) => e.kind === "reply").length,
+      contacts: contacts.length,
+      followUps: followUps ?? 0,
+    };
+  });
+}
+
+/** SQL: when a message left; for one being sent at this moment, when it was taken. */
+const LEFT_AT = `case when status = 'sending' then updated_at else sent_at end`;
+
+/**
+ * SQL: every message that left or may have, whatever became of it. A bounced one went through the mailbox and to the
+ * domain like any other, so it must not free a place under the limits. Of the failed ones only an interrupted send
+ * has a sent_at.
+ */
+const MAY_HAVE_LEFT = `direction = 'out' and status in ('sending', 'sent', 'bounced', 'failed') and ${LEFT_AT} >= $2`;
+
+/** How many messages went out from one mailbox since a moment, and the time of the last one. */
 export async function mailboxUsage(address: string, since: Date): Promise<{ sent: number; last: Date | null }> {
   const row = await one<{ sent: number; last: Date | null }>(
-    `select count(*)::int as sent, max(sent_at) as last from growth.emails
-     where direction = 'out' and status = 'sent' and from_addr = $1 and sent_at >= $2`,
+    `select count(*)::int as sent, max(${LEFT_AT}) as last from growth.emails
+     where ${MAY_HAVE_LEFT} and from_addr = $1`,
     [address, since],
   );
   return row ?? { sent: 0, last: null };
 }
 
+/** How many messages went out to addresses at one domain since a moment. */
 export async function sentToDomainSince(domain: string, since: Date): Promise<number> {
   const row = await one<{ n: number }>(
     `select count(*)::int as n from growth.emails
-     where direction = 'out' and status = 'sent' and sent_at >= $2 and lower(split_part(to_addr, '@', 2)) = $1`,
+     where ${MAY_HAVE_LEFT} and lower(split_part(to_addr, '@', 2)) = $1`,
     [domain, since],
   );
   return row?.n ?? 0;

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { judgeRecipient, senderProblems } from "@/lib/growth/compliance";
 import { UTC_OFFSET } from "@/lib/growth/compliance-rules";
 import type { Settings } from "@/lib/growth/settings";
+import type { Email } from "@/lib/growth/types";
 import {
   advanceCompanyStage,
   contactedAtCompany,
@@ -18,18 +19,22 @@ import {
   findByMessageId,
   firstSent,
   getEmail,
+  interruptedSends,
   mailboxUsage,
   markBouncedAtSend,
   markCancelled,
+  markFailed,
+  markInterrupted,
   markSent,
   postponeSend,
+  resetRehearsal,
   sentToDomainSince,
   unclaim,
   type Sendable,
 } from "../store/emails";
 import { acquireLease, logEvent, releaseLease } from "../store/runs";
 import { isKilled, saveSettings } from "../store/settings";
-import { composeBody, footer } from "./compose";
+import { composeBody, disclosure, footer } from "./compose";
 import { readMailboxes, type Mailbox } from "./mailboxes";
 import { sendSmtp, type OutgoingMail, type SentMail } from "./smtp";
 import { hasSecret, stopContact, unsubscribeUrl } from "./unsubscribe";
@@ -46,6 +51,12 @@ export interface SendReport {
 }
 
 const DAY = 86_400_000;
+
+/** One email is tried this often; when the next try fails as well, it is given up and a person has to look. */
+const MAX_ATTEMPTS = 5;
+
+/** Longer than any function may run (800 seconds, see the tick route), so a slow send is never taken for a dead one. */
+const INTERRUPTED_MINUTES = 20;
 
 /** A rehearsal: nothing leaves, everything else happens as it would. */
 const dryRun: Transport = async (box) => ({
@@ -111,16 +122,97 @@ const isRecipientRejection = (err: unknown) => {
   );
 };
 
+/**
+ * A permanent refusal of the message itself, once its content was offered: the same text would be refused again. A
+ * sending limit (5.4.x) can be answered at this point too, and passes.
+ */
+const isMessageRefusal = (err: unknown) => {
+  const e = err as { responseCode?: number; command?: string; response?: string };
+  const code = e?.responseCode ?? 0;
+  return (
+    e?.command === "DATA" && code >= 500 && code <= 599 && !/\b5\.4\.\d+/.test(e.response ?? "")
+  );
+};
+
 /** Whether the failure is the mailbox's (sign-in, connection, sender refused) and not this one message's. */
 const isMailboxFault = (err: unknown) => {
   const command = (err as { command?: string })?.command;
   return command !== "RCPT TO" && command !== "DATA";
 };
 
+/** After a touch: the person moves to the next one, due the sequence's gap after `sentAt`. */
+async function moveOn(
+  email: Pick<Email, "contact_id" | "company_id" | "step">,
+  sentAt: Date,
+  settings: Settings,
+) {
+  const days = settings.outreach.sequenceDays;
+  const step = email.step ?? 0;
+  const gap = step + 1 < days.length ? days[step + 1] - days[step] : null;
+  if (email.contact_id !== null) {
+    const next = gap === null ? null : new Date(sentAt.getTime() + gap * DAY);
+    await advanceSequence(email.contact_id, step, next);
+  }
+  if (email.company_id !== null) await advanceCompanyStage(email.company_id, "contacted");
+}
+
+const nameOf = (email: Pick<Email, "kind" | "step">) =>
+  email.kind === "reply" ? "Reply" : `Email ${(email.step ?? 0) + 1}`;
+
+/**
+ * Settles the emails a killed function left in "sending". They are not tried again: the function may have died after
+ * the mail server took the message and before that was written down, and a prospect who gets the same email twice sees
+ * a machine at work. One email lost costs less. The person goes on to the next touch as if this one had arrived,
+ * because otherwise nothing would ever pick them up again.
+ */
+async function recoverInterrupted(settings: Settings) {
+  for (const email of await interruptedSends(INTERRUPTED_MINUTES)) {
+    if (email.transport === "dry_run") {
+      await unclaim(email.id, new Date()); // nothing can have left
+      continue;
+    }
+    // Moved on first: were this cut off as well, the email is still found by the next tick.
+    if (email.kind === "sequence") await moveOn(email, email.updated_at, settings);
+    const failed = await markInterrupted(
+      email.id,
+      "The send was interrupted; it is unknown whether the message left; not retried to avoid sending twice",
+    );
+    if (!failed) continue;
+    await logEvent(
+      "email.failed",
+      `${nameOf(email)} to ${email.to_addr}: the send was interrupted. It is unknown whether it left, so it is not sent again`,
+      {
+        agent: "outreach",
+        refType: "email",
+        refId: email.id,
+        data: { interrupted: true, from: email.from_addr },
+      },
+    );
+  }
+}
+
+/** Before anything real is sent: whoever was only written to in a rehearsal has received nothing yet. */
+async function endRehearsal(settings: Settings) {
+  const reset = await resetRehearsal(settings.outreach.sequenceDays);
+  if (!reset) return;
+  const { emails, contacts, answers } = reset;
+  await logEvent(
+    "sending.rehearsal_reset",
+    `Sending is live: ${emails} rehearsed email(s) no longer count as sent, and ${contacts} contact(s) went back to where they were before the rehearsal${
+      answers
+        ? `. ${answers} of the emails answered someone who wrote to us and is still waiting`
+        : ""
+    }`,
+    { data: { ...reset } },
+  );
+}
+
 /**
  * Sends the approved emails whose time has come, one mailbox-slot at a time. Before each send the recipient is
  * checked again (they may have unsubscribed since approval), then the working-hours window, the per-company and
  * per-mailbox limits and the gap between sends. Anything that cannot go now is put off, not dropped.
+ *
+ * An answer to someone who wrote to us is not cold email: the window, the limits and the gap do not hold it back.
  */
 export async function sendDue(
   settings: Settings,
@@ -130,6 +222,7 @@ export async function sendDue(
   const mode = settings.sending.mode;
   if (settings.killSwitch)
     return { ...report, skipped: "Everything is stopped (the kill switch is on)" };
+  await recoverInterrupted(settings);
   if (mode === "off") return { ...report, skipped: "Sending is switched off" };
 
   const problems = senderProblems(settings);
@@ -147,6 +240,8 @@ export async function sendDue(
 
   if (!(await acquireLease("send", 240))) return { ...report, skipped: "Another tick is sending" };
   try {
+    // First, so that rehearsed emails do not dilute the bounce rate either.
+    if (mode === "live") await endRehearsal(settings);
     const bounces = await bounceRate(7);
     if (
       mode === "live" &&
@@ -165,10 +260,11 @@ export async function sendDue(
     for (const box of boxes) usage.set(box.address, await mailboxUsage(box.address, since));
     // A mailbox that failed is left alone for the rest of the tick, not tried once per waiting email.
     const broken = new Set<string>();
+    const works = (box: Mailbox) => !broken.has(box.address);
     const free = (box: Mailbox) => {
       const u = usage.get(box.address)!;
       return (
-        !broken.has(box.address) &&
+        works(box) &&
         u.sent < cap &&
         (!u.last || now.getTime() - u.last.getTime() >= settings.sending.minGapSeconds * 1000)
       );
@@ -177,19 +273,23 @@ export async function sendDue(
     const due = await dueToSend(o.limit ?? 40);
     let warmupStarted = !!settings.sending.warmupStartedAt;
     for (const item of due) {
-      if (!boxes.some(free) || (await isKilled())) break;
-      const outcome = await sendOne(item, { settings, now, boxes, free, transport, mode });
+      const isReply = item.email.kind === "reply";
+      // The answers come first in the list, so with no mailbox free nothing after this one can go either.
+      if (!isReply && !boxes.some(free)) break;
+      if (await isKilled()) break;
+      const available = isReply ? works : free;
+      const outcome = await sendOne(item, { settings, now, boxes, available, transport, mode });
       report[outcome.result] += 1;
       if (outcome.result === "failed" && outcome.broken) broken.add(outcome.broken);
-      if (outcome.result === "sent") {
+      if ("from" in outcome && outcome.from) {
         const u = usage.get(outcome.from)!;
         usage.set(outcome.from, { sent: u.sent + 1, last: now });
-        if (mode === "live" && !warmupStarted) {
-          await saveSettings({
-            sending: { warmupStartedAt: now.toISOString() } as Settings["sending"],
-          });
-          warmupStarted = true;
-        }
+      }
+      if (outcome.result === "sent" && mode === "live" && !warmupStarted) {
+        await saveSettings({
+          sending: { warmupStartedAt: now.toISOString() } as Settings["sending"],
+        });
+        warmupStarted = true;
       }
     }
   } finally {
@@ -200,7 +300,8 @@ export async function sendDue(
 
 type Outcome =
   | { result: "postponed" | "cancelled" }
-  | { result: "failed"; broken?: string }
+  /** `broken`: the mailbox at fault. `from`: the mailbox a message left through although it did not arrive. */
+  | { result: "failed"; broken?: string; from?: string }
   | { result: "sent"; from: string };
 
 async function sendOne(
@@ -209,7 +310,8 @@ async function sendOne(
     settings: Settings;
     now: Date;
     boxes: Mailbox[];
-    free: (b: Mailbox) => boolean;
+    /** Whether a mailbox may send this email now. */
+    available: (b: Mailbox) => boolean;
     transport: Transport;
     mode: string;
   },
@@ -221,9 +323,15 @@ async function sendOne(
     await markCancelled(email.id, "The contact no longer has an address");
     return { result: "cancelled" };
   }
-  // Two drafts of one touch (a race, or a person approving both) must not both go out.
-  if (!isReply && email.step !== null && email.step < contact.sequence_step) {
-    await markCancelled(email.id, "This step of the sequence has already been sent");
+  // Two drafts of one touch (a race, or a person approving both) must not both go out, and a follow-up written while
+  // a rehearsal was being undone must not reach someone who never got the first email.
+  if (!isReply && email.step !== null && email.step !== contact.sequence_step) {
+    await markCancelled(
+      email.id,
+      email.step < contact.sequence_step
+        ? "This step of the sequence has already been sent"
+        : "The email before this one has not been sent",
+    );
     return { result: "cancelled" };
   }
 
@@ -260,9 +368,7 @@ async function sendOne(
   }
 
   // Every email to one person comes from the same mailbox; a reply goes out from the mailbox they wrote to.
-  const earliest = await firstSent(contact.id);
-  // A rehearsal's message never reached anyone: nothing real may be threaded under it or called a reply to it.
-  const first = x.mode === "live" && earliest?.transport === "dry_run" ? null : earliest;
+  const first = await firstSent(contact.id);
   const answered = isReply && email.in_reply_to ? await findByMessageId(email.in_reply_to) : null;
   const sticky =
     (answered?.direction === "in" ? answered.to_addr : answered?.from_addr) ??
@@ -270,13 +376,15 @@ async function sendOne(
     null;
   const box =
     (sticky ? x.boxes.find((b) => b.address === sticky) : undefined) ??
-    [...x.boxes].filter(x.free).sort((a, b) => a.address.localeCompare(b.address))[0];
-  if (!box || !x.free(box)) {
+    [...x.boxes].filter(x.available).sort((a, b) => a.address.localeCompare(b.address))[0];
+  if (!box || !x.available(box)) {
     await postponeSend(email.id, new Date(now.getTime() + settings.sending.minGapSeconds * 1000));
     return { result: "postponed" };
   }
 
-  if (!(await claimForSending(email.id))) return { result: "postponed" };
+  const kind = x.mode === "live" ? "smtp" : "dry_run";
+  if (!(await claimForSending(email.id, { from: box.address, transport: kind })))
+    return { result: "postponed" };
 
   let sent: SentMail;
   let text: string;
@@ -284,7 +392,11 @@ async function sendOne(
     // Read again now that it is ours: a person may have edited it since the list was made.
     const current = (await getEmail(email.id)) ?? email;
     const link = unsubscribeUrl(settings.sending.publicBaseUrl, contact.id, to);
-    text = composeBody(current.body_text, footer(settings, contact, company, link));
+    text = composeBody(
+      current.body_text,
+      footer(settings, contact, company, link),
+      disclosure(settings, current.approved_by),
+    );
     const threadRoot = isReply ? current.in_reply_to : (first?.message_id ?? null);
     const subject =
       !isReply && first && current.step
@@ -307,36 +419,46 @@ async function sendOne(
       );
       await setEmailStatus(contact.id, "bounced");
       await stopContact(contact.id, to, "bounced", "refused at delivery");
-      return { result: "failed" };
+      return { result: "failed", from: box.address };
+    }
+    console.error(`[growth] sending email ${email.id} from ${box.address} failed`, err);
+    const broken = isMailboxFault(err) ? box.address : undefined;
+    const attempts = email.attempts + 1; // with this one, which claimForSending counted
+    const refused = isMessageRefusal(err);
+    if (refused || attempts > MAX_ATTEMPTS) {
+      await markFailed(email.id, message);
+      const why = refused
+        ? "was refused by the mail server"
+        : `was given up after ${attempts} attempts`;
+      await logEvent(
+        "email.failed",
+        `${nameOf(email)} to ${contact.full_name ?? to} at ${company.name} ${why}: ${message}`,
+        {
+          agent: "outreach",
+          refType: "email",
+          refId: email.id,
+          data: { attempts, refused, from: box.address },
+        },
+      );
+      return { result: "failed", broken };
     }
     // A mailbox or network problem: the email stays approved and is tried again later.
-    console.error(`[growth] sending email ${email.id} from ${box.address} failed`, err);
     await unclaim(email.id, new Date(now.getTime() + 15 * 60_000));
     await logEvent("mailbox.error", `Could not send from ${box.address}: ${message}`.slice(0, 300));
-    return { result: "failed", broken: isMailboxFault(err) ? box.address : undefined };
+    return { result: "failed", broken };
   }
 
   // Outside the try: the message has left, so no failure from here on may put it back in the queue.
   await markSent(email.id, {
     from: box.address,
-    transport: x.mode === "live" ? "smtp" : "dry_run",
+    transport: kind,
     messageId: sent.messageId,
     body: text,
   });
-  if (!isReply) {
-    const days = settings.outreach.sequenceDays;
-    const step = email.step ?? 0;
-    const gap = step + 1 < days.length ? days[step + 1] - days[step] : null;
-    await advanceSequence(
-      contact.id,
-      step,
-      gap === null ? null : new Date(now.getTime() + gap * DAY),
-    );
-    await advanceCompanyStage(company.id, "contacted");
-  }
+  if (!isReply) await moveOn(email, now, settings);
   await logEvent(
     "email.sent",
-    `${isReply ? "Reply" : `Email ${(email.step ?? 0) + 1}`} to ${contact.full_name ?? to} at ${company.name}`,
+    `${nameOf(email)} to ${contact.full_name ?? to} at ${company.name}`,
     {
       agent: "outreach",
       refType: "email",

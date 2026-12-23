@@ -1,11 +1,18 @@
-import { FREE_MAIL, isRoleAddress, looksPersonal, regionOf, ruleFor } from "./compliance-rules";
+import {
+  COUNTRY_RULES,
+  FREE_MAIL,
+  isCorporateBody,
+  mailboxKind,
+  recipientRule,
+  regionOf,
+} from "./compliance-rules";
 import type { Settings } from "./settings";
 import type { Company, Contact, GuardVerdict } from "./types";
 
 /** What must be known about a recipient before a message to them is allowed. */
 export interface RecipientFacts {
   contact: Pick<Contact, "email" | "email_kind" | "email_status" | "status" | "country">;
-  company: Pick<Company, "country" | "fit_score" | "stage">;
+  company: Pick<Company, "country" | "fit_score" | "stage" | "legal_form" | "legal_form_source">;
   /** The touch being written: 0 is the first email. */
   step: number;
   /** Why the address or its domain is on the suppression list, or null. */
@@ -27,6 +34,25 @@ const STOPPED: Record<string, string> = {
 };
 
 /**
+ * What the UK rule still needs to know about a company, or null. Email without consent is allowed to companies, LLPs
+ * and public bodies and not to sole traders or ordinary partnerships, so silence on the record does not pass.
+ */
+export function legalFormProblem(
+  company: Pick<Company, "legal_form" | "legal_form_source">,
+): string | null {
+  if (!company.legal_form?.trim()) {
+    return "the company's legal form is not on record. Only companies, LLPs and public bodies may be emailed without consent, so research has to record the form and the page that states it";
+  }
+  if (!isCorporateBody(company.legal_form)) {
+    return `the recorded legal form "${company.legal_form}" is not known to be a company, an LLP or a public body, and others may be emailed only with consent`;
+  }
+  if (!/^https?:\/\/\S+\.\S+/.test(company.legal_form_source ?? "")) {
+    return `the page that states the legal form "${company.legal_form}" is not on record`;
+  }
+  return null;
+}
+
+/**
  * Decides whether one recipient may be emailed. Rules that cannot be argued with (suppression, the country's law,
  * a personal address) are blocks; the verdict also says when a person must approve the message whatever the
  * agent's autonomy.
@@ -36,11 +62,8 @@ export function judgeRecipient(f: RecipientFacts, settings: Settings): GuardVerd
   const warnings: string[] = [];
   const email = f.contact.email?.toLowerCase() ?? "";
   const domain = email.split("@")[1] ?? "";
-  const country = f.contact.country ?? f.company.country;
-  const rule = ruleFor(country);
-  // "role" on the record is what an agent concluded, so it is not taken for an address shaped like a person's name.
-  const generalMailbox =
-    isRoleAddress(email) || (f.contact.email_kind === "role" && !looksPersonal(email));
+  const rule = recipientRule(f.contact.country, f.company.country);
+  const place = rule.country ?? "Unknown country";
 
   if (!email || !domain) blocks.push("No email address");
   if (f.suppressed) blocks.push(`On the suppression list (${f.suppressed})`);
@@ -68,18 +91,31 @@ export function judgeRecipient(f: RecipientFacts, settings: Settings): GuardVerd
   }
   if (STOPPED[f.contact.status]) blocks.push(STOPPED[f.contact.status]);
 
-  if (!settings.regions[regionOf(country)])
-    blocks.push(`The region ${regionOf(country)} is switched off in settings`);
+  const regions = [f.contact.country || f.company.country, f.company.country].map(regionOf);
+  for (const region of new Set(regions)) {
+    if (!settings.regions[region]) blocks.push(`The region ${region} is switched off in settings`);
+  }
   if (rule.policy === "block") {
+    blocks.push(`${place}: no unsolicited email (${rule.law}). ${rule.note}`);
+  } else if (rule.corporateOnly) {
+    const missing = legalFormProblem(f.company);
+    if (missing) blocks.push(`United Kingdom: ${missing} (${COUNTRY_RULES.GB.law})`);
+  }
+
+  const kind = mailboxKind(email);
+  if (email && kind === "functional") {
     blocks.push(
-      `${country ?? "Unknown country"}: unsolicited email needs prior consent (${rule.law})`,
+      `${email.split("@")[0]}@ is a mailbox for another purpose, not one a sales message may go to`,
     );
-  } else if (rule.policy === "role_only" && email && !generalMailbox) {
+  } else if (email && kind === "named" && !settings.outreach.namedContacts) {
     blocks.push(
-      `${country ?? "Unknown country"}: only a company's published general address may be emailed, not a named person (${rule.law})`,
+      "Not a general mailbox such as info@, so it counts as a named person's address, and the setting outreach.namedContacts is off: Georgia's data protection law (art. 12) may require their consent wherever they live",
+    );
+  } else if (email && kind === "named" && rule.policy === "role_only") {
+    blocks.push(
+      `${place}: only a company's published general address may be emailed, not a named person (${rule.law})`,
     );
   }
-  if (!country) warnings.push("The country is unknown, so the most careful rule was applied");
 
   const touches = settings.outreach.sequenceDays.length;
   if (f.step >= touches)
@@ -102,7 +138,7 @@ export function judgeRecipient(f: RecipientFacts, settings: Settings): GuardVerd
     ok: blocks.length === 0,
     blocks,
     warnings,
-    policy: `${country ?? "Unknown country"}: ${rule.policy.replace("_", " ")} (${rule.law})`,
+    policy: `${place}: ${rule.policy.replace("_", " ")} (${rule.law})`,
     needsReview: rule.review,
   };
 }
@@ -113,7 +149,7 @@ export function senderProblems(settings: Settings): string[] {
   if (!settings.sender.name.trim()) out.push("Settings: the sender's name is empty");
   if (!settings.sender.postalAddress.trim()) {
     out.push(
-      "Settings: the postal address is empty (CAN-SPAM and UK and EU rules require one in every email)",
+      "Settings: the postal address is empty (every email carries one, and US law requires it)",
     );
   }
   return out;

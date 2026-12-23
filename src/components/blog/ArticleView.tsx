@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { Article, ArticleBlock } from "@/data/articles";
+import type { ContentSource } from "@/lib/growth/types";
 
 const meta = (article: Article) => `${article.tag} · ${article.minutes} min read`;
 
@@ -16,7 +17,31 @@ export function Block({ block }: { block: ArticleBlock }) {
   );
 }
 
-export function ArticleView({ article, next }: { article: Article; next: Article }) {
+/**
+ * The sources that can be shown, one for each address. What is stored was written by a model, so only web addresses
+ * become links, and an entry of an unexpected shape is left out.
+ */
+function webSources(sources: ContentSource[]): ContentSource[] {
+  const links = new Map<string, string>();
+  for (const source of Array.isArray(sources) ? sources : []) {
+    const url = typeof source?.url === "string" ? source.url.trim() : "";
+    if (!/^https?:\/\//i.test(url) || links.has(url)) continue;
+    const title = typeof source.title === "string" ? source.title.trim() : "";
+    links.set(url, title || url);
+  }
+  return Array.from(links, ([url, title]) => ({ url, title }));
+}
+
+export function ArticleView({
+  article,
+  next,
+  sources = [],
+}: {
+  article: Article;
+  next: Article;
+  sources?: ContentSource[];
+}) {
+  const links = webSources(sources);
   return (
     <section className="svc-sec ar-page" id="article" aria-labelledby="hero-title">
       <div className="wrap">
@@ -26,7 +51,7 @@ export function ArticleView({ article, next }: { article: Article; next: Article
               <Link href="/">Home</Link>
             </li>
             <li>
-              <Link href="/#blog">Blog</Link>
+              <Link href="/blog">Blog</Link>
             </li>
             <li>
               <span aria-current="page">{article.title}</span>
@@ -53,6 +78,20 @@ export function ArticleView({ article, next }: { article: Article; next: Article
           {article.body.map((block, i) => (
             <Block key={i} block={block} />
           ))}
+          {links.length > 0 && (
+            <>
+              <h2>Sources</h2>
+              <ul>
+                {links.map(({ url, title }) => (
+                  <li key={url}>
+                    <a href={url} target="_blank" rel="noopener noreferrer">
+                      {title}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </article>
         <div className="ar-next">
           <h2>Read next</h2>

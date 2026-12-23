@@ -1,7 +1,7 @@
 import "server-only";
 import { regionOf } from "@/lib/growth/compliance-rules";
 import type { Settings } from "@/lib/growth/settings";
-import type { Company, Contact } from "@/lib/growth/types";
+import type { Company, Contact, Email } from "@/lib/growth/types";
 
 /**
  * The text that goes under every outreach email: who is writing, a postal address and how to stop the emails (all
@@ -29,13 +29,29 @@ export function footer(
   ];
   if (region === "EU" || region === "UK") {
     out.push(
-      `${source} How we handle data: ${settings.sender.website.replace(/\/+$/, "")}/privacy`,
+      `${source} How we handle data: ${settings.sender.website.replace(/\/+$/, "")}/privacy/prospects`,
     );
   }
   return out.join("\n");
 }
 
-/** The email as it is sent: the approved text, then the footer. */
-export function composeBody(body: string, foot: string): string {
-  return `${body.trim()}\n\n${foot}`;
+/**
+ * The line that opens an email an AI assistant wrote, or null when this one carries none. The EU AI Act (article 50)
+ * asks that people know they are being written to by an AI system, and the Commission's guidelines show the label at
+ * the top of the email. An email a person approved is that person's, unless the setting asks for the line on all.
+ */
+export function disclosure(settings: Settings, approvedBy: Email["approved_by"]): string | null {
+  const { aiDisclosure, company, name } = settings.sender;
+  if (aiDisclosure === "never" || (aiDisclosure === "auto_only" && approvedBy !== "auto"))
+    return null;
+  return `This email was written by an AI assistant working for ${company.trim() || name.trim()}. A person reads the replies.`;
+}
+
+/** A sent email without that line, for whoever reads the thread as a model: it would learn to write the line itself. */
+export const withoutDisclosure = (text: string) =>
+  text.replace(/^This email was written by an AI assistant working for [^\n]*\n\n/, "");
+
+/** The email as it is sent: the disclosure where one is due, the approved text, then the footer. */
+export function composeBody(body: string, foot: string, opening: string | null = null): string {
+  return [opening, body.trim(), foot].filter((part) => part !== null).join("\n\n");
 }

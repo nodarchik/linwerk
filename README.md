@@ -54,6 +54,15 @@ Most pages are prerendered when the site is built. These are not, or not only:
   redeploy. An unknown article slug gets a 404.
 - `/unsubscribe`, `/sitemap.xml`, the admin panel and everything under `/api` run on each request.
 
+## Growth system
+
+Six agents find companies, draft outreach emails, sort the replies, write articles and LinkedIn posts, learn from the
+results and send a morning report. A schedule in `vercel.json` calls `/api/growth/tick` every five minutes, and people
+approve the work in `/admin`; with the shipped settings no email is sent and nothing is published without a person. It
+needs at least `DATABASE_URL`, `ANTHROPIC_API_KEY`, `CRON_SECRET`, `GROWTH_SECRET`, `OUTREACH_MAILBOXES` and
+`ADMIN_PASSWORD`. The strategy and the rules are in [docs/growth/README.md](docs/growth/README.md); setup, going live
+and faults are in [docs/growth/runbook.md](docs/growth/runbook.md).
+
 ## Layout of the code
 
 ```

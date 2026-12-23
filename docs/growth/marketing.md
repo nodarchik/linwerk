@@ -14,15 +14,16 @@ Written 23 December 2026 for the owners of Linwerk. It covers the twelve weeks f
 
 ### What to do first
 
-| Order | Action                                                                                                                                   | Who                                         | By                                                    |
-| ----- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | ----------------------------------------------------- |
-| 1     | Decide on every unconfirmed claim on the site ([list](#what-cannot-be-claimed-until-confirmed)): confirm it with a document or remove it | Founder decides, developer changes the site | Decisions by 8 January, website changed by 15 January |
-| 2     | Name one technical reviewer and one final approver for content                                                                           | Founder                                     | 8 January                                             |
-| 3     | Complete the founders' LinkedIn profiles and the company page, with real photographs                                                     | Founder                                     | 8 January                                             |
-| 4     | Fix the article page and links ([list](#site-fixes-before-11-january))                                                                   | Developer                                   | 8 January                                             |
-| 5     | Ask two past clients whether a prospect may call them                                                                                    | Founder                                     | Ask by 15 January, agreed by 29 January               |
-| 6     | Ask past clients for an honest review on Clutch                                                                                          | Sales lead                                  | Requests sent by 22 January                           |
-| 7     | Publish the first article and posts                                                                                                      | Marketing agent drafts, people approve      | Week of 11 January                                    |
+| Order | Action                                                                                                                                   | Who                                                                           | By                                                    |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------- |
+| 1     | Decide on every unconfirmed claim on the site ([list](#what-cannot-be-claimed-until-confirmed)): confirm it with a document or remove it | Founder decides, developer changes the site                                   | Decisions by 8 January, website changed by 15 January |
+| 2     | Name one technical reviewer and one final approver for content                                                                           | Founder                                                                       | 8 January                                             |
+| 3     | Complete the founders' LinkedIn profiles and the company page, with real photographs                                                     | Founder                                                                       | 8 January                                             |
+| 4     | Fix the article page and links ([list](#site-fixes-before-11-january))                                                                   | Developer                                                                     | 8 January                                             |
+| 5     | Ask two past clients whether a prospect may call them                                                                                    | Founder                                                                       | Ask by 15 January, agreed by 29 January               |
+| 6     | Ask past clients for an honest review on Clutch                                                                                          | Sales lead                                                                    | Requests sent by 22 January                           |
+| 7     | Set up the growth system, so that the marketing agent writes and the Content screen works ([runbook](runbook.md))                        | Developer                                                                     | 8 January                                             |
+| 8     | Publish the first article and posts                                                                                                      | Marketing agent drafts, people approve; the founder posts to LinkedIn by hand | Week of 11 January                                    |
 
 ### How far to trust the evidence
 
@@ -31,6 +32,7 @@ Written 23 December 2026 for the owners of Linwerk. It covers the twelve weeks f
 - No survey was found on how buyers choose a software outsourcing or staff augmentation provider. This document borrows from surveys of B2B buyers in general.
 - Nothing was found on how Gulf buyers use content. Everything here about the Gulf rests on less evidence than the rest.
 - "Assumption:" marks a statement with no source behind it. Titles, workloads, review steps and targets are recommendations, not findings.
+- What the software does was read in its code on 23 December 2026, while the admin panel was still being built. Nothing has been run against a real model, LinkedIn or Vercel.
 
 ## The audience and what it needs to see
 
@@ -82,7 +84,7 @@ This is a proposal for the founders to accept or change. It rests on approved fa
 
 There is a gap for the "Teams shipping AI features" segment. The stack lists LLMs and agents, but no approved fact says what the agency has done with them. Until one is confirmed, articles in that pillar show competence through advice only.
 
-**A way to fill the gap without a client's permission:** describe the growth system itself. The agency has built agents that draft its own marketing, with a person approving what goes out. A founder can write about how it works, what it costs and where it fails, once it has run for a few weeks. The marketing agent may not claim measurements of the agency's own, so a person writes this one.
+**A way to fill the gap without a client's permission:** describe the growth system itself. The agency has built agents that draft its own marketing, with a person approving what goes out. A founder can write about how it works, what it costs and where it fails, once it has run for a few weeks. The marketing agent may not claim measurements of the agency's own, so a person writes this one. The panel cannot start an article from nothing, so the founder sends the finished text to the developer, who adds it to the articles built into the site (`src/data/articles.ts`). No claim check runs there; the founder checks every statement about the agency before sending it.
 
 ### What cannot be claimed until confirmed
 
@@ -94,17 +96,17 @@ The fact sheet lists these as unverified, and the agents may not repeat them:
 - awards and rankings
 - client names and logos
 
-The website also shows three items that the unverified list leaves out: a staff turnover figure and two more awards (Awwwards and The Manifest). Treat them the same way, and add them to `unverifiedClaims`. The developer must also add both names to the award pattern in `src/lib/growth/quality.ts`. The list alone does not block them.
+The website also shows three items that the unverified list leaves out: a staff turnover figure and two more awards (Awwwards and The Manifest). Treat them the same way. By 8 January the developer adds them to `unverifiedClaims` in `src/lib/growth/settings.ts`, before anyone presses Confirm in the panel (a list saved there replaces the one in the code). The developer also adds both award names to the award pattern in `src/lib/growth/quality.ts`, because the list alone does not block a name.
 
 **The launch article contradicts two of these claims.** "We're open: senior engineers, on your terms", dated 3 November 2026, presents the company as newly opened. The same site says that it was founded in 2021 and has delivered 300 projects. A buyer who reads both will doubt both. The founder confirms the founding date by 8 January. Then either the article is rewritten, or the claims come off the site.
 
-The site also says that code and IP belong to the client from day one, while its terms say the rights pass once the related fees are paid. The founder agrees one wording with the lawyer by 22 January, then adds it to `approvedClaims`. Buyers ask about ownership, and at present the agents may not answer.
+The site also says that code and IP belong to the client from day one, while its terms say the rights pass once the related fees are paid. The founder agrees one wording with the lawyer by 22 January, then adds it in Settings, Facts (`/admin/settings?section=facts`), with "Add a claim". Buyers ask about ownership, and at present the agents may not answer.
 
-**To confirm a claim:** the founder finds the document (certificate, contract, partner listing, signed permission), files it, and moves the sentence from `unverifiedClaims` to `approvedClaims`. No document means it comes off the website.
+**To confirm a claim:** the founder finds the document (certificate, contract, partner listing, signed permission), files it, and then presses Confirm next to the claim in Settings, Facts (`/admin/settings?section=facts`). This moves the sentence to the approved list, and the agents may state it from then on. No document means it comes off the website.
 
 ## The four content pillars
 
-The pillars are those in `DEFAULT_PILLARS`. Each has seven article titles and three post titles. Titles phrased as questions are deliberate: in one study, pages whose titles and paragraphs matched the question asked [were cited more often by AI assistants](https://arxiv.org/pdf/2610.15033) (a preprint; an association, not a proven cause).
+The pillars are those the system starts with; they can be changed in Settings (`/admin/settings?section=data`). Each has seven article titles and three post titles. Titles phrased as questions are deliberate: in one study, pages whose titles and paragraphs matched the question asked [were cited more often by AI assistants](https://arxiv.org/pdf/2610.15033) (a preprint; an association, not a proven cause).
 
 ### 1. The real cost and speed of engineering capacity (`hiring-economics`)
 
@@ -188,7 +190,7 @@ The contract and IP article needs a founder's facts and a lawyer's check before 
 
 ### Cadence
 
-One article a week, which is the system's default. Do not raise it in the first quarter.
+One article a week, which is the system's default. The agent writes it on Tuesday at 09:00 Tbilisi time. The number is "Articles per week" in Settings, "Data, report and content" (`/admin/settings?section=data`). Do not raise it in the first quarter.
 
 - Only 13.9% of bloggers in [Orbit Media's 2026 survey](https://customerthink.com/research-round-up-new-insights-on-blog-performance-and-blogging-practices/) report strong results, the lowest in its twelve years. Having a human editor went with nearly twice that rate; using AI on its own did not go with better results. These are self-reports.
 - One study found that sites publishing nine or more posts a month [grew faster](https://stratabeat.com/blogging-frequency/). It covers SaaS firms, comes from an agency that sells content, and is low-confidence. It is not a reason to publish more here.
@@ -211,7 +213,7 @@ The same page has to serve search engines, AI assistants and a busy reader. The 
 1. A title that is the buyer's question, in the buyer's words. Under 60 characters where possible; the code refuses more than 80.
 2. Two or three sentences directly under it that answer the question in full.
 3. Headings that are mostly questions, with the answer in the first sentence below each.
-4. 900 to 1,500 words. The code refuses an article under 800 or over 1,800.
+4. 900 to 1,500 words. The code refuses an article from the agent under 800 or over 1,800. When a person edits it, only under 600 is refused.
 5. A summary of 60 to 200 characters for the search result.
 6. At most one pointer to how the agency works, at the end.
 
@@ -225,7 +227,7 @@ Traffic is the wrong target in any case. Google users clicked a result in [8% of
 
 ### Sourcing rules
 
-The code enforces most of these. A person enforces the rest.
+The code enforces most of these on the agent's drafts, and fewer on a person's edits ([below](#who-reviews)). A person enforces the rest.
 
 - Every figure needs a source that a reader can open. The agent must record the sentence it read the figure in, and the reviewer sees both side by side.
 - At least one source is required, and a warning appears below two. Aim for two from different publishers.
@@ -236,33 +238,42 @@ The code enforces most of these. A person enforces the rest.
 
 ### Who reviews
 
-| Step | Who                                    | What they do                                                                                                                                            | Time (assumption) |
-| ---- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| 1    | Marketing agent                        | Plans, researches, writes and passes the code checks                                                                                                    | None for people   |
-| 2    | Technical reviewer (a senior engineer) | Opens each source and compares each figure with the quoted sentence. Corrects anything an engineer would object to. Adds one example, caveat or opinion | 60 minutes        |
-| 3    | Final approver (founder)               | Reads it as a prospect would. Checks every statement about the agency. Approves, edits or rejects with a reason                                         | 30 minutes        |
+| Step | Who                                    | What they do                                                                                                                                                                                                                                                    | Time (assumption) |
+| ---- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| 1    | Marketing agent                        | Plans, researches, writes and passes the code checks                                                                                                                                                                                                            | None for people   |
+| 2    | Technical reviewer (a senior engineer) | In Content (`/admin/content`), opens each source and compares each figure with the quoted sentence. Uses Edit to correct what an engineer would object to and to add one example, caveat or opinion, then saves. Does not press Approve: one approval publishes | 60 minutes        |
+| 3    | Final approver (founder)               | Reads it as a prospect would. Checks every statement about the agency. Approves, edits or rejects with a reason, and notes the date and the title in a list of their own                                                                                        | 30 minutes        |
 
 This review is not a formality, for two reasons:
 
 - Since 1 October 2026 Google's guidance calls [manual fact-checking before publishing](https://developers.google.com/search/docs/fundamentals/using-gen-ai-content) critical for AI-generated content, titles and descriptions included.
 - EU rules require a label on AI-generated text that informs the public on matters of public interest, unless a person has reviewed it and someone holds editorial responsibility. [Cursory approval does not count](https://digital-strategy.ec.europa.eu/en/faqs/transparency-obligations-under-article-50-ai-act). No official example covers a company blog, so a real review by a named person, with a record, is the safe route.
 
-How the system behaves, from the code:
+**What the Content screen shows.** `/admin/content` has five views: Needs approval, Ideas, Approved, Published and Rejected. A piece that waits for approval opens with a preview, its sources, the checks and the buttons Edit, Approve, Reject and Archive. The checks come in three kinds:
 
-- **Give a reason when you reject.** The agent reads recent rejections and their reasons before it plans and writes, and the coach turns them into lessons.
-- **A rejected article leaves the week empty.** The agent does not write a replacement by itself that week. The sales lead or the developer must start the article job by hand, or the week is skipped. Posts are different: a rejected post is replaced on Wednesday or Friday at 10:00.
-- **Approval is close to final.** The content functions do not edit or withdraw a piece once it is published. A correction then needs an engineer.
-- **"Auto" would affect articles only.** An article would be scheduled for 10:00 Tbilisi time on the next free weekday unless someone pulls it. LinkedIn posts wait for a person in either mode.
+- **Rules that stop it.** Approve is unavailable until the text is fixed. This is where the claim check reports a certification, a partnership, a review platform, a client name, a superlative, a forbidden word or an unconfirmed figure about the agency.
+- **Figures to compare.** Each figure is shown with the sentence the agent says it read and a link to the page. The code compares the figure with that sentence, not with the page, so the reviewer opens the page.
+- **Warnings.** They do not stop anything. Examples: a title over 62 characters, a stock phrase, fewer than two sources, a post over 1,900 characters or with a link.
+
+How the system behaves:
+
+- **An approved article goes out fast.** It appears on the website at the scheduler's next run, within five minutes, without a deployment. To publish later, fill in "Publish at" when approving. Nothing can be approved while the kill switch is on or demo data is loaded. A piece that could not be published returns to Needs approval with the reason.
+- **Give a reason when you reject.** The panel requires one. The agent reads the rejections of the last ten weeks before it plans and writes. The coach reads new ones at night and may turn them into lessons, which change nothing until a person accepts them in Learning (`/admin/learning`).
+- **A rejected or archived article leaves the week empty unless someone acts.** The agent writes no replacement by itself. The same day, the technical reviewer presses "Write an article" for Marketing on the Agents screen (`/admin/agents`) and reviews the new draft, or the week is skipped. A rejected or archived post is replaced at the next post run, on Wednesday or Friday at 10:00. After Friday's run, "Write LinkedIn posts" on the same screen does it by hand, until Sunday.
+- **A published article can be withdrawn and corrected.** Unpublish takes it off the website and returns it to Needs approval. Edit it, save it and approve it again; it then carries the new date. A published LinkedIn post can only be changed or removed on LinkedIn.
+- **A person's edits get fewer checks.** Saving and approving run the claim check and the checks of form. They do not ask for a source behind a new figure, do not recognise an invented client story and refuse an article for its length only under 600 words. The list of sources cannot be edited in the panel.
+- **The panel does not record who approved.** Everyone signs in with one shared password. The approver's own list is the only record of who reviewed a piece, and the point about EU rules above depends on it.
+- **"Auto" would affect articles only.** An article that passed the checks would be scheduled for 10:00 Tbilisi time on the next free weekday, never the same day, and no person would compare its figures. To stop one, reject or archive it in the Approved view before then. LinkedIn posts wait for a person in either mode.
 
 ### Reusing an article
 
-| When                              | Use                                                                 | Who                |
-| --------------------------------- | ------------------------------------------------------------------- | ------------------ |
-| The next week                     | One LinkedIn post carrying a single finding from it                 | Marketing agent    |
-| Same week                         | A post in a founder's own words, if they have a view on the subject | Founder            |
-| When a prospect asks the question | A link in a reply                                                   | Sales lead         |
-| After a first call                | A follow-up with the one article that fits what was discussed       | Sales lead         |
-| After six months (assumption)     | Check the figures, update and republish                             | Technical reviewer |
+| When                              | Use                                                                                                                                   | Who                |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| The next week                     | One LinkedIn post carrying a single finding from it                                                                                   | Marketing agent    |
+| Same week                         | A post in a founder's own words, if they have a view on the subject                                                                   | Founder            |
+| When a prospect asks the question | A link in a reply                                                                                                                     | Sales lead         |
+| After a first call                | A follow-up with the one article that fits what was discussed                                                                         | Sales lead         |
+| After six months (assumption)     | Check the figures, then unpublish, edit and approve again. A new source needs the developer, because the panel cannot change the list | Technical reviewer |
 
 The last row has some support: pages cited by AI assistants were on average [25.7% newer than ordinary search results](https://ahrefs.com/blog/do-ai-assistants-prefer-to-cite-fresh-content/), although still nearly three years old.
 
@@ -275,6 +286,7 @@ Found in the code on 23 December 2026. The developer should check each one, sinc
 - The home page shows two fixed cards for the first two articles. New ones appear only on the `/blog` page, which the footer and the home page now link to. Show the latest articles on the home page.
 - The LinkedIn link in the footer goes to linkedin.com, not to the company page.
 - The people cards on the home page carry placeholder roles and skills. Use real people or remove the cards.
+- Articles written by the agent have no cover picture of their own, and the panel has no field for one. The site shows one of the two pictures of the first two articles, chosen by the article's address. To give an article its own, the developer puts the file in `public/blog` and sets the article's `img` field in the database. Nobody needs to do this before 11 January.
 
 ## LinkedIn
 
@@ -304,7 +316,7 @@ LinkedIn says that posts it identifies as generic AI content [will not spread be
 - **Avoid links in founders' posts.** Link posts got 27% fewer impressions than average on profiles but [51% more on pages](https://metricool.com/linkedin-trends/). For pages, [another source](https://pettauer.net/en/linkedin-company-pages-in-2026-what-the-november-algorithm-update-shows/) reports the opposite.
 - **Skip LinkedIn articles.** They had lower median reach than plain posts on profiles, [596 against 921](https://authoredup.com/blog/linkedin-articles-vs-posts).
 
-The agent rotates five post formats and uses none twice in a week: field note, a number explained, a myth corrected, how we work, and a buyer's checklist. The code refuses posts that are under 200 or over 3,000 characters, carry more than one link or three hashtags, or ask for likes and shares.
+The agent is told to rotate five post formats and to use none twice in a week: field note, a number explained, a myth corrected, how we work, and a buyer's checklist. The code refuses posts that are under 200 or over 3,000 characters or carry more than one link or three hashtags, in the agent's drafts and in your edits. It also refuses an agent's draft that asks for likes or shares.
 
 ### Cadence
 
@@ -321,28 +333,28 @@ LinkedIn does not say where approved posting ends and automated posting begins. 
 
 **For the twelve weeks:**
 
+The developer leaves `LINKEDIN_ACCESS_TOKEN` and `LINKEDIN_AUTHOR_URN` unset. With both set, pressing Approve posts the text to LinkedIn within five minutes.
+
 1. The marketing agent writes the week's three posts on Monday at 10:00 and saves them for approval.
-2. After that, still on Monday, the founder reads, edits and approves each one, one at a time and not in bulk. The technical reviewer stands in when the founder is away.
-3. On Tuesday, Wednesday and Thursday the founder copies one approved text into LinkedIn, adds the picture and publishes it. The stand-in is the same.
-4. On Wednesday and Friday at 10:00 the agent writes only replacements for posts that were rejected.
+2. After that, still on Monday, the founder reads, edits and approves each one in Content (`/admin/content`), one at a time. The technical reviewer stands in when the founder is away.
+3. On Tuesday, Wednesday and Thursday the founder opens one post in the Approved view, presses "Copy the text", adds the picture, publishes it on LinkedIn and then presses "Mark as posted". Until that is pressed, the system does not count the post as published. The stand-in is the same.
+4. On Wednesday and Friday at 10:00 the agent writes only what the week is still missing, which normally means replacements for posts that were rejected or archived.
 
-Until API credentials are set, approved posts simply wait to be published by hand.
-
-**Whether to connect the API later.** Posting to a company page needs LinkedIn's [Community Management API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/community-management-overview?view=li-lms-2026-09): a registered legal organisation, a verified page and an [app review with a screen recording](https://learn.microsoft.com/en-us/linkedin/marketing/community-management-app-review?view=li-lms-2026-11). Our publisher sends text without pictures. Copying three posts a week takes minutes, so the gain is small. If you want it, first ask LinkedIn's developer support in writing whether approval of each post by a person satisfies its terms.
+**Whether to connect the API later.** Posting to a company page needs LinkedIn's [Community Management API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/community-management-overview?view=li-lms-2026-09): a registered legal organisation, a verified page and an [app review with a screen recording](https://learn.microsoft.com/en-us/linkedin/marketing/community-management-app-review?view=li-lms-2026-11). The developer then sets the two values above and renews the access token by hand, about [every 60 days](https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow) (search extract); the system gives no warning before it ends. Before the values are set, the founder marks every post already published by hand, or it is posted a second time. Our publisher sends text without pictures. Copying three posts a week takes minutes, so the gain is small. If you want it, first ask LinkedIn's developer support in writing whether approval of each post by a person satisfies its terms.
 
 ### How the founders engage by hand
 
 About 20 minutes each working day. The amounts are assumptions; adjust them to what the founder will keep doing.
 
-| How often                   | Action                                                                                                                                                                                                                    |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Daily                       | Answer every comment on our posts, in the founder's own words                                                                                                                                                             |
-| Daily                       | Leave two or three useful comments on posts by people in the target segments. Add a fact, a caveat or an experience. Never mention the service                                                                            |
-| Tuesday and Thursday, 10:30 | Write and send connection notes by hand: five a week from 15 March ([how many, and to whom](outreach-plan.md#linkedin-notes-and-the-shared-quota)). The outreach agent drafts few or none. Read and edit any that it does |
-| Weekly                      | Rewrite and publish one post                                                                                                                                                                                              |
-| Weekly                      | Tell the sales lead who has started a real conversation                                                                                                                                                                   |
+| How often                   | Action                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Daily                       | Answer every comment on our posts, in the founder's own words                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Daily                       | Leave two or three useful comments on posts by people in the target segments. Add a fact, a caveat or an experience. Never mention the service                                                                                                                                                                                                                                                                                                                  |
+| Tuesday and Thursday, 10:30 | Write and send connection notes by hand: five a week from 15 March ([how many, and to whom](outreach-plan.md#linkedin-notes-and-the-shared-quota)), and only once the lawyer has said whether notes count as direct marketing under Georgian law. The outreach agent drafts none while `namedContacts` is off, and few once it is on. Those appear in Inbox (`/admin/inbox`): read each, send it from your own profile, then press "Mark as sent", or "Dismiss" |
+| Weekly                      | Rewrite and publish one post                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Weekly                      | Tell the sales lead who has started a real conversation                                                                                                                                                                                                                                                                                                                                                                                                         |
 
-**Germany, Austria, Poland and Spain.** Cold email is blocked there and in several other countries. What is left is a connection request that a person sends by hand, and it must not sell anything. **Send no notes to people in Germany until the lawyer agrees. If the system drafts one, dismiss it.** A German appeal court [treated LinkedIn and Xing messages as electronic mail](https://medien-internet-und-recht.de/volltext.php?mir_dok_id=3302) that needs prior consent. Because it relied on an EU ruling, other countries that require consent may follow. Content, comments and referrals carry more weight in these markets because the direct routes are closed.
+**Germany, Austria, Poland and Spain.** Cold email is blocked there and in several other countries. What is left is a connection request that a person sends by hand, and it must not sell anything. **Send no notes to people in Germany until the lawyer agrees. If the system drafts one, the founder presses "Dismiss" on it in Inbox.** A German appeal court [treated LinkedIn and Xing messages as electronic mail](https://medien-internet-und-recht.de/volltext.php?mir_dok_id=3302) that needs prior consent. Because it relied on an EU ruling, other countries that require consent may follow. Content, comments and referrals carry more weight in these markets because the direct routes are closed.
 
 ### What not to do
 
@@ -388,38 +400,40 @@ In priority order. Start the next one only when the one above it is running.
 
 The order puts one article behind every segment by week 7. The starter list has 17 scale-ups, 16 AI teams, 12 Gulf companies, 11 agencies and 10 mid-market companies.
 
-The Gulf article matters more than its share suggests. The system blocks cold email to Saudi Arabia and Qatar, and in the UAE allows only general company addresses. There, being found and being referred do more of the work.
+The Gulf article matters more than its share suggests. The system blocks cold email to Saudi Arabia and Qatar, and in the UAE allows only general company addresses. While `namedContacts` is off, only general addresses are written to in any country. Of the 66 companies in the starter list, 26 are in countries closed to cold email, 10 of them in Saudi Arabia. There, being found and being referred do more of the work.
 
 ### Where links go
 
 - **Not in cold emails by default.** The outreach agent is told that no link is needed, at most one is allowed, and it does not see the list of articles. One vendor reports [fewer replies to emails with two or more links](https://www.lemlist.com/blog/links-in-cold-email) than to those with none (low confidence). The article is there for the reader who looks us up.
-- **In replies, by a person.** When a prospect asks something an article answers, the sales lead adds the link while approving the reply.
-- **In the third email, only as a deliberate test.** If you want to know whether a link helps, change nothing else and wait for about 100 people on each side. That is the coach agent's own threshold for reading anything into a difference.
+- **In replies, by a person.** When a prospect asks something an article answers, the sales lead adds the link with Edit before approving the drafted reply in Outreach (`/admin/outreach`).
+- **In the third email, only as a deliberate test.** The system's experiments compare first emails only, so this test is run by hand. The sales lead adds the link to every other third email while approving it, changes nothing else, keeps the tally, and waits for about 100 people on each side. That is the coach agent's own threshold for reading anything into a difference.
 
 No source was found that measures whether content raises reply rates. This plan assumes it helps and checks the assumption by asking people.
 
 ### What a prospect sees
 
-| Step                             | What they see                                                  | What must be true                                                                                                      |
-| -------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| 1. The email footer              | Sender's name, title, company, postal address and opt-out link | The sender is a real person who works here                                                                             |
-| 2. The sender's LinkedIn profile | Photograph, role, recent posts                                 | The profile names the company, and the last post is under two weeks old                                                |
-| 3. The email's domain            | A separate outreach domain                                     | It forwards to the main website, so it does not look like an imitation (recommendation; check with whoever sets it up) |
-| 4. The website                   | Home, About, the blog                                          | No unconfirmed claims, real people, an article for their situation                                                     |
-| 5. An independent source         | A review profile                                               | At least three genuine reviews by 12 March (target, not a benchmark)                                                   |
+| Step                             | What they see                                                                                                                                           | What must be true                                                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| 1. The email footer              | Sender's name, title, company, postal address and opt-out link; for the EU and the UK also where the address came from and a link to the privacy notice | The sender is a real person who works here                                                                             |
+| 2. The sender's LinkedIn profile | Photograph, role, recent posts                                                                                                                          | The profile names the company, and the last post is under two weeks old                                                |
+| 3. The email's domain            | A separate outreach domain                                                                                                                              | It forwards to the main website, so it does not look like an imitation (recommendation; check with whoever sets it up) |
+| 4. The website                   | Home, About, the blog                                                                                                                                   | No unconfirmed claims, real people, an article for their situation                                                     |
+| 5. An independent source         | A review profile                                                                                                                                        | At least three genuine reviews by 12 March (target, not a benchmark)                                                   |
 
 ## Twelve-week calendar
 
-**Before 11 January:** the actions in the first table of this document.
+**Before 11 January:** the actions in the first table of this document. Nothing in the software waits for that date: the agent writes as soon as it runs and the kill switch is off, which under the [strategy](strategy.md#the-90-day-plan) can be in week 1. What it writes then is practice. The founder rejects it with a reason or leaves it unapproved, because an approved article is published at once.
 
 **How to use it**
 
 - Dates are the Monday of each week, and the numbers are those of the strategy. The article is drafted on Tuesday and should be approved by Wednesday.
+- **When the agent works, in Tbilisi time:** it plans ideas on Monday at 08:30, writes the week's posts on Monday at 10:00, writes the article on Tuesday at 09:00 and fills gaps in the posts on Wednesday and Friday at 10:00. A run that is more than four hours late is dropped. The technical reviewer then starts it by hand on the Agents screen (`/admin/agents`).
 - **Post 1 comes from last week's article.** The agent writes all three posts on Monday, before the week's own article exists. It builds one of them on the latest article that was published through the system. In week 2 there is none, because the launch article on the site was not made by the system, so all three posts come from ideas. If an article was rejected or is still waiting, the agent takes another idea.
+- **Posts about our promises wait until the founder has confirmed them,** which is due by 22 January together with the trial terms. In week 2 this holds back the post on the trial. Publish it once the terms are settled, and use another idea until then.
 - **(F)** marks the post the founder also rewrites for their own profile. Swap it for another if they have more to say there.
 - Formats: **FN** field note, **NE** a number explained, **MC** a myth corrected, **HW** how we work, **BC** buyer's checklist. Pillars: **H** hiring economics, **D** delivery craft, **A** AI in production, **B** buyer guides.
-- **The marketing agent does not read this file.** It plans each week from the segments, the pillars and past results. To steer it, the technical reviewer puts the titles for the next two weeks into its playbook every Friday, the first time on 8 January.
-- **If the playbook was missed,** there are 90 minutes to correct the plan: the agent makes it on Monday at 08:30 and writes the posts at 10:00. The technical reviewer corrects the open ideas in that time.
+- **The marketing agent does not read this file.** It plans each week from the segments that are switched on, the pillars and past results. To steer it, the technical reviewer does two things every Friday, the first time on 8 January. First, puts the titles for the next two weeks, with their weeks, into its playbook: Learning (`/admin/learning`), Playbooks, Marketing, "Edit by hand", "Save and activate". Second, discards the open ideas that are no longer wanted: Content, Ideas. A leftover idea counts towards the week's number, so the Monday plan would add no new one in its place. A playbook the coach proposes later should be activated only if it keeps the titles.
+- **If Friday was missed,** ideas can be discarded or moved to the top, but not reworded. On Monday between 08:30 and 10:00 the technical reviewer adds the titles to the playbook, discards the unwanted ideas and presses "Plan the week" for Marketing on the Agents screen.
 - The plan may change. If a prospect asks a better question, write that article instead.
 
 | Week       | Pillar | Article                                                   | Post 1 (from last week's article)                                              | Post 2                                                                    | Post 3                                                                 |
@@ -466,17 +480,17 @@ The privacy and cookie policies say that the website uses no analytics, advertis
 
 ### What to track
 
-| When             | What                                                                                                         | Where from                                                        | Who                                      |
-| ---------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- | ---------------------------------------- |
-| Weekly           | Articles and posts published against plan (one and three)                                                    | Morning report and admin panel                                    | Chief agent reports it, founder reads it |
-| Weekly           | Drafts approved without changes, edited and rejected, with reasons                                           | Admin panel                                                       | Technical reviewer                       |
-| Weekly           | Days a finished article waited for approval                                                                  | Admin panel                                                       | Founder                                  |
-| Weekly           | Impressions and comments on page and founder posts; comments from people in target roles                     | LinkedIn's own statistics, copied by hand into a sheet            | Founder                                  |
-| Every first call | "What did you look at before you replied?" and "How did you hear about us?" Record the answer in their words | The person on the call                                            | Sales lead                               |
-| Monthly          | Replies or calls that mention an article, a post or the site                                                 | Replies and call notes                                            | Sales lead                               |
-| Monthly          | Search queries, impressions and average position                                                             | Search engine webmaster tools                                     | Developer                                |
-| Monthly          | Reviews, confirmed case studies and claims moved to the approved list                                        | A short list kept by the founder                                  | Founder                                  |
-| Monthly          | Ten buyer questions typed into two or three AI assistants: are we named, and is what they say true?          | By hand, with neutral questions; also look up the company by name | Technical reviewer                       |
+| When             | What                                                                                                         | Where from                                                                                                 | Who                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- | ------------------------ |
+| Weekly           | Articles and posts published against plan (one and three)                                                    | Content, Published view; the morning report gives each day's count                                         | Founder counts on Friday |
+| Weekly           | Drafts approved without changes, edited and rejected, with reasons                                           | Content: the Rejected view shows reasons, and an opened piece says if a person edited its text             | Technical reviewer       |
+| Weekly           | Days a finished article waited for approval                                                                  | Each published article's written and published dates, when it was approved without a later publishing time | Founder                  |
+| Weekly           | Impressions and comments on page and founder posts; comments from people in target roles                     | LinkedIn's own statistics, copied by hand into a sheet                                                     | Founder                  |
+| Every first call | "What did you look at before you replied?" and "How did you hear about us?" Record the answer in their words | The person on the call                                                                                     | Sales lead               |
+| Monthly          | Replies or calls that mention an article, a post or the site                                                 | Replies and call notes                                                                                     | Sales lead               |
+| Monthly          | Search queries, impressions and average position                                                             | Search engine webmaster tools                                                                              | Developer                |
+| Monthly          | Reviews, confirmed case studies and claims moved to the approved list                                        | A short list kept by the founder                                                                           | Founder                  |
+| Monthly          | Ten buyer questions typed into two or three AI assistants: are we named, and is what they say true?          | By hand, with neutral questions; also look up the company by name                                          | Technical reviewer       |
 
 Notes:
 
@@ -515,14 +529,14 @@ The published medians come from established accounts, and AuthoredUp leaves out 
 
 Decide in the week 13 review (29 March to 2 April 2027), together with the rest of the [strategy](strategy.md). The thresholds are our own.
 
-| Test     | Working                                                                                                                                                                   | Not working, and what to do                                                 |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Rhythm   | At least 9 of 12 articles and 30 of 36 posts published, none unreviewed. A rejected article usually costs its week, so a skipped week with a good reason is not a failure | People are the bottleneck. Halve the volume; do not switch to "auto"        |
-| Quality  | In weeks 10 to 13, most drafts need only small edits                                                                                                                      | The coach's lessons are not working. Rewrite the marketing playbook by hand |
-| Accuracy | No published error about a figure or about the agency                                                                                                                     | Stop publishing until the review step is fixed                              |
-| Use      | At least a third of first calls mention something the person read, or a prospect asks for more                                                                            | Ask what they looked for and did not find. Write that next                  |
-| Proof    | At least two confirmed case studies and three genuine reviews                                                                                                             | Move the founder's content time to this until it is done                    |
-| Audience | People in target roles comment on or answer the founder's posts in most weeks                                                                                             | Change the subjects, not the frequency                                      |
+| Test     | Working                                                                                                                                                                                               | Not working, and what to do                                                                                                                              |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rhythm   | At least 9 of 12 articles and 30 of 36 posts published, none unreviewed. A rejected article costs its week unless a new one is started by hand, so a skipped week with a good reason is not a failure | People are the bottleneck. Halve the volume; do not switch to "auto"                                                                                     |
+| Quality  | In weeks 10 to 13, most drafts need only small edits                                                                                                                                                  | Check that the proposed lessons were accepted or rejected in Learning. If they were, the lessons are not working: rewrite the marketing playbook by hand |
+| Accuracy | No published error about a figure or about the agency                                                                                                                                                 | Stop publishing until the review step is fixed                                                                                                           |
+| Use      | At least a third of first calls mention something the person read, or a prospect asks for more                                                                                                        | Ask what they looked for and did not find. Write that next                                                                                               |
+| Proof    | At least two confirmed case studies and three genuine reviews                                                                                                                                         | Move the founder's content time to this until it is done                                                                                                 |
+| Audience | People in target roles comment on or answer the founder's posts in most weeks                                                                                                                         | Change the subjects, not the frequency                                                                                                                   |
 
 If there were fewer than six first calls, the "Use" test says nothing yet. Extend it by a quarter.
 
@@ -542,6 +556,7 @@ The agents cannot do these. Without them, the content has nothing behind it.
 | **Names and faces.** Decide who appears by name, with their agreement, and link their profiles                                                    | Founder                                        | At least one founder and two engineers by 22 January                                                        |
 | **Opinions.** An engineer tells the reviewer, in a few minutes, what they disagree with in the draft                                              | Technical reviewer asks one engineer each week | Every article carries at least one point a person added                                                     |
 | **Conversations.** Comments, connection notes, calls                                                                                              | Founder                                        | As set out above                                                                                            |
+| **The coach's lessons.** Accept or reject the proposed lessons and playbooks in Learning (`/admin/learning`). Until then they change nothing      | Sales lead                                     | Every Friday                                                                                                |
 | **Decisions.** The one-line message, the trial terms, the wording on IP, and which claims are true                                                | Founder                                        | The message and the claims by 8 January; the trial terms and the IP wording, with the lawyer, by 22 January |
 
 ### Time it takes
@@ -555,4 +570,4 @@ The agents cannot do these. Without them, the content has nothing behind it.
 | Engage by hand, 20 minutes a day, connection notes included | Founder            | 1.7                |
 | **Total**                                                   |                    | **About 4.5**      |
 
-That is about 53 hours over twelve weeks, before case studies and reviews. The founder's share is about 3.5 hours a week. The [strategy](strategy.md#what-the-agents-do-and-what-people-do) adds it to the founder's other work and says what to cut first. If that is not enough, publish an article every two weeks and one or two posts a week. The settings are `linkedinPerWeek` and `blogPerWeek`; for an article every two weeks, set `blogPerWeek` to 0 in the weeks between. Do not cut the review.
+That is about 53 hours over twelve weeks, before case studies and reviews. The founder's share is about 3.5 hours a week. The [strategy](strategy.md#what-the-agents-do-and-what-people-do) adds it to the founder's other work and says what to cut first. If that is not enough, publish an article every two weeks and one or two posts a week. The founder changes "Articles per week" and "LinkedIn posts per week" in Settings, "Data, report and content"; for an article every two weeks, sets the first to 0 on the Friday before an empty week and back to 1 on the Friday after. With one or two posts a week the agent writes them on Tuesday, not Monday, so their approval moves to Tuesday. Do not cut the review.

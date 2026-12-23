@@ -19,7 +19,7 @@ export const topicLabel = (topic: string): string =>
   (FORM_TOPICS as Record<string, string>)[topic] ??
   topic;
 
-export const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+export const EMAIL = /^[^\s@,;:<>()[\]\\"]+@[^\s@,;:<>()[\]\\"]+\.[^\s@,;:<>()[\]\\"]{2,}$/;
 
 /** The request form's choices; the server accepts only these. */
 export const SENIORITY = ["Middle", "Senior", "Lead or architect", "A mix"];
@@ -30,4 +30,4 @@ export const CONSENT = "Keep my application on file for 12 months for other role
 
 /** The largest CV the apply form takes. Vercel refuses a request body over 4.5 MB, so this stays under it. */
 export const CV_MAX_BYTES = 4 * 1024 * 1024;
-export const CV_HINT = "PDF or DOC, up to 4 MB";
+export const CV_HINT = "PDF or DOCX, up to 4 MB";

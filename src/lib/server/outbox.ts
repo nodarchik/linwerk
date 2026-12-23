@@ -2,6 +2,7 @@ import "server-only";
 import { alertTeam } from "@/lib/server/alert";
 import { sendNotice, sendReceipt } from "@/lib/server/mail";
 import { claimDue, markEmailed, markFailed, MAX_ATTEMPTS } from "@/lib/server/messages";
+import { allow, keyed } from "@/lib/server/rate-limit";
 
 /**
  * Sends the emails that are due. Runs after every saved message and from the daily job, so a message that failed is
@@ -27,7 +28,12 @@ export async function sendDue(): Promise<{ sent: number; failed: number }> {
       continue;
     }
     // a courtesy: when it fails the team still has the message, so it is not tried again
-    await sendReceipt(m).catch((err) => console.error(`receipt for message ${m.id} failed`, err));
+    // One a day per address: the form must not be a way to fill a stranger's inbox.
+    try {
+      if (await allow(`receipt:${keyed(m.email.toLowerCase())}`, 1, 86_400)) await sendReceipt(m);
+    } catch (err) {
+      console.error(`receipt for message ${m.id} failed`, err);
+    }
   }
   return { sent, failed };
 }

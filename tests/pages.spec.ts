@@ -68,6 +68,9 @@ test("security headers", async ({ request }) => {
   expect(home["content-security-policy"]).toContain("frame-ancestors 'none'");
   expect(home["x-content-type-options"]).toBe("nosniff");
   expect(home["x-powered-by"]).toBeUndefined();
+  expect(home["strict-transport-security"]).toContain("max-age=");
+  const txt = await (await request.get("/.well-known/security.txt")).text();
+  expect(Date.parse(/Expires: (.*)/.exec(txt)![1])).toBeGreaterThan(Date.now());
   const admin = (await request.get("/admin")).headers()["content-security-policy"];
   expect(admin).toContain("'nonce-");
   expect(admin).not.toMatch(/script-src[^;]*'unsafe-inline'/);

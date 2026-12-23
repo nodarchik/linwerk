@@ -1,5 +1,6 @@
+import { createHmac } from "node:crypto";
 import { type Browser, expect, test } from "@playwright/test";
-import { application, contact, saved, visitor } from "./helpers";
+import { application, contact, db, saved, visitor } from "./helpers";
 
 async function open(browser: Browser, password = "test-password") {
   const context = await browser.newContext({ extraHTTPHeaders: visitor() });
@@ -54,7 +55,7 @@ test("the panel finds, exports, serves and erases an application", async ({ brow
   await request.post("/api/apply", { multipart: a, headers: visitor() });
   const [{ id }] = await saved(a.email);
   expect((await request.get(`/admin/cv/${id}`)).status()).toBe(404);
-  expect((await request.get(`/admin/export?email=${a.email}`)).status()).toBe(404);
+  expect((await request.get("/admin/export")).status()).toBe(404);
 
   const { context, page } = await open(browser);
   const problems: string[] = [];
@@ -65,12 +66,13 @@ test("the panel finds, exports, serves and erases an application", async ({ brow
   await expect(page.getByText("<script>alert(1)</script>")).toBeVisible();
   const cv = await context.request.get(`/admin/cv/${id}`);
   expect((await cv.body()).toString()).toBe("%PDF-1.4 test");
-  expect(await (await context.request.get(`/admin/export?email=${a.email}`)).json()).toHaveLength(
-    1,
-  );
+  expect(await (await context.request.get("/admin/export")).json()).toHaveLength(1);
   await page.getByText("Erase everything from this address").click();
   await page.getByRole("button", { name: "Yes, erase it all for good" }).click();
   await expect.poll(async () => (await saved(a.email)).length).toBe(0);
+  expect(page.url()).not.toContain("example.com");
+  const { rows } = await db.query("select event from admin_log where message_id = $1", [id]);
+  expect(rows).toContainEqual({ event: "opened a CV" });
   expect(problems).toEqual([]);
 });
 
@@ -79,11 +81,35 @@ test("deleting one message asks first", async ({ browser, request }) => {
   await request.post("/api/contact", { data: c, headers: visitor() });
   const { page } = await open(browser);
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
-  await page.goto(`/admin?q=${c.email}`);
+  const [{ id }] = await saved(c.email);
+  await page.goto(`/admin?m=${id}`);
   const sure = page.getByRole("button", { name: "Yes, delete it for good" });
   await expect(sure).toBeHidden();
   await page.getByText("Delete", { exact: true }).click();
   await sure.click();
   await expect(page.getByText("Nothing found.")).toBeVisible();
   expect(await saved(c.email)).toHaveLength(0);
+});
+
+test("with a second factor, the password alone does not open the panel", async ({ browser }) => {
+  // RFC 6238 with the secret the second test server has, worked out here on its own
+  const mac = (() => {
+    const counter = Buffer.alloc(8);
+    counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+    return createHmac("sha1", "12345678901234567890").update(counter).digest();
+  })();
+  const code = String((mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+  const attempt = async (given: string) => {
+    const page = await (await browser.newContext({ extraHTTPHeaders: visitor() })).newPage();
+    await page.goto("http://localhost:3201/admin");
+    await page.getByLabel("Password").fill("test-password");
+    await page.getByLabel("Code").fill(given);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    return page;
+  };
+  await expect((await attempt("000000")).getByText("Wrong password or code.")).toBeVisible();
+  const page = await attempt(code);
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  // the same code a second time
+  await expect((await attempt(code)).getByText("Wrong password or code.")).toBeVisible();
 });

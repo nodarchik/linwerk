@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { PageScope } from "@/components/layout/PageScope";
 import { topicLabel } from "@/lib/contact";
-import { hasPassword, isSignedIn } from "@/lib/server/admin-auth";
+import { asksForCode, currentSession, hasPassword } from "@/lib/server/admin-auth";
+import { type LogEntry, recentLog } from "@/lib/server/admin-log";
 import { hasDatabase } from "@/lib/server/db";
 import { listMessages, PAGE_SIZE } from "@/lib/server/messages";
-import { erase, login, logout, markRead, remove } from "./actions";
+import { erase, login, search, logout, markRead, remove } from "./actions";
 import css from "./admin.module.css";
 
 export const metadata: Metadata = {
@@ -25,7 +27,7 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
   let signedIn = false;
   let down = false;
   try {
-    signedIn = await isSignedIn();
+    signedIn = Boolean(await currentSession());
   } catch (err) {
     console.error("admin: the session could not be checked", err);
     down = true;
@@ -38,7 +40,8 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
           <div className="wrap">
             {signedIn ? (
               <Inbox
-                q={one(params.q).trim()}
+                q={(await cookies()).get("lw_q")?.value ?? ""}
+                id={/^\d{1,15}$/.test(one(params.m)) ? Number(one(params.m)) : 0}
                 page={Math.min(10_000, Math.max(1, Math.trunc(Number(one(params.page))) || 1))}
               />
             ) : (
@@ -49,7 +52,9 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
                     : "wait" in params
                       ? "Too many tries. Wait 15 minutes."
                       : "wrong" in params
-                        ? "Wrong password."
+                        ? asksForCode()
+                          ? "Wrong password or code."
+                          : "Wrong password."
                         : ""
                 }
               />
@@ -83,6 +88,12 @@ function SignIn({ problem }: { problem: string }) {
                 {problem}
               </span>
             </label>
+            {asksForCode() && (
+              <label className="rq-f">
+                Code from your authenticator app
+                <input name="code" inputMode="numeric" autoComplete="one-time-code" required />
+              </label>
+            )}
             <button type="submit" className="btn btn-primary">
               Sign in
             </button>
@@ -97,20 +108,21 @@ function SignIn({ problem }: { problem: string }) {
   );
 }
 
-async function Inbox({ q, page }: { q: string; page: number }) {
+async function Inbox({ q, page, id }: { q: string; page: number; id: number }) {
   let result: Awaited<ReturnType<typeof listMessages>> = { messages: [], total: 0, unread: 0 };
+  let log: LogEntry[] = [];
   let failed = "";
   if (!hasDatabase()) failed = "No database: set the DATABASE_URL environment variable.";
   else
     try {
-      result = await listMessages(q, page);
+      [result, log] = await Promise.all([listMessages(q, page, id), recentLog()]);
     } catch (err) {
       console.error("admin: the messages could not be read", err);
       failed = "The messages could not be read from the database.";
     }
   const { messages, total, unread } = result;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const to = (n: number) => `/admin?${new URLSearchParams({ q, page: String(n) })}`;
+  const to = (n: number) => `/admin?page=${n}`;
   const oneAddress =
     q.includes("@") && messages.some((m) => m.email.toLowerCase() === q.toLowerCase());
 
@@ -120,7 +132,7 @@ async function Inbox({ q, page }: { q: string; page: number }) {
         <div>
           <h1 id="adm-title">Messages</h1>
           <p className={css.count}>
-            {total} {q ? "found" : "in all"}, {unread} unread
+            {total} {q || id ? "found" : "in all"}, {unread} unread
           </p>
         </div>
         <form action={logout}>
@@ -129,7 +141,7 @@ async function Inbox({ q, page }: { q: string; page: number }) {
           </button>
         </form>
       </header>
-      <form className={css.search} action="/admin" role="search">
+      <form className={css.search} action={search} role="search">
         <label>
           Name or email
           <input type="search" name="q" defaultValue={q} />
@@ -137,11 +149,16 @@ async function Inbox({ q, page }: { q: string; page: number }) {
         <button type="submit" className="btn btn-ghost">
           Search
         </button>
-        {q && <a href="/admin">Show all</a>}
+        {id > 0 && <a href="/admin">Show all</a>}
       </form>
+      {q && (
+        <form action={search} className={css.acts}>
+          <button type="submit">Show all</button>
+        </form>
+      )}
       {oneAddress && (
         <div className={css.acts}>
-          <a href={`/admin/export?email=${encodeURIComponent(q)}`} download>
+          <a href="/admin/export" download>
             Export everything from this address
           </a>
           <details>
@@ -158,7 +175,7 @@ async function Inbox({ q, page }: { q: string; page: number }) {
       {failed ? (
         <p className={css.note}>{failed}</p>
       ) : messages.length === 0 ? (
-        <p className={css.note}>{q ? "Nothing found." : "No messages yet."}</p>
+        <p className={css.note}>{q || id ? "Nothing found." : "No messages yet."}</p>
       ) : (
         <ul className={css.list}>
           {messages.map((m) => (
@@ -226,6 +243,31 @@ async function Inbox({ q, page }: { q: string; page: number }) {
           </span>
           {page < pages && <a href={to(page + 1)}>Older</a>}
         </nav>
+      )}
+      {log.length > 0 && (
+        <details className={css.log}>
+          <summary>Activity in the panel</summary>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">When</th>
+                <th scope="col">What</th>
+                <th scope="col">Message</th>
+                <th scope="col">Session</th>
+              </tr>
+            </thead>
+            <tbody>
+              {log.map((e, i) => (
+                <tr key={i}>
+                  <td>{WHEN.format(e.at)}</td>
+                  <td>{e.event}</td>
+                  <td>{e.messageId}</td>
+                  <td>{e.session}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
       )}
     </>
   );

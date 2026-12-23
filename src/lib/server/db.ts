@@ -34,7 +34,13 @@ async function migrate(p: Pool) {
 export async function db(): Promise<Pool> {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL is not set");
-  pool ??= new Pool({ connectionString: url, max: 3 });
+  pool ??= new Pool({
+    connectionString: url,
+    max: 3,
+    // a database that hangs must not hold requests open
+    connectionTimeoutMillis: 10_000,
+    query_timeout: 15_000,
+  });
   ready ??= migrate(pool).catch((err) => {
     ready = undefined; // try again on the next request
     throw err;

@@ -38,11 +38,15 @@ export async function forgetExpired() {
 export function visitorKey(headers: Headers): string {
   const trusted = process.env.ON_VERCEL === "1" || process.env.TRUST_PROXY === "1";
   const ip = trusted ? (headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "") : "";
-  return createHmac("sha256", process.env.DATABASE_URL ?? "")
-    .update(network(ip))
+  return keyed(network(ip));
+}
+
+/** A keyed hash, for counting something by a value that must not be stored itself. */
+export const keyed = (value: string) =>
+  createHmac("sha256", process.env.DATABASE_URL ?? "")
+    .update(value)
     .digest("hex")
     .slice(0, 32);
-}
 
 /** One IPv6 customer holds a whole /64, so those addresses count as one visitor. */
 function network(ip: string): string {

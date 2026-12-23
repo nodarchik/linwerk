@@ -177,7 +177,7 @@ function ApplyForm({
           <b>Upload</b>
           <input
             type="file"
-            accept=".pdf,.doc,.docx"
+            accept=".pdf,.docx"
             required
             {...field("cv")}
             onChange={(e) => {

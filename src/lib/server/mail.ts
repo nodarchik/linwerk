@@ -51,7 +51,7 @@ export async function sendNotice(m: Message) {
     .map((s) => s.trim())
     .filter(Boolean);
   const lines: [string, string][] = [["Name", m.name], ["Email", m.email], ...m.details];
-  const panel = `${SITE}/admin?q=${encodeURIComponent(m.email)}`;
+  const panel = `${SITE}/admin?m=${m.id}`;
   await send({
     to: to?.length ? to : TO,
     subject: `${topicLabel(m.topic)}: ${m.name}`,

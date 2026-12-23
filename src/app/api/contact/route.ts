@@ -1,6 +1,9 @@
 import { EMAIL, TOPICS } from "@/lib/contact";
 import { accept, isTrap, readFields, refuse, str, thank } from "@/lib/server/intake";
 
+/** Seconds; the platform's own limit is five minutes. */
+export const maxDuration = 60;
+
 /** The contact form: saved for the admin panel, then emailed to the team. */
 export async function POST(request: Request) {
   const fields = await readFields(request, 64 * 1024);

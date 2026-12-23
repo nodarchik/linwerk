@@ -152,3 +152,18 @@
     width: 100%;
   }
 }
+.log {
+  margin-top: 48px;
+  overflow-x: auto;
+  font: 400 14px/1.5 var(--font);
+  color: var(--graphite);
+}
+.log summary {
+  cursor: pointer;
+}
+.log th,
+.log td {
+  padding: 6px 24px 6px 0;
+  text-align: left;
+  font-weight: 400;
+}

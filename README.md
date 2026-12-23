@@ -90,6 +90,7 @@ The schema is brought up to date on first use (`src/lib/server/migrations.ts`).
 | `DATABASE_URL`                   | Postgres connection string (Neon)                                                 |
 | `RESEND_API_KEY`                 | Resend key; the sender's domain must be verified there                            |
 | `ADMIN_PASSWORD`                 | The password of `/admin`; changing it signs everyone out                          |
+| `ADMIN_TOTP_SECRET`              | Optional: base32 secret; the panel then also asks for an authenticator code       |
 | `CRON_SECRET`                    | Any long random string; turns the daily job on                                    |
 | `ALERT_WEBHOOK_URL`              | Optional: Slack-style webhook for failures; without it they are only logged       |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Optional, with the next one: Cloudflare Turnstile on the forms; needs a build     |

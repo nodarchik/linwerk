@@ -181,7 +181,7 @@ export const LEGAL = {
       },
       {
         list: [
-          "Our own staff get one necessary cookie when they sign in to the admin page.",
+          "Our own staff get necessary cookies when they use the admin page.",
           "There is no cookie banner, because there is nothing to consent to.",
           "The forms on this site send only what you type into them.",
           "Fonts and pictures are served from our own domain, not from third parties.",

@@ -32,3 +32,17 @@ are downloaded separately. Copies of notification emails stay in the team's inbo
 ## Restoring the database
 
 Restore to a new Neon branch, check it with a preview deployment, then change `DATABASE_URL`. Practise this once.
+
+## Turning on the second factor for the panel
+
+Make a secret with `node -e "const a='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';console.log([...crypto.getRandomValues(new Uint8Array(32))].map(b=>a[b%32]).join(''))"`.
+Add it to an authenticator app by hand (time-based, 6 digits) on each person's phone, then set it as
+`ADMIN_TOTP_SECRET` in Vercel (Production, Sensitive) and redeploy. Keep a copy in the password manager.
+
+## A personal data breach
+
+1. Contain it: change `ADMIN_PASSWORD`, the Neon password and the Resend key, and redeploy.
+2. Keep the evidence: export the Vercel logs and the panel's activity list before they expire.
+3. Work out whose data was affected; the panel's activity list says which CVs and exports were opened.
+4. Under GDPR the authority has to be told within 72 hours of finding out, unless a risk to people is unlikely. Ask
+   the lawyer the same day.

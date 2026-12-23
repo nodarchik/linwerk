@@ -128,21 +128,22 @@ export async function markFailed(id: number, error: string, giveUp: boolean) {
   );
 }
 
-/** One page of messages, newest first; `q` matches a part of the name or email. */
-export async function listMessages(q: string, page: number) {
-  const where =
-    "where $1 = '' or strpos(lower(name), lower($1)) > 0 or strpos(lower(email), lower($1)) > 0";
+/** One page of messages, newest first; `q` matches a part of the name or email, `id` picks one message instead. */
+export async function listMessages(q: string, page: number, id = 0) {
+  const where = (idAt: string) =>
+    `where (${idAt}::bigint = 0 or id = ${idAt}) and
+       ($1 = '' or strpos(lower(name), lower($1)) > 0 or strpos(lower(email), lower($1)) > 0)`;
   const pool = await db();
   const [list, count] = await Promise.all([
     pool.query(
-      `select ${COLUMNS} from contact_messages ${where}
+      `select ${COLUMNS} from contact_messages ${where("$4")}
        order by created_at desc, id desc limit $2 offset $3`,
-      [q, PAGE_SIZE, (page - 1) * PAGE_SIZE],
+      [id ? "" : q, PAGE_SIZE, (page - 1) * PAGE_SIZE, id],
     ),
     pool.query(
       `select count(*)::int as total, (count(*) filter (where not read))::int as unread
-       from contact_messages ${where}`,
-      [q],
+       from contact_messages ${where("$2")}`,
+      [id ? "" : q, id],
     ),
   ]);
   return {

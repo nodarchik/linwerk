@@ -30,10 +30,15 @@ export default defineConfig({
     { command: "node tests/stub.mjs", url: `${STUB}/emails` },
     { command: "npx next start -p 3200", url: "http://localhost:3200/api/health", env },
     {
-      // the same site with the bot check switched on
+      // the same site with the bot check and the second factor switched on
       command: "npx next start -p 3201",
       url: "http://localhost:3201/robots.txt",
-      env: { ...env, TURNSTILE_SECRET_KEY: "test" },
+      env: {
+        ...env,
+        TURNSTILE_SECRET_KEY: "test",
+        // base32 of the key in RFC 6238's examples
+        ADMIN_TOTP_SECRET: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+      },
     },
   ],
 });

@@ -55,4 +55,16 @@ export const MIGRATIONS: { id: number; sql: string }[] = [
       update contact_messages set delete_after = created_at + interval '2 years'
         where topic <> 'application';`,
   },
+  {
+    id: 4,
+    sql: `
+      create table admin_log (
+        id bigint generated always as identity primary key,
+        at timestamptz not null default now(),
+        event text not null,
+        session text,
+        message_id bigint
+      );
+      create index admin_log_at on admin_log (at desc);`,
+  },
 ];

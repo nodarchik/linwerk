@@ -29,7 +29,7 @@ Other scripts: `npm run build`, `npm run start`, `npm run lint`, `npm run format
 | `/api/cron`       | The daily job: waiting emails, and deletion past the date    |
 | `/admin`          | Admin panel: messages from all forms, behind a password      |
 
-`/pricing`, `/technologies` and `/security-compliance` come from `src/data/info-pages.ts`; `/privacy`, `/terms`,
+`/technologies` and `/security-compliance` come from `src/data/info-pages.ts`; `/privacy`, `/terms`,
 `/terms-of-use` and `/cookies` from `src/data/legal.ts`. Every page except `/admin` is prerendered.
 
 A role appears in Google Jobs once it has `posted` in `src/data/jobs.ts` (and `countries` for a remote role).

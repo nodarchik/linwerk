@@ -68,14 +68,7 @@ export const SERVICES_FAQ: FaqItem[] = [
   },
   {
     question: "How do you price work?",
-    answer: [
-      "Monthly, fixed or time and materials. See ",
-      {
-        href: "/pricing",
-        label: "pricing",
-      },
-      ".",
-    ],
+    answer: ["A monthly rate per engineer, a fixed price, or time and materials."],
   },
   {
     question: "Who owns the code and the intellectual property?",

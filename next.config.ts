@@ -35,6 +35,8 @@ const headers = [
 // `dynamicParams = false` makes those a real 404.
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // The pricing page is gone; temporary, so it could come back.
+  redirects: async () => [{ source: "/pricing", destination: "/services", permanent: false }],
   // Known while building on Vercel: there the proxy's x-forwarded-for can be trusted (src/lib/server/rate-limit.ts).
   env: { ON_VERCEL: process.env.VERCEL ?? "" },
   headers: async () => [

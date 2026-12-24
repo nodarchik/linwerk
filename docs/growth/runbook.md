@@ -2,7 +2,7 @@
 
 For the developer who deploys and maintains the growth system. It covers setting up, going live, daily operation, faults and maintenance. What we send, to whom and why is in the other [growth documents](README.md); this one is about keeping the machine running.
 
-**How far to trust it.** What the software does was read in the code on 24 December 2026. The commands marked "tested" were run against an empty local Postgres 16 database. The hosting plan was read from the account: it is Pro. Vercel has built a preview of every pushed commit without an error, but nobody has opened one yet, and the schedule has never called a deployed version. Nothing has been run against a real model, mailbox, LinkedIn account or Resend account. The provider pages could not be opened from the session in which this was written (Vercel's and Microsoft's sites were blocked by its network settings), so every fact about a provider comes from a search result or a documentation extract and carries this mark: **(S)**. Check those facts on the linked page before you rely on them. None of this is legal advice.
+**How far to trust it.** What the software does was read in the code on 24 December 2026. The commands marked "tested" were run against an empty local Postgres 16 database. The hosting plan was read from the account: it is Pro. Vercel has built a preview of every pushed commit without an error, but nobody has opened one yet, and the schedule has never called a deployed version. Those preview builds had `DATABASE_URL`, because the account holds that variable for Production, Preview and Development alike, and the build reads the blog's articles from the database. The build log shows the database driver at work and no failure, so the tables in the schema `growth` most probably exist in that database already; nobody has looked into it. Nothing has been run against a real model, mailbox, LinkedIn account or Resend account. The provider pages could not be opened from the session in which this was written (Vercel's and Microsoft's sites were blocked by its network settings), so every fact about a provider comes from a search result or a documentation extract and carries this mark: **(S)**. Check those facts on the linked page before you rely on them. None of this is legal advice.
 
 **Panel or command.** Most things are done in the admin panel. Its screens have been checked in a browser with demo data, except for a few parts that the demo data does not show. Where it helps, this document also gives a command or an SQL statement that does the same without the panel.
 
@@ -92,7 +92,7 @@ grep -rhoE "process\.env\.[A-Z_]+" src | sort -u
 
 Not read by the application: `DOCKER` (in `next.config.ts`, for the development container) and `TEST_DATABASE_URL` (the tests). The Anthropic library itself also reads variables such as `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`. Do not set them in production.
 
-**Where to set them.** In the Vercel project, for the **Production** environment only, marked as sensitive. A preview deployment that had the production database could change real data. A change takes effect only after a new deployment **(S)**. From the command line: `vercel env add NAME --environment production --sensitive` **(S)**.
+**Where to set them.** In the Vercel project, for the **Production** environment only, marked as sensitive. A preview deployment that had the production database could change real data. `DATABASE_URL` is in that state now: as read from the account on 24 December 2026, the database integration has set it for Production, Preview and Development alike, and whether previews get a database of their own could not be read. A preview has no panel password, and the schedule calls production only **(S)**, so a preview only reads the blog's articles and stores what the website's forms send. Decide whether to keep that or to give previews their own database. A change takes effect only after a new deployment **(S)**. From the command line: `vercel env add NAME --environment production --sensitive` **(S)**.
 
 Settings are not environment variables. They are one row in the table `growth.settings` and take effect at the next turn, without a deployment.
 
@@ -134,7 +134,7 @@ The agents and the schedule are on in the shipped settings, and all regions but 
 
 ### Step 1: The database
 
-1. Set `DATABASE_URL` in your terminal. The tables are made at the first query, in a schema of their own called `growth`; the website's table stays in `public`.
+1. Set `DATABASE_URL` in your terminal. The tables are made at the first query, in a schema of their own called `growth`; the website's table stays in `public`. They may be there already, made by a preview build ("How far to trust it" at the top of this page says why); that changes nothing in the steps below.
 2. Switch everything off, close the regions that wait and switch the scout off until week 3. The [plan](strategy.md#the-90-day-plan) starts with the US alone. Tested, except for the part about the scout, which was only read in the code:
 
 ```bash

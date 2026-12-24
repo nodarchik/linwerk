@@ -745,7 +745,7 @@ On 24 December 2026 all 963 tests passed, in 202 seconds. The files run one afte
 **What has been run for real**
 
 - The checks on GitHub: they passed on the pushed commits, the last one included.
-- Vercel: the team is on the Pro plan, as read from the account. A preview was built of every pushed commit without an error. Nobody has opened one of them yet.
+- Vercel: the team is on the Pro plan, as read from the account. A preview was built of every pushed commit without an error. Nobody has opened one of them yet. The preview builds had `DATABASE_URL` and read the blog's articles from the database while building, so they most probably made the schema `growth` there; the runbook says what follows from that.
 - A production build on a developer's machine.
 - The panel in a browser, with demo data: 56 addresses at two widths, without an accessibility violation found by the checker (axe) and without an error in the console.
 - Two weeks of operation in a simulation, with a scripted model and mail servers on the same machine.

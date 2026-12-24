@@ -15,6 +15,7 @@ import {
   A,
   B,
   backdate,
+  BODY,
   box,
   clearMailTables,
   contactOf,
@@ -71,19 +72,21 @@ const interrupt = (id: number, minutes: number) =>
 test("an email records whether a person or an agent on its own approved it", async () => {
   const p = await person();
   assert.equal((await draft(p)).approved_by, "auto");
-  const waiting = await draft(p, { status: "pending_approval" });
+  const waiting = await draft(await person(), { status: "pending_approval" });
   assert.equal(waiting.approved_by, null);
   assert.equal(await emails.approveEmail(waiting.id, null), true);
   assert.equal((await email(waiting)).approved_by, "person");
-  const other = await draft(p, { status: "pending_approval" });
-  await emails.approveEmail(other.id, null, "auto");
-  assert.equal((await email(other)).approved_by, "auto");
+  for (const by of ["auto", "bulk"] as const) {
+    const other = await draft(await person(), { status: "pending_approval" });
+    await emails.approveEmail(other.id, null, by);
+    assert.equal((await email(other)).approved_by, by);
+  }
 });
 
 test("the AI line opens the emails the setting asks for, and only the text that is sent", async () => {
   const LINE =
-    /^This email was written by an AI assistant working for Linwerk\. A person reads the replies\.\n\nHi Test, a short note\.\n\nTest Sender\n/;
-  const PLAIN = /^Hi Test, a short note\.\n\nTest Sender\n/;
+    /^This email was written by an AI assistant working for Linwerk\. A person reads the replies\.\n\nHi Test, a short note\. .+\?\n\nTest Sender\n/;
+  const PLAIN = /^Hi Test, a short note\. .+\?\n\nTest Sender\n/;
   for (const [aiDisclosure, byAgent, byPerson] of [
     ["auto_only", LINE, PLAIN],
     ["always", LINE, LINE],
@@ -94,8 +97,7 @@ test("the AI line opens the emails the setting asks for, and only the text that 
     const own = await draft(auto);
     const approved = await draft(read, { status: "pending_approval" });
     await emails.approveEmail(approved.id, null);
-    for (const e of [own, approved])
-      assert.equal((await email(e)).body_text, "Hi Test, a short note.");
+    for (const e of [own, approved]) assert.equal((await email(e)).body_text, BODY);
 
     const t = fake();
     const s = mergeSettings(settings(), { sender: { aiDisclosure } });
@@ -350,7 +352,13 @@ test("a message the server refuses for good is failed at once, and the mailbox g
 
 test("the sixth attempt that fails is the last", async () => {
   const e = await draft(await person());
-  const t = fake(() => Object.assign(new Error("Connection timed out"), { command: "CONN" }));
+  const t = fake(() =>
+    Object.assign(new Error("Greylisted, try again later"), {
+      command: "RCPT TO",
+      responseCode: 451,
+      response: "451 4.7.1 Greylisted, try again later",
+    }),
+  );
   for (let attempt = 1; attempt <= 7; attempt += 1) {
     await q(`update growth.emails set send_after = now() where id = $1`, [e.id]);
     await send(t);
@@ -360,7 +368,7 @@ test("the sixth attempt that fails is the last", async () => {
     assert.equal((await events("email.failed")).length, attempt < 6 ? 0 : 1);
   }
   assert.equal(t.calls.length, 6);
-  assert.match((await email(e)).error!, /timed out/);
+  assert.match((await email(e)).error!, /Greylisted/);
   assert.match((await events("email.failed"))[0].summary, /given up after 6 attempts/);
 });
 
@@ -430,7 +438,7 @@ test("an interrupted rehearsal is simply repeated", async () => {
 // ---------------------------------------------------------------------------------------------------------------------
 // A message that cannot be filed
 
-test("a message that fails on three reads is skipped, by name, and the cursor moves on", async () => {
+test("a message that fails on two reads is skipped, by name, and the cursor moves on", async () => {
   const p = await inSequence();
   const broken = { ...incoming(p.contact.email!, { date: new Date("nonsense") }), uid: 41 };
   const later = { ...incoming(p.contact.email!, { date: new Date("nonsense") }), uid: 42 };
@@ -442,12 +450,10 @@ test("a message that fails on three reads is skipped, by name, and the cursor mo
     (await q(`select 1 from growth.kv where key = 'imap:a@outreach.example'`)).length === 0;
 
   assert.equal((await read()).errors.length, 1);
-  mails.push(later); // arrives in between and has its own three reads
-  assert.equal((await read()).errors.length, 1);
   assert.equal(await held(), true);
   assert.equal((await events("mailbox.skipped")).length, 0);
-
-  await read();
+  mails.push(later); // arrives in between and has its own two reads
+  assert.equal((await read()).errors.length, 1);
   const skipped = await events("mailbox.skipped");
   assert.equal(skipped.length, 1);
   assert.match(skipped[0].summary, /a@outreach\.example \(UID 41\)/);
@@ -473,13 +479,13 @@ test("a message that is filed after a failure starts from zero, and so does a re
     cursor: { uidValidity, lastUid: 7 },
   });
   const read = async () => (await pollInboxes({ mailboxes: [A], fetch })).errors.length;
-  assert.deepEqual([await read(), await read()], [1, 1]);
+  assert.equal(await read(), 1);
   uidValidity = "2";
-  assert.deepEqual([await read(), await read()], [1, 1], "UID 7 is another message now");
+  assert.equal(await read(), 1, "UID 7 is another message now");
   mail = { ...bad(), date: new Date() };
   assert.equal(await read(), 0);
   mail = bad();
-  assert.deepEqual([await read(), await read()], [1, 1]);
+  assert.equal(await read(), 1);
   assert.equal((await events("mailbox.skipped")).length, 0);
 });
 
@@ -541,7 +547,7 @@ test("going live undoes a rehearsal, so nobody gets a follow-up to an email that
   await crm.setContactStatus(out.contact.id, "unsubscribed");
 
   const followUp = await draft(p, { step: 1, subject: "Following up" });
-  const unread = await draft(p, { step: 1, status: "pending_approval" });
+  const unread = await draft(p, { step: 2, status: "pending_approval" });
   const t = fake();
   assert.equal((await send(t)).sent, 0);
   assert.equal(t.calls.length, 0);

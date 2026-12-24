@@ -9,6 +9,9 @@ import { adminAction } from "@/lib/server/growth/admin/action";
 import {
   acceptLesson,
   activateVersion,
+  answerConclusion,
+  answerExperiment,
+  answerRetire,
   concludeByHand,
   MAX_LESSON_CHARS,
   MAX_PLAYBOOK_CHARS,
@@ -19,6 +22,9 @@ import {
   rewordLesson,
   saveByHand,
 } from "@/lib/server/growth/admin/learning";
+
+/** The two answers to a proposal of the coach's. */
+const answer = choice(["accept", "reject"]).transform((v) => v === "accept");
 
 export const acceptLessonAction = adminAction({
   input: z.object({ id }),
@@ -43,6 +49,11 @@ export const retireLessonAction = adminAction({
 export const restoreLessonAction = adminAction({
   input: z.object({ id }),
   run: ({ id }) => restoreLesson(id),
+});
+
+export const answerRetireAction = adminAction({
+  input: z.object({ id, answer }),
+  run: ({ id, answer }) => answerRetire(id, answer),
 });
 
 export const activatePlaybookAction = adminAction({
@@ -72,4 +83,14 @@ export const savePlaybookAction = adminAction({
 export const concludeExperimentAction = adminAction({
   input: z.object({ id, result: text(1000, "what it showed") }),
   run: ({ id, result }) => concludeByHand(id, result),
+});
+
+export const answerExperimentAction = adminAction({
+  input: z.object({ id, answer }),
+  run: ({ id, answer }) => answerExperiment(id, answer),
+});
+
+export const answerConclusionAction = adminAction({
+  input: z.object({ id, answer }),
+  run: ({ id, answer }) => answerConclusion(id, answer),
 });

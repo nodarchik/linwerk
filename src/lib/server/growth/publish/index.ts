@@ -4,9 +4,17 @@ import { getArticle } from "@/data/articles";
 import type { Settings } from "@/lib/growth/settings";
 import type { ContentItem } from "@/lib/growth/types";
 import { kvGet, kvSet } from "../db";
-import { DEMO_AUTHOR, dueBy, getContent, holdFailedPublish, markPublished } from "../store/content";
+import {
+  articlesPublishedSince,
+  DEMO_AUTHOR,
+  dueBy,
+  getContent,
+  holdFailedPublish,
+  markPublished,
+} from "../store/content";
 import { acquireLease, logEvent, releaseLease } from "../store/runs";
-import { isKilled } from "../store/settings";
+import { getSettings, isKilled } from "../store/settings";
+import { claimsOf } from "./claims";
 import { hasLinkedIn, LinkedInError, publishLinkedInPost } from "./linkedin";
 
 /* The publish queue: approved pieces whose time has come. It only publishes; a LinkedIn post is
@@ -15,6 +23,8 @@ import { hasLinkedIn, LinkedInError, publishLinkedInPost } from "./linkedin";
 const LEASE_SECONDS = 300;
 /** A backlog goes out over several runs, not in one burst and not past the function's time limit. */
 const MAX_LINKEDIN_PER_RUN = 5;
+/** How long after its publication an article's pages are refreshed again on every tick. */
+const REFRESH_AGAIN_MS = 60 * 60_000;
 
 export interface PublishReport {
   blog: number;
@@ -52,6 +62,28 @@ async function hold(item: ContentItem, reason: string, report: PublishReport) {
   await note(item, "content.failed", `Not published: "${item.title}". ${reason}`);
 }
 
+/** Its own page, which may be cached as a 404, and the two that list it. */
+function refreshArticle(slug: string, title: string, report: PublishReport, o: Options) {
+  for (const path of [`/blog/${slug}`, "/blog", "/"]) {
+    try {
+      (o.revalidate ?? revalidateSite)(path);
+    } catch (err) {
+      report.errors.push(`${title}: published, but ${path} was not refreshed: ${message(err)}`);
+    }
+  }
+}
+
+/**
+ * Next carries a refresh out only when the request that asked for it returns. A function that was cut off before that
+ * leaves an article that is published and does not show, and nothing records it, so the next ticks simply ask again.
+ */
+async function refreshAgain(report: PublishReport, o: Options) {
+  for (const { slug, title } of await articlesPublishedSince(
+    new Date(Date.now() - REFRESH_AGAIN_MS),
+  ))
+    refreshArticle(slug, title, report, o);
+}
+
 async function publishArticle(item: ContentItem, report: PublishReport, o: Options) {
   const { slug } = item;
   // Either way the website would never show it, so "published" would not be true.
@@ -61,15 +93,7 @@ async function publishArticle(item: ContentItem, report: PublishReport, o: Optio
   }
   if (!(await markPublished(item.id))) return;
   report.blog++;
-  for (const path of [`/blog/${slug}`, "/blog", "/"]) {
-    try {
-      (o.revalidate ?? revalidateSite)(path);
-    } catch (err) {
-      report.errors.push(
-        `${item.title}: published, but ${path} was not refreshed: ${message(err)}`,
-      );
-    }
-  }
+  refreshArticle(slug, item.title, report, o);
   await note(item, "content.published", `Article published: "${item.title}"`);
 }
 
@@ -135,10 +159,13 @@ export async function publishDue(settings: Settings, o: Options = {}): Promise<P
   const report: PublishReport = { blog: 0, linkedin: 0, waiting: 0, errors: [] };
   const stopped = "The kill switch is on";
   if (settings.killSwitch) return { ...report, skipped: stopped };
-  if (!(await acquireLease("publish", LEASE_SECONDS))) {
-    return { ...report, skipped: "Another run is publishing" };
-  }
+  const lease = await acquireLease("publish", LEASE_SECONDS);
+  if (!lease) return { ...report, skipped: "Another run is publishing" };
   try {
+    // First, so that what goes out below is not refreshed twice.
+    await refreshAgain(report, o).catch((err) => {
+      report.errors.push(`The latest articles were not refreshed again: ${message(err)}`);
+    });
     let posts = 0;
     for (const item of await dueBy(o.now ?? new Date())) {
       try {
@@ -151,6 +178,13 @@ export async function publishDue(settings: Settings, o: Options = {}): Promise<P
         }
         // Read again for each piece: the switch may be thrown while a run is under way.
         if (await isKilled()) return { ...report, skipped: stopped };
+        const claims =
+          item.author === DEMO_AUTHOR ? [] : await claimsOf(item, (await getSettings()).facts);
+        if (claims.length) {
+          const reason = `The fact sheet no longer carries what it says: ${claims.join("; ")}`;
+          await hold(item, reason, report);
+          continue;
+        }
         if (item.channel === "linkedin") posts++;
         await publishItem(item, report, o);
       } catch (err) {
@@ -162,6 +196,6 @@ export async function publishDue(settings: Settings, o: Options = {}): Promise<P
     }
     return report;
   } finally {
-    await releaseLease("publish");
+    await releaseLease("publish", lease);
   }
 }

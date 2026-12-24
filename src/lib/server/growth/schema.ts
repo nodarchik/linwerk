@@ -313,4 +313,33 @@ alter table growth.companies add column legal_form_source text;
 alter table growth.contacts add column purged_at timestamptz;
 `,
   },
+  {
+    id: 3,
+    sql: `
+-- What the agent wrote and what was approved, so that an edit can be read without the footer that sending adds.
+alter table growth.emails add column original_subject text;
+alter table growth.emails add column approved_body text;
+-- When a person set a failed email aside.
+alter table growth.emails add column settled_at timestamptz;
+
+-- An opt-out that speaks for the whole company. It is not a suppressed domain: the address may be at a mail provider.
+alter table growth.companies add column outreach_stopped_at timestamptz;
+alter table growth.companies add column outreach_stopped_reason text;
+alter table growth.companies add column researched_again_at timestamptz;
+alter table growth.companies add column research_requested_at timestamptz;
+alter table growth.companies add column country_source text;
+
+alter table growth.runs add column effort text;
+
+-- What the coach proposes while it works in review mode, until a person decides.
+alter table growth.lessons add column retire_proposed text;
+alter table growth.experiments add column proposed_result text;
+alter table growth.playbooks drop constraint if exists playbooks_status_check;
+alter table growth.playbooks add constraint playbooks_status_check
+  check (status in ('proposed','active','retired','rejected'));
+alter table growth.experiments drop constraint if exists experiments_status_check;
+alter table growth.experiments add constraint experiments_status_check
+  check (status in ('proposed','running','concluded','rejected'));
+`,
+  },
 ];

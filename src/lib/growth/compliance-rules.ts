@@ -308,6 +308,15 @@ const EEA = new Set(
 );
 const MENA = new Set("AE SA QA BH KW OM IL JO EG TR LB MA TN DZ IQ".split(" "));
 
+/** The countries of each region that have a rule here. In every other country the cautious default applies. */
+export const COUNTRIES_BY_REGION: Record<Region, string[]> = {
+  EU: [...EEA, "CH"],
+  UK: ["GB"],
+  US: ["US"],
+  MENA: [...MENA],
+  OTHER: Object.keys(COUNTRY_RULES).filter((c) => regionOf(c) === "OTHER"),
+};
+
 export function regionOf(country: string | null | undefined): Region {
   const c = (country ?? "").toUpperCase();
   if (c === "US") return "US";

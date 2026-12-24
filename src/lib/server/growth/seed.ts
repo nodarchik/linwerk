@@ -1,11 +1,13 @@
 import "server-only";
 import { z } from "zod";
 import starterProspects from "@/data/growth/starter-prospects.json";
+import { usableChannel } from "@/lib/growth/compliance";
 import { FREE_MAIL } from "@/lib/growth/compliance-rules";
-import { DEFAULT_SEGMENTS } from "@/lib/growth/settings";
+import { DEFAULT_SEGMENTS, type Settings } from "@/lib/growth/settings";
 import { q } from "./db";
 import { knownDomains, normalizeDomain, upsertCompany } from "./store/crm";
 import { logEvent } from "./store/runs";
+import { getSettings } from "./store/settings";
 
 /**
  * The starter list: companies researched by hand before the system went live. Only company facts are taken; the
@@ -67,37 +69,83 @@ const prospect = z.object({
   source_url: link,
 });
 
-/**
- * Adds the starter list to the pipeline as unscored "new" companies. Safe to run again: a company that has since
- * been researched or moved on is left alone, because the file is older than what the system now knows.
- */
-export async function importStarterProspects(
-  records: readonly unknown[] = starterProspects,
-): Promise<{ added: number; updated: number; skipped: number }> {
-  const result = { added: 0, updated: 0, skipped: 0 };
-  const valid = new Map<string, z.infer<typeof prospect>>();
+type Prospect = z.infer<typeof prospect>;
+
+interface Sorted {
+  /** Not on record, and somebody there may be written to with the settings as they are. */
+  take: Prospect[];
+  /** On record already. Those that nobody has researched yet still take what the file says. */
+  known: { prospect: Prospect; open: boolean }[];
+  /** How many are left out because nobody in their country may be written to, by country code. */
+  closed: Record<string, number>;
+  /** Invalid, listed twice, or on the do-not-contact list. */
+  refused: number;
+}
+
+/** What an import does with each record. The preview and the import both go by this. */
+async function sortProspects(records: readonly unknown[], settings: Settings): Promise<Sorted> {
+  const out: Sorted = { take: [], known: [], closed: {}, refused: 0 };
+  const valid = new Map<string, Prospect>();
   for (const record of records) {
     const parsed = prospect.safeParse(record);
-    if (!parsed.success || valid.has(parsed.data.domain)) result.skipped += 1;
+    if (!parsed.success || valid.has(parsed.data.domain)) out.refused += 1;
     else valid.set(parsed.data.domain, parsed.data);
   }
-  if (!valid.size) return result;
 
   const domains = [...valid.keys()];
-  const [{ suppressed }, researched] = await Promise.all([
+  const [{ suppressed }, onRecord] = await Promise.all([
     knownDomains(domains),
-    q<{ domain: string }>(
-      `select domain from growth.companies where domain = any($1) and (fit_score is not null or stage <> 'new')`,
+    q<{ domain: string; open: boolean }>(
+      `select domain, fit_score is null and stage = 'new' and outreach_stopped_at is null as open
+       from growth.companies where domain = any($1)`,
       [domains],
     ),
   ]);
-  const leave = new Set([...suppressed, ...researched.map((r) => r.domain)]);
-
+  const listed = new Set(suppressed);
+  const record = new Map(onRecord.map((r) => [r.domain, r.open]));
   for (const p of valid.values()) {
-    if (leave.has(p.domain)) {
-      result.skipped += 1;
-      continue;
-    }
+    const open = record.get(p.domain);
+    if (listed.has(p.domain)) out.refused += 1;
+    else if (open !== undefined) out.known.push({ prospect: p, open });
+    else if (usableChannel(p.country, settings)) out.take.push(p);
+    else out.closed[p.country] = (out.closed[p.country] ?? 0) + 1;
+  }
+  return out;
+}
+
+/**
+ * What importing the starter list would do now: how many companies are new, how many are on record already, and how
+ * many are left out because their country is closed with the settings as they are, by country code.
+ */
+export async function starterPreview(
+  settings: Settings,
+): Promise<{ take: number; known: number; closed: Record<string, number> }> {
+  const { take, known, closed } = await sortProspects(starterProspects, settings);
+  return { take: take.length, known: known.length, closed };
+}
+
+/**
+ * Adds the starter list to the pipeline as unscored "new" companies. Companies in a country where nobody may be
+ * written to are left out and counted in `closed`: researching them costs money and leads nowhere. Safe to run again,
+ * for example after a region was switched on: a company that has since been researched or moved on is left alone,
+ * because the file is older than what the system now knows.
+ */
+export async function importStarterProspects(
+  records: readonly unknown[] = starterProspects,
+  settings?: Settings,
+): Promise<{ added: number; updated: number; skipped: number; closed: Record<string, number> }> {
+  const { take, known, closed, refused } = await sortProspects(
+    records,
+    settings ?? (await getSettings()),
+  );
+  const unresearched = known.filter((k) => k.open).map((k) => k.prospect);
+  const result = {
+    added: 0,
+    updated: 0,
+    skipped: refused + known.length - unresearched.length,
+    closed,
+  };
+  for (const p of [...take, ...unresearched]) {
     const { created } = await upsertCompany({ ...p, source: "starter list" });
     result[created ? "added" : "updated"] += 1;
   }

@@ -8,18 +8,27 @@ import { Time } from "@/components/admin/time";
 import { plural } from "@/lib/admin/format";
 import { links } from "@/lib/admin/links";
 import type { Settings } from "@/lib/growth/settings";
-import { heldBack, wasEdited, type Draft } from "@/lib/server/growth/admin/emails";
+import {
+  heldBack,
+  packRefs,
+  recipientOf,
+  refOf,
+  wasEdited,
+  type Draft,
+} from "@/lib/server/growth/admin/emails";
 import { isSharedMailbox } from "@/lib/server/growth/guards";
+import { AddressChoice } from "./address-choice";
 import { DraftDesk } from "./draft-desk";
+import { SelectDraft } from "./draft-selection";
 import { AddedText, EmailText, Exchanged } from "./email-text";
 import { signalDate } from "@/lib/admin/words";
-import { countryName, nameOf, touchLabel } from "./words";
+import { countryName, nameOf, stopChoice, touchLabel } from "./words";
 
 /** One draft with everything needed to decide about it. */
 export function DraftCard({ draft, settings }: { draft: Draft; settings: Settings }) {
   const { email, contact, company, answers, earlier } = draft;
   const shared = !contact || isSharedMailbox(contact);
-  const address = contact?.email ?? email.to_addr ?? "no address";
+  const address = recipientOf(draft) ?? "no address";
   const who = nameOf(contact);
   const at = company?.name ?? "an unknown company";
   const country = countryName(contact?.country ?? company?.country);
@@ -51,6 +60,10 @@ export function DraftCard({ draft, settings }: { draft: Draft; settings: Setting
           {contact && contact.email_status !== "valid" && (
             <StatusBadge kind="address" value={contact.email_status} />
           )}
+          <SelectDraft
+            value={packRefs([refOf(email)])}
+            label={`Select the draft for ${who}, ${at}`}
+          />
         </span>
       }
     >
@@ -62,6 +75,13 @@ export function DraftCard({ draft, settings }: { draft: Draft; settings: Setting
         body={email.body_text}
         blocked={blocked}
         stopped={draft.stops.length > 0}
+        outdated={!blocked && draft.fixes.length > 0}
+        stop={stopChoice(contact, company)}
+        address={
+          isReply && (
+            <AddressChoice id={email.id} seen={draft.key} to={address} instead={draft.instead} />
+          )
+        }
         approve={{
           title: isReply ? `Approve the answer to ${who}?` : `Approve the email to ${at}?`,
           description: approval(draft, address, country, settings),
@@ -74,8 +94,8 @@ export function DraftCard({ draft, settings }: { draft: Draft; settings: Setting
               ? `Reject the answer to ${who}?`
               : `Reject the email to ${at}?`,
           description: isReply
-            ? "This answer is not sent. The conversation stays in the Inbox for you to answer."
-            : "It is not sent. The agent may write a new draft with your reason in mind. If this person should not be contacted at all, say so.",
+            ? "This answer is not sent. The conversation stays in the Inbox for you to answer, unless you choose below that they are not to be contacted again."
+            : "It is not sent. The agent may write a new draft with your reason in mind. Choose below if they are not to be contacted again.",
           label: blocked ? "Discard draft" : "Reject draft",
         }}
         before={
@@ -130,12 +150,12 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
 
 /** Why it was written, what it is built on, and what the checks said. */
 function Reasons({ draft }: { draft: Draft }) {
-  const { email, signal, why, stops, news } = draft;
+  const { email, contact, signal, why, stops, fixes, news } = draft;
   // What was found when it was written, with what has changed since: "passed" next to "may not be sent" would mislead.
   const guard = email.guard && {
     ...email.guard,
-    ok: email.guard.ok && !stops.length,
-    blocks: [...new Set([...email.guard.blocks, ...stops])],
+    ok: email.guard.ok && !stops.length && !fixes.length,
+    blocks: [...new Set([...email.guard.blocks, ...stops, ...fixes])],
     warnings: [...email.guard.warnings, ...news],
   };
   return (
@@ -150,10 +170,15 @@ function Reasons({ draft }: { draft: Draft }) {
           </span>
         </Part>
       )}
+      {contact?.email_source && (
+        <Part title="Where the address was found">
+          <ExternalLink href={contact.email_source} />
+        </Part>
+      )}
       {email.variant && <Part title="Variant">{email.variant}</Part>}
       <div className="flex flex-col gap-3">
         <GuardNotes guard={guard} />
-        {!stops.length && email.guard?.blocks.some((b) => b.includes("fact sheet")) && (
+        {!stops.length && guard?.blocks.some((b) => b.includes("fact sheet")) && (
           <p className="text-sm text-muted-foreground">
             If the claim is true, approve it in{" "}
             <TextLink href={links.settingsSection("facts")}>Settings, under facts</TextLink>. Then

@@ -17,9 +17,10 @@ import {
 } from "@/lib/server/growth/admin/pipeline";
 import { AddForm } from "./add-suppression";
 
+/** Only what the team decided itself can be taken back. The others are what someone asked for, or a fact. */
 const REASONS: Record<string, string> = {
-  manual: "Added by a person",
-  unsubscribed: "Unsubscribed",
+  manual: "Our decision",
+  unsubscribed: "Asked not to be contacted",
   bounced: "Bounced",
   complaint: "Complaint",
 };
@@ -134,7 +135,7 @@ export function DoNotContact({
               <EmptyState
                 icon={ShieldCheck}
                 title="Nobody is on the list yet"
-                description="Addresses that unsubscribe, bounce or complain are added by themselves. You can also add one above."
+                description="Addresses that unsubscribe, bounce or complain are added by themselves. You can also add one above. Only entries that were our own decision can be removed again."
               />
             )
           }

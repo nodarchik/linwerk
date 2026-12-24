@@ -4,6 +4,16 @@ import type { Settings } from "@/lib/growth/settings";
 import type { AgentId } from "@/lib/growth/types";
 import type { ModelClient, ModelMessage, ToolParam } from "./model";
 
+export interface WebSeen {
+  /**
+   * The pages that were opened, by address, with their text: empty when the page gave none, as a PDF does, and only its
+   * beginning when it is long. A page that was redirected is listed under both addresses.
+   */
+  fetched: Map<string, string>;
+  /** The addresses that web searches returned, opened or not. */
+  found: Set<string>;
+}
+
 /** What a tool can see of the run it is called in. */
 export interface RunCtx {
   runId: number;
@@ -16,8 +26,10 @@ export interface RunCtx {
   /** The model the run talks to, for a tool that needs a second opinion on what the agent wrote. */
   client: ModelClient;
   model: string;
-  /** Adds a model call a tool made to the run's spend. */
+  /** Adds a model call a tool made to the run's spend. One that fails through `client` is charged by itself. */
   charge(msg: ModelMessage): void;
+  /** What the web tools have brought back in this run so far. Kept in memory only. */
+  web: WebSeen;
 }
 
 export interface ToolDef<S extends z.ZodType = z.ZodType> {

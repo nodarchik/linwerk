@@ -176,6 +176,8 @@ const specs = {
   savePost: "savePostSpec",
   promote: "promoteIdeaSpec",
   discard: "discardIdeaSpec",
+  restore: "restoreSpec",
+  results: "saveResultsSpec",
 } as const;
 
 const read = async (id: number) => (await (await load()).store.getContent(id))!;
@@ -460,6 +462,81 @@ test("a piece's page says what stops it and which figures to compare", async () 
   assert.deepEqual(detail.notes, ["A stock phrase"]);
   assert.equal(detail.edited, false);
   assert.equal(await content.contentDetail(999_999), null);
+});
+
+test("the list says what the page of the piece says: a rule that stops it, and the current fact sheet", async () => {
+  const { content } = await load();
+  const find = async () =>
+    (await content.findContent(parseView({}, { filters: content.CONTENT_FILTERS }))).rows;
+  // Passed when it was written, as far as the stored verdict knows.
+  const short = await make({ channel: "linkedin", body: ["Too short to say anything."] });
+  const fine = await make();
+  const rows = await find();
+  const of = (id: number) => rows.find((r) => r.id === id)!.problems;
+  assert.match(of(short.id).join(), /too short/);
+  assert.deepEqual(of(short.id), (await content.contentDetail(short.id))!.problems);
+  assert.deepEqual(of(fine.id), []);
+});
+
+test("rejected and archived pieces have a tab and can be brought back", async () => {
+  const { content } = await load();
+  const tab = async (view: string) =>
+    content.findContent(parseView({ view }, { filters: content.CONTENT_FILTERS }));
+  const item = await make({ scheduled_at: new Date(Date.now() + 86_400_000) });
+  await act("reject", { ...version(item), reason: "Too vague" });
+  const rejected = await read(item.id);
+  assert.match((await act("restore", version(item))).message, /changed elsewhere/);
+  assert.match((await act("restore", version(rejected))).message, /waits for approval again/);
+  const back = await read(item.id);
+  assert.deepEqual(
+    [back.status, back.reject_reason, back.scheduled_at],
+    ["pending_approval", null, null],
+    "without the reason, which would read as why the publisher gave it back",
+  );
+  assert.match((await act("restore", version(back))).message, /now "needs approval"/);
+
+  await act("archive", version(back));
+  const idea = await make({ status: "idea", title: "An idea", slug: null, body: [], guard: null });
+  await act("discard", { id: idea.id });
+  await make({ status: "draft", slug: "a-draft" });
+  const archived = await tab("archived");
+  assert.deepEqual([archived.view, archived.total, archived.counts.drafts], ["archived", 2, 1]);
+  assert.equal((await tab("drafts")).rows[0].slug, "a-draft");
+  assert.match((await act("restore", version(await read(idea.id)))).message, /among the ideas/);
+  assert.equal((await read(idea.id)).status, "idea", "an idea has no text that could be approved");
+  await act("restore", version(await read(item.id)));
+  assert.equal((await read(item.id)).status, "pending_approval");
+});
+
+test("the results of a published piece are entered by hand, in whole numbers, for the coach", async () => {
+  const { content, store } = await load();
+  const { feedback } = await import("@/lib/server/growth/store/metrics");
+  const post = await make({ channel: "linkedin", status: "approved" });
+  assert.match((await act("results", { id: post.id, clicks: "1" })).message, /now "approved"/);
+  await store.markPublished(post.id);
+  for (const bad of ["-1", "1.5", "1,200", "many", "9999999999"]) {
+    const refused = await act("results", { id: post.id, clicks: bad });
+    assert.match(refused.fields!.clicks, /whole number/, bad);
+  }
+  assert.match((await act("results", { id: post.id })).message, /at least one number/);
+
+  const entered = { impressions: "1200", reactions: "0", comments: "1", clicks: "", views: "7" };
+  assert.equal((await act("results", { id: post.id, ...entered })).status, "ok");
+  const saved = await read(post.id);
+  assert.deepEqual(
+    saved.metrics,
+    { impressions: 1200, reactions: 0, comments: 1 },
+    "zero is a figure, an empty field is not, and a post has no views",
+  );
+  assert.equal(content.resultWords(saved.metrics), "1,200 impressions, 0 reactions, 1 comment");
+  const { contentResults } = await feedback(new Date(Date.now() - 60_000));
+  assert.deepEqual(
+    contentResults.map((r) => [r.id, r.metrics]),
+    [[post.id, saved.metrics]],
+    "the coach reads it",
+  );
+  await act("results", { id: post.id, impressions: "1500", comments: "2" });
+  assert.deepEqual((await read(post.id)).metrics, { impressions: 1500, comments: 2 });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

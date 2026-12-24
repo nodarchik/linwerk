@@ -8,6 +8,7 @@ import { readMailboxes } from "../mail/mailboxes";
 import { hasSecret } from "../mail/unsubscribe";
 import { hasLinkedIn } from "../publish/linkedin";
 import { getSettings } from "../store/settings";
+import { hasCronSecret } from "./api";
 
 export type HealthPart =
   | "database"
@@ -78,10 +79,11 @@ export async function health(): Promise<Health> {
     check("model", hasModelKey(), true, "The agents work with Claude", "ANTHROPIC_API_KEY"),
     check(
       "schedule",
-      Boolean(process.env.CRON_SECRET),
+      hasCronSecret(),
       true,
       "Vercel starts the agents every few minutes and proves itself with this secret",
-      "CRON_SECRET, a random text of at least 16 characters",
+      "CRON_SECRET, a random text of at least 16 characters, and the schedule growth-tick in Vercel",
+      process.env.CRON_SECRET && !hasCronSecret() ? ["CRON_SECRET is too short"] : [],
     ),
     check(
       "unsubscribe",
@@ -132,7 +134,12 @@ export async function health(): Promise<Health> {
       hasEmailFinder(),
       false,
       "Looks up published business addresses the scout does not find itself",
-      "HUNTER_API_KEY",
+      "HUNTER_API_KEY. First name Hunter in the privacy notice: it receives the names that are looked up",
+      hasEmailFinder()
+        ? [
+            "Names are sent to Hunter, and the addresses come from it: the privacy notice must name it for both",
+          ]
+        : [],
     ),
   ];
   return {

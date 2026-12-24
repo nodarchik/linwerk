@@ -27,16 +27,22 @@ export function teamRecipients(): string[] {
   return to?.length ? to : TO;
 }
 
-async function resend(payload: Record<string, unknown>) {
+/** `idempotencyKey`: Resend delivers one message per key within a day, so a second try cannot arrive twice. */
+async function resend(payload: Record<string, unknown>, idempotencyKey?: string) {
   const key = process.env.RESEND_API_KEY;
   if (!key) throw new Error("RESEND_API_KEY is not set");
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    headers: {
+      Authorization: `Bearer ${key}`,
+      "Content-Type": "application/json",
+      ...(idempotencyKey && { "Idempotency-Key": idempotencyKey }),
+    },
     body: JSON.stringify({ from: process.env.CONTACT_FROM || FROM, ...payload }),
     signal: AbortSignal.timeout(15_000),
   });
-  if (!res.ok) throw new Error(`Resend answered ${res.status}: ${await res.text()}`);
+  if (!res.ok)
+    throw new Error(`Resend answered ${res.status}: ${(await res.text()).slice(0, 500)}`);
 }
 
 /** Emails a form message to the team through Resend. Throws when it is not sent. */
@@ -66,13 +72,18 @@ export async function sendTeamEmail(m: {
   text: string;
   html: string;
   to?: string[];
+  /** Names this message, so that sending it again after an unclear failure does not deliver it twice. */
+  key?: string;
 }) {
   // A blank entry in the settings would make Resend refuse the whole message.
   const to = m.to?.map((s) => s.trim()).filter(Boolean);
-  await resend({
-    to: to?.length ? to : teamRecipients(),
-    subject: m.subject,
-    text: m.text,
-    html: m.html,
-  });
+  await resend(
+    {
+      to: to?.length ? to : teamRecipients(),
+      subject: m.subject,
+      text: m.text,
+      html: m.html,
+    },
+    m.key,
+  );
 }

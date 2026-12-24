@@ -149,6 +149,43 @@ export function parseMarkdown(md: string): Block[] {
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+const plainText = (xs: Inline[]): string =>
+  xs.map((x) => (x.t === "text" || x.t === "code" ? x.v : plainText(x.v))).join("");
+
+/** The host a web address leads to, or null for any other kind of address. */
+function hostOf(href: string): string | null {
+  if (!/^https?:\/\//i.test(href)) return null;
+  try {
+    return new URL(href).hostname.replace(/^www\./, "") || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The host to write behind a link's label: a label can promise anything, so the reader is told where it leads. Empty
+ * when the label is that address itself, null when the link is no web address and is not to be one.
+ */
+export function hostBehind(href: string, label: Inline[]): string | null {
+  const host = hostOf(href);
+  if (!host) return null;
+  const shown = plainText(label)
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/^www\./, "");
+  const shows = shown.startsWith(host) && !/^[^/?#]/.test(shown.slice(host.length));
+  return shows ? "" : host;
+}
+
+/** A link as the reader of an email sees it. Without a web address there is nothing to open in a mailbox. */
+function linkHtml(href: string, label: Inline[]): string {
+  const host = hostBehind(href, label);
+  if (host === null) return inlineHtml(label);
+  const link = `<a href="${esc(href)}" style="color:#634a7a">${inlineHtml(label)}</a>`;
+  return host ? `${link} (${esc(host)})` : link;
+}
+
 const inlineHtml = (xs: Inline[]): string =>
   xs
     .map((x) =>
@@ -160,11 +197,11 @@ const inlineHtml = (xs: Inline[]): string =>
             ? `<em>${inlineHtml(x.v)}</em>`
             : x.t === "code"
               ? `<code style="font-family:ui-monospace,Menlo,monospace;font-size:13px;background:#f1efea;padding:1px 4px;border-radius:4px">${esc(x.v)}</code>`
-              : `<a href="${esc(x.href)}" style="color:#634a7a">${inlineHtml(x.v)}</a>`,
+              : linkHtml(x.href, x.v),
     )
     .join("");
 
-/** Markdown as email-safe HTML with inline styles. Everything is escaped; only http, https, mailto and site links survive. */
+/** Markdown as email-safe HTML with inline styles. Everything is escaped, and only http and https links survive. */
 export function markdownToHtml(md: string): string {
   const cell = "padding:6px 10px;border-bottom:1px solid #e3e1dc;text-align:left;font-size:14px";
   return parseMarkdown(md)

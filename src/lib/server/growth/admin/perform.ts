@@ -4,6 +4,7 @@ import type { ActionState } from "@/lib/admin/action-state";
 import { NotNow } from "../orchestrator/api";
 import { stoppedBy } from "../orchestrator/runner";
 import { LinkedInError } from "../publish/linkedin";
+import { redact } from "../redact";
 import { getSettings } from "../store/settings";
 
 // What an action does once the person is known to be signed in. Apart from action.ts because that one needs Next's
@@ -59,18 +60,6 @@ const LOST_CONNECTION = /^(connection terminated|timeout exceeded when trying to
 const isUnreachable = (err: unknown) =>
   UNREACHABLE.has(codeOf(err)) || (err instanceof Error && LOST_CONNECTION.test(err.message));
 
-const SECRET_NAME = /KEY|SECRET|TOKEN|PASSWORD|MAILBOXES|DATABASE_URL/;
-
-/** Takes the value of every secret environment variable out of a text. */
-function withoutSecrets(message: string): string {
-  let out = message;
-  for (const [name, value] of Object.entries(process.env)) {
-    if (value && value.length >= 6 && SECRET_NAME.test(name))
-      out = out.replaceAll(value, "[hidden]");
-  }
-  return out;
-}
-
 /**
  * The words to show for an error. Messages our own code wrote are shown; those of a library or the database are not:
  * they can quote a query, a host or a credential. The log has the whole error.
@@ -84,7 +73,7 @@ export function explain(err: unknown): string {
     // The backend's stores and helpers throw a plain Error with a written sentence. A library's has a class or a code.
     (err instanceof Error && Object.getPrototypeOf(err) === Error.prototype && !codeOf(err));
   if (ours)
-    return withoutSecrets((err as Error).message)
+    return redact((err as Error).message)
       .split("\n")[0]
       .slice(0, 400);
   return "Something went wrong and this did not finish. The server log has the details.";

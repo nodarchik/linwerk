@@ -43,7 +43,8 @@ export function ChecksPanel({ detail }: { detail: ContentDetail }) {
                     {f.quote}
                   </blockquote>
                   <p className="text-xs text-muted-foreground wrap-anywhere">
-                    Source: <ExternalLink href={f.url}>{f.title ?? undefined}</ExternalLink>
+                    Source: {f.title && `${f.title}, `}
+                    <ExternalLink href={f.url} />
                   </p>
                   {!f.inText && <p className="text-xs text-warning">No longer in the text.</p>}
                 </li>

@@ -3,7 +3,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { PageScope } from "@/components/layout/PageScope";
 import { hasDatabase } from "@/lib/server/db";
-import { hasSecret, readToken } from "@/lib/server/growth/mail/unsubscribe";
+import { findToken, hasSecret } from "@/lib/server/growth/mail/unsubscribe";
 import { getContact, isSuppressed } from "@/lib/server/growth/store/crm";
 
 export const metadata: Metadata = {
@@ -20,16 +20,19 @@ type State = { is: "ready" | "done"; address: string } | { is: "invalid" | "fail
 const masked = (email: string) => email.replace(/^(.)[^@]*/, "$1***");
 
 async function look(token: string): Promise<State> {
-  const who = await readToken(token);
+  const who = await findToken(token);
   if (!who) return { is: "invalid" };
+  const addresses = [who.email, ...(who.other ? [who.other] : [])];
   // Both, because the button records both: an address can be on the list for another reason (a bounce, a blocked
-  // domain), and then the person has not yet told us anything.
-  const [contact, suppressed] = await Promise.all([
+  // domain), and then the person has not yet told us anything. Of someone who is no longer on record only the list
+  // is left.
+  const [contact, ...suppressed] = await Promise.all([
     getContact(who.contactId),
-    isSuppressed(who.email),
+    ...addresses.map((address) => isSuppressed(address)),
   ]);
-  const done = contact?.status === "unsubscribed" && suppressed !== null;
-  return { is: done ? "done" : "ready", address: masked(who.email) };
+  const done =
+    (!contact || contact.status === "unsubscribed") && suppressed.every((why) => why !== null);
+  return { is: done ? "done" : "ready", address: addresses.map(masked).join(" and ") };
 }
 
 async function readState(token: string): Promise<State> {

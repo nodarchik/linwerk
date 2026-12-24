@@ -54,12 +54,10 @@ test("bold, italic, code and links inside a line", () => {
   assert.deepEqual(parseInline("2 * 3 * 4"), [{ t: "text", v: "2 * 3 * 4" }]);
 });
 
-test("only web, mail and site links survive", () => {
-  assert.deepEqual(hrefs("[a](https://a.example) [b](mailto:x@a.example) [c](/admin/emails)"), [
-    "https://a.example",
-    "mailto:x@a.example",
-    "/admin/emails",
-  ]);
+test("only web links survive in an email", () => {
+  const md = "[a](https://a.example) [b](mailto:x@a.example) [c](/admin/emails)";
+  assert.deepEqual(hrefs(md), ["https://a.example"]);
+  assert.equal(text(md), "a (a.example) b c", "a path leads nowhere in a mailbox");
   assert.deepEqual(hrefs("[w](https://a.example/wiki/X_(y))"), ["https://a.example/wiki/X_(y)"]);
   for (const bad of [
     "javascript:alert(1)",
@@ -73,6 +71,22 @@ test("only web, mail and site links survive", () => {
     assert.deepEqual(hrefs(md), [], bad);
     assert.equal(text(md), "see this", bad);
   }
+});
+
+test("a link in an email says where it leads, unless its label does", () => {
+  const evil = "https://linwerk-admin.evil.example/sign-in";
+  assert.equal(text(`[open the inbox](${evil})`), "open the inbox (linwerk-admin.evil.example)");
+  assert.equal(text("[www.a.example/x](https://www.a.example/x)"), "www.a.example/x");
+  assert.equal(text("[**A.example**](https://a.example)"), "A.example");
+  // A label that names another address does not count, wherever it hides the real one.
+  for (const label of [
+    "https://linwerk.example/a.example",
+    "a.example.linwerk.example",
+    "linwerk.example",
+  ]) {
+    assert.equal(text(`[${label}](https://a.example/x)`), `${label} (a.example)`);
+  }
+  assert.match(text("[x](https://linwerk.example@evil.example/)"), /x \(evil\.example\)/);
 });
 
 test("everything is escaped: raw HTML comes out as text", () => {

@@ -1,4 +1,5 @@
 import "server-only";
+import type { PoolClient } from "pg";
 import type {
   Company,
   Contact,
@@ -28,32 +29,61 @@ export interface DraftInput {
   send_after?: Date | null;
 }
 
-/** Stores a message. One created already approved was approved by no person: an agent in auto mode wrote it. */
-export async function createOutbound(d: DraftInput): Promise<Email> {
-  const row = await one<Email>(
-    `insert into growth.emails
-       (contact_id, company_id, campaign_id, run_id, direction, kind, step, variant, subject, body_text,
-        original_body, to_addr, status, guard, in_reply_to, send_after, approved_by)
-     values ($1, $2, $3, $4, 'out', $5, $6, $7, $8, $9, $9, $10, $11, $12::jsonb, $13, $14, $15) returning *`,
-    [
-      d.contact_id,
-      d.company_id,
-      d.campaign_id ?? null,
-      d.run_id ?? null,
-      d.kind ?? "sequence",
-      d.step,
-      d.variant ?? null,
-      d.subject.trim(),
-      d.body_text.trim(),
-      d.to_addr,
-      d.status,
-      JSON.stringify(d.guard),
-      d.in_reply_to ?? null,
-      d.send_after ?? null,
-      d.status === "approved" ? "auto" : null,
-    ],
-  );
-  return row!;
+/** The person already has an email of this step, waiting or sent, so a second one is not stored. */
+export class DuplicateEmail extends Error {
+  constructor(step: number) {
+    super(`Email ${step + 1} of the sequence has already been written for this person`);
+    this.name = "DuplicateEmail";
+  }
+}
+
+/**
+ * Stores a message. One created already approved was approved by no person: an agent in auto mode wrote it.
+ *
+ * Throws DuplicateEmail for a second email of the same step to the same person, unless the earlier one was rejected or
+ * withdrawn: two of them could both be approved, and both would go out.
+ */
+export function createOutbound(d: DraftInput): Promise<Email> {
+  const kind = d.kind ?? "sequence";
+  const approved = d.status === "approved";
+  return tx(async (client) => {
+    if (kind === "sequence" && d.step !== null) {
+      // The person's row is the lock: of two runs that write at the same moment, the second sees the first one's email.
+      await client.query(`select 1 from growth.contacts where id = $1 for update`, [d.contact_id]);
+      const { rowCount } = await client.query(
+        `select 1 from growth.emails where contact_id = $1 and direction = 'out' and kind = 'sequence' and step = $2
+           and status not in ('rejected', 'cancelled') limit 1`,
+        [d.contact_id, d.step],
+      );
+      if (rowCount) throw new DuplicateEmail(d.step);
+    }
+    const { rows } = await client.query<Email>(
+      `insert into growth.emails
+         (contact_id, company_id, campaign_id, run_id, direction, kind, step, variant, subject, original_subject,
+          body_text, original_body, approved_body, to_addr, status, guard, in_reply_to, send_after, approved_by)
+       values ($1, $2, $3, $4, 'out', $5, $6, $7, $8, $8, $9, $9, $10, $11, $12, $13::jsonb, $14, $15, $16)
+       returning *`,
+      [
+        d.contact_id,
+        d.company_id,
+        d.campaign_id ?? null,
+        d.run_id ?? null,
+        kind,
+        d.step,
+        d.variant ?? null,
+        d.subject.trim(),
+        d.body_text.trim(),
+        approved ? d.body_text.trim() : null,
+        d.to_addr,
+        d.status,
+        JSON.stringify(d.guard),
+        d.in_reply_to ?? null,
+        d.send_after ?? null,
+        approved ? "auto" : null,
+      ],
+    );
+    return rows[0];
+  });
 }
 
 export function getEmail(id: number) {
@@ -124,17 +154,95 @@ export async function editEmail(id: number, subject: string, body: string, guard
   );
 }
 
-/** Approves a message for sending. Returns false when it was not waiting for approval. */
+export interface ApproveOptions {
+  /** The address the person read on the screen. When it has been changed since, nothing is approved. */
+  to?: string | null;
+  /** The transaction to do it in. */
+  db?: PoolClient;
+}
+
+/** Whether a statement changed a row, on the connection of a transaction or on any. */
+const changed = async (db: PoolClient | undefined, sql: string, params: unknown[]) =>
+  db ? (await db.query(sql, params)).rows.length > 0 : (await one(sql, params)) !== null;
+
+/**
+ * Approves a message for sending. Returns false when it was not waiting for approval. `by` says who read it: a person,
+ * nobody because it was approved together with others ("bulk"), or nobody because the agent works in auto mode.
+ */
 export async function approveEmail(
   id: number,
   sendAfter: Date | null,
-  by: "person" | "auto" = "person",
+  by: "person" | "auto" | "bulk" = "person",
+  o: ApproveOptions = {},
 ): Promise<boolean> {
+  return changed(
+    o.db,
+    `update growth.emails set status = 'approved', approved_by = $3, approved_body = body_text,
+       send_after = coalesce($2, send_after, now()), updated_at = now()
+     where id = $1 and status = 'pending_approval' and ($4::boolean or to_addr is not distinct from $5) returning id`,
+    [id, sendAfter, by, o.to === undefined, o.to ?? null],
+  );
+}
+
+/**
+ * Saves a person's text and approves it, in one statement: `seen` is the text the person read, and when another one is
+ * stored by now, or the email has been decided, nothing changes and the result is false. The agent's own text stays in
+ * original_subject and original_body. This is also the way out for a blocked draft.
+ */
+export async function approveWithText(
+  id: number,
+  seen: { subject: string; body: string },
+  next: { subject: string; body: string; guard: GuardVerdict; sendAfter: Date | null },
+  o: ApproveOptions = {},
+): Promise<boolean> {
+  return changed(
+    o.db,
+    `update growth.emails set subject = $4, body_text = $5, approved_body = $5, guard = $6::jsonb,
+       status = 'approved', approved_by = 'person', send_after = coalesce($7, send_after, now()), updated_at = now()
+     where id = $1 and direction = 'out' and status in ('pending_approval', 'blocked')
+       and subject = $2 and body_text = $3 and ($8::boolean or to_addr is not distinct from $9) returning id`,
+    [
+      id,
+      seen.subject,
+      seen.body,
+      next.subject.trim(),
+      next.body.trim(),
+      JSON.stringify(next.guard),
+      next.sendAfter,
+      o.to === undefined,
+      o.to ?? null,
+    ],
+  );
+}
+
+/** Takes an approval back at the moment of sending, because a person has to judge the email after all. */
+export async function returnForApproval(id: number, guard: GuardVerdict): Promise<boolean> {
   const row = await one(
-    `update growth.emails set status = 'approved', approved_by = $3, send_after = coalesce($2, send_after, now()),
+    `update growth.emails set status = 'pending_approval', approved_by = null, approved_body = null,
+       guard = $2::jsonb, updated_at = now()
+     where id = $1 and status = 'approved' returning id`,
+    [id, JSON.stringify(guard)],
+  );
+  return row !== null;
+}
+
+/** Blocks an approved email that breaks a rule by now, with the reasons, so that a person can correct it. */
+export async function blockApproved(id: number, guard: GuardVerdict): Promise<boolean> {
+  const row = await one(
+    `update growth.emails set status = 'blocked', approved_by = null, approved_body = null, guard = $2::jsonb,
        updated_at = now()
-     where id = $1 and status = 'pending_approval' returning id`,
-    [id, sendAfter, by],
+     where id = $1 and status = 'approved' returning id`,
+    [id, JSON.stringify(guard)],
+  );
+  return row !== null;
+}
+
+/** A person has looked at an email that failed and sets it aside. False when it is not failed, or was set aside. */
+export async function settleFailed(id: number): Promise<boolean> {
+  const row = await one(
+    `update growth.emails set settled_at = now(), updated_at = now()
+     where id = $1 and direction = 'out' and status = 'failed' and settled_at is null returning id`,
+    [id],
   );
   return row !== null;
 }
@@ -179,17 +287,22 @@ export interface Sendable {
 /**
  * Approved messages whose time has come: answers to people who wrote to us, then the rest, oldest first. Were the
  * answers not first, a queue of cold emails held back by the daily cap would fill the list and hide them. Reading
- * them does not claim them: see claimForSending.
+ * them does not claim them: see claimForSending. `offset` reads further down the list; `answersOnly` leaves out every
+ * email of a sequence.
  */
-export async function dueToSend(limit: number): Promise<Sendable[]> {
+export async function dueToSend(
+  limit: number,
+  o: { offset?: number; answersOnly?: boolean } = {},
+): Promise<Sendable[]> {
   const emails = await q<Email>(
     `select e.* from growth.emails e
      where e.direction = 'out' and e.status = 'approved' and coalesce(e.send_after, now()) <= now()
        and e.contact_id is not null and e.company_id is not null
+       and (not $3::boolean or e.kind = 'reply')
        -- Demo data shows approved emails; none of them may ever reach a mail server.
        and not exists (select 1 from growth.companies c where c.id = e.company_id and c.is_demo)
-     order by (e.kind = 'reply') desc, e.send_after nulls first, e.id limit $1`,
-    [limit],
+     order by (e.kind = 'reply') desc, e.send_after nulls first, e.id limit $1 offset $2`,
+    [limit, o.offset ?? 0, o.answersOnly ?? false],
   );
   if (!emails.length) return [];
   const [contacts, companies] = await Promise.all([
@@ -211,17 +324,18 @@ export async function dueToSend(limit: number): Promise<Sendable[]> {
 
 /**
  * Marks one approved message as being sent, and counts the attempt. False means another tick took it first. The
- * mailbox is noted now, so that a send that is cut off still counts against that mailbox.
+ * mailbox is noted now, so that a send that is cut off still counts against that mailbox, and so is the Message-ID, so
+ * that an answer to it or a notice of its failure still finds the person.
  */
 export async function claimForSending(
   id: number,
-  via: { from?: string; transport?: string } = {},
+  via: { from?: string; transport?: string; messageId?: string } = {},
 ): Promise<boolean> {
   const row = await one(
     `update growth.emails set status = 'sending', attempts = attempts + 1, from_addr = $2, transport = $3,
-       updated_at = now()
+       message_id = $4, updated_at = now()
      where id = $1 and status = 'approved' returning id`,
-    [id, via.from ?? null, via.transport ?? null],
+    [id, via.from ?? null, via.transport ?? null, via.messageId ?? null],
   );
   return row !== null;
 }
@@ -233,13 +347,17 @@ export async function postponeSend(id: number, until: Date) {
   ]);
 }
 
-/** Puts a message whose send failed for a passing reason back in the queue. */
-export async function unclaim(id: number, until: Date) {
+/**
+ * Puts a message that has not left back in the queue. With `refund` the attempt does not count, because the message
+ * was not at fault. Never for one that may have left: see settleInterrupted.
+ */
+export async function unclaim(id: number, until: Date, o: { refund?: boolean } = {}) {
   await q(
     `update growth.emails set status = 'approved', send_after = $2, from_addr = null, transport = null,
+       message_id = null, attempts = greatest(0, attempts - case when $3::boolean then 1 else 0 end),
        updated_at = now()
      where id = $1 and status = 'sending'`,
-    [id, until],
+    [id, until, o.refund ?? false],
   );
 }
 
@@ -259,31 +377,57 @@ export function interruptedSends(minutes: number) {
  * Fails a message whose send was cut off. The moment it was tried is kept in sent_at, because it may have arrived:
  * this is what makes it count towards the day's limits (see MAY_HAVE_LEFT). False when it was settled meanwhile.
  */
-export async function markInterrupted(id: number, error: string): Promise<boolean> {
-  const row = await one(
-    `update growth.emails set status = 'failed', error = $2, sent_at = updated_at, updated_at = now()
-     where id = $1 and status = 'sending' returning id`,
-    [id, error],
-  );
-  return row !== null;
+export const markInterrupted = (id: number, error: string) => settleInterrupted(id, error, null);
+
+/** Where a person goes in the sequence when one of its emails has left. */
+export interface Move {
+  contactId: number | null;
+  companyId: number | null;
+  /** The step that was sent. */
+  step: number;
+  /** When the next one is due; null when it was the last. */
+  nextAt: Date | null;
 }
 
-export async function markSent(
-  id: number,
-  s: {
-    from: string;
-    transport: string;
-    messageId: string;
-    providerId?: string | null;
-    body: string;
-  },
-) {
-  await q(
-    `update growth.emails set status = 'sent', sent_at = now(), from_addr = $2, transport = $3, message_id = $4,
-       provider_id = $5, body_text = $6, error = null, updated_at = now() where id = $1`,
-    [id, s.from, s.transport, s.messageId, s.providerId ?? null, s.body],
-  );
+/** markInterrupted, and the person goes on as if the email had arrived: both happen, or neither. */
+export function settleInterrupted(id: number, error: string, move: Move | null): Promise<boolean> {
+  return tx(async (client) => {
+    const { rowCount } = await client.query(
+      `update growth.emails set status = 'failed', error = $2, sent_at = updated_at, updated_at = now()
+       where id = $1 and status = 'sending'`,
+      [id, error.slice(0, 2000)],
+    );
+    if (!rowCount) return false;
+    if (move) await advance(client, move);
+    return true;
+  });
 }
+
+interface SentRecord {
+  from: string;
+  transport: string;
+  messageId: string;
+  providerId?: string | null;
+  body: string;
+}
+
+/**
+ * Records that a message has left and moves the person on, in one transaction: were only the first stored, the same
+ * step would be written and sent a second time. When this fails the message stays "sending", which is never sent again
+ * (see interruptedSends).
+ */
+export function settleSent(id: number, s: SentRecord, move: Move | null): Promise<void> {
+  return tx(async (client) => {
+    await client.query(
+      `update growth.emails set status = 'sent', sent_at = now(), from_addr = $2, transport = $3, message_id = $4,
+         provider_id = $5, body_text = $6, error = null, updated_at = now() where id = $1`,
+      [id, s.from, s.transport, s.messageId, s.providerId ?? null, s.body],
+    );
+    if (move) await advance(client, move);
+  });
+}
+
+export const markSent = (id: number, s: SentRecord) => settleSent(id, s, null);
 
 export async function markFailed(id: number, error: string) {
   await q(
@@ -318,13 +462,24 @@ export async function postponeUnsent(contactId: number, until: Date) {
   );
 }
 
-/** After a send: where the person is in the sequence and when the next touch is due (null when it was the last). */
+/** SQL: after a send, where the person is in the sequence and when the next touch is due. */
+const ADVANCE = `update growth.contacts set
+     status = case when $3::timestamptz is null then 'finished' else 'in_sequence' end,
+     sequence_step = $2, last_contacted_at = now(), next_step_at = $3, updated_at = now()
+   where id = $1 and status in ('new', 'queued', 'in_sequence')`;
+
+/** Moves a person past a step (`nextAt` is null when it was the last). Someone who was stopped stays stopped. */
 export async function advanceSequence(contactId: number, step: number, nextAt: Date | null) {
-  await q(
-    `update growth.contacts set status = case when $3::timestamptz is null then 'finished' else 'in_sequence' end,
-       sequence_step = $2, last_contacted_at = now(), next_step_at = $3, updated_at = now()
-     where id = $1 and status in ('new', 'queued', 'in_sequence')`,
-    [contactId, step + 1, nextAt],
+  await q(ADVANCE, [contactId, step + 1, nextAt]);
+}
+
+async function advance(client: PoolClient, m: Move) {
+  if (m.contactId !== null) await client.query(ADVANCE, [m.contactId, m.step + 1, m.nextAt]);
+  // Forward only, as advanceCompanyStage in crm.ts does it: a company in a meeting stays there.
+  await client.query(
+    `update growth.companies set stage = 'contacted', updated_at = now()
+     where id = $1 and stage in ('new', 'qualified')`,
+    [m.companyId],
   );
 }
 
@@ -435,6 +590,40 @@ export function firstSent(contactId: number) {
   );
 }
 
+/**
+ * The first message of a sequence that reached a person or may have, a bounced or an interrupted one included. Where
+ * firstSent names the thread to go on in, this names the mailbox and the campaign the person belongs to.
+ */
+export function firstLeft(contactId: number) {
+  return one<Email>(
+    `select * from growth.emails where contact_id = $1 and direction = 'out' and kind = 'sequence'
+       and status in ('sent', 'bounced', 'failed') and sent_at is not null
+     order by sent_at, id limit 1`,
+    [contactId],
+  );
+}
+
+/** Whether another email of the same step has left, or may have. */
+export async function stepHasLeft(email: Pick<Email, "id" | "contact_id" | "step">) {
+  const row = await one(
+    `select 1 from growth.emails where contact_id = $1 and step = $2 and id <> $3 and direction = 'out'
+       and kind = 'sequence' and (status = 'sending' or (status in ('sent', 'bounced', 'failed') and sent_at is not null))
+     limit 1`,
+    [email.contact_id, email.step, email.id],
+  );
+  return row !== null;
+}
+
+/** When the first email really left a mailbox: a rehearsal and the demo data do not count. Null before that. */
+export async function mailboxStart(address: string): Promise<Date | null> {
+  const row = await one<{ at: Date | null }>(
+    `select min(sent_at) as at from growth.emails
+     where direction = 'out' and from_addr = $1 and transport = 'smtp' and status in ('sent', 'bounced', 'failed')`,
+    [address],
+  );
+  return row?.at ?? null;
+}
+
 export function findByMessageId(messageId: string) {
   return one<Email>(`select * from growth.emails where message_id = $1`, [messageId]);
 }
@@ -477,6 +666,35 @@ export function saveInbound(m: InboundInput): Promise<Email | null> {
   );
 }
 
+/**
+ * What the person has written since the message an answer is for: "no" when they declined or opted out, "unread" when
+ * nobody has classified a later message yet, null when there is nothing newer or it is no refusal. Later means that it
+ * was filed later or carries a later date, since two mailboxes are read one after the other. An answer to the refusal
+ * itself is not caught, because that message is not later than itself.
+ */
+export async function laterAnswer(
+  email: Pick<Email, "contact_id" | "in_reply_to" | "created_at">,
+): Promise<"no" | "unread" | null> {
+  const row = await one<{ no: boolean | null; unread: boolean | null }>(
+    `select bool_or(m.classification in ('unsubscribe', 'not_interested')) as no,
+       bool_or(m.classification is null) as unread
+     from growth.emails m
+     left join growth.emails a on a.message_id = $2 and a.direction = 'in'
+     where m.contact_id = $1 and m.direction = 'in' and m.kind = 'inbound'
+       and case when a.id is null then m.created_at > $3
+                else m.id <> a.id and (m.id > a.id or m.received_at > a.received_at) end`,
+    [email.contact_id, email.in_reply_to, email.created_at],
+  );
+  return row?.no ? "no" : row?.unread ? "unread" : null;
+}
+
+/**
+ * Whether an answer must wait or be dropped because of a newer message: the person has refused since they wrote the one
+ * it answers, or has written something that nobody has read yet.
+ */
+export const newerRefusal = async (email: Email): Promise<boolean> =>
+  (await laterAnswer(email)) !== null;
+
 export async function classify(id: number, classification: ReplyClass) {
   await q(`update growth.emails set classification = $2, updated_at = now() where id = $1`, [
     id,
@@ -513,9 +731,22 @@ export async function bounceRate(
   return { sent, bounced, rate: sent ? bounced / sent : 0 };
 }
 
+/** The emails that left and bounced, or did not, since a moment, oldest first. Rehearsals and demo data do not count. */
+export function deliveriesSince(since: Date) {
+  return q<{ sent_at: Date; bounced: boolean }>(
+    `select sent_at, status = 'bounced' as bounced from growth.emails
+     where direction = 'out' and status in ('sent', 'bounced') and sent_at >= $1
+       and coalesce(transport, 'smtp') not in ('dry_run', 'demo')
+     order by sent_at`,
+    [since],
+  );
+}
+
+/** A delivery failure notice came back. An email whose send was cut off has left after all, if it bounced. */
 export async function markBounced(id: number) {
   await q(
-    `update growth.emails set status = 'bounced', updated_at = now() where id = $1 and status = 'sent'`,
+    `update growth.emails set status = 'bounced', updated_at = now()
+     where id = $1 and (status = 'sent' or (status = 'failed' and sent_at is not null))`,
     [id],
   );
 }

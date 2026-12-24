@@ -1,4 +1,5 @@
 import "server-only";
+import type { PoolClient } from "pg";
 import type { AgentId, Experiment, Lesson, Playbook } from "@/lib/growth/types";
 import { one, q, tx } from "../db";
 
@@ -39,8 +40,11 @@ export function listLessons(o: { agent?: string; status?: Lesson["status"]; limi
   );
 }
 
-/** The lessons an agent works by, strongest first. Capped so the prompt stays a fixed, readable size. */
-export function activeLessons(agent: AgentId, limit = 20) {
+/** How many lessons reach an agent's prompt, so that it stays a fixed, readable size. */
+export const LESSONS_IN_PROMPT = 20;
+
+/** The lessons an agent works by, strongest first. Those beyond the limit are in force but never read. */
+export function activeLessons(agent: AgentId, limit = LESSONS_IN_PROMPT) {
   return q<Lesson>(
     `select * from growth.lessons where status = 'active' and (agent = $1 or agent = 'all')
      order by confidence desc, id desc limit $2`,
@@ -49,7 +53,32 @@ export function activeLessons(agent: AgentId, limit = 20) {
 }
 
 export async function setLessonStatus(id: number, status: Lesson["status"]) {
-  await q(`update growth.lessons set status = $2, updated_at = now() where id = $1`, [id, status]);
+  // Whatever a person or the coach does with a lesson answers a proposal to retire it.
+  await q(
+    `update growth.lessons set status = $2, retire_proposed = null, updated_at = now() where id = $1`,
+    [id, status],
+  );
+}
+
+/** Notes why a lesson in force should go; it stays in force until a person decides. False when it is not in force. */
+export async function proposeRetire(id: number, reason: string): Promise<boolean> {
+  const rows = await q(
+    `update growth.lessons set retire_proposed = $2, updated_at = now()
+     where id = $1 and status = 'active' returning id`,
+    [id, reason.trim()],
+  );
+  return rows.length > 0;
+}
+
+/** A person's answer to a proposal to retire a lesson. False when it has been decided already. */
+export async function decideRetire(id: number, accept: boolean): Promise<boolean> {
+  const rows = await q(
+    `update growth.lessons set status = case when $2::boolean then 'retired' else status end,
+       retire_proposed = null, updated_at = now()
+     where id = $1 and status = 'active' and retire_proposed is not null returning id`,
+    [id, accept],
+  );
+  return rows.length > 0;
 }
 
 export async function editLesson(id: number, lesson: string) {
@@ -76,6 +105,12 @@ export function listPlaybooks(agent?: string) {
   );
 }
 
+/**
+ * One writer per agent at a time, so that two versions never get the same number and never are in force together.
+ */
+const lockPlaybook = (client: PoolClient, agent: string) =>
+  client.query(`select pg_advisory_xact_lock(hashtext($1))`, [`linwerk.growth.playbook.${agent}`]);
+
 /** Adds the next version of an agent's playbook. Activating it retires the one in force. */
 export function addPlaybook(p: {
   agent: AgentId;
@@ -85,10 +120,7 @@ export function addPlaybook(p: {
   activate: boolean;
 }): Promise<Playbook> {
   return tx(async (client) => {
-    // One writer per agent at a time, so two versions never get the same number.
-    await client.query(`select pg_advisory_xact_lock(hashtext($1))`, [
-      `linwerk.growth.playbook.${p.agent}`,
-    ]);
+    await lockPlaybook(client, p.agent);
     const { rows: v } = await client.query<{ next: number }>(
       `select coalesce(max(version), 0) + 1 as next from growth.playbooks where agent = $1`,
       [p.agent],
@@ -124,10 +156,8 @@ export async function agentsWithPlaybook(): Promise<string[]> {
 /** Stores version 1 of an agent's playbook and puts it in force. False when the agent has one already. */
 export function addFirstPlaybook(agent: AgentId, body: string): Promise<boolean> {
   return tx(async (client) => {
-    // The same lock as addPlaybook: two first ticks at once must not store two first versions.
-    await client.query(`select pg_advisory_xact_lock(hashtext($1))`, [
-      `linwerk.growth.playbook.${agent}`,
-    ]);
+    // Two first ticks at once must not store two first versions.
+    await lockPlaybook(client, agent);
     const { rowCount } = await client.query(
       `insert into growth.playbooks (agent, version, body, change_note, status, created_by)
        select $1::text, 1, $2::text, 'First version', 'active', 'seed'
@@ -138,26 +168,40 @@ export function addFirstPlaybook(agent: AgentId, body: string): Promise<boolean>
   });
 }
 
-/** Puts a version in force (a proposed one, or an old one to roll back to). */
-export function activatePlaybook(id: number): Promise<void> {
+/**
+ * Puts a version in force: a proposed one, or an old one to go back to. False, with nothing changed, for a version
+ * that a person rejected, or that is gone.
+ */
+export function activatePlaybook(id: number): Promise<boolean> {
   return tx(async (client) => {
     const { rows } = await client.query<{ agent: string }>(
       `select agent from growth.playbooks where id = $1`,
       [id],
     );
-    if (!rows[0]) return;
+    if (!rows[0]) return false;
+    await lockPlaybook(client, rows[0].agent);
+    // Read under a row lock: it may have been rejected since the page was drawn, or be about to be.
+    const { rows: now } = await client.query<{ status: Playbook["status"] }>(
+      `select status from growth.playbooks where id = $1 for update`,
+      [id],
+    );
+    if (!now[0] || now[0].status === "rejected") return false;
     await client.query(
-      `update growth.playbooks set status = 'retired' where agent = $1 and status = 'active'`,
-      [rows[0].agent],
+      `update growth.playbooks set status = 'retired' where agent = $1 and status = 'active' and id <> $2`,
+      [rows[0].agent, id],
     );
     await client.query(`update growth.playbooks set status = 'active' where id = $1`, [id]);
+    return true;
   });
 }
 
-export async function rejectPlaybook(id: number) {
-  await q(`update growth.playbooks set status = 'retired' where id = $1 and status = 'proposed'`, [
-    id,
-  ]);
+/** Turns a proposed version down. False when it was not waiting any more. */
+export async function rejectPlaybook(id: number): Promise<boolean> {
+  const rows = await q(
+    `update growth.playbooks set status = 'rejected' where id = $1 and status = 'proposed' returning id`,
+    [id],
+  );
+  return rows.length > 0;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -168,10 +212,18 @@ export async function addExperiment(e: {
   hypothesis: string;
   metric: string;
   variants: { key: string; description: string }[];
+  /** proposed: it waits for a person. Default running. */
+  status?: "running" | "proposed";
 }): Promise<Experiment> {
   const row = await one<Experiment>(
-    `insert into growth.experiments (name, hypothesis, metric, variants) values ($1, $2, $3, $4::jsonb) returning *`,
-    [e.name.trim(), e.hypothesis.trim(), e.metric, JSON.stringify(e.variants)],
+    `insert into growth.experiments (name, hypothesis, metric, variants, status) values ($1, $2, $3, $4::jsonb, $5) returning *`,
+    [
+      e.name.trim(),
+      e.hypothesis.trim(),
+      e.metric,
+      JSON.stringify(e.variants),
+      e.status ?? "running",
+    ],
   );
   return row!;
 }
@@ -185,7 +237,53 @@ export function listExperiments(status?: Experiment["status"]) {
 
 export async function concludeExperiment(id: number, result: string) {
   await q(
-    `update growth.experiments set status = 'concluded', result = $2, concluded_at = now() where id = $1`,
+    `update growth.experiments set status = 'concluded', result = $2, proposed_result = null, concluded_at = now()
+     where id = $1`,
     [id, result.trim()],
   );
+}
+
+/** Notes the conclusion the coach wants to record. The experiment runs on until a person decides. */
+export async function proposeConclusion(id: number, result: string): Promise<boolean> {
+  const rows = await q(
+    `update growth.experiments set proposed_result = $2 where id = $1 and status = 'running' returning id`,
+    [id, result.trim()],
+  );
+  return rows.length > 0;
+}
+
+/**
+ * A person's answer to a proposed experiment. An accepted one counts from this moment, because results are counted
+ * from its start. False when it has been decided already, or when another one is running: a draft carries one label.
+ */
+export function decideExperiment(id: number, accept: boolean): Promise<boolean> {
+  return tx(async (client) => {
+    await client.query("select pg_advisory_xact_lock(hashtext('linwerk.growth.experiments'))");
+    const { rowCount } = accept
+      ? await client.query(
+          `update growth.experiments set status = 'running', created_at = now()
+           where id = $1 and status = 'proposed'
+             and not exists (select 1 from growth.experiments where status = 'running')`,
+          [id],
+        )
+      : await client.query(
+          `update growth.experiments set status = 'rejected' where id = $1 and status = 'proposed'`,
+          [id],
+        );
+    return rowCount === 1;
+  });
+}
+
+/** A person's answer to a proposed conclusion; when refused the experiment runs on. False when decided already. */
+export async function decideConclusion(id: number, accept: boolean): Promise<boolean> {
+  const rows = await q(
+    accept
+      ? `update growth.experiments set status = 'concluded', result = proposed_result, proposed_result = null,
+           concluded_at = now()
+         where id = $1 and status = 'running' and proposed_result is not null returning id`
+      : `update growth.experiments set proposed_result = null
+         where id = $1 and status = 'running' and proposed_result is not null returning id`,
+    [id],
+  );
+  return rows.length > 0;
 }

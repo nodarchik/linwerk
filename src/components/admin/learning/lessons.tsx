@@ -12,6 +12,7 @@ import { Linkified, TextLink } from "@/components/admin/text-link";
 import { Time } from "@/components/admin/time";
 import {
   acceptLessonAction,
+  answerRetireAction,
   rejectLessonAction,
   restoreLessonAction,
   retireLessonAction,
@@ -92,6 +93,10 @@ function LessonRow({ lesson: l }: { lesson: Lesson }) {
         )}
       </p>
 
+      {l.status === "active" && l.retire_proposed && (
+        <RetireProposal lesson={l} why={l.retire_proposed} />
+      )}
+
       <div className="flex flex-wrap items-start gap-2">
         {l.status === "proposed" && (
           <>
@@ -125,26 +130,24 @@ function LessonRow({ lesson: l }: { lesson: Lesson }) {
             />
           </>
         )}
-        {l.status === "active" && (
-          <>
-            <Reword lesson={l} who={who} />
-            <ConfirmAction
-              action={retireLessonAction}
-              hidden={{ id: l.id }}
-              variant="ghost"
-              trigger="Retire"
-              confirm={{
-                title: `Retire this lesson for ${who}?`,
-                description: (
-                  <Quoted
-                    text={l.lesson}
-                    then="It is out of use from the next run. You can bring it back."
-                  />
-                ),
-                label: "Retire lesson",
-              }}
-            />
-          </>
+        {l.status === "active" && <Reword lesson={l} who={who} />}
+        {l.status === "active" && !l.retire_proposed && (
+          <ConfirmAction
+            action={retireLessonAction}
+            hidden={{ id: l.id }}
+            variant="ghost"
+            trigger="Retire"
+            confirm={{
+              title: `Retire this lesson for ${who}?`,
+              description: (
+                <Quoted
+                  text={l.lesson}
+                  then="It is out of use from the next run. You can bring it back."
+                />
+              ),
+              label: "Retire lesson",
+            }}
+          />
         )}
         {l.status === "retired" && (
           <ActionForm action={restoreLessonAction} hidden={{ id: l.id }} className="gap-2">
@@ -156,6 +159,34 @@ function LessonRow({ lesson: l }: { lesson: Lesson }) {
         )}
       </div>
     </li>
+  );
+}
+
+/** The coach wants a lesson out of use. It stays in force until a person has answered. */
+function RetireProposal({ lesson, why }: { lesson: Lesson; why: string }) {
+  return (
+    <div className="flex max-w-prose flex-col items-start gap-2 border-l-2 border-warning pl-3 text-sm">
+      <p className="wrap-anywhere">
+        <span className="font-medium">The coach proposes to retire this lesson:</span> {why}
+      </p>
+      <p className="text-muted-foreground">It stays in force until you decide.</p>
+      <ActionForm
+        action={answerRetireAction}
+        hidden={{ id: lesson.id }}
+        className="gap-2"
+        aria-label="Answer the proposal to retire this lesson"
+      >
+        <div className="flex flex-wrap gap-2">
+          <SubmitButton name="answer" value="accept" variant="outline" size="sm">
+            <Check aria-hidden />
+            Retire it
+          </SubmitButton>
+          <SubmitButton name="answer" value="reject" variant="ghost" size="sm">
+            Keep it
+          </SubmitButton>
+        </div>
+      </ActionForm>
+    </div>
   );
 }
 

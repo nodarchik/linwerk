@@ -36,7 +36,8 @@ export function HandoffsPanel({ handoffs }: { handoffs: Handoff[] }) {
                   {h.brief}
                 </p>
               )}
-              {h.status === "open" && h.draft && (
+              {/* A LinkedIn note is copied in the Inbox, which first checks whether it may still be sent. */}
+              {h.status === "open" && h.draft && h.kind !== "linkedin_touch" && (
                 <Disclosure label="Suggested text">
                   <p className="mb-2 max-w-prose whitespace-pre-wrap wrap-anywhere">{h.draft}</p>
                   <CopyButton text={h.draft} />

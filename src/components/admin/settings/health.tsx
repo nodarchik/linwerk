@@ -129,8 +129,8 @@ function Scheduler({ view: { tick } }: { view: HealthView }) {
         <div className="flex flex-col gap-3">
           {tick.late && (
             <p className="text-sm text-warning">
-              The scheduler has stopped calling. It should call every five minutes: check the cron
-              job in Vercel and CRON_SECRET.
+              The scheduler has stopped calling. It should call every five minutes: check the
+              schedule growth-tick in Vercel and CRON_SECRET.
             </p>
           )}
           <DefinitionList
@@ -184,6 +184,7 @@ function Next({ view }: { view: HealthView }) {
                 enabled={enabled}
                 next={at && kind ? { kind, at } : null}
                 still={view.standstill !== null}
+                heldUntil={view.heldUntil}
               />
             </span>
           </li>

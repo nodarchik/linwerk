@@ -10,9 +10,18 @@ import { ConfirmAction } from "@/components/admin/confirm-action";
 import { SelectField, SwitchField, TextField } from "@/components/admin/form-fields";
 import { Panel } from "@/components/admin/panel";
 import { ToneBadge } from "@/components/admin/status-badge";
+import { plural } from "@/lib/admin/format";
 import type { Segment, Settings } from "@/lib/growth/settings";
 import { REGIONS, type Region } from "@/lib/growth/types";
-import { gapsOf, itemVersion, NAMED_PHRASE, versionOf } from "@/lib/server/growth/admin/settings";
+import {
+  companiesAwaitingDecision,
+  gapsOf,
+  itemVersion,
+  NAMED_PHRASE,
+  namedWaiting,
+  versionOf,
+} from "@/lib/server/growth/admin/settings";
+import { AwaitingDecision } from "./awaiting-decision";
 import { CountryRules } from "./country-rules";
 import { Disclosure } from "@/components/admin/disclosure";
 import { SaveForm } from "./save-form";
@@ -32,13 +41,18 @@ const SHORT: Record<Region, string> = {
   MENA: "MENA",
 };
 
-export function Targeting({ settings }: { settings: Settings }) {
+export async function Targeting({ settings }: { settings: Settings }) {
+  const on = settings.outreach.namedContacts;
+  const [waiting, awaiting] = await Promise.all([
+    on ? namedWaiting() : null,
+    companiesAwaitingDecision(settings.scout.minFitScore),
+  ]);
   return (
     <>
-      <NamedPeople on={settings.outreach.namedContacts} />
+      <NamedPeople on={on} waiting={waiting} />
       <div className="grid gap-3 lg:grid-cols-2">
         <Regions settings={settings} />
-        <Limits settings={settings} />
+        <Limits settings={settings} awaiting={awaiting} />
       </div>
       <Segments settings={settings} />
       <CountryRules namedContacts={settings.outreach.namedContacts} />
@@ -46,7 +60,14 @@ export function Targeting({ settings }: { settings: Settings }) {
   );
 }
 
-function NamedPeople({ on }: { on: boolean }) {
+function NamedPeople({
+  on,
+  waiting,
+}: {
+  on: boolean;
+  /** What switching off withdraws; null while the switch is off. */
+  waiting: { notes: number; emails: number } | null;
+}) {
   return (
     <Panel
       title="Contacting named people"
@@ -65,8 +86,20 @@ function NamedPeople({ on }: { on: boolean }) {
             trigger="Switch off"
             confirm={{
               title: "Write to general mailboxes only?",
-              description:
-                "No named person is researched or emailed from now on, and approved emails to them are not sent. People already stored stay until their period is over.",
+              description: (
+                <div className="flex flex-col gap-2 text-left">
+                  <p>
+                    No named person is researched, emailed or sent a LinkedIn note from now on.
+                    People already stored stay until their period is over.
+                  </p>
+                  <p>
+                    Waiting now: {plural(waiting?.notes ?? 0, "LinkedIn note", "LinkedIn notes")},
+                    which will be closed, and{" "}
+                    {plural(waiting?.emails ?? 0, "unsent email", "unsent emails")} to named people,
+                    which will be blocked. Switching on again does not bring them back by itself.
+                  </p>
+                </div>
+              ),
               label: "Switch off",
             }}
           />
@@ -130,11 +163,12 @@ function Regions({ settings }: { settings: Settings }) {
   );
 }
 
-function Limits({ settings }: { settings: Settings }) {
+function Limits({ settings, awaiting }: { settings: Settings; awaiting: number }) {
   const { scout, outreach } = settings;
   const number = { type: "number", step: 1, required: true, inputMode: "numeric" } as const;
   return (
     <Panel title="Limits">
+      <AwaitingDecision count={awaiting} />
       <SaveForm action={limitsAction} version={versionOf("limits", settings)} label="Save limits">
         <div className="grid items-start gap-4 sm:grid-cols-2">
           <TextField
@@ -170,7 +204,16 @@ function Limits({ settings }: { settings: Settings }) {
             min={1}
             max={12}
             defaultValue={scout.runsPerDay}
-            hint={`Spread from 06:00 to 20:00. Each looks for up to ${scout.companiesPerRun} companies.`}
+            hint="Spread from 06:00 to 20:00."
+          />
+          <TextField
+            {...number}
+            name="companiesPerRun"
+            label="Companies per scout run"
+            min={1}
+            max={20}
+            defaultValue={scout.companiesPerRun}
+            hint="More companies cost more of the model budget."
           />
         </div>
         <TextField
@@ -217,7 +260,10 @@ function SegmentRow({
   regions: Region[];
 }) {
   return (
-    <li className="flex flex-col gap-3 border-b px-4 py-4 last:border-0">
+    <li
+      id={`segment-${s.key}`}
+      className="flex scroll-mt-16 flex-col gap-3 border-b px-4 py-4 last:border-0"
+    >
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0 flex-1 basis-60">
           <div className="flex flex-wrap items-center gap-2">
@@ -290,7 +336,25 @@ function SegmentRow({
               rows={6}
               defaultValue={s.titles.join("\n")}
             />
+            <TextField
+              name="signals"
+              label="Signs that they need engineers now, one per line"
+              rows={6}
+              defaultValue={s.signals.join("\n")}
+              hint="Public events the scout looks for."
+            />
           </div>
+          <fieldset className="flex min-w-0 flex-col gap-3">
+            <legend className="mb-3 text-sm font-medium">Where this segment is looked for</legend>
+            {REGIONS.map((r) => (
+              <SwitchField
+                key={r}
+                name={`region_${r}`}
+                label={REGION_NAMES[r]}
+                defaultChecked={s.regions.includes(r)}
+              />
+            ))}
+          </fieldset>
         </SaveForm>
       </Disclosure>
     </li>

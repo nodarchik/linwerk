@@ -11,6 +11,7 @@ import { ActionForm, SubmitButton, type Confirmation } from "@/components/admin/
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { TextField } from "@/components/admin/form-fields";
 import { Button } from "@/components/ui/button";
+import { ReasonFields, type StopChoice } from "./reason-fields";
 
 /**
  * The part of a draft that a person works with: the text, which turns into a form when they edit it, and the
@@ -24,6 +25,9 @@ export function DraftDesk({
   body,
   blocked,
   stopped,
+  outdated,
+  stop,
+  address,
   approve,
   reject,
   before,
@@ -41,6 +45,12 @@ export function DraftDesk({
   blocked: boolean;
   /** It may not go to this person at all, whatever it says. The reasons are among the checks. */
   stopped: boolean;
+  /** The text passed when it was written and breaks a rule that is in force now, so it has to be changed first. */
+  outdated: boolean;
+  /** Whom it is for, for the choice not to contact them again. */
+  stop: StopChoice;
+  /** Where an answer goes. It is changed before the editing begins, because what is approved is bound to it. */
+  address: ReactNode;
   approve: Confirmation;
   reject: Confirmation;
   /** Above the text: the message it answers, the emails before it. */
@@ -77,14 +87,7 @@ export function DraftDesk({
       }
       confirm={reject}
     >
-      <TextField
-        name="reason"
-        label="Reason"
-        rows={3}
-        required
-        maxLength={500}
-        hint="The agent and the coach learn from it."
-      />
+      <ReasonFields stop={stop} />
     </ConfirmAction>
   );
 
@@ -155,7 +158,15 @@ export function DraftDesk({
               The checks say why. All you can do is {blocked ? "discard" : "reject"} it.
             </p>
           )}
-          {!stopped && !blocked && (
+          {address}
+          {!stopped && outdated && (
+            <p className="w-full text-sm">
+              <span className="font-medium text-destructive">The text has to change first. </span>
+              It passed when it was written, and breaks a rule that is in force now. The checks say
+              which.
+            </p>
+          )}
+          {!stopped && !blocked && !outdated && (
             <ActionForm action={approveDraftAction} hidden={{ id, seen }} className="gap-2">
               <SubmitButton confirm={approve}>
                 <Check aria-hidden />
@@ -167,11 +178,11 @@ export function DraftDesk({
             <Button
               ref={edit}
               type="button"
-              variant={blocked ? "default" : "outline"}
+              variant={blocked || outdated ? "default" : "outline"}
               onClick={() => setEditing({ seen, body })}
             >
               <Pencil aria-hidden />
-              {blocked ? "Fix and approve" : "Edit"}
+              {blocked || outdated ? "Fix and approve" : "Edit"}
             </Button>
           )}
           {refuse}

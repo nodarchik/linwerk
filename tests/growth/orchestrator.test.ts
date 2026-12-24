@@ -341,9 +341,11 @@ test("approved mail and content whose time has come go out", async () => {
     subject: "Backend hiring",
     body_text: BODY,
     to_addr: contact.email!,
-    status: "approved",
+    status: "pending_approval",
     guard: { ok: true, blocks: [], warnings: [] },
   });
+  // By a person: what an agent approved on its own waits again while its autonomy asks for a review.
+  assert.ok(await emails.approveEmail(email.id, new Date("2026-12-22T08:00:00Z")));
   const article = await createContent({
     channel: "blog",
     status: "approved",
@@ -379,6 +381,315 @@ test("approved mail and content whose time has come go out", async () => {
   assert.ok(paths.includes("/blog/test-article"));
   assert.equal((await getContent(article.id))?.status, "published");
   assert.deepEqual(report.jobs, []);
+});
+
+test("the first part of a tick does the mail and the publishing, and finish() runs the agents", async () => {
+  const { startTick, api } = await load();
+  const { createContent } = await import("@/lib/server/growth/store/content");
+  await only(["outreach"]);
+  const { contact } = await prospect();
+  for (const [slug, status] of [
+    ["test-article", "approved"],
+    ["still-a-draft", "pending_approval"],
+  ] as const) {
+    await createContent({ channel: "blog", status, title: slug, slug, body: ["A paragraph."] });
+  }
+  const model = scripted([draft(contact.id), reply("One draft is waiting.")]);
+  const { report, finish } = await startTick({
+    now: tuesday("11:01"),
+    client: model.client,
+    inbox: mailbox(),
+    publish: { fetch: never, revalidate: () => {} },
+  });
+  assert.deepEqual(report.published, ["test-article"]);
+  assert.deepEqual(Object.keys(report.steps), [
+    "setup",
+    "recover",
+    "inbox",
+    "send",
+    "publish",
+    "retention",
+    "comeBacks",
+    "alerts",
+  ]);
+  assert.equal(model.requests.length, 0);
+  assert.equal(await api.lastTick(), null, "a tick counts once it has come to its end");
+
+  const [whole, again] = await Promise.all([finish(), finish()]);
+  assert.equal(whole, again);
+  assert.deepEqual(
+    whole.jobs.map((j) => j.result),
+    ["done"],
+  );
+  assert.deepEqual(Object.keys(whole.steps).slice(8), ["plan", "run", "report", "leftovers"]);
+  assert.deepEqual((await api.lastTick())?.published, ["test-article"]);
+});
+
+test("an opt-out that arrives with a due follow-up stops it in the same tick", async () => {
+  const { tick, emails, db } = await load();
+  process.env.GROWTH_SECRET = "synthetic-secret-for-this-test";
+  await only([], { sending: { mode: "live" } });
+  const followUp = async (text: string) => {
+    const p = await answeredProspect(text);
+    await emails.advanceSequence(p.contact.id, 0, new Date("2026-12-22T00:00:00Z"));
+    const email = await emails.createOutbound({
+      contact_id: p.contact.id,
+      company_id: p.company.id,
+      step: 1,
+      subject: "Re: Backend hiring",
+      body_text: BODY,
+      to_addr: p.contact.email!,
+      status: "pending_approval",
+      guard: { ok: true, blocks: [], warnings: [] },
+    });
+    assert.ok(await emails.approveEmail(email.id, new Date("2026-12-22T08:00:00Z")));
+    return { ...p, email };
+  };
+  const leaving = await followUp("Please remove me from your list.");
+  const silent = await followUp("never delivered");
+  await db.q("update growth.emails set sent_at = '2026-12-17T10:00:00Z' where status = 'sent'");
+  const sent: OutgoingMail[] = [];
+  const report = await tick({
+    now: new Date("2026-12-22T10:00:00Z"),
+    client: nobody().client,
+    inbox: mailbox(leaving.mail),
+    send: {
+      mailboxes: [BOX],
+      transport: async (_box, mail) => {
+        sent.push(mail);
+        return { messageId: "<synthetic-2@outreach.example>", response: "250 ok" };
+      },
+    },
+  });
+  assert.equal(report.steps.inbox?.result?.unsubscribes, 1);
+  assert.deepEqual(
+    sent.map((m) => m.to),
+    [silent.contact.email],
+    `only the one who said nothing hears from us again (${report.steps.send?.result?.skipped})`,
+  );
+  assert.equal((await emails.getEmail(leaving.email.id))?.status, "cancelled");
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The report that always comes
+
+/** Settings with the chief on, and a system that was there yesterday. */
+async function chiefSince(patch: Record<string, unknown> = {}) {
+  const { db } = await load();
+  const s = await only(["chief"], { report: { recipients: ["owner@team.example"] }, ...patch });
+  await db.q(
+    "insert into growth.events (type, summary, created_at) values ('test', 'Something', '2026-12-20T08:00:00Z')",
+  );
+  return s;
+}
+
+function team(fail = 0) {
+  const mails: { subject: string; text: string; html: string; key?: string }[] = [];
+  let tries = 0;
+  return {
+    mails,
+    tries: () => tries,
+    sendTeam: async (m: (typeof mails)[number]) => {
+      if (++tries <= fail) throw new Error("Resend answered 500: synthetic-resend-key-1");
+      mails.push(m);
+    },
+  };
+}
+
+test("without a key, or with the budget spent, the owners get the key numbers at the usual hour", async () => {
+  const { tick, reports, runs } = await load();
+  await chiefSince({ dailyBudgetUsd: 5 });
+  const box = team();
+  await tick({ now: tuesday("07:55"), ...box });
+  assert.equal((await reports.listReports()).length, 0, "not before the hour");
+  const first = await tick({ now: tuesday("08:01"), ...box });
+  assert.match(first.held!, /ANTHROPIC_API_KEY/);
+  assert.deepEqual(first.steps.report?.result, { plain: true, emailed: true });
+  const [plain] = await reports.listReports();
+  assert.match(plain.body_md, /could not be produced today\. ANTHROPIC_API_KEY is not set\./);
+  assert.equal(plain.metrics.fallback, true);
+  assert.equal(plain.period_start?.toISOString(), "2026-12-20T20:00:00.000Z");
+  await tick({ now: tuesday("08:06"), ...box });
+  assert.equal(box.mails.length, 1);
+  assert.equal((await reports.listReports()).length, 1);
+
+  // The next morning there is a key, but no money.
+  const { id } = await runs.createRun({
+    agent: "scout",
+    kind: "prospect",
+    trigger: "test",
+    model: "m",
+    title: "t",
+  });
+  await runs.saveRunProgress(id, {
+    turns: 1,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    webSearches: 0,
+    costUsd: 5,
+  });
+  const wednesday = new Date(tuesday("08:01").getTime() + 86_400_000);
+  await tick({ now: wednesday, client: nobody().client, ...box });
+  assert.equal(box.mails.length, 2);
+  assert.match(box.mails[1].text, /The daily budget of \$5 is used up\./);
+});
+
+test("a chief that does not finish in time is not waited for all day, and a written report still counts", async () => {
+  const { tick, reports, db } = await load();
+  await chiefSince();
+  const box = team();
+  const at = (time: string, client = nobody().client) =>
+    tick({ now: tuesday(time), client, ...box });
+  // Every try to build the job's plan fails, so not even the run that would leave the plain report exists.
+  await db.q(
+    `insert into growth.jobs (agent, kind, status, attempts, dedupe_key, finished_at)
+     values ('chief', 'daily', 'failed', 2, 'slot:chief:daily:2026-12-22:1', now())`,
+  );
+  await at("08:30");
+  assert.equal(box.mails.length, 0);
+  await db.q("update growth.jobs set status = 'running', locked_at = now()");
+  await at("09:05");
+  assert.equal(box.mails.length, 0, "it is being written");
+  await db.q("update growth.jobs set status = 'failed'");
+  await at("09:10");
+  assert.equal(box.mails.length, 1);
+  assert.match(box.mails[0].text, /did not finish it in time/);
+
+  await db.q("delete from growth.jobs");
+  await (await load()).runs.enqueueJob({ agent: "chief", kind: "daily" });
+  const model = scripted([
+    reply([call("submit_report", { title: "A day", markdown: "Nothing." })]),
+    reply("Submitted."),
+  ]);
+  await at("09:15", model.client);
+  assert.deepEqual(
+    box.mails.map((m) => m.subject.replace("Linwerk growth: ", "")),
+    ["Key numbers for 2026-12-21 (no written summary)", "A day"],
+  );
+  await at("09:20");
+  assert.equal(box.mails.length, 2);
+  assert.equal((await reports.listReports()).length, 2);
+});
+
+test("a report whose email failed is sent again the same day, once", async () => {
+  const { tick, reports, runs } = await load();
+  process.env.RESEND_API_KEY = "synthetic-resend-key-1";
+  await chiefSince();
+  const box = team(2);
+  const at = (time: string) => tick({ now: tuesday(time), ...box });
+  await at("08:01");
+  assert.equal(box.tries(), 1);
+  await at("08:06");
+  assert.equal(box.tries(), 1, "not on every tick");
+  await at("08:17");
+  assert.equal(box.tries(), 2);
+  await at("08:33");
+  assert.equal(box.tries(), 2, "the waits grow");
+  await at("08:48");
+  await at("09:55");
+  assert.equal(box.mails.length, 1);
+  assert.equal(box.tries(), 3);
+  assert.match(box.mails[0].key!, /^report-1-/);
+  assert.ok((await reports.listReports())[0].emailed_at);
+  const failures = await runs.listEvents({ types: ["report.email_failed"] });
+  assert.equal(failures.length, 1, "one line in the log, not one per try");
+  assert.match(failures[0].summary, /Resend answered 500: \[hidden\]/);
+});
+
+test("no report is made up by a chief that is off, or on the system's first day", async () => {
+  const { tick, reports } = await load();
+  await only(["chief"]);
+  await tick({ now: tuesday("10:00"), ...team() });
+  assert.equal((await reports.listReports()).length, 0);
+  await chiefSince({ agents: { chief: { enabled: false } } });
+  await tick({ now: tuesday("10:00"), ...team() });
+  assert.equal((await reports.listReports()).length, 0);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Warnings
+
+test("the owners are told once a day of each kind of trouble, without a prospect's details", async () => {
+  const { tick, db, settings } = await load();
+  await only([]);
+  const box = team();
+  const at = (time: string) =>
+    tick({ now: tuesday(time), client: nobody().client, inbox: mailbox(), ...box });
+  await at("12:00");
+  assert.equal(box.mails.length, 0, "nothing is wrong, and nothing was before the first tick");
+
+  await db.q(
+    `update growth.kv set value = value || '{"finishedAt":"2026-12-22T01:00:00.000Z"}' where key = 'tick:last'`,
+  );
+  await db.kvSet("mailbox:team@outreach.example:trouble", {
+    since: tuesday("11:00").toISOString(),
+    reason: "550 no such user test.person@prospect.example",
+    nextTry: null,
+    side: "send",
+  });
+  await db.q(
+    "insert into growth.events (type, summary) values ('sending.paused', 'Sending paused itself: 3 of 30 emails bounced')",
+  );
+  const failed = (kind: string) =>
+    db.q(
+      `insert into growth.jobs (agent, kind, status, attempts, last_error, finished_at)
+       values ('scout', $1, 'failed', 2, 'No answer about test.person@prospect.example', now())`,
+      [kind],
+    );
+  await failed("prospect");
+  await failed("prospect");
+  await at("12:05");
+  assert.deepEqual(
+    box.mails.map((m) => m.subject),
+    [
+      "Linwerk growth: no round of work was completed for more than an hour",
+      "Linwerk growth: sending has switched itself off",
+      "Linwerk growth: a mailbox does not work",
+    ],
+    "two failures are not three in a row",
+  );
+  assert.match(box.mails[2].text, /team@outreach\.example, since 2026-12-22 11:00.*\[an address\]/);
+
+  await failed("enrich");
+  await at("12:10");
+  await at("12:15");
+  assert.equal(box.mails.length, 4);
+  assert.match(box.mails[3].text, /- Scout: enrich\n- Scout: prospect/);
+  assert.ok(!JSON.stringify(box.mails).includes("prospect.example"));
+
+  // A day later the mailbox is still broken; nothing new has happened to the rest.
+  const wednesday = new Date(tuesday("12:00").getTime() + 86_400_000);
+  await tick({ now: wednesday, client: nobody().client, inbox: mailbox(), ...box });
+  assert.deepEqual(
+    box.mails.slice(4).map((m) => m.subject),
+    ["Linwerk growth: a mailbox does not work"],
+  );
+
+  await settings.saveSettings({ report: { email: false } } as never);
+  const thursday = new Date(wednesday.getTime() + 86_400_000);
+  await tick({ now: thursday, client: nobody().client, inbox: mailbox(), ...box });
+  assert.equal(box.mails.length, 5, "who wants no email gets none");
+});
+
+test("overlapping ticks send a warning once, and one that did not leave is tried again", async () => {
+  const { tick, db } = await load();
+  await only([]);
+  const trouble = () =>
+    db.kvSet("mailbox:team@outreach.example:trouble", {
+      since: tuesday("11:00").toISOString(),
+      reason: "refused",
+      nextTry: null,
+      side: "send",
+    });
+  await trouble();
+  const o = { now: tuesday("12:00"), client: nobody().client, inbox: mailbox() };
+  const broken = team(1);
+  await tick({ ...o, ...broken });
+  assert.equal(broken.mails.length, 0);
+  await Promise.all([tick({ ...o, ...broken }), tick({ ...o, ...broken })]);
+  assert.equal(broken.mails.length, 1);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -754,6 +1065,66 @@ test("work that was cut off is taken up again, and a scheduled backlog is droppe
   );
 });
 
+test("a run of 15 minutes is left alone, and one of 25 is taken for dead", async () => {
+  const { runs, db } = await load();
+  const start = async (minutes: number, maxAttempts: number) => {
+    const job = (await runs.enqueueJob({ agent: "outreach", kind: "draft", maxAttempts }))!;
+    await db.q(
+      `update growth.jobs set status = 'running', attempts = 1, locked_at = now() - make_interval(mins => $2)
+       where id = $1`,
+      [job.id, minutes],
+    );
+    const run = await runs.createRun({
+      jobId: job.id,
+      agent: "outreach",
+      kind: "draft",
+      trigger: "test",
+      model: "m",
+      title: "t",
+    });
+    await db.q(
+      "update growth.runs set started_at = now() - make_interval(mins => $2) where id = $1",
+      [run.id, minutes],
+    );
+    return run.id;
+  };
+  const alive = await start(15, 2);
+  const dead = await start(25, 2);
+  await start(25, 1);
+  assert.equal(await runs.recoverStuck(), 2);
+  assert.deepEqual(
+    (await jobs()).map((j) => j.status),
+    ["running", "queued", "failed"],
+  );
+  assert.equal((await runs.getRun(alive))?.status, "running");
+  assert.equal((await runs.getRun(dead))?.status, "error");
+  // Only the job that is given up is an event; the other is tried again.
+  const events = await runs.listEvents({ types: ["job.failed"] });
+  assert.deepEqual(
+    events.map((e) => [e.agent, e.ref_id, e.summary]),
+    [["outreach", 3, 'Outreach: "draft" failed once. The function ended before the job finished']],
+  );
+});
+
+test("a lease is given back only by its holder", async () => {
+  const { runs, db } = await load();
+  const first = await runs.acquireLease("work", 60);
+  assert.ok(first);
+  assert.equal(await runs.acquireLease("work", 60), null);
+  // The first holder took longer than its lease, and another took over.
+  await db.q(
+    `update growth.kv set value = value || jsonb_build_object('until', now() - interval '1 second') where key = 'lease:work'`,
+  );
+  const second = await runs.acquireLease("work", 60);
+  assert.ok(second && second !== first);
+  await runs.releaseLease("work", first);
+  assert.equal(await runs.acquireLease("work", 60), null, "the late one frees nothing");
+  await runs.releaseLease("work", second);
+  assert.ok(await runs.acquireLease("work", 60));
+  await runs.releaseLease("work");
+  assert.ok(await runs.acquireLease("work", 60), "without a token it is freed whoever holds it");
+});
+
 test("a question whose job is gone is closed with an answer that says so", async () => {
   const { tick, api, db, reports } = await load();
   await only(["chief"]);
@@ -885,6 +1256,25 @@ test("the health check names what is missing and gives no secret away", async ()
   const broken = (await health()).checks.find((c) => c.part === "mailboxes")!;
   assert.match(broken.problems[0], /smtp/);
   assert.ok(!JSON.stringify(broken).includes("zq"));
+});
+
+test("a guessable CRON_SECRET counts as none, and the email finder says what it hands on", async () => {
+  const { api } = await load();
+  const { health } = await import("@/lib/server/growth/orchestrator/health");
+  const part = async (name: string) => (await health()).checks.find((c) => c.part === name)!;
+  assert.equal(api.hasCronSecret(), false);
+  process.env.CRON_SECRET = "fifteen-letters";
+  assert.equal(api.hasCronSecret(), false);
+  assert.equal((await part("schedule")).ok, false);
+  assert.deepEqual((await part("schedule")).problems, ["CRON_SECRET is too short"]);
+  process.env.CRON_SECRET = "sixteen-letters!";
+  assert.equal(api.hasCronSecret(), true);
+  assert.equal((await part("schedule")).ok, true);
+  assert.match((await part("schedule")).setup, /growth-tick/);
+
+  assert.deepEqual((await part("email_finder")).problems, []);
+  process.env.HUNTER_API_KEY = "synthetic-hunter-key";
+  assert.match((await part("email_finder")).problems[0], /Hunter.*privacy notice/);
 });
 
 test("the route works only for the holder of CRON_SECRET", async () => {

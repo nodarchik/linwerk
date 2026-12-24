@@ -1,4 +1,5 @@
-import type { Contact, Email } from "@/lib/growth/types";
+import type { Company, Contact, Email } from "@/lib/growth/types";
+import type { StopChoice } from "./reason-fields";
 
 export { countryName } from "@/lib/admin/words";
 
@@ -15,3 +16,9 @@ export function nameOf(contact: Contact | null): string {
   if (contact.purged_at) return "Details erased";
   return contact.full_name ?? "General mailbox";
 }
+
+/** The person and the company an email was for, for the choice not to contact them again. */
+export const stopChoice = (contact: Contact | null, company: Company | null): StopChoice => ({
+  person: contact && !contact.purged_at ? (contact.full_name ?? contact.email) : null,
+  company: company?.name ?? null,
+});

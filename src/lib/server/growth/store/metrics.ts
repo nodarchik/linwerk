@@ -180,9 +180,13 @@ export interface Pending {
   blocked: number;
   approved: number;
   content: number;
+  /** New lessons, and lessons the coach wants to retire. */
   lessons: number;
   playbooks: number;
+  /** Experiments the coach wants to start, and conclusions it wants to record. */
+  experiments: number;
   handoffs: number;
+  /** Emails that failed and that nobody has set aside. */
   failed: number;
 }
 
@@ -193,18 +197,27 @@ export async function pending(): Promise<Pending> {
       (select count(*)::int from growth.emails where direction = 'out' and status = 'blocked') as blocked,
       (select count(*)::int from growth.emails where direction = 'out' and status = 'approved') as approved,
       (select count(*)::int from growth.content where status = 'pending_approval') as content,
-      (select count(*)::int from growth.lessons where status = 'proposed') as lessons,
+      (select count(*)::int from growth.lessons where status = 'proposed'
+         or (status = 'active' and retire_proposed is not null)) as lessons,
       (select count(*)::int from growth.playbooks where status = 'proposed') as playbooks,
+      (select count(*)::int from growth.experiments where status = 'proposed'
+         or (status = 'running' and proposed_result is not null)) as experiments,
       (select count(*)::int from growth.handoffs where status = 'open') as handoffs,
-      (select count(*)::int from growth.emails where direction = 'out' and status = 'failed') as failed`,
+      (select count(*)::int from growth.emails where direction = 'out' and status = 'failed'
+         and settled_at is null) as failed`,
   );
   return row!;
 }
 
-/** What people changed or refused in the agents' work: the strongest signal the coach has. */
+/** What people changed or refused in the agents' work, and what else stopped it: the strongest signal the coach has. */
 export interface Feedback {
   edited: {
     id: number;
+    /** "sequence" for a first email or a follow-up (see step), "reply" for an answer. */
+    kind: string;
+    step: number | null;
+    /** The agent's own subject; null when it is not on record. */
+    original_subject: string | null;
     subject: string;
     original: string;
     final: string;
@@ -212,46 +225,181 @@ export interface Feedback {
   }[];
   rejected: {
     id: number;
+    kind: string;
+    step: number | null;
     subject: string;
     body: string;
     reason: string | null;
     segment: string | null;
   }[];
+  /** Drafts that the checks or the second reader stopped, with what they objected to. */
+  blocked: {
+    id: number;
+    kind: string;
+    step: number | null;
+    segment: string | null;
+    subject: string;
+    issues: string[];
+  }[];
+  /** People the outreach agent decided not to write to. */
+  skipped: { id: number; segment: string | null; reason: string }[];
+  /** Companies a person marked as lost. */
+  lost: { id: number; segment: string | null; from: string | null; reason: string }[];
   contentEdited: { id: number; channel: string; title: string }[];
   contentRejected: { id: number; channel: string; title: string; reason: string | null }[];
+  /** Published pieces whose results a person has entered. */
+  contentResults: {
+    id: number;
+    channel: string;
+    pillar: string | null;
+    title: string;
+    metrics: Record<string, number>;
+  }[];
 }
 
-export async function feedback(from: Date, limit = 12): Promise<Feedback> {
-  const [edited, rejected, contentEdited, contentRejected] = await Promise.all([
-    q<Feedback["edited"][number]>(
-      `select e.id, e.subject, e.original_body as original, e.body_text as final, c.segment
-       from growth.emails e left join growth.companies c on c.id = e.company_id
-       where e.direction = 'out' and e.updated_at >= $1 and e.original_body is not null
-         and e.status in ('approved', 'sending', 'sent')
-         and position(e.original_body in e.body_text) = 0
-       order by e.updated_at desc limit $2`,
-      [from, limit],
+interface Named {
+  full_name: string | null;
+  first_name: string | null;
+  email: string | null;
+  company: string | null;
+  domain: string | null;
+  /** The full names of everyone on record at the company, where a text is about the company and not one person. */
+  people?: string[] | null;
+}
+
+/** SQL: what a text about a contact `k` or their company `c` may name them by. */
+const NAMED = `k.full_name, k.first_name, k.email, c.name as company, c.domain`;
+
+/** A reason in the words it was given in, without the person and the company it is about: a lesson has no use for them. */
+function withoutNames(text: string, who: Named): string {
+  const plain = text
+    .replace(/[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}/gi, "[address]")
+    .replace(/\bhttps?:\/\/\S+/gi, "[link]");
+  const labels = new Map<string, string>();
+  const label = (name: string | null | undefined, as: string) => {
+    if (name && name.trim().length >= 2) labels.set(name.trim().toLowerCase(), as);
+  };
+  label(who.first_name, "[the person]");
+  for (const name of [who.full_name, ...(who.people ?? [])]) {
+    const [first, ...rest] = name?.trim().split(/\s+/) ?? [];
+    label(name, "[the person]");
+    label(first, "[the person]");
+    // The surname by itself: "Ms Reyes is on leave".
+    label(rest.join(" "), "[the person]");
+  }
+  label(who.company, "[the company]");
+  label(who.domain, "[the company]");
+  if (!labels.size) return plain;
+  // All in one pass and the longest first, so that no name is looked for inside a label already put in.
+  const names = [...labels.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return plain.replace(
+    new RegExp(
+      `\\[(?:address|link)\\]|(?<![\\p{L}\\p{N}])(?:${names.join("|")})(?![\\p{L}\\p{N}])`,
+      "giu",
     ),
-    q<Feedback["rejected"][number]>(
-      `select e.id, e.subject, e.body_text as body, e.reject_reason as reason, c.segment
+    (found) => labels.get(found.toLowerCase()) ?? found,
+  );
+}
+
+const REASON_CHARS = 400;
+
+export async function feedback(from: Date, limit = 12): Promise<Feedback> {
+  const [edited, rejected, blocked, skipped, lost, contentEdited, contentRejected, contentResults] =
+    await Promise.all([
+      q<Feedback["edited"][number]>(
+        // Sending adds the footer to body_text, so from then on what was approved is compared where it is on record.
+        // Without it, a draft counts as edited when the agent's text is no longer in the one that stands.
+        `select e.id, e.kind, e.step, e.original_subject, e.subject, e.original_body as original,
+         coalesce(a.text, e.body_text) as final, c.segment
+       from growth.emails e left join growth.companies c on c.id = e.company_id
+         cross join lateral (select case when e.status = 'approved' then e.body_text else e.approved_body end as text) a
+       where e.direction = 'out' and e.updated_at >= $1 and e.original_body is not null
+         and e.status in ('approved', 'sending', 'sent', 'bounced')
+         and (btrim(e.original_subject) <> btrim(e.subject)
+           or case when a.text is not null then btrim(a.text) <> btrim(e.original_body)
+                   else position(e.original_body in e.body_text) = 0 end)
+       order by e.updated_at desc limit $2`,
+        [from, limit],
+      ),
+      q<Feedback["rejected"][number]>(
+        `select e.id, e.kind, e.step, e.subject, e.body_text as body, e.reject_reason as reason, c.segment
        from growth.emails e left join growth.companies c on c.id = e.company_id
        where e.direction = 'out' and e.status = 'rejected' and e.updated_at >= $1
        order by e.updated_at desc limit $2`,
-      [from, limit],
-    ),
-    q<Feedback["contentEdited"][number]>(
-      `select id, channel, title from growth.content
+        [from, limit],
+      ),
+      q<Omit<Feedback["blocked"][number], "issues"> & Named & { issues: string[] | null }>(
+        `select e.id, e.kind, e.step, c.segment, e.subject, e.guard->'blocks' as issues, ${NAMED}
+       from growth.emails e left join growth.contacts k on k.id = e.contact_id
+         left join growth.companies c on c.id = e.company_id
+       where e.direction = 'out' and e.status = 'blocked' and e.updated_at >= $1
+       order by e.updated_at desc limit $2`,
+        [from, limit],
+      ),
+      q<Feedback["skipped"][number] & Named>(
+        `select v.id, c.segment, left(v.data->>'reason', ${REASON_CHARS}) as reason, ${NAMED}
+       from growth.events v left join growth.contacts k on v.ref_type = 'contact' and k.id = v.ref_id
+         left join growth.companies c on c.id = k.company_id
+       where v.type = 'contact.skipped' and v.created_at >= $1 and v.data->>'reason' <> ''
+       order by v.created_at desc, v.id desc limit $2`,
+        [from, limit],
+      ),
+      q<Feedback["lost"][number] & Named>(
+        `select v.id, c.segment, v.data->>'from' as "from", left(v.data->>'reason', ${REASON_CHARS}) as reason,
+         null as full_name, null as first_name, null as email, c.name as company, c.domain,
+         array(select x.full_name from growth.contacts x where x.company_id = c.id and x.full_name is not null) as people
+       from growth.events v join growth.companies c on v.ref_type = 'company' and c.id = v.ref_id
+       where v.type = 'company.stage' and v.data->>'stage' = 'lost' and v.data->>'reason' <> ''
+         and v.created_at >= $1
+       order by v.created_at desc, v.id desc limit $2`,
+        [from, limit],
+      ),
+      q<Feedback["contentEdited"][number]>(
+        `select id, channel, title from growth.content
        where updated_at >= $1 and original_body is not null and original_body <> body
          and status in ('approved', 'published') order by updated_at desc limit $2`,
-      [from, limit],
-    ),
-    q<Feedback["contentRejected"][number]>(
-      `select id, channel, title, reject_reason as reason from growth.content
+        [from, limit],
+      ),
+      q<Feedback["contentRejected"][number]>(
+        `select id, channel, title, reject_reason as reason from growth.content
        where status = 'rejected' and updated_at >= $1 order by updated_at desc limit $2`,
-      [from, limit],
-    ),
-  ]);
-  return { edited, rejected, contentEdited, contentRejected };
+        [from, limit],
+      ),
+      q<Feedback["contentResults"][number]>(
+        `select id, channel, pillar, title, metrics from growth.content
+       where status = 'published' and metrics <> '{}'::jsonb and updated_at >= $1
+       order by updated_at desc limit $2`,
+        [from, limit],
+      ),
+    ]);
+  return {
+    edited,
+    rejected,
+    blocked: blocked.map((b) => ({
+      id: b.id,
+      kind: b.kind,
+      step: b.step,
+      segment: b.segment,
+      subject: withoutNames(b.subject, b),
+      issues: (b.issues ?? []).slice(0, 6).map((i) => withoutNames(i, b).slice(0, REASON_CHARS)),
+    })),
+    skipped: skipped.map((s) => ({
+      id: s.id,
+      segment: s.segment,
+      reason: withoutNames(s.reason, s),
+    })),
+    lost: lost.map((l) => ({
+      id: l.id,
+      segment: l.segment,
+      from: l.from,
+      reason: withoutNames(l.reason, l),
+    })),
+    contentEdited,
+    contentRejected,
+    contentResults,
+  };
 }
 
 /** Recent replies with the message they answered, for the coach to read. */
@@ -264,7 +412,7 @@ export function replySamples(from: Date, limit = 15) {
     segment: string | null;
   }>(
     `select r.classification, left(r.body_text, 600) as reply, r.subject,
-       (select left(o.body_text, 900) from growth.emails o where o.contact_id = r.contact_id and o.direction = 'out'
+       (select left(coalesce(o.approved_body, o.body_text), 900) from growth.emails o where o.contact_id = r.contact_id and o.direction = 'out'
           and o.status = 'sent' and o.sent_at <= r.received_at order by o.sent_at desc limit 1) as sent,
        c.segment
      from growth.emails r left join growth.companies c on c.id = r.company_id

@@ -19,7 +19,7 @@ test("migrations create the schema once and are safe to run concurrently", async
   const applied = await q<{ id: number }>("select id from growth.migrations order by id");
   assert.deepEqual(
     applied.map((r) => r.id),
-    [1, 2],
+    [1, 2, 3],
   );
 });
 
@@ -185,9 +185,9 @@ test("a lease is held by one caller until it is released or runs out", async () 
   const runs = await import("@/lib/server/growth/store/runs");
   const got = await Promise.all([runs.acquireLease("send", 60), runs.acquireLease("send", 60)]);
   assert.equal(got.filter(Boolean).length, 1);
-  assert.equal(await runs.acquireLease("send", 60), false);
+  assert.equal(await runs.acquireLease("send", 60), null);
   await runs.releaseLease("send");
-  assert.equal(await runs.acquireLease("send", 60), true);
+  assert.ok(await runs.acquireLease("send", 60));
 });
 
 test("runs record their steps, totals and spend", async () => {

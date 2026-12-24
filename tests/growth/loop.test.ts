@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { call, reply, scripted } from "./fake-model";
 import { resetDatabase } from "./helpers";
@@ -264,16 +265,36 @@ test("limits stop a run: turns, time, budget and the kill switch", async () => {
 test("an API failure ends the run as an error and is recorded, not thrown", async () => {
   const { runLoop, base, runs } = await setup();
   let tries = 0;
-  const result = await runLoop({
-    ...(await base()),
-    client: {
-      async send() {
-        tries += 1;
-        throw new Error("socket hang up");
-      },
-    },
-  });
+  const failing = async (err: Error) => {
+    tries = 0;
+    const send = async () => {
+      tries += 1;
+      throw err;
+    };
+    return runLoop({ ...(await base()), client: { send }, retryWaitsMs: [0, 0] });
+  };
+  const result = await failing(new Anthropic.APIConnectionError({ message: "socket hang up" }));
   assert.equal(result.status, "error");
-  assert.equal(tries, 3, "a transport error is retried twice");
+  assert.match(result.error!, /^The model API answered an error: socket hang up/);
+  assert.equal(tries, 3, "a connection error is no answer of the API: it is retried twice");
   assert.equal((await runs.getRun(result.runId))?.status, "error");
+
+  assert.equal((await failing(new Error("a fault of our own"))).status, "error");
+  assert.equal(tries, 1);
+});
+
+test("a trace that cannot be written does not tell the model that its tool failed", async () => {
+  const { runLoop, base, saved } = await setup();
+  const { q } = await import("@/lib/server/growth/db");
+  await q("alter table growth.steps add constraint no_tools check (type <> 'tool') not valid");
+  const model = scripted([
+    reply([call("save_note", { text: "kept", tag: null })]),
+    reply("Saved it."),
+  ]);
+  const result = await runLoop({ ...(await base()), client: model.client });
+  await q("alter table growth.steps drop constraint no_tools");
+  assert.equal(result.status, "ok", result.error);
+  assert.deepEqual(saved, ["kept"]);
+  const [answer] = model.requests[1].messages[2].content as { is_error?: boolean }[];
+  assert.ok(!answer.is_error, "or it would save the note a second time");
 });

@@ -2,6 +2,7 @@ import "server-only";
 import { links } from "@/lib/admin/links";
 import type { GrowthEvent } from "@/lib/growth/types";
 import { q } from "../db";
+import { redact } from "../redact";
 import { listEvents } from "../store/runs";
 
 /** One line of <Timeline>. */
@@ -48,7 +49,8 @@ export async function toActivity(events: GrowthEvent[]): Promise<Activity[]> {
       id: e.id,
       at: e.created_at,
       agent: e.agent,
-      summary: e.summary,
+      // New events are cleaned when they are stored, older ones were not.
+      summary: redact(e.summary),
       href: company ? links.company(company) : (direct ?? null),
     };
   });

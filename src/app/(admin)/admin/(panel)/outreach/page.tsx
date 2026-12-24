@@ -4,7 +4,9 @@ import type { Metadata } from "next";
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { EmptyState } from "@/components/admin/empty-state";
 import { FilterBar, type FilterChoice } from "@/components/admin/filter-bar";
+import { TextField } from "@/components/admin/form-fields";
 import { DraftCard } from "@/components/admin/outreach/draft-card";
+import { DraftSelection } from "@/components/admin/outreach/draft-selection";
 import { EmailRow } from "@/components/admin/outreach/email-row";
 import { SendingBanners, SendingLine, SendingSection } from "@/components/admin/outreach/sending";
 import { PageHeader } from "@/components/admin/page-header";
@@ -17,18 +19,22 @@ import { links } from "@/lib/admin/links";
 import { parseView, viewHref } from "@/lib/admin/view";
 import { requireAdmin } from "@/lib/server/admin-auth";
 import {
-  cleanDrafts,
   countViews,
   describeDrafts,
   EMAIL_FILTERS,
   findEmails,
   heldBack,
+  heldEmails,
+  lineOnUnread,
+  packRefs,
+  refOf,
   sendingState,
+  togetherDrafts,
   variantResults,
   viewOf,
   VIEWS,
-  type DraftRef,
   type OutreachView,
+  type Together,
 } from "@/lib/server/growth/admin/emails";
 import { panelSettings } from "@/lib/server/growth/admin/shell";
 import { approveCleanAction } from "./actions";
@@ -124,14 +130,17 @@ export default async function OutreachPage({ searchParams }: PageProps<"/admin/o
   const cards = which === "approval" || which === "blocked";
   const view = parseView(params, { filters: EMAIL_FILTERS, perPage: cards ? 10 : 25 });
   const settings = await panelSettings();
-  const [{ rows, total }, counts, clean, state, variants] = await Promise.all([
+  const [{ rows, total }, counts, together, state, variants] = await Promise.all([
     findEmails(view),
     countViews(),
-    which === "approval" ? cleanDrafts(view, settings) : [],
+    which === "approval" ? togetherDrafts(view, settings) : null,
     sendingState(settings),
     variantResults(),
   ]);
-  const drafts = cards ? await describeDrafts(rows, settings) : [];
+  const [drafts, held] = await Promise.all([
+    cards ? describeDrafts(rows, settings) : [],
+    heldEmails(rows, settings),
+  ]);
   const filters = FILTERS[which] ?? [TOUCH_FILTER];
   const narrowed = Boolean(view.q) || filters.some((f) => f.name in view.params);
   const pager = <Pager path={PATH} view={view} total={total} />;
@@ -147,8 +156,14 @@ export default async function OutreachPage({ searchParams }: PageProps<"/admin/o
           </>
         }
         actions={
-          clean.length > 0 && (
-            <ApproveClean drafts={clean} total={total} hold={heldBack(settings, false, true)} />
+          together !== null &&
+          together.drafts.length > 0 && (
+            <ApproveTogether
+              {...together}
+              total={total}
+              hold={heldBack(settings, false, true)}
+              line={lineOnUnread(settings)}
+            />
           )
         }
       />
@@ -188,7 +203,7 @@ export default async function OutreachPage({ searchParams }: PageProps<"/admin/o
           {pager}
         </Panel>
       ) : cards ? (
-        <>
+        <DraftSelection drafts={drafts.map((d) => packRefs([refOf(d.email)]))}>
           <ul aria-label={LABELS[which]} className="flex flex-col gap-4">
             {drafts.map((d) => (
               <li key={d.email.id} id={`email-${d.email.id}`}>
@@ -197,12 +212,17 @@ export default async function OutreachPage({ searchParams }: PageProps<"/admin/o
             ))}
           </ul>
           {total > view.perPage && <Panel flush>{pager}</Panel>}
-        </>
+        </DraftSelection>
       ) : (
         <Panel flush>
           <ul aria-label={LABELS[which]}>
             {rows.map((item) => (
-              <EmailRow key={item.email.id} item={item} settings={settings} />
+              <EmailRow
+                key={item.email.id}
+                item={item}
+                settings={settings}
+                held={held.get(item.email.id) ?? null}
+              />
             ))}
           </ul>
           {pager}
@@ -213,46 +233,68 @@ export default async function OutreachPage({ searchParams }: PageProps<"/admin/o
   );
 }
 
-function ApproveClean({
+function ApproveTogether({
   drafts,
+  toRead,
   total,
   hold,
-}: {
-  drafts: DraftRef[];
+  line,
+}: Together & {
   total: number;
   hold: string | null;
+  /** The line about the AI assistant that is added, or null when the settings leave it out. */
+  line: string | null;
 }) {
-  const left = total - drafts.length;
+  const many = plural(drafts.length, "draft", "drafts");
+  const rest = total - drafts.length - toRead;
   return (
     <ConfirmAction
       action={approveCleanAction}
-      hidden={{ drafts: drafts.map((d) => `${d.id}:${d.key}`).join(",") }}
+      hidden={{ drafts: packRefs(drafts) }}
       size="default"
+      variant="outline"
       trigger={
         <>
           <CheckCheck aria-hidden />
-          Approve {plural(drafts.length, "clean draft", "clean drafts")}
+          Approve {plural(drafts.length, "clean draft", "clean drafts")} unread
         </>
       }
       confirm={{
-        title: `Approve ${plural(drafts.length, "draft", "drafts")} without reading each?`,
+        title: `Approve ${many} that nobody has read?`,
         description: (
-          <>
+          <div className="flex flex-col gap-2">
             <p>
-              They passed every check without a warning.{" "}
+              They passed every check without a warning, but the checks do not judge whether an
+              email makes sense to the person who gets it.{" "}
               {hold ?? "They go out in the recipients' working hours, within the daily limits."}
             </p>
-            {left > 0 && (
-              <p className="mt-2">
-                {plural(left, "draft stays", "drafts stay")} for you to read: with a warning, an
-                answer to a reply, a country whose rules want each email judged, or a recipient who
-                may not be written to.
+            {line && <p>Because nobody read them, each starts with this line: “{line}”</p>}
+            {toRead > 0 && (
+              <p>
+                {plural(toRead, "clean draft is", "clean drafts are")} left out, because the rule
+                for the recipient&apos;s country asks a person to read each one.
               </p>
             )}
-          </>
+            {rest > 0 && (
+              <p>
+                {plural(rest, "more stays", "more stay")} for you to read as well: with a warning,
+                with something to correct, an answer to a reply, or for somebody who may not be
+                written to.
+              </p>
+            )}
+          </div>
         ),
-        label: `Approve ${plural(drafts.length, "draft", "drafts")}`,
+        label: `Approve ${many}`,
       }}
-    />
+    >
+      <TextField
+        name="typed"
+        label={`Type ${drafts.length} to confirm that ${drafts.length === 1 ? "it goes" : "they go"} out unread`}
+        inputMode="numeric"
+        autoComplete="off"
+        required
+        maxLength={5}
+      />
+    </ConfirmAction>
   );
 }

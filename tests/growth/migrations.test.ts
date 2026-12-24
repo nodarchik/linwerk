@@ -10,7 +10,7 @@ after(async () => {
   await getPool().end();
 });
 
-test("a database that stopped at migration 1 gets migration 2 and keeps its rows", async () => {
+test("a database that stopped at migration 1 gets the later ones and keeps its rows", async () => {
   const { MIGRATIONS } = await import("@/lib/server/growth/schema");
   const { getPool } = await import("@/lib/server/db");
   const pool = getPool();
@@ -32,7 +32,7 @@ test("a database that stopped at migration 1 gets migration 2 and keeps its rows
   const applied = await q<{ id: number }>("select id from growth.migrations order by id");
   assert.deepEqual(
     applied.map((r) => r.id),
-    [1, 2],
+    [1, 2, 3],
   );
   assert.deepEqual(await q("select approved_by, attempts from growth.emails"), [
     { approved_by: null, attempts: 0 },

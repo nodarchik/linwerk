@@ -22,6 +22,7 @@ export interface FoundEmail {
   /** The finder's confidence, 0 to 100. */
   score: number;
   status: "valid" | "risky" | "unverified";
+  /** The public page where the address was seen. */
   source: string;
 }
 
@@ -50,8 +51,9 @@ const statusOf = (s: unknown): FoundEmail["status"] =>
 
 /**
  * Looks up a named person's business address with Hunter (optional: needs HUNTER_API_KEY). Hunter builds its index
- * from addresses published on the web and says where each was seen, which is what lets us name the source to the
- * person if they ask.
+ * from addresses published on the web and usually says where each was seen, which is what lets us name the source to the
+ * person if they ask. An address for which it names no page is one it worked out from a pattern, and we promise not to
+ * use those: it counts as not found.
  */
 export async function findEmail(
   domain: string,
@@ -60,23 +62,16 @@ export async function findEmail(
 ): Promise<FoundEmail | null> {
   const data = await hunter("email-finder", { domain, first_name: firstName, last_name: lastName });
   const email = typeof data?.email === "string" ? data.email.toLowerCase() : "";
-  if (!email) return null;
+  const sources = Array.isArray(data?.sources) ? (data.sources as { uri?: unknown }[]) : [];
+  const source = sources
+    .map((s) => s?.uri)
+    .find((uri) => typeof uri === "string" && /^https?:/.test(uri));
+  if (!email || typeof source !== "string") return null;
   const verification = data?.verification as { status?: unknown } | undefined;
-  const sources = Array.isArray(data?.sources) ? (data.sources as { uri?: string }[]) : [];
   return {
     email,
     score: typeof data?.score === "number" ? data.score : 0,
     status: statusOf(verification?.status),
-    source: sources.find((s) => typeof s.uri === "string")?.uri ?? "https://hunter.io",
+    source,
   };
-}
-
-/** Checks one address with Hunter. Null when no finder is configured. */
-export async function verifyEmail(email: string): Promise<"valid" | "risky" | "invalid" | null> {
-  const data = await hunter("email-verifier", { email });
-  if (!data) return null;
-  if (data.status === "valid") return "valid";
-  if (data.status === "invalid" || data.status === "disposable" || data.result === "undeliverable")
-    return "invalid";
-  return "risky";
 }

@@ -1,11 +1,18 @@
 import "server-only";
+import { PHASE_PRODUCTION_BUILD } from "next/constants";
 import { ARTICLES, getArticle, type Article } from "@/data/articles";
-import type { ArticleBlock, ContentItem } from "@/lib/growth/types";
+import type { ArticleBlock, ContentItem, ContentSource } from "@/lib/growth/types";
 import { hasDatabase } from "../db";
 import { publishedPost, publishedPosts } from "./store/content";
 
-/* What the public blog shows: the articles built into the site plus the ones published from the growth
-   database. The database is optional here: without it, or when it fails, the built-in ones remain. */
+/*
+ * What the public blog shows: the articles built into the site plus the ones published from the growth database.
+ *
+ * The database is optional: without one the built-in articles are all there is. One that is set but fails is another
+ * matter. Next keeps the last good copy of a page when a refresh throws, and replaces it when the refresh succeeds, so
+ * a list without the published articles would take them off the site for an hour. The readers here therefore throw;
+ * only articlesInAnyCase() does not, for pages that must open whatever happens.
+ */
 
 const COVERS = ["/blog/agency-launch.webp", "/blog/going-digital.webp"];
 /** A database that does not answer must not hold a public page open. */
@@ -19,27 +26,33 @@ const DATE = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Asia/Tbilisi",
 });
 
-let warnedAt = 0;
-
-async function read<T>(query: () => Promise<T>, fallback: T): Promise<T> {
-  if (!hasDatabase()) return fallback;
+async function inTime<T>(query: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("timed out")), READ_TIMEOUT_MS);
+    timer = setTimeout(
+      () => reject(new Error("The database did not answer in time")),
+      READ_TIMEOUT_MS,
+    );
   });
   try {
-    return await Promise.race([query(), timeout]);
-  } catch (err) {
-    if (Date.now() - warnedAt > WARN_EVERY_MS) {
-      warnedAt = Date.now();
-      const why = err instanceof Error ? err.message : String(err);
-      console.warn(`Blog: showing the built-in articles only, the database failed: ${why}`);
-    }
-    return fallback;
+    return await Promise.race([query, timeout]);
   } finally {
     clearTimeout(timer);
   }
 }
+
+let warnedAt = 0;
+
+function warn(err: unknown) {
+  if (Date.now() - warnedAt < WARN_EVERY_MS) return;
+  warnedAt = Date.now();
+  const why = err instanceof Error ? err.message : String(err);
+  console.warn(`Blog: showing the built-in articles only, the database failed: ${why}`);
+}
+
+/** The form of every address an article can be published under. The database is not asked about any other. */
+export const isSlug = (slug: string) =>
+  slug.length <= 70 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug);
 
 /** The same cover every time for the same article. */
 function cover(slug: string) {
@@ -79,17 +92,57 @@ export function articleFromContent(item: ContentItem): Article {
   };
 }
 
-/** Every article, newest first. */
-export async function listArticles(): Promise<Article[]> {
-  const posts = await read(publishedPosts, []);
+function withBuiltIn(posts: ContentItem[]): Article[] {
   const own = posts.filter((post) => post.slug && !getArticle(post.slug)).map(articleFromContent);
   const day = (article: Article) => Date.parse(`${article.date} UTC`);
   return [...ARTICLES, ...own].sort((a, b) => day(b) - day(a));
 }
 
-export async function findArticle(slug: string): Promise<Article | undefined> {
+/** Every article, newest first. Throws when the database is set and fails. */
+export async function listArticles(): Promise<Article[]> {
+  if (!hasDatabase()) return withBuiltIn([]);
+  try {
+    return withBuiltIn(await inTime(publishedPosts()));
+  } catch (err) {
+    // A build has no older copy to keep, and a database fault must not stop the site from being deployed.
+    if (process.env.NEXT_PHASE !== PHASE_PRODUCTION_BUILD) throw err;
+    warn(err);
+    return withBuiltIn([]);
+  }
+}
+
+/** The same list, but the built-in articles alone when the database fails: for a page that has other things to show. */
+export async function articlesInAnyCase(): Promise<Article[]> {
+  try {
+    return await listArticles();
+  } catch (err) {
+    warn(err);
+    return withBuiltIn([]);
+  }
+}
+
+export interface Post {
+  article: Article;
+  /** Only articles from the database declare any. */
+  sources: ContentSource[];
+  publishedAt: Date;
+}
+
+/**
+ * One article, or undefined when there is none. A database that fails throws here instead of counting as "no such
+ * article": a 404 made of that would be cached over a page that exists.
+ */
+export async function findPost(slug: string): Promise<Post | undefined> {
   const builtIn = getArticle(slug);
-  if (builtIn) return builtIn;
-  const post = await read(() => publishedPost(slug), null);
-  return post ? articleFromContent(post) : undefined;
+  if (builtIn) {
+    return { article: builtIn, sources: [], publishedAt: new Date(`${builtIn.date} UTC`) };
+  }
+  if (!isSlug(slug) || !hasDatabase()) return undefined;
+  const post = await inTime(publishedPost(slug));
+  if (!post) return undefined;
+  return {
+    article: articleFromContent(post),
+    sources: post.sources,
+    publishedAt: post.published_at ?? post.created_at,
+  };
 }

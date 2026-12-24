@@ -371,7 +371,7 @@ test("without a submitted report the key numbers are stored and mailed, and a la
   assert.equal(rows[0].period_start?.getTime(), DAY_START.getTime());
   const body = rows[0].body_md;
   assert.match(body, /written summary could not be produced/);
-  assert.match(body, /upstream said no to \[removed\]/);
+  assert.match(body, /upstream said no to \[hidden\]/);
   assert.match(body, /Email drafts to approve: 2 \(\[open\]\(\/admin\/outreach\)\)/);
   assert.match(body, /drafted: 4, sent: 2 \(1 as a dry run\)/);
   assert.match(body, /Outreach: runs 1, finished 0, stopped by a limit 0, failed 1, spend \$0\.50/);
@@ -679,7 +679,7 @@ test("no tool and no task shows a secret, even one an error message quoted", asy
   const { task, results } = await readEverything(first.company);
   const daily = await (await chief()).dailyReportRun(await settingsNow(), NOW);
   const everything = [task, daily!.task, daily!.system, ...results].join("\n");
-  assert.match(everything, /535 rejected \[removed\] and \[removed\] and \[removed\]/);
+  assert.match(everything, /535 rejected \[hidden\] and \[hidden\] and \[hidden\]/);
   for (const secret of [
     SMTP_PASSWORD,
     API_KEY,
@@ -723,4 +723,100 @@ test("the daily breakdown covers exactly the days asked for", async () => {
     ],
   );
   assert.equal(out.totals.model_spend_usd, 3);
+});
+
+test("a report may link only to the panel and to hosts the system itself names", async () => {
+  const people = await seed();
+  const { q } = await import("@/lib/server/growth/db");
+  const { logEvent } = await import("@/lib/server/growth/store/runs");
+  // What a stranger wrote reaches the facts, but does not make a host trustworthy.
+  await logEvent("email.reply", "Reply from Test Person 1: see https://evil.example/login", {
+    refType: "contact",
+    refId: people[0].contact,
+  });
+  await q(
+    "update growth.events set created_at = '2026-03-09T12:00:00Z' where type = 'email.reply'",
+  );
+  const { dailyReportRun } = await chief();
+  const plan = await dailyReportRun(await settingsNow(), NOW, outbox().send);
+  const submit = (markdown: string) => reply([call("submit_report", { ...REPORT, markdown })]);
+  const refused = [
+    "[open the inbox](https://linwerk-admin.evil.example/sign-in)",
+    "[open the inbox](https://evil.example/login)",
+    "[the inbox](//evil.example)",
+    "[write](mailto:x@evil.example)",
+    "See https://evil.example/login today",
+    "[x](https://linwerk.com@evil.example/)",
+  ];
+  const fine =
+    "In [the inbox](/admin/inbox) and [the panel](https://linwerk.com/admin): Acme.io wrote from evil.example.";
+  const model = scripted([...refused.map(submit), submit(fine), reply("Submitted.")]);
+  await carryOut(plan!, model.client);
+  assert.match(JSON.stringify(taskOf(model.requests[0])), /evil\.example/);
+  const answers = model.requests
+    .slice(1)
+    .map((r) => (r.messages.at(-1)!.content as { is_error?: boolean; content: string }[])[0]);
+  answers.slice(0, refused.length).forEach((a, i) => {
+    assert.equal(a.is_error, true, refused[i]);
+    assert.match(a.content, /only to pages of the panel/);
+  });
+  const { listReports } = await reports();
+  const [stored] = await listReports();
+  assert.equal(stored.body_md, fine);
+});
+
+test("an answer to a question obeys the same rule", async () => {
+  const { askRun } = await chief();
+  const { addReport, getReport } = await reports();
+  const ask = await addReport({ kind: "ask", title: "Q", question: "Who wrote?", body_md: "" });
+  const plan = await askRun(await settingsNow(), ask.id);
+  const answer = (markdown: string) => reply([call("submit_answer", { title: "A", markdown })]);
+  const model = scripted([
+    answer("[Sign in](https://evil.example/)"),
+    answer("One did."),
+    reply("."),
+  ]);
+  await carryOut(plan!, model.client);
+  assert.equal((await getReport(ask.id))?.body_md, "One did.");
+  assert.match(JSON.stringify(model.requests[1].messages.at(-1)), /is_error/);
+
+  // Refused, and then said in the closing words, which stand in for an answer that was not handed in. The question
+  // itself may name an address.
+  const closing = async (words: string) => {
+    const question = "What is https://asked.example/ about?";
+    const row = await addReport({ kind: "ask", title: question, question, body_md: "" });
+    await carryOut((await askRun(await settingsNow(), row.id))!, scripted([reply(words)]).client);
+    return (await getReport(row.id))!.body_md;
+  };
+  assert.match(await closing("[Sign in](https://evil.example/)"), /^This question could not be/);
+  assert.equal(await closing("See [the inbox](/admin/inbox)."), "See [the inbox](/admin/inbox).");
+});
+
+test("a repeated error is one line of the day and does not push out the rest", async () => {
+  const { q } = await import("@/lib/server/growth/db");
+  await q(
+    `insert into growth.events (type, summary, created_at)
+       select 'mailbox.error', 'Could not read the mailbox: error ' || n,
+              timestamptz '2026-03-09T05:00:00Z' + make_interval(mins => n * 5)
+       from generate_series(1, 100) n`,
+  );
+  await q(
+    `insert into growth.events (type, summary, created_at)
+     select 'job.skipped', 'Nothing to do for ' || chr(64 + n), '2026-03-09T18:00:00Z' from generate_series(1, 20) n`,
+  );
+  await q(
+    `insert into growth.events (type, summary, created_at)
+     values ('sending.paused', 'Sending paused itself', '2026-03-09T04:00:00Z')`,
+  );
+  const { dailyReportRun } = await chief();
+  const plan = await dailyReportRun(await settingsNow(), NOW, outbox().send);
+  const d = dataOf(plan!.task) as unknown as {
+    notable_events_yesterday: { type: string; times?: number; first_at?: string }[];
+  };
+  const of = (type: string) => d.notable_events_yesterday.filter((e) => e.type === type);
+  assert.equal(of("sending.paused").length, 1);
+  assert.equal(of("mailbox.error").length, 1);
+  assert.equal(of("mailbox.error")[0].times, 100);
+  assert.equal(of("mailbox.error")[0].first_at, "2026-03-09 09:05");
+  assert.equal(of("job.skipped").length, 8);
 });

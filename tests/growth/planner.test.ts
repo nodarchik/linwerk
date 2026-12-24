@@ -12,13 +12,19 @@ after(async () => {
 beforeEach(async () => {
   const { q } = await import("@/lib/server/growth/db");
   await q(
-    `truncate growth.jobs, growth.runs, growth.steps, growth.companies, growth.kv restart identity cascade`,
+    `truncate growth.jobs, growth.runs, growth.steps, growth.companies, growth.content, growth.kv restart identity cascade`,
   );
 });
 
 const planner = () => import("@/lib/server/growth/orchestrator/planner");
 const settingsWith = (over: unknown = {}): Settings => mergeSettings(DEFAULT_SETTINGS, over);
-const idle = { busy: [], toEnrich: false, lastSegment: null };
+const nothing = { have: 0, tries: 0 };
+const idle = {
+  busy: [],
+  toEnrich: false,
+  lastSegment: null,
+  week: { plan: nothing, blog: nothing, linkedin: nothing },
+};
 
 /** Tbilisi is at UTC+4 all year: 09:30 there is 05:30Z. 2026-12-21 is a Monday. */
 const tbilisi = (day: string, time: string) => new Date(`${day}T${time}:00+04:00`);
@@ -47,6 +53,7 @@ test("a weekday has the slots the settings ask for, at local times", async () =>
   const { slotsOn } = await planner();
   const times = (day: string, s: Settings) =>
     slotsOn(day, s)
+      .filter((x) => !x.extra)
       .map((x) => `${clock(x.at, s.timezone).slice(11)} ${x.agent}/${x.kind}`)
       .sort();
 
@@ -73,7 +80,6 @@ test("a weekday has the slots the settings ask for, at local times", async () =>
     "07:00 chief/daily",
     "07:00 outreach/draft",
     "08:30 marketing/plan",
-    "10:00 marketing/linkedin",
     "11:00 outreach/draft",
     "15:00 outreach/draft",
   ]);
@@ -85,21 +91,122 @@ test("a weekday has the slots the settings ask for, at local times", async () =>
   ]);
 });
 
-test("content days follow the weekly quotas", async () => {
+test("content days follow the weekly quotas, and posts come after the article", async () => {
   const { slotsOn } = await planner();
   const week = Array.from({ length: 7 }, (_, i) => `2026-12-${21 + i}`);
-  const days = (kind: string, marketing: Partial<Settings["marketing"]>) =>
+  const days = (kind: string, marketing: Partial<Settings["marketing"]>, extra = false) =>
     week.flatMap((day, i) =>
-      slotsOn(day, settingsWith({ marketing })).some((s) => s.kind === kind) ? [i + 1] : [],
+      slotsOn(day, settingsWith({ marketing })).some((s) => s.kind === kind && !!s.extra === extra)
+        ? [i + 1]
+        : [],
     );
   assert.deepEqual(days("blog", { blogPerWeek: 1 }), [2]);
   assert.deepEqual(days("blog", { blogPerWeek: 2 }), [2, 4]);
-  assert.deepEqual(days("linkedin", { linkedinPerWeek: 3 }), [1, 3, 5]);
+  // One article, on Tuesday: every post that fits follows it.
+  assert.deepEqual(days("linkedin", { linkedinPerWeek: 1 }), [3]);
+  assert.deepEqual(days("linkedin", { linkedinPerWeek: 2 }), [3, 5]);
+  assert.deepEqual(days("linkedin", { linkedinPerWeek: 3 }), [3, 4, 5]);
+  assert.deepEqual(days("linkedin", { linkedinPerWeek: 4 }), [1, 3, 4, 5]);
   assert.deepEqual(days("linkedin", { linkedinPerWeek: 7 }), [1, 2, 3, 4, 5, 6, 7]);
   assert.deepEqual(days("linkedin", { linkedinPerWeek: 40 }), [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(days("linkedin", { linkedinPerWeek: 3, blogPerWeek: 3 }), [2, 4, 5]);
+  assert.deepEqual(days("linkedin", { linkedinPerWeek: 3, blogPerWeek: 0 }), [1, 3, 5]);
   assert.deepEqual(days("plan", {}), [1]);
   assert.deepEqual(days("plan", { blogPerWeek: 0, linkedinPerWeek: 0 }), []);
   assert.deepEqual(days("blog", { blogPerWeek: 0 }), []);
+  // The other workdays from the first planned one on are there for a second go.
+  assert.deepEqual(days("plan", {}, true), [2, 3, 4, 5]);
+  assert.deepEqual(days("blog", { blogPerWeek: 1 }, true), [3, 4, 5]);
+  assert.deepEqual(days("blog", { blogPerWeek: 0 }, true), []);
+});
+
+test("an article that was not written is tried again on later days, three times a week at most", async () => {
+  const { planJobs } = await planner();
+  const { q } = await import("@/lib/server/growth/db");
+  const s = settingsWith({ marketing: { linkedinPerWeek: 0 } });
+  /** What the marketing agent is given at 9:01 of a day in December, and how its jobs end. */
+  const on = async (day: number, status = "done") => {
+    const at = (time: string) => tbilisi(`2026-12-${day}`, time);
+    const kinds: string[] = [];
+    for (const time of ["09:01", "09:06", "12:30"]) {
+      const jobs = (await planJobs(s, at(time))).filter((j) => j.kind === "blog");
+      kinds.push(...jobs.map((j) => j.kind));
+      await q("update growth.jobs set status = $1, created_at = $2 where status = 'queued'", [
+        status,
+        at(time),
+      ]);
+    }
+    return kinds.length;
+  };
+  assert.equal(await on(21), 0, "Monday has no article");
+  assert.equal(await on(22), 1, "once a day, however often the tick comes");
+  assert.equal(await on(23, "failed"), 1, "the run on Tuesday ended with nothing saved");
+  assert.equal(await on(24), 1);
+  assert.equal(await on(25), 0, "three tries are enough");
+  assert.equal(await on(29), 1, "a new week starts afresh");
+  // This time it was written.
+  await q(
+    `insert into growth.content (channel, status, title, body, created_at)
+     values ('blog', 'pending_approval', 'Test article', '[]', '2026-12-29T06:00:00Z')`,
+  );
+  assert.equal(await on(30), 0);
+  await q("update growth.content set status = 'rejected'");
+  assert.equal(await on(31), 1, "a rejected article is replaced");
+});
+
+test("a plan without ideas is made again, and one that was not needed is not", async () => {
+  const { planJobs } = await planner();
+  const { q } = await import("@/lib/server/growth/db");
+  const { createRun, finishRun } = await import("@/lib/server/growth/store/runs");
+  const s = settingsWith();
+  const plans = async (day: number) => {
+    const at = tbilisi(`2026-12-${day}`, "08:31");
+    const [job] = (await planJobs(s, at)).filter((j) => j.kind === "plan");
+    await q("update growth.jobs set status = 'done', created_at = $1 where status = 'queued'", [
+      at,
+    ]);
+    return job ?? null;
+  };
+  /** The run of a plan job, with this many ideas saved. */
+  const ran = async (job: Job | null, ideas: number) => {
+    assert.ok(job);
+    const run = await createRun({
+      jobId: job.id,
+      agent: "marketing",
+      kind: "plan",
+      trigger: "schedule",
+      model: "m",
+      title: "t",
+    });
+    await finishRun(run.id, { status: "ok", stats: ideas ? { ideas_saved: ideas } : {} });
+    await q("update growth.runs set started_at = $1 where id = $2", [
+      tbilisi("2026-12-21", "08:31"),
+      run.id,
+    ]);
+  };
+  await ran(await plans(21), 0);
+  await ran(await plans(22), 4);
+  assert.equal(await plans(23), null);
+  // The week after, enough ideas were open on Monday, so the job asked no model.
+  assert.ok(await plans(28));
+  assert.equal(await plans(29), null);
+});
+
+test("each post has its own day and number", async () => {
+  const { planDue } = await planner();
+  const at = (day: number, have: number, tries: number) =>
+    planDue(settingsWith(), tbilisi(`2026-12-${day}`, "10:01"), {
+      ...idle,
+      week: { plan: { have: 1, tries: 1 }, blog: { have: 1, tries: 1 }, linkedin: { have, tries } },
+    })
+      .filter((j) => j.agent === "marketing")
+      .map((j) => [j.kind, j.payload]);
+  assert.deepEqual(at(22, 0, 0), [], "none before the article");
+  assert.deepEqual(at(23, 0, 0), [["linkedin", { slot: 1 }]]);
+  assert.deepEqual(at(24, 1, 1), [["linkedin", { slot: 2 }]]);
+  assert.deepEqual(at(24, 2, 1), [], "one was written by hand; it counts");
+  assert.deepEqual(at(25, 1, 2), [["linkedin", { slot: 3 }]]);
+  assert.deepEqual(at(25, 0, 5), []);
 });
 
 test("what is due depends on the clock and the zone", async () => {
@@ -208,6 +315,25 @@ test("a scout slot researches imported companies while there are any", async () 
   const [enrich] = scout({ toEnrich: true });
   assert.equal(enrich.kind, "enrich");
   assert.equal(enrich.dedupeKey, prospect.dedupeKey, "both kinds use the same slot");
+});
+
+test("companies worth a second look take turns with the search for new ones, and imported ones go first", async () => {
+  const { planJobs } = await planner();
+  const { upsertCompany } = await import("@/lib/server/growth/store/crm");
+  const { q } = await import("@/lib/server/growth/db");
+  // Researched, but the rule for the United Kingdom asks for a legal form and none is on record.
+  const known = { country: "GB", fit_score: 90, qualify: true };
+  await upsertCompany({ name: "Known", domain: "known.example", ...known });
+  const scoutAt = async (time: string) => {
+    const jobs = await planJobs(settingsWith(), tbilisi("2026-12-22", time));
+    await q("update growth.jobs set status = 'done'");
+    return jobs.filter((j) => j.agent === "scout").map((j) => j.kind);
+  };
+  assert.deepEqual(await scoutAt("06:01"), ["enrich"]);
+  assert.deepEqual(await scoutAt("09:31"), ["prospect"]);
+  assert.deepEqual(await scoutAt("13:01"), ["enrich"]);
+  await upsertCompany({ name: "Imported", domain: "imported.example", country: "US" });
+  assert.deepEqual(await scoutAt("16:31"), ["enrich"]);
 });
 
 test("nothing is queued on top of a job that is still waiting or running", async () => {

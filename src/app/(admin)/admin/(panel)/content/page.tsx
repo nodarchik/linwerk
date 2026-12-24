@@ -1,7 +1,17 @@
-import { Archive, CalendarClock, FileCheck, Lightbulb, Send, type LucideIcon } from "lucide-react";
+import {
+  Archive,
+  CalendarClock,
+  CircleX,
+  FileCheck,
+  Lightbulb,
+  PencilLine,
+  Send,
+  type LucideIcon,
+} from "lucide-react";
 import type { Metadata } from "next";
 import { ContentTable } from "@/components/admin/content/content-table";
 import { IdeaList } from "@/components/admin/content/idea-list";
+import { VIEW_LABELS } from "@/components/admin/content/labels";
 import { EmptyState } from "@/components/admin/empty-state";
 import { FilterBar } from "@/components/admin/filter-bar";
 import { PageHeader } from "@/components/admin/page-header";
@@ -23,40 +33,45 @@ import { panelSettings } from "@/lib/server/growth/admin/shell";
 
 export const metadata: Metadata = { title: "Content" };
 
-const VIEWS: Record<
-  ContentView,
-  { label: string; icon: LucideIcon; emptyTitle: string; emptyText: string }
-> = {
+const VIEWS: Record<ContentView, { icon: LucideIcon; emptyTitle: string; emptyText: string }> = {
   approve: {
-    label: "Needs approval",
     icon: FileCheck,
     emptyTitle: "Nothing needs approval",
     emptyText:
       "Articles and LinkedIn posts appear here when the marketing agent has written them, on their weekdays.",
   },
+  drafts: {
+    icon: PencilLine,
+    emptyTitle: "No drafts",
+    emptyText:
+      "Pieces that are not finished appear here. The marketing agent hands in finished ones.",
+  },
   ideas: {
-    label: "Ideas",
     icon: Lightbulb,
     emptyTitle: "No open ideas",
     emptyText: "The marketing agent fills this list when it plans the week, on Monday at 08:30.",
   },
   approved: {
-    label: "Approved",
     icon: CalendarClock,
     emptyTitle: "Nothing is waiting to be published",
     emptyText: "Approved pieces wait here until they are published.",
   },
   published: {
-    label: "Published",
     icon: Send,
     emptyTitle: "Nothing published yet",
     emptyText: "Articles on the website and posts that went out on LinkedIn appear here.",
   },
   rejected: {
-    label: "Rejected",
-    icon: Archive,
+    icon: CircleX,
     emptyTitle: "Nothing rejected",
-    emptyText: "Pieces you reject appear here with your reason. The coach learns from it.",
+    emptyText:
+      "Pieces you reject appear here with your reason. The coach learns from it. You can bring them back.",
+  },
+  archived: {
+    icon: Archive,
+    emptyTitle: "Nothing archived",
+    emptyText:
+      "Pieces you archive and ideas you discard appear here, and so do ideas once they are written. You can bring them back.",
   },
 };
 
@@ -94,7 +109,7 @@ export default async function ContentPage({ searchParams }: PageProps<"/admin/co
         current={data.view}
         tabs={CONTENT_VIEWS.map((v) => ({
           value: v,
-          label: VIEWS[v].label,
+          label: VIEW_LABELS[v],
           // The views sort by different dates, so the order does not carry over.
           href: viewHref(links.content, view.params, {
             view: v === "approve" ? null : v,
@@ -115,10 +130,16 @@ export default async function ContentPage({ searchParams }: PageProps<"/admin/co
           },
         ]}
       />
+      {data.view === "ideas" && data.rows.length > 0 && (
+        <p className="max-w-prose text-sm text-muted-foreground">
+          The writer takes the first idea for a channel. It passes one over only for a reason, such
+          as facts it cannot find, and then says so in the closing summary of its run.
+        </p>
+      )}
       <Panel flush>
         {data.view === "ideas" ? (
           data.rows.length ? (
-            <IdeaList ideas={data.rows} pillarName={pillarName} />
+            <IdeaList ideas={data.rows} view={view} pillarName={pillarName} />
           ) : (
             empty
           )

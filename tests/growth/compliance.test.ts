@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { judgeRecipient, senderProblems, type RecipientFacts } from "@/lib/growth/compliance";
+import {
+  closedReason,
+  countryCode,
+  judgeRecipient,
+  senderProblems,
+  usableChannel,
+  type RecipientFacts,
+} from "@/lib/growth/compliance";
 import {
   COUNTRY_RULES,
   FREE_MAIL,
@@ -77,7 +84,7 @@ test("with the setting off every address that is not a general mailbox is blocke
     for (const contact of [{}, { email: "jane@acme.example", email_kind: "role" as const }]) {
       assert.match(
         why(facts(country, { contact }), defaults),
-        /outreach\.namedContacts is off/,
+        /"Contacting named people" is switched off in Settings/,
         `${country}`,
       );
     }
@@ -406,4 +413,78 @@ test("a missing sender name or postal address is listed", () => {
     sender: { name: "Test Sender", postalAddress: "1 Test Street" },
   });
   assert.deepEqual(senderProblems(full), []);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Which countries are open at all
+
+test("a country is open as far as the table, its region and the setting for people allow", () => {
+  const everywhere = mergeSettings(defaults, { regions: { OTHER: true } });
+  const noUk = mergeSettings(settings, { regions: { UK: false } });
+  const cases: [string | null, Settings, ReturnType<typeof usableChannel>][] = [
+    ["US", settings, "email"],
+    ["us", settings, "email"],
+    ["US", defaults, "general_mailbox"],
+    ["BE", settings, "general_mailbox"],
+    ["BE", defaults, "general_mailbox"],
+    ["DE", settings, "linkedin"],
+    ["DE", defaults, null],
+    ["SA", defaults, null],
+    ["GB", noUk, null],
+    // Nobody has checked these: the region is off, and with it on the cautious default blocks email.
+    ["ZZ", defaults, null],
+    [null, settings, null],
+    ["ZZ", everywhere, null],
+    ["ZZ", allRegions, "linkedin"],
+  ];
+  for (const [country, s, channel] of cases)
+    assert.equal(usableChannel(country, s), channel, `${country}`);
+  assert.match(closedReason("DE", defaults), /^Germany is closed: no unsolicited email/);
+  assert.match(closedReason("GB", noUk), /^United Kingdom is in a region that is switched off/);
+  assert.match(closedReason(null, settings), /^An unknown country is in a region.*Everywhere else/);
+});
+
+test("the everyday codes for the United Kingdom and Greece are the ones of the table", () => {
+  assert.deepEqual([" uk ", "EL", "gb", "", null].map(countryCode), ["GB", "GR", "GB", null, null]);
+});
+
+test("an open country and an allowed recipient are the same decision", () => {
+  for (const s of [defaults, settings, allRegions]) {
+    for (const country of [...Object.keys(COUNTRY_RULES), "EE", "ZZ"]) {
+      const mailbox = judgeRecipient(facts(country, { contact: general }), s).ok;
+      const person = judgeRecipient(facts(country), s).ok;
+      const channel = usableChannel(country, s);
+      assert.equal(mailbox, channel === "email" || channel === "general_mailbox", country);
+      assert.equal(person, channel === "email", country);
+    }
+  }
+});
+
+test("a company that asked for it gets no more of a sequence, but an answer to its own message", () => {
+  const stopped = { outreach_stopped_at: new Date() };
+  for (const step of [0, 1])
+    assert.match(why(facts("US", { step, company: stopped })), /this company has been stopped/);
+  const reply = { isReply: true, company: stopped };
+  assert.equal(why(facts("US", { ...reply, contact: { status: "replied" } })), "");
+  assert.match(why(facts("US", { ...reply, contact: { status: "unsubscribed" } })), /not to be/);
+});
+
+test("no message names a setting by its name in the code", () => {
+  const seen = new Set<string>();
+  for (const s of [defaults, settings, mergeSettings(settings, { regions: { US: false } })]) {
+    for (const country of [...Object.keys(COUNTRY_RULES), "ZZ", null]) {
+      for (const over of [{}, { contact: general }, { step: 9 }, { company: { fit_score: 1 } }]) {
+        const v = judgeRecipient(facts(country, over), s);
+        for (const m of [...v.blocks, ...v.warnings, closedReason(country, s)]) seen.add(m);
+      }
+    }
+  }
+  assert.ok(seen.size > 10);
+  // The names of settings are written likeThis or like.this; "ePrivacy" is a word of the law.
+  for (const message of seen)
+    assert.doesNotMatch(
+      message.replaceAll("ePrivacy", ""),
+      /\b[a-z]+[A-Z]\w*\b|\b(?:settings|outreach|sending)\.\w/,
+      message,
+    );
 });

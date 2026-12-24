@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, test } from "node:test";
+import type { Settings } from "@/lib/growth/settings";
+import type { Job } from "@/lib/growth/types";
+import type { RunPlan } from "@/lib/server/growth/agents/shared";
+import { resetDatabase } from "./helpers";
+
+const load = async () => ({
+  ...(await import("@/lib/server/growth/agents/registry")),
+  crm: await import("@/lib/server/growth/store/crm"),
+  runs: await import("@/lib/server/growth/store/runs"),
+  settings: await import("@/lib/server/growth/store/settings"),
+  db: await import("@/lib/server/growth/db"),
+});
+
+before(resetDatabase);
+beforeEach(async () => {
+  const { db } = await load();
+  await db.q(`truncate growth.companies, growth.contacts, growth.emails, growth.runs, growth.events, growth.content,
+    growth.suppressions, growth.settings restart identity cascade`);
+});
+after(async () => {
+  const { getPool } = await import("@/lib/server/db");
+  await getPool().end();
+});
+
+const job = (agent: Job["agent"], kind: string, payload: Record<string, unknown> = {}) =>
+  ({ id: 1, agent, kind, payload }) as Job;
+
+let n = 0;
+/** A company from an imported list, without research. */
+async function imported(over: Record<string, unknown> = {}) {
+  const { crm } = await load();
+  const domain = `import-${++n}.example`;
+  return (await crm.upsertCompany({ name: `Import ${n}`, domain, country: "US", ...over })).company;
+}
+/** A researched company that a person asked to have looked at again. */
+async function requested() {
+  const { crm } = await load();
+  const company = await imported({ fit_score: 80, summary: "Known", qualify: true });
+  await crm.requestResearch(company.id);
+  return company;
+}
+
+/** The domains of the companies a research job would look at, or why there are none. */
+async function researched(
+  payload?: Record<string, unknown>,
+  change: Partial<Record<keyof Settings, unknown>> = {},
+) {
+  const { planFor, settings } = await load();
+  const inForce = await settings.saveSettings({
+    scout: { companiesPerRun: 3 },
+    ...change,
+  } as never);
+  const plan = await planFor(job("scout", "enrich", payload), inForce);
+  return "skip" in plan ? plan.skip : (plan as RunPlan).input!.companies;
+}
+
+test("a research run takes imported companies first and fills its room with those to look at again", async () => {
+  assert.equal(await researched(), "No company is waiting for research");
+  const again = await requested();
+  const one = await imported();
+  assert.deepEqual(await researched(), [one.domain, again.domain]);
+  const [two, three] = [await imported(), await imported()];
+  assert.deepEqual(await researched(), [one.domain, two.domain, three.domain], "no room is left");
+});
+
+test("a company from a research run that failed is researched by itself", async () => {
+  const { runs } = await load();
+  await requested();
+  const bad = await imported();
+  const run = await runs.createRun({
+    agent: "scout",
+    kind: "enrich",
+    trigger: "test",
+    model: "test",
+    title: "Research",
+    input: { companies: [bad.domain] },
+  });
+  await runs.finishRun(run.id, { status: "refused" });
+  assert.deepEqual(await researched(), [bad.domain]);
+});
+
+test("a run that a fault ended before the model answered says nothing about its companies", async () => {
+  const { runs } = await load();
+  const again = await requested();
+  const one = await imported();
+  const run = await runs.createRun({
+    agent: "scout",
+    kind: "enrich",
+    trigger: "test",
+    model: "test",
+    title: "Research",
+    input: { companies: [one.domain] },
+  });
+  await runs.finishRun(run.id, { status: "error" });
+  assert.deepEqual(await researched(), [one.domain, again.domain]);
+});
+
+test("a job for one company researches that one, unless nobody there may be written to", async () => {
+  const { crm } = await load();
+  await imported();
+  const known = await imported({ fit_score: 80, qualify: true });
+  assert.deepEqual(await researched({ companyId: known.id }), [known.domain]);
+  assert.match(String(await researched({ companyId: 999_999 })), /no longer exists/);
+  assert.match(String(await researched({ companyId: "x" })), /no longer exists/);
+
+  assert.match(
+    String(await researched({ companyId: known.id }, { regions: { US: false } })),
+    /switched off/,
+  );
+  await researched({}, { regions: { US: true } });
+  await crm.stopCompanyOutreach(known.id, "asked");
+  assert.match(String(await researched({ companyId: known.id })), /has been stopped/);
+});
+
+test("the content runs count in the week of the moment they are given", async () => {
+  const { planFor, settings, db } = await load();
+  const inForce = await settings.saveSettings({ marketing: { blogPerWeek: 1 } as never });
+  await db.q(
+    `insert into growth.content (channel, status, title, body, created_at)
+     values ('blog', 'published', 'This week', '["x"]', '2026-06-02T09:00:00Z')`,
+  );
+  const plan = (now: string) => planFor(job("marketing", "blog"), inForce, { now: new Date(now) });
+  assert.ok("skip" in (await plan("2026-06-03T09:00:00Z")));
+  const next = await plan("2026-06-10T09:00:00Z");
+  assert.ok("task" in next);
+  assert.match(next.task, /10 June 2026|June 10, 2026/);
+
+  // The planner's jobs for posts carry the number of the post in the week; each writes one.
+  const post = await planFor(job("marketing", "linkedin", { slot: 2 }), inForce);
+  assert.ok("task" in post);
+  assert.match(post.task, /Write one LinkedIn post/);
+});

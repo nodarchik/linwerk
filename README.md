@@ -8,13 +8,23 @@ npm install
 npm run dev
 ```
 
-Other scripts: `npm run build`, `npm run start`, `npm run lint`, `npm run format`.
+Other scripts: `npm run build`, `npm run start`, `npm run format`, and the three checks:
+
+```bash
+npm run typecheck
+npm run lint
+TEST_DATABASE_URL=postgres://user:password@127.0.0.1:5432/linwerk_test npm test
+```
+
+The tests need a Postgres database of their own: they wipe its schema `growth`. They call no outside service. All three
+run on GitHub on every push and pull request (`.github/workflows/checks.yml`). The build does not wait for them, so a
+push to the production branch goes live even when they fail, unless the repository requires the job `checks`.
 
 ## Routes
 
 | Route                     | Notes                                                                        |
 | ------------------------- | ---------------------------------------------------------------------------- |
-| `/`                       | Home                                                                         |
+| `/`                       | Home, with the two newest articles; refreshed hourly                         |
 | `/services`               | Services, integrations sphere, FAQ schema                                    |
 | `/industries`             | Industries, FAQ schema                                                       |
 | `/technologies`           | What the engineers work with                                                 |
@@ -48,8 +58,8 @@ Other scripts: `npm run build`, `npm run start`, `npm run lint`, `npm run format
 
 Most pages are prerendered when the site is built. These are not, or not only:
 
-- `/blog` and the built-in articles are prerendered and then regenerated hourly; publishing an article also refreshes
-  `/blog`.
+- `/`, `/blog` and the built-in articles are prerendered and then regenerated hourly; publishing an article also
+  refreshes `/` and `/blog`. While the database fails, `/blog` and the articles stay as they were.
 - An article from the database is rendered on its first request and cached the same way, so publishing needs no
   redeploy. An unknown article slug gets a 404.
 - `/unsubscribe`, `/sitemap.xml`, the admin panel and everything under `/api` run on each request.
@@ -105,7 +115,8 @@ chain lives in `globals.css`.
 
 ### Images
 
-Pictures are pre-sized WebP and SVG files in `public/`, served as they are with plain `<img>`.
+Pictures are pre-sized WebP and SVG files in `public/`, served as they are with plain `<img>`. The
+article covers are there as JPEG too, for the preview of a shared link; a new cover needs both (`site-metadata.ts`).
 
 ## Deploying
 
@@ -118,7 +129,7 @@ environment variables. All three forms save into the same table and the same inb
 | ---------------- | ------------------------------------------------------------------------------------ |
 | `DATABASE_URL`   | Postgres connection string (Neon); the `contact_messages` table is made on first use |
 | `RESEND_API_KEY` | Resend key for the notification email; without it messages are saved but not emailed |
-| `ADMIN_PASSWORD` | The password of `/admin`; without it nobody can sign in                              |
+| `ADMIN_PASSWORD` | The password of `/admin`, at least 10 characters; without it nobody can sign in      |
 | `CONTACT_TO`     | Optional: comma-separated recipients instead of the two in `src/lib/server/mail.ts`  |
 | `CONTACT_FROM`   | Optional: sender instead of `Linwerk website <website@linwerk.com>`                  |
 

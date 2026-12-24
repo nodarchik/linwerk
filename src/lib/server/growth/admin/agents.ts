@@ -18,7 +18,6 @@ import {
 import type { JobKind } from "../agents/registry";
 import { enabledSegments } from "../agents/shared";
 import { one, q } from "../db";
-import { readMailboxes } from "../mail/mailboxes";
 import { hasModelKey } from "../llm/model";
 import {
   lastTick,
@@ -30,6 +29,7 @@ import {
 } from "../orchestrator/api";
 import { stoppedBy } from "../orchestrator/runner";
 import { MAX_IN_FLIGHT } from "../orchestrator/tick";
+import { redact as redactText } from "../redact";
 import { companiesLeftToEnrich } from "../store/crm";
 import { activeLessons, activePlaybook, listPlaybooks } from "../store/learning";
 import { agentStats } from "../store/metrics";
@@ -37,7 +37,7 @@ import { getRun, lastRuns, spendToday, waitingJob } from "../store/runs";
 import { getSettings } from "../store/settings";
 import { periods } from "./overview";
 import { Refusal, refuseWhileStopped } from "./perform";
-import { tickIsLate } from "./scheduler";
+import { budgetState, tickIsLate } from "./scheduler";
 
 /* The Agents pages and the trace of a run. */
 
@@ -111,25 +111,13 @@ export function autonomyText(agent: AgentId, autonomy: AgentSettings["autonomy"]
 // ---------------------------------------------------------------------------------------------------------------------
 // Secrets. Errors and tool results are stored as they came, and a mail server or an API may quote a credential back.
 
-/** Takes every credential this server holds out of the strings of a value, however deep they are. */
+/**
+ * Takes credentials out of the strings of a value, however deep they are. New texts are cleaned when they are stored;
+ * this is for those from before that. Unlike redactValue it keeps the dates in a row as dates.
+ */
 export function redact<T>(value: T): T {
-  const held = Object.entries(process.env).flatMap(([name, v]) =>
-    v &&
-    (/KEY|TOKEN|SECRET|PASS|CREDENTIAL|MAILBOX|DATABASE_URL/i.test(name) ||
-      /^\w+:\/\/[^/\s]*:[^/\s]*@/.test(v))
-      ? [v]
-      : [],
-  );
-  const secrets = [...held, ...readMailboxes().mailboxes.map((m) => m.pass)]
-    // Very short values ("true", "1") are not credentials, and removing them would garble ordinary text.
-    .filter((v) => v.length >= 8)
-    .sort((a, b) => b.length - a.length);
-  const clean = (text: string) =>
-    secrets
-      .reduce((out, secret) => out.split(secret).join("[hidden]"), text)
-      .replace(/(\b\w+:\/\/)[^/\s"'@]+:[^/\s"'@]+@/g, "$1[hidden]@");
   const walk = (v: unknown): unknown => {
-    if (typeof v === "string") return clean(v);
+    if (typeof v === "string") return redactText(v);
     if (Array.isArray(v)) return v.map(walk);
     if (v && typeof v === "object" && !(v instanceof Date))
       return Object.fromEntries(Object.entries(v).map(([k, inner]) => [k, walk(inner)]));
@@ -150,6 +138,12 @@ export const MANUAL_RUNS: Record<AgentId, string[]> = {
   coach: ["nightly"],
   chief: ["daily"],
 };
+
+/**
+ * When work planned for `at` really starts: not before the budget is there again. Null when the budget does not hold it.
+ */
+export const waitsForBudget = (at: Date | null, heldUntil: Date | null): Date | null =>
+  heldUntil && (!at || at < heldUntil) ? heldUntil : null;
 
 /** The segment field's value for "whichever is next in the rotation". */
 export const NEXT_SEGMENT = "next";
@@ -371,7 +365,7 @@ export function describeStep(name: string, result: unknown): string {
         "Nothing was due",
       );
     case "retention": {
-      const erased = n(r.neverContacted) + n(r.noResponse);
+      const erased = n(r.neverContacted) + n(r.noResponse) + n(r.answered);
       return erased ? `Erased ${plural(erased, "person", "people")}` : "Nothing to erase";
     }
     case "comeBacks":
@@ -481,6 +475,8 @@ export interface AgentsOverview {
   modelKey: boolean;
   /** The kill switch or demo data: nothing runs, whatever the timetable says. */
   stopped: string | null;
+  /** Today's model budget is used up: no run starts before this moment. Null while there is money left. */
+  heldUntil: Date | null;
   tick: TickView | null;
   /** The system is meant to be live and the scheduler has not called for a while. */
   tickLate: boolean;
@@ -495,7 +491,7 @@ export async function agentsOverview(
   now = new Date(),
 ): Promise<AgentsOverview> {
   const { from } = await periods(7, settings.timezone, now);
-  const [blocked, runs, stats, work, notes, toEnrich, stopped, tick] = await Promise.all([
+  const [blocked, runs, stats, work, notes, toEnrich, stopped, tick, budget] = await Promise.all([
     Promise.all(AGENT_IDS.map((agent) => whyNot(agent))),
     lastRuns(),
     agentStats(from),
@@ -504,6 +500,7 @@ export async function agentsOverview(
     companiesLeftToEnrich(ENRICH_COUNT_LIMIT),
     stoppedBy(settings),
     lastTick(),
+    budgetState(),
   ]);
   const next = schedulePreview(settings, now);
   return {
@@ -524,6 +521,7 @@ export async function agentsOverview(
     toEnrich: toEnrich.length,
     modelKey: hasModelKey(),
     stopped,
+    heldUntil: budget.usedUp ? budget.resetsAt : null,
     tick: tickView(tick),
     tickLate: !stopped && tickIsLate(tick, now),
   };
@@ -562,7 +560,7 @@ export async function findRuns(
     ),
     one<{ n: number }>(`select count(*)::int as n from growth.runs ${where}`, params),
   ]);
-  return { rows, total: total?.n ?? 0 };
+  return { rows: redact(rows), total: total?.n ?? 0 };
 }
 
 /** The kinds this agent has run, plus those it knows: what the kind filter offers. */
@@ -615,6 +613,8 @@ export interface AgentDetail {
   runs: RunRow[];
   total: number;
   kinds: string[];
+  /** Today's model budget is used up: no run starts before this moment. Null while there is money left. */
+  heldUntil: Date | null;
   playbook: Playbook | null;
   /** A newer version that waits for a person, if any. */
   proposed: number | null;
@@ -629,24 +629,38 @@ export async function agentDetail(
   view: View<"status" | "kind">,
   now = new Date(),
 ): Promise<AgentDetail> {
-  const [blocked, stopped, work, notes, days, page, kinds, playbook, versions, lessons, toEnrich] =
-    await Promise.all([
-      whyNot(agent),
-      stoppedBy(settings),
-      activeWork(agent),
-      recentNotes(agent),
-      agentDays(agent, settings.timezone, now),
-      findRuns(agent, view),
-      runKinds(agent),
-      activePlaybook(agent),
-      listPlaybooks(agent),
-      activeLessons(agent, 50),
-      agent === "scout" ? companiesLeftToEnrich(ENRICH_COUNT_LIMIT) : [],
-    ]);
+  const [
+    blocked,
+    stopped,
+    work,
+    notes,
+    days,
+    page,
+    kinds,
+    playbook,
+    versions,
+    lessons,
+    toEnrich,
+    budget,
+  ] = await Promise.all([
+    whyNot(agent),
+    stoppedBy(settings),
+    activeWork(agent),
+    recentNotes(agent),
+    agentDays(agent, settings.timezone, now),
+    findRuns(agent, view),
+    runKinds(agent),
+    activePlaybook(agent),
+    listPlaybooks(agent),
+    activeLessons(agent, 50),
+    agent === "scout" ? companiesLeftToEnrich(ENRICH_COUNT_LIMIT) : [],
+    budgetState(),
+  ]);
   return {
     blocked,
     next: schedulePreview(settings, now)[agent],
     stopped,
+    heldUntil: budget.usedUp ? budget.resetsAt : null,
     work,
     notes,
     days,
@@ -840,6 +854,10 @@ export interface Trace {
   /** The segment a prospecting run was for. */
   segment: string | null;
 }
+
+/** The effort the model was asked for. Older runs did not store it, and today's setting may not be what they had. */
+export const effortOf = (run: Pick<Run, "effort">) =>
+  run.effort ? sentence(run.effort) : "Not recorded";
 
 export async function runTrace(id: number): Promise<Trace | null> {
   if (id >= 2 ** 31) return null; // no such row, and Postgres would refuse the number

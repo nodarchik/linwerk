@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { markdownToHtml } from "@/lib/growth/markdown";
+import { linkHosts } from "@/lib/growth/quality";
 import { AGENT_LABELS, DEFAULT_SETTINGS, type Settings } from "@/lib/growth/settings";
 import {
   AGENT_IDS,
@@ -8,12 +8,15 @@ import {
   type Email,
   type EmailStatus,
   type GrowthEvent,
+  type Report,
   type Run,
 } from "@/lib/growth/types";
 import { sendTeamEmail } from "../../mail";
 import type { LoopResult } from "../llm/loop";
 import { defineTool, ToolError, type RunCtx, type ToolDef } from "../llm/tools";
 import { readMailboxes } from "../mail/mailboxes";
+import { kvGet, kvSet } from "../db";
+import { clip, redact, redactValue } from "../redact";
 import { listContent } from "../store/content";
 import { getCompany, listCompanies, listContacts } from "../store/crm";
 import {
@@ -41,7 +44,18 @@ import {
   type Totals,
 } from "../store/metrics";
 import { addReport, dailyReportsFor, fillReport, getReport, markEmailed } from "../store/reports";
-import { eventCounts, eventsBetween, logEvent, runsBetween, spendToday } from "../store/runs";
+import {
+  acquireLease,
+  eventCounts,
+  eventsBetween,
+  eventsGrouped,
+  logEvent,
+  releaseLease,
+  runsBetween,
+  spendToday,
+  type EventGroup,
+} from "../store/runs";
+import { siteOf, teamMail, type TeamSender } from "../team-mail";
 import { CLOSING, json, learnedBlock, today, UNTRUSTED, type RunPlan } from "./shared";
 
 /** What the owners see first of a day, kept on the report row for the list of reports. */
@@ -60,7 +74,7 @@ interface ReportMetrics extends Record<string, unknown> {
   fallback?: true;
 }
 
-type TeamSender = typeof sendTeamEmail;
+export type { TeamSender } from "../team-mail";
 
 export const seedPlaybook = `Sections of the morning report, in this order. Leave out a section that has nothing in it, except the first two.
 
@@ -84,7 +98,7 @@ const MAX_ROWS = 25;
 const usd = (n: number) => Math.round(n * 100) / 100;
 
 const cut = (s: string | null | undefined, max: number): string | null =>
-  s ? (s.length > max ? `${s.slice(0, max)} [cut]` : s) : null;
+  s ? (s.length > max ? `${clip(s, max)} [cut]` : s) : null;
 
 /** A moment as the owners' clock shows it: "2026-01-31 09:05". */
 const at = (d: Date | null, tz: string): string | null =>
@@ -103,33 +117,11 @@ const addDays = (day: string, n: number) => {
   return d.toISOString().slice(0, 10);
 };
 
-/** Credentials this server holds: values of variables named like one, and connection strings with a password. */
-function secretValues(): string[] {
-  const values = Object.entries(process.env).flatMap(([name, value]) =>
-    value &&
-    (/KEY|TOKEN|SECRET|PASS|CREDENTIAL|MAILBOX/i.test(name) ||
-      /^\w+:\/\/[^/\s]*:[^/\s]*@/.test(value))
-      ? [value]
-      : [],
-  );
-  const passwords = readMailboxes().mailboxes.map((m) => m.pass);
-  // Very short values ("true", "1") are not credentials, and removing them would garble ordinary text.
-  return [...values, ...passwords].filter((v) => v.length >= 8).sort((a, b) => b.length - a.length);
-}
-
-const clean = (text: string, secrets = secretValues()) =>
-  secrets.reduce((s, secret) => s.split(secret).join("[removed]"), text);
-
 /**
- * No query here reads a credential, but error messages are stored as they came, and a mail server or an API may
- * quote one back. So every text on its way to the model is checked against the credentials themselves.
+ * No query here reads a credential, but records from before errors were redacted when stored may hold one. So every text
+ * on its way to the model is checked again.
  */
-function scrub<T>(value: T): T {
-  const secrets = secretValues();
-  return JSON.parse(JSON.stringify(value), (_, v) =>
-    typeof v === "string" ? clean(v, secrets) : v,
-  );
-}
+const scrub = <T>(value: T): T => redactValue(JSON.parse(JSON.stringify(value))) as T;
 
 /** Keeps a tool's answer under a fixed size: rows are dropped from the end of the named lists until it fits. */
 function bounded(out: Record<string, unknown>, lists: string[]): unknown {
@@ -191,6 +183,12 @@ const eventView = (e: GrowthEvent, tz: string) => ({
   type: e.type,
   agent: e.agent,
   summary: cut(e.summary, 300),
+});
+
+/** The same thing happening again and again is one line with a count, so that it cannot push out the rest of the day. */
+const groupView = (e: EventGroup, tz: string) => ({
+  ...eventView(e, tz),
+  ...(e.times > 1 ? { times: e.times, first_at: at(e.first_at, tz) } : {}),
 });
 
 const handoffView = (h: HandoffRow, tz: string) => ({
@@ -691,16 +689,61 @@ const written = z.object({
   markdown: z
     .string()
     .describe(
-      "The text in Markdown: short headings (##), paragraphs, bullets, links. Do not repeat the title in it.",
+      "The text in Markdown: short headings (##), paragraphs, bullets, links to pages of the panel. Do not repeat the title in it.",
     ),
 });
 
-function checkWritten({ title, markdown }: z.infer<typeof written>) {
+/** Where a text really leads: the targets of its links, and addresses written out with their scheme. */
+const linkTargets = (markdown: string) =>
+  [
+    ...markdown.matchAll(/\]\(\s*<?((?:[a-z][a-z0-9+.-]*:|\/\/|www\.)[^\s)>]*)/gi),
+    ...markdown.matchAll(/([a-z][a-z0-9+.-]*:\/\/[^\s<>"')\]]+)/gi),
+  ].map((m) => m[1]);
+
+/** Fields that hold words from outside, or an agent's account of them: a host named in there may be anybody's. */
+const OUTSIDE_WORDS = new Set([
+  "brief",
+  "change",
+  "company",
+  "error",
+  "evidence",
+  "lesson",
+  "name",
+  "person",
+  "result",
+  "summary",
+  "title",
+]);
+
+/** The hosts that may be linked to: the website's own, and those in the facts the text is written from. */
+const knownHosts = (settings: Settings, facts: unknown): string[] =>
+  linkHosts(
+    `${siteOf(settings)} ${JSON.stringify(facts, (key, value) => (OUTSIDE_WORDS.has(key) ? undefined : value))}`,
+  );
+
+/**
+ * The first address in a text that it may not link to, or undefined. The owners trust what stands in a report, and part
+ * of what the chief reads was written by strangers. A link may therefore lead only to a host the system itself has
+ * named, whatever the model was talked into.
+ */
+const foreignLink = (text: string, hosts: string[]) =>
+  linkTargets(text).find((target) => {
+    const [host] = /^https?:\/\//i.test(target) ? linkHosts(target) : [];
+    return !host || !hosts.includes(host);
+  });
+
+function checkWritten({ title, markdown }: z.infer<typeof written>, hosts: string[]) {
   if (!title.trim() || !markdown.trim())
     throw new ToolError("Both the title and the text are needed.");
   if (markdown.length > MAX_REPORT_CHARS) {
     throw new ToolError(
       `The text has ${markdown.length} characters; ${MAX_REPORT_CHARS} is the limit. Shorten it and send it again.`,
+    );
+  }
+  const foreign = foreignLink(`${title}\n${markdown}`, hosts);
+  if (foreign) {
+    throw new ToolError(
+      `The text links to ${clip(foreign, 100)}. Links may lead only to pages of the panel, such as /admin/inbox. Name any other site in words, without https:// and without a link.`,
     );
   }
   return { title: title.replace(/\s+/g, " ").trim(), body: markdown.trim() };
@@ -712,6 +755,8 @@ function checkWritten({ title, markdown }: z.infer<typeof written>) {
 async function system(settings: Settings): Promise<string> {
   return [
     `You are the chief of staff on Linwerk's growth team. ${settings.facts.company}: ${settings.facts.oneLiner} Five other agents do the work: scout finds companies and people, outreach writes first emails and follow-ups, inbox reads replies and hands warm leads to a person, marketing writes articles and LinkedIn posts, and coach studies the results every night and improves the others. You tell the owners what the team did and answer their questions about it. You read everything and change nothing.`,
+    // Before the rules, so that those have the last word.
+    await learnedBlock("chief"),
     `## Who reads you
 An owner of Linwerk, on a phone, before work. They run the company and did not follow the agents' day. They want to know what they must decide, whether the money and the company's name are in good hands, and whether anything is going wrong. Your report is probably the only account of it they will read, so a problem you leave out is a problem nobody deals with.`,
     `## Rules, and why they exist
@@ -732,7 +777,6 @@ Find out what was asked before you look: which period, which companies, which ag
 Submit once, when the text is final; submitting again replaces what you sent. Text you write outside the submit tool is not shown to the owner.
 
 ${CLOSING}`,
-    await learnedBlock("chief"),
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -792,10 +836,10 @@ async function dayFacts(settings: Settings, now: Date) {
     listHandoffs({ status: "open", limit: 10 }),
     agentStatsBetween(period.from, period.to),
     runsBetween({ ...period, limit: 300 }),
-    eventsBetween({ ...period, except: ROUTINE_EVENTS, limit: 40 }),
+    eventsGrouped({ ...period, except: ROUTINE_EVENTS, limit: 40 }),
     eventCounts(period.from, period.to),
     runsBetween({ from: period.to, to: now, limit: 8 }),
-    eventsBetween({ from: period.to, to: now, except: ROUTINE_EVENTS, limit: 15 }),
+    eventsGrouped({ from: period.to, to: now, except: ROUTINE_EVENTS, limit: 15 }),
     stages(),
     dueBefore(endOfToday),
     bounceRate(7),
@@ -839,7 +883,7 @@ async function dayFacts(settings: Settings, now: Date) {
     }),
     runs_yesterday_sample: sampleRuns(runs, 4).map((r) => runView(r, tz)),
     event_counts_yesterday: eventTotals,
-    notable_events_yesterday: events.map((e) => eventView(e, tz)),
+    notable_events_yesterday: events.map((e) => groupView(e, tz)),
     learned_or_changed_yesterday: {
       lessons: lessons
         .filter((l) => inPeriod(l.created_at))
@@ -864,7 +908,7 @@ async function dayFacts(settings: Settings, now: Date) {
     },
     after_midnight_until_now: {
       runs: laterRuns.map((r) => runView(r, tz)),
-      events: laterEvents.map((e) => eventView(e, tz)),
+      events: laterEvents.map((e) => groupView(e, tz)),
     },
     companies_by_stage_now: pipeline,
     money: {
@@ -892,17 +936,19 @@ type DayFacts = Awaited<ReturnType<typeof dayFacts>>;
 
 /** Why a run ended without delivering, in words for the owner. */
 function whyNothing(result: LoopResult): string {
-  const detail = clean(result.error ?? "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 300);
+  const detail = clip(
+    redact(result.error ?? "")
+      .replace(/\s+/g, " ")
+      .trim(),
+    300,
+  );
   if (result.status === "refused") return "The model declined the request.";
   if (result.status === "ok") return "The agent finished without handing in a text.";
   return detail ? `${detail.replace(/\.$/, "")}.` : "The run ended early.";
 }
 
-/** The morning report without the model: the same facts as short lists. */
-function plainReport(facts: DayFacts, settings: Settings, result: LoopResult): string {
+/** The morning report without the model: the same facts as short lists. `why` is a sentence. */
+function plainReport(facts: DayFacts, settings: Settings, why: string): string {
   const { data } = facts;
   const y = data.yesterday;
   const w = data.waiting_for_a_person_now;
@@ -930,7 +976,7 @@ function plainReport(facts: DayFacts, settings: Settings, result: LoopResult): s
   ].filter((l): l is string => Boolean(l));
 
   return [
-    `The written summary could not be produced today. ${whyNothing(result)} These are the key numbers for ${today(settings.timezone, facts.period.from)}, taken straight from the system.`,
+    `The written summary could not be produced today. ${why} These are the key numbers for ${today(settings.timezone, facts.period.from)}, taken straight from the system.`,
     `## What needs you today\n${needs.length ? needs.join("\n") : "Nothing is waiting for you."}`,
     `## Yesterday
 - Companies added: ${y.companies_added}, people added: ${y.contacts_added}
@@ -945,6 +991,26 @@ function plainReport(facts: DayFacts, settings: Settings, result: LoopResult): s
     .join("\n\n");
 }
 
+const storePlain = (facts: DayFacts, settings: Settings, why: string, runId: number | null) =>
+  addReport({
+    run_id: runId,
+    kind: "daily",
+    title: `Key numbers for ${facts.day} (no written summary)`,
+    body_md: plainReport(facts, settings, why),
+    metrics: { ...facts.metrics, fallback: true },
+    period_start: facts.period.from,
+    period_end: facts.period.to,
+  });
+
+/** Stores the report on the previous local day without asking a model, for a morning on which the chief cannot run. */
+export async function storePlainReport(
+  settings: Settings,
+  now: Date,
+  why: string,
+): Promise<Report> {
+  return storePlain(await dayFacts(settings, now), settings, why, null);
+}
+
 /**
  * The run that writes the report on the previous local day. Null when that day already has a written report, so a
  * job that is tried again never sends the owners a second one. A report built in code does not count: a later try
@@ -953,7 +1019,7 @@ function plainReport(facts: DayFacts, settings: Settings, result: LoopResult): s
 export async function dailyReportRun(
   settings: Settings,
   now = new Date(),
-  send: TeamSender = sendTeamEmail,
+  send?: TeamSender,
 ): Promise<RunPlan | null> {
   const facts = await dayFacts(settings, now);
   const earlier = await dailyReportsFor(facts.period.from);
@@ -979,13 +1045,14 @@ export async function dailyReportRun(
     reportId = report.id;
   };
 
+  const hosts = knownHosts(settings, facts.data);
   const submitReport = defineTool({
     name: "submit_report",
     description:
       "Hands in the morning report. It is stored in the panel and emailed to the owners when the run ends.",
     input: written,
     async run(input, ctx) {
-      const { title, body } = checkWritten(input);
+      const { title, body } = checkWritten(input, hosts);
       await store(title, body, facts.metrics, ctx.runId);
       ctx.bump("reports_submitted");
       return { stored: true };
@@ -1008,16 +1075,10 @@ ${json(facts.data)}`,
     input: { day: facts.day },
     async onDone(result) {
       if (reportId === null) {
-        const plain = earlier[0]; // An earlier try has already left the plain report: one is enough.
-        if (plain) reportId = plain.id;
-        else {
-          await store(
-            `Key numbers for ${facts.day} (no written summary)`,
-            plainReport(facts, settings, result),
-            { ...facts.metrics, fallback: true },
-            result.runId,
-          );
-        }
+        // An earlier try, or a tick that waited too long for this one, may have left the plain report: one is enough.
+        const [plain] = await dailyReportsFor(facts.period.from);
+        reportId = (plain ?? (await storePlain(facts, settings, whyNothing(result), result.runId)))
+          .id;
       }
       if (reportId !== null) await emailReport(reportId, settings, send);
     },
@@ -1034,6 +1095,7 @@ export async function askRun(settings: Settings, reportId: number): Promise<RunP
     return null;
   const tz = settings.timezone;
   const [pend, pipeline, spent] = await Promise.all([pending(), stages(), spendToday()]);
+  const hosts = knownHosts(settings, state(settings));
 
   const submitAnswer = defineTool({
     name: "submit_answer",
@@ -1041,7 +1103,7 @@ export async function askRun(settings: Settings, reportId: number): Promise<RunP
       "Hands in the answer to the owner's question. The owner sees it in the panel at once.",
     input: written,
     async run(input, ctx) {
-      const { title, body } = checkWritten(input);
+      const { title, body } = checkWritten(input, hosts);
       await fillReport(reportId, title, body, ctx.runId);
       ctx.bump("answers_submitted");
       return { stored: true };
@@ -1076,7 +1138,9 @@ ${json(
       const now = await getReport(reportId);
       if (!now || now.body_md.trim()) return;
       // Only a run that ended by itself has closing words; otherwise they are a remark from the middle of the work.
-      const closing = result.status === "ok" ? result.summary.trim() : "";
+      // What submit_answer refuses for its links must not get in this way either.
+      const words = result.status === "ok" ? result.summary.trim() : "";
+      const closing = foreignLink(words, hosts) ? "" : words;
       await fillReport(
         reportId,
         now.title,
@@ -1091,48 +1155,52 @@ ${json(
 // ---------------------------------------------------------------------------------------------------------------------
 // Email
 
+/** The wait after a report could not be emailed: a quarter of an hour, then twice as long each time, up to two hours. */
+const nextTry = (now: Date, tries: number) =>
+  new Date(now.getTime() + Math.min(120, 15 * 2 ** (tries - 1)) * 60_000);
+
 /**
  * Emails a report to the owners, once. False when there is nothing to send (no such report, no text yet, or it has
- * been sent), when the report email is switched off, or when the mail did not go out, which is logged as an event.
+ * been sent), when the report email is switched off, or when the mail did not go out. The first failure is logged as an
+ * event; the ticks of the day send it again (orchestrator/morning.ts).
  */
 export async function emailReport(
   reportId: number,
   settings: Settings,
   send: TeamSender = sendTeamEmail,
+  now = new Date(),
 ): Promise<boolean> {
   if (!settings.report.email) return false;
-  const report = await getReport(reportId);
-  if (!report?.body_md.trim() || report.emailed_at) return false;
-
-  // The panel's own links have no host; in a mailbox they need one.
-  const site = (settings.sender.website || DEFAULT_SETTINGS.sender.website).replace(/\/+$/, "");
-  const body = report.body_md.replace(
-    /\]\((\/(?!\/)[^)\s]*)\)/g,
-    (_, path: string) => `](${site}${path})`,
-  );
+  const name = `report:${reportId}:email`;
+  const lease = await acquireLease(name, 60);
+  if (!lease) return false; // Another tick is sending it.
   try {
-    await send({
-      subject: `Linwerk growth: ${report.title.replace(/\s+/g, " ").trim()}`,
-      text: body,
-      html: `<div style="max-width:640px;margin:0 auto;padding:20px 16px;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;color:#2b2130">
-${markdownToHtml(body)}
-${markdownToHtml(`---\n\n[Open the admin panel](${site}/admin)`)}
-</div>`,
-      to: settings.report.recipients,
-    });
-  } catch (err) {
-    const why = clean(err instanceof Error ? err.message : String(err)).slice(0, 300);
-    await logEvent(
-      "report.email_failed",
-      `The report "${report.title}" could not be emailed: ${why}`,
-      {
-        agent: "chief",
-        refType: "report",
-        refId: report.id,
-      },
-    );
-    return false;
+    const report = await getReport(reportId);
+    if (!report?.body_md.trim() || report.emailed_at) return false;
+    try {
+      await send(
+        teamMail(settings, {
+          subject: report.title,
+          body: report.body_md,
+          key: `report-${report.id}-${report.created_at.getTime()}`,
+        }),
+      );
+    } catch (err) {
+      const tries = ((await kvGet<{ tries: number }>(name))?.tries ?? 0) + 1;
+      await kvSet(name, { tries, next: nextTry(now, tries).toISOString() });
+      if (tries === 1) {
+        const why = clip(redact(err instanceof Error ? err.message : String(err)), 300);
+        await logEvent(
+          "report.email_failed",
+          `The report "${report.title}" could not be emailed and is sent again later: ${why}`,
+          { agent: "chief", refType: "report", refId: report.id },
+        );
+      }
+      return false;
+    }
+    await markEmailed(report.id);
+    return true;
+  } finally {
+    await releaseLease(name, lease);
   }
-  await markEmailed(report.id);
-  return true;
 }

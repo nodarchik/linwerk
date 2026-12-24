@@ -15,7 +15,7 @@ import { Time } from "@/components/admin/time";
 import { id } from "@/lib/admin/fields";
 import { links } from "@/lib/admin/links";
 import { requireAdmin } from "@/lib/server/admin-auth";
-import { getReply, type ReplyDetail } from "@/lib/server/growth/admin/inbox";
+import { getReply, mayBeInterest, type ReplyDetail } from "@/lib/server/growth/admin/inbox";
 import { detailTitle } from "@/lib/server/growth/admin/title";
 
 /** Read once for the title and the page together. */
@@ -137,6 +137,8 @@ export default async function ReplyPage({ params }: PageProps<"/admin/inbox/[id]
           bounce={bounce}
           status={contact.status}
           classification={message.classification}
+          interest={mayBeInterest(reply.kind, message.classification, contact.status)}
+          optOut={reply.optOut}
         />
       )}
     </>

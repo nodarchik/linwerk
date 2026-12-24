@@ -12,6 +12,10 @@ import { WhatWeDo } from "@/components/sections/home/WhatWeDo";
 import { WhyUs } from "@/components/sections/home/WhyUs";
 import { GetStarted } from "@/components/sections/shared/GetStarted";
 
+// The publisher refreshes the page when an article goes out. The hourly refresh is the safety net: a page rendered while
+// the database was down shows the built-in articles.
+export const revalidate = 3600;
+
 const TRAILS = ["hero", "get-started"] as const;
 
 export default function HomePage() {

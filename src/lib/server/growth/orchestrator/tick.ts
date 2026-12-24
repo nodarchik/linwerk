@@ -2,7 +2,7 @@ import "server-only";
 import type { Settings } from "@/lib/growth/settings";
 import type { AgentId } from "@/lib/growth/types";
 import { ensureSeedPlaybooks, PARALLEL_KINDS } from "../agents/registry";
-import { ensureSchema, kvGet, kvSet } from "../db";
+import { ensureSchema, kvGet, kvSet, one, q } from "../db";
 import { pollInboxes, type InboundReport } from "../mail/inbound";
 import { sendDue, type SendReport } from "../mail/sender";
 import { publishDue, type PublishReport } from "../publish";
@@ -11,6 +11,8 @@ import { createHandoff, unreadReplies } from "../store/emails";
 import { abandonedQuestions, fillReport } from "../store/reports";
 import { claimRunnable, dropStaleJobs, jobCounts, recoverStuck, spendToday } from "../store/runs";
 import { getSettings } from "../store/settings";
+import { raiseAlerts, silence } from "./alerts";
+import { settleReport, type ReportSettled } from "./morning";
 import { GRACE_HOURS, planJobs } from "./planner";
 import {
   runJob,
@@ -43,8 +45,10 @@ interface Steps {
   publish: PublishReport;
   retention: PurgeReport;
   comeBacks: ComeBackReport;
+  alerts: { sent: string[] };
   plan: { queued: string[] };
   run: { jobs: number };
+  report: ReportSettled;
   leftovers: { repliesHandedOver: number; questionsClosed: number };
 }
 
@@ -55,6 +59,8 @@ export interface TickReport {
   /** Why the tick did nothing after the setup (the kill switch, demo data, no database), or null. */
   stopped: string | null;
   steps: { [K in keyof Steps]?: { ms: number; result?: Steps[K]; error?: string } };
+  /** The slugs of the articles that went online in this tick. Their pages need a refresh. */
+  published: string[];
   jobs: JobOutcome[];
   /** Why no run was started although jobs may be waiting, or null when none was left behind. */
   held: string | null;
@@ -70,12 +76,25 @@ export interface TickOptions extends Omit<RunOptions, "deadline"> {
 
 const words = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 500);
 
-/**
- * One turn of the whole system, called every few minutes: read the mail, send and publish what is due, queue what the
- * timetable asks for, and run queued jobs while time remains. A step that fails is reported and the next one still
- * runs. Ticks may overlap: every step holds its own lease or lock.
- */
+/** A tick whose first part is done. `finish` does the rest, once, and gives the whole report. */
+export interface StartedTick {
+  report: TickReport;
+  finish(): Promise<TickReport>;
+}
+
+/** One turn of the whole system, called every few minutes: both parts of startTick. */
 export async function tick(o: TickOptions = {}): Promise<TickReport> {
+  return (await startTick(o)).finish();
+}
+
+/**
+ * Does the short part of a turn at once: reads the mail, sends and publishes what is due, and the upkeep. What is left
+ * for finish() takes minutes: queueing what the timetable asks for, and running queued jobs while time remains. The
+ * caller can answer in between, which is when Next refreshes the pages of an article that was published.
+ *
+ * A step that fails is reported and the next one still runs. Ticks may overlap: every step holds its own lease or lock.
+ */
+export async function startTick(o: TickOptions = {}): Promise<StartedTick> {
   const started = Date.now();
   const deadline = started + (o.budgetMs ?? DEFAULT_BUDGET_MS);
   const report: TickReport = {
@@ -84,6 +103,7 @@ export async function tick(o: TickOptions = {}): Promise<TickReport> {
     ms: 0,
     stopped: null,
     steps: {},
+    published: [],
     jobs: [],
     held: null,
   };
@@ -101,7 +121,7 @@ export async function tick(o: TickOptions = {}): Promise<TickReport> {
     Object.assign(report.steps, { [name]: done });
   };
 
-  const finish = async () => {
+  const store = async () => {
     const finished = Date.now();
     report.finishedAt = new Date(finished).toISOString();
     report.ms = finished - started;
@@ -111,18 +131,22 @@ export async function tick(o: TickOptions = {}): Promise<TickReport> {
     return report;
   };
 
-  const ready: { settings?: Settings } = {};
+  const ready: { settings?: Settings; silentSince?: Date | null } = {};
   await step("setup", async () => {
     await ensureSchema();
     const seededPlaybooks = await ensureSeedPlaybooks();
     const settings = await getSettings();
     report.stopped = await stoppedBy(settings);
+    ready.silentSince = silence(await lastTick(), new Date(started));
     ready.settings = settings;
     return { seededPlaybooks };
   });
   const { settings } = ready;
   if (!settings) report.stopped = `The tick could not start: ${report.steps.setup?.error}`;
-  if (!settings || report.stopped) return finish();
+  if (!settings || report.stopped) {
+    await store();
+    return { report, finish: async () => report };
+  }
 
   await step("recover", async () => ({
     cutOffJobs: await recoverStuck(),
@@ -130,25 +154,45 @@ export async function tick(o: TickOptions = {}): Promise<TickReport> {
   }));
   // The mail is read before anything is sent: a reply or an opt-out that came in must stop the next message.
   await step("inbox", () => pollInboxes(o.inbox));
-  await step("send", () => sendDue(settings, { now: o.now, ...o.send }));
-  await step("publish", () => publishDue(settings, { now: o.now, ...o.publish }));
+  await step("send", () => sendDue(settings, { now: o.now, current: getSettings, ...o.send }));
+  await step("publish", async () => {
+    const from = await one<{ at: Date }>("select now() as at");
+    const done = await publishDue(settings, { now: o.now, ...o.publish });
+    const articles = await q<{ slug: string }>(
+      `select slug from growth.content
+       where channel = 'blog' and status = 'published' and slug is not null and published_at >= $1 order by id`,
+      [from!.at],
+    );
+    report.published = articles.map((a) => a.slug);
+    return done;
+  });
   // Once a day each. After the mail is read, so that a reply that has just come in keeps its writer's details.
   await step("retention", () => purgeDaily(settings, o.now));
   await step("comeBacks", () => comeBacksDaily(settings, o.now));
+  // After the mail, so that trouble with it is told in the same tick. A failed job is told by the next one.
+  await step("alerts", () =>
+    raiseAlerts({ now: o.now, sendTeam: o.sendTeam, silentSince: ready.silentSince ?? null }),
+  );
 
-  // Without a model nothing is planned either, or the slots would pile up until there is one.
-  report.held = await standstill(settings, o.client).catch(words);
-  if (!report.held) {
-    await step("plan", async () => ({
-      queued: (await planJobs(settings, o.now)).map((j) => `${j.agent}/${j.kind}`),
-    }));
-    await step("run", async () => {
-      await runQueue(report, { ...o, deadline });
-      return { jobs: report.jobs.length };
-    });
-  }
-  await step("leftovers", () => settleLeftovers(settings));
-  return finish();
+  const rest = async () => {
+    // Without a model nothing is planned either, or the slots would pile up until there is one.
+    report.held = await standstill(settings, o.client).catch(words);
+    if (!report.held) {
+      await step("plan", async () => ({
+        queued: (await planJobs(settings, o.now)).map((j) => `${j.agent}/${j.kind}`),
+      }));
+      await step("run", async () => {
+        await runQueue(report, { ...o, deadline });
+        return { jobs: report.jobs.length };
+      });
+    }
+    // Last, so that the chief has had its chance to write the report itself.
+    await step("report", () => settleReport(o));
+    await step("leftovers", () => settleLeftovers(settings));
+    return store();
+  };
+  let finished: Promise<TickReport> | undefined;
+  return { report, finish: () => (finished ??= rest()) };
 }
 
 /** Runs queued jobs one after another until the queue, the time, the money or the free places run out. */

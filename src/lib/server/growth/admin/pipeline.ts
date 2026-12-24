@@ -5,6 +5,15 @@ import { links } from "@/lib/admin/links";
 import { statusOf } from "@/lib/admin/status";
 import { parseView, type SearchParams, type View } from "@/lib/admin/view";
 import {
+  closedReason,
+  countryCode,
+  countryName,
+  legalFormProblem,
+  usableChannel,
+} from "@/lib/growth/compliance";
+import { recipientRule } from "@/lib/growth/compliance-rules";
+import type { Settings } from "@/lib/growth/settings";
+import {
   COMPANY_STAGES,
   type Company,
   type CompanyStage,
@@ -14,11 +23,21 @@ import {
   type Handoff,
   type Signal,
 } from "@/lib/growth/types";
+import {
+  recordCompany,
+  recordContact,
+  type CompanyEntry,
+  type ContactEntry,
+} from "../agents/scout";
 import { one, q } from "../db";
 import { clearDemoData, hasDemoData, loadDemoData } from "../demo";
-import { stopContact } from "../mail/unsubscribe";
+import { ToolError } from "../llm/tools";
+import { companyOptOut, masked, stopCompany, stopContact } from "../mail/unsubscribe";
+import { requestRun, whyNot } from "../orchestrator/api";
+import { erasePerson } from "../retention";
 import { importStarterProspects } from "../seed";
 import {
+  clearCompanyStop,
   domainCovered,
   getCompany,
   getContact,
@@ -26,16 +45,20 @@ import {
   listContacts,
   normalizeDomain,
   normalizeEmail,
+  requestResearch,
   setContactStatus,
+  stopCompanyOutreach,
   suppress,
   unsuppress,
+  upsertCompany,
   type Suppression,
 } from "../store/crm";
 import { cancelUnsentForDomain, companyEmails } from "../store/emails";
 import { byCountry, bySegment, dryRunSent, funnel, type Breakdown } from "../store/metrics";
-import { logEvent } from "../store/runs";
+import { logEvent, spendToday } from "../store/runs";
+import { getSettings } from "../store/settings";
 import { toActivity, type Activity } from "./activity";
-import { Refusal } from "./perform";
+import { Refusal, refuseWhileStopped } from "./perform";
 
 /* The companies, the people at them and the do-not-contact list, for the Pipeline pages: the queries no store offers,
    and what a person can do to a record there. */
@@ -129,6 +152,37 @@ export async function findCompanies(
   return { rows, total: total?.n ?? 0 };
 }
 
+/** A company the scout has saved and scored that waits for a person's yes, or for a person's no. */
+export interface AwaitingCompany extends Company {
+  /** Why it cannot be qualified as things stand, or null. */
+  problem: string | null;
+}
+
+/** SQL: the companies that wait for a decision, by the same measure as companiesAwaitingDecision in settings.ts. */
+const AWAITING = `c.stage = 'new' and c.fit_score >= $1 and c.outreach_stopped_at is null`;
+
+/** The companies waiting for a decision, best fit first, and how many there are in all. */
+export async function awaitingDecision(
+  settings: Settings,
+  limit = 10,
+): Promise<{ rows: AwaitingCompany[]; total: number }> {
+  const { minFitScore } = settings.scout;
+  const [rows, total] = await Promise.all([
+    q<Company & { listed: string | null }>(
+      `select c.*, ${LISTED_AS} as listed from growth.companies c where ${AWAITING}
+       order by c.fit_score desc, c.created_at, c.id limit $2`,
+      [minFitScore, limit],
+    ),
+    one<{ n: number }>(`select count(*)::int as n from growth.companies c where ${AWAITING}`, [
+      minFitScore,
+    ]),
+  ]);
+  return {
+    rows: rows.map(({ listed, ...c }) => ({ ...c, problem: qualifyProblem(c, listed, settings) })),
+    total: total?.n ?? 0,
+  };
+}
+
 export interface PipelineFacts {
   /** How many companies stand at each stage, demo companies hidden or alone when the list shows them so. */
   stages: Partial<Record<CompanyStage, number>>;
@@ -215,8 +269,17 @@ export interface CompanyDetail {
   domainBlock: Suppression | null;
   /** Why nothing may be sent to an address, by address. */
   blocked: Record<string, string>;
-  /** The last time a person marked the company won or lost or put it back. */
+  /** The last time a person decided about the stage: won, lost, qualified, not a fit, or put back. */
   stageChange: StageChange | null;
+  /** The people there who are not to be contacted, by what the page calls them. Asked, or decided by us. */
+  objectors: Objector[];
+}
+
+export interface Objector {
+  id: number;
+  name: string;
+  /** They asked for it themselves, as against a decision of ours. */
+  asked: boolean;
 }
 
 export async function companyDetail(id: number): Promise<CompanyDetail | null> {
@@ -257,7 +320,8 @@ export async function companyDetail(id: number): Promise<CompanyDetail | null> {
       `select data->>'stage' as stage, type = 'company.reopened' as reopened,
          coalesce(data->>'reason', '') as reason, created_at as at
        from growth.events
-       where ref_type = 'company' and ref_id = $1 and type in ('company.stage', 'company.reopened')
+       where ref_type = 'company' and ref_id = $1
+         and type in ('company.stage', 'company.reopened', 'company.qualified', 'company.disqualified')
          and data ? 'reason'
        order by created_at desc, id desc limit 1`,
       [id],
@@ -277,13 +341,25 @@ export async function companyDetail(id: number): Promise<CompanyDetail | null> {
     domainBlock,
     blocked: Object.fromEntries(blocked.map((r) => [r.email, r.reason])),
     stageChange: change,
+    objectors: objectorsAmong(contacts),
   };
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Won, lost and back
+const objectorsAmong = (contacts: Contact[]): Objector[] =>
+  contacts
+    .filter((k) => k.status === "unsubscribed" || k.status === "do_not_contact")
+    .map((k) => ({
+      id: k.id,
+      name:
+        k.full_name ?? k.email ?? (k.purged_at ? "Someone whose details were erased" : "Someone"),
+      asked: k.status === "unsubscribed",
+    }));
 
-export type StageMove = "won" | "lost" | "back";
+// ---------------------------------------------------------------------------------------------------------------------
+// Qualified, not a fit, won, lost and back
+
+export const STAGE_MOVES = ["qualify", "disqualify", "won", "lost", "back"] as const;
+export type StageMove = (typeof STAGE_MOVES)[number];
 
 /** The stages a company can be put back from, and those it can be put back to. */
 export const CLOSED_STAGES: CompanyStage[] = ["won", "lost", "disqualified"];
@@ -293,7 +369,8 @@ const OPEN_STAGES: CompanyStage[] = ["new", "qualified", "contacted", "engaged",
 async function stageBefore(company: Company): Promise<CompanyStage> {
   const recorded = await one<{ from: CompanyStage }>(
     `select data->>'from' as "from" from growth.events
-     where type = 'company.stage' and ref_type = 'company' and ref_id = $1 and data->>'stage' = $2
+     where type in ('company.stage', 'company.disqualified') and ref_type = 'company' and ref_id = $1
+       and data->>'stage' = $2
      order by created_at desc, id desc limit 1`,
     [company.id, company.stage],
   );
@@ -309,21 +386,28 @@ async function stageBefore(company: Company): Promise<CompanyStage> {
   return company.fit_score === null ? "new" : "qualified";
 }
 
+/** Runs a statement and returns its rows: q, or the client of a transaction that the work belongs to. */
+export type Runner = (sql: string, params: unknown[]) => Promise<unknown[]>;
+
 /** Ends the outreach to a company that is decided: follow-ups nobody should write, and notes nobody should send. */
-async function endOutreach(companyId: number, why: string): Promise<number> {
-  await q(
+export async function endOutreach(
+  companyId: number,
+  why: string,
+  run: Runner = q,
+): Promise<number> {
+  await run(
     `update growth.contacts set status = 'finished', next_step_at = null, updated_at = now()
      where company_id = $1 and status in ('queued', 'in_sequence')`,
     [companyId],
   );
   // An answer to someone who wrote to us is not outreach and stays.
-  const cancelled = await q(
+  const cancelled = await run(
     `update growth.emails set status = 'cancelled', reject_reason = $2, updated_at = now()
      where company_id = $1 and direction = 'out' and kind = 'sequence' and status in ${UNSENT}
      returning id`,
     [companyId, why],
   );
-  await q(
+  await run(
     `update growth.handoffs set status = 'dismissed', closed_at = now()
      where company_id = $1 and kind = 'linkedin_touch' and status = 'open'`,
     [companyId],
@@ -331,24 +415,98 @@ async function endOutreach(companyId: number, why: string): Promise<number> {
   return cancelled.length;
 }
 
-/** Marks a company won or lost, or puts it back into the pipeline, with the person's reason on record. */
-export async function moveStage(id: number, move: StageMove, reason: string): Promise<string> {
+/** SQL: the entry on the do-not-contact list that covers the domain of the company `c`. */
+const LISTED_AS = `(select s.value from growth.suppressions s
+  where s.kind = 'domain' and ${domainCovered("s.value", "c.domain")} order by s.id limit 1)`;
+
+/**
+ * Why a company cannot be made ready for outreach, or null. The checks before an email is written and sent stay as
+ * they are; this one keeps a person from saying yes to something that could never lead to a message.
+ */
+export function qualifyProblem(
+  company: Company,
+  listed: string | null,
+  settings: Settings,
+): string | null {
+  if (listed) return `${listed} is on the do-not-contact list`;
+  if (company.outreach_stopped_at) return `Outreach to ${company.name} is stopped`;
+  return usableChannel(company.country, settings) ? null : closedReason(company.country, settings);
+}
+
+/** What still keeps the outreach agent from writing to a company that was qualified, as a sentence, or "". */
+function notYet(company: Company, settings: Settings): string {
+  const { minFitScore } = settings.scout;
+  if (company.fit_score === null) {
+    return ". It has no fit score yet, so nobody is written to until the scout has researched it";
+  }
+  return company.fit_score < minFitScore
+    ? `. Its fit of ${company.fit_score} is below the ${minFitScore} set in Settings, so nobody is written to until that changes`
+    : "";
+}
+
+/** The stages a move is possible from, where it is not possible from every other stage. */
+const FROM: Partial<Record<StageMove, { stages: CompanyStage[]; otherwise: string }>> = {
+  qualify: {
+    stages: ["new", "disqualified"],
+    otherwise: "This company is past that decision already.",
+  },
+  disqualify: {
+    stages: ["new", "qualified"],
+    otherwise: "This company has been written to or is closed. Mark it lost instead.",
+  },
+  back: {
+    stages: CLOSED_STAGES,
+    otherwise: "This company is still in the pipeline, so there is nothing to put back.",
+  },
+};
+
+const MOVED = "This company has changed in the meantime. Look again.";
+
+/**
+ * Moves a company by a person's decision, with their reason on record. `seen` is the stage the person was looking at:
+ * with another one on record they decided about something else, and nothing is changed.
+ */
+export async function moveStage(
+  id: number,
+  move: StageMove,
+  reason: string,
+  seen?: string,
+): Promise<string> {
   const company = await getCompany(id);
   if (!company) throw new Refusal("This company is not on record any more.");
   const from = company.stage;
+  if (seen !== undefined && seen !== from) throw new Refusal(MOVED);
   if (move === from) throw new Refusal(`This company is marked ${move} already.`);
-  if (move === "back" && !CLOSED_STAGES.includes(from)) {
-    throw new Refusal("This company is still in the pipeline, so there is nothing to put back.");
+  const rule = FROM[move];
+  if (rule && !rule.stages.includes(from)) throw new Refusal(rule.otherwise);
+  const settings = await getSettings();
+  if (move === "qualify") {
+    const listed = await coveringDomain(company.domain);
+    const problem = qualifyProblem(company, listed?.value ?? null, settings);
+    if (problem) throw new Refusal(`${company.name} cannot be qualified: ${problem}.`);
   }
-  const to = move === "back" ? await stageBefore(company) : move;
+  const to: CompanyStage =
+    move === "back"
+      ? await stageBefore(company)
+      : move === "qualify"
+        ? "qualified"
+        : move === "disqualify"
+          ? "disqualified"
+          : move;
   const moved = await one(
     `update growth.companies set stage = $2, updated_at = now() where id = $1 and stage = $3 returning id`,
     [id, to, from],
   );
-  if (!moved) throw new Refusal("This company has changed in the meantime. Look again.");
+  if (!moved) throw new Refusal(MOVED);
 
   const label = statusOf("company", to).label.toLowerCase();
-  const data = { stage: to, from, reason };
+  const because = reason ? `: ${reason}` : "";
+  const record = (type: string, what: string) =>
+    logEvent(type, `${company.name} ${what}${because}`, {
+      refType: "company",
+      refId: id,
+      data: { stage: to, from, reason },
+    });
   // Leaving won or lost corrects the record: a deal marked by mistake must not stay in the figures.
   if (from === "won" || from === "lost") {
     await q(
@@ -359,19 +517,19 @@ export async function moveStage(id: number, move: StageMove, reason: string): Pr
   }
   if (move === "back") {
     // The stage it returns to was counted when it was first reached, so this is another type than "company.stage".
-    await logEvent("company.reopened", `${company.name} put back to ${label}: ${reason}`, {
-      refType: "company",
-      refId: id,
-      data,
-    });
+    await record("company.reopened", `put back to ${label}`);
     return `${company.name} is back in the pipeline as ${label}`;
   }
+  if (move === "qualify") {
+    await record("company.qualified", "is ready for outreach");
+    return `${company.name} is ready for outreach${notYet(company, settings)}`;
+  }
   const cancelled = await endOutreach(id, `The company is marked ${to}`);
-  await logEvent("company.stage", `${company.name} marked ${label}: ${reason}`, {
-    refType: "company",
-    refId: id,
-    data,
-  });
+  if (move === "disqualify") {
+    await record("company.disqualified", "is not a fit");
+    return `${company.name} is set aside as not a fit${withdrawn(cancelled)}`;
+  }
+  await record("company.stage", `marked ${label}`);
   return `Marked ${label}${withdrawn(cancelled)}`;
 }
 
@@ -399,27 +557,51 @@ async function dismissNotes(contactIds: number[], companyIds: number[] = []) {
   );
 }
 
-/** Stops everything to one person: no email, no follow-up, no LinkedIn note. */
-export async function stopPerson(contactId: number): Promise<string> {
+/**
+ * Why someone is not to be contacted, as a person says it. "asked": they objected, and only they can take that back,
+ * so the entry stays for good. "ours": a decision of the team, which the team can undo.
+ */
+export const STOP_REASONS = ["asked", "ours"] as const;
+export type StopReason = (typeof STOP_REASONS)[number];
+const LISTED_FOR = { asked: "unsubscribed", ours: "manual" } as const;
+
+/** How an objection reached us when nobody but a person here knows. */
+export const TOLD = "told to a person on the team";
+
+/** An entry says all there is to say, unless it holds our decision and the person has now asked for it themselves. */
+const final = (entry: Suppression | null, why: StopReason) =>
+  entry !== null && (entry.reason !== "manual" || why === "ours");
+
+/**
+ * Stops everything to one person: no email, no follow-up, no LinkedIn note. When they asked for it, the company gets
+ * nothing more either, as with an opt-out that arrives by email.
+ */
+export async function stopPerson(contactId: number, why: StopReason): Promise<string> {
   const contact = await getContact(contactId);
   if (!contact) throw new Refusal("This person is not on record any more.");
   const name = contact.full_name ?? contact.email ?? "This person";
-  if (contact.status === "do_not_contact" || contact.status === "unsubscribed") {
-    const listed = !contact.email || (await exactSuppression("email", contact.email));
-    if (listed) throw new Refusal(`Nothing more is sent to ${name} already.`);
+  const { status, email } = contact;
+  if (status === "unsubscribed" || (status === "do_not_contact" && why === "ours")) {
+    if (!email || final(await exactSuppression("email", email), why))
+      throw new Refusal(`Nothing more is sent to ${name} already.`);
   }
-  let cancelled = 0;
-  if (contact.email) {
-    cancelled = await unsentCount("contact_id = $1", [contactId]);
-    await stopContact(contactId, contact.email, "manual", "stopped by a person in the panel");
+  const cancelled = await unsentCount("contact_id = $1", [contactId]);
+  if (email && why === "asked") {
+    await companyOptOut(contact, TOLD);
+  } else if (email) {
+    await stopContact(contactId, email, "manual", "stopped by a person in the panel");
   } else {
-    await setContactStatus(contactId, "do_not_contact");
-    await logEvent("contact.manual", "A person without an email address is not to be contacted", {
-      refType: "contact",
-      refId: contactId,
-    });
+    await setContactStatus(contactId, why === "asked" ? "unsubscribed" : "do_not_contact");
+    await logEvent(
+      `contact.${LISTED_FOR[why]}`,
+      why === "asked"
+        ? "A person without an email address asked not to be contacted"
+        : "A person without an email address is not to be contacted",
+      { refType: "contact", refId: contactId },
+    );
+    if (why === "asked") await stopCompany(contact.company_id, contactId, TOLD);
   }
-  await dismissNotes([contactId]);
+  await dismissNotes([contactId], why === "asked" ? [contact.company_id] : []);
   return `${name} will not be contacted${withdrawn(cancelled)}`;
 }
 
@@ -427,8 +609,9 @@ export async function stopPerson(contactId: number): Promise<string> {
  * Puts a domain on the do-not-contact list and ends everything under way there: unsent email, sequences and LinkedIn
  * notes, at this domain and its subdomains and at any company recorded under them.
  */
-async function blockDomain(domain: string, note: string): Promise<number> {
-  await suppress("domain", domain, "manual", note);
+async function blockDomain(domain: string, note: string, why: StopReason): Promise<number> {
+  const reason = LISTED_FOR[why];
+  await suppress("domain", domain, reason, note);
   const companies = await q<{ id: number }>(
     `select id from growth.companies where ${domainCovered("$1::text", "domain")}`,
     [domain],
@@ -452,7 +635,7 @@ async function blockDomain(domain: string, note: string): Promise<number> {
   for (const k of people) {
     const host = k.email?.split("@")[1];
     if (k.email && host !== domain && !host?.endsWith(`.${domain}`))
-      await suppress("email", k.email, "manual", note);
+      await suppress("email", k.email, reason, note);
   }
   await q(
     `update growth.contacts set status = 'do_not_contact', next_step_at = null, updated_at = now()
@@ -463,20 +646,82 @@ async function blockDomain(domain: string, note: string): Promise<number> {
   return cancelled;
 }
 
-/** "Never contact this company again". */
-export async function blockCompany(id: number): Promise<string> {
+/** "Never contact this company again": the whole domain goes on the do-not-contact list. */
+export async function blockCompany(id: number, why: StopReason): Promise<string> {
   const company = await getCompany(id);
   if (!company) throw new Refusal("This company is not on record any more.");
-  if (await coveringDomain(company.domain)) {
+  if (final(await coveringDomain(company.domain), why)) {
     throw new Refusal(`${company.domain} is on the do-not-contact list already.`);
   }
-  const cancelled = await blockDomain(company.domain, "added by a person in the panel");
-  await logEvent("company.do_not_contact", `${company.name} is not to be contacted again`, {
+  const cancelled = await blockDomain(
+    company.domain,
+    why === "asked" ? TOLD : "added by a person in the panel",
+    why,
+  );
+  await logEvent(
+    "company.do_not_contact",
+    why === "asked"
+      ? `${company.name} asked not to be contacted again`
+      : `${company.name} is not to be contacted again`,
+    { refType: "company", refId: id, data: { domain: company.domain, cancelled } },
+  );
+  return `${company.domain} added to the do-not-contact list${withdrawn(cancelled)}`;
+}
+
+/**
+ * Stops the outreach to a company for the time being. The lighter step next to blockCompany: nothing goes on the
+ * do-not-contact list, answers to people there who wrote to us still go out, and a person can lift it.
+ */
+export async function stopOutreach(id: number, reason: string): Promise<string> {
+  const company = await getCompany(id);
+  if (!company) throw new Refusal("This company is not on record any more.");
+  if (company.outreach_stopped_at) {
+    throw new Refusal(`Outreach to ${company.name} is stopped already.`);
+  }
+  await stopCompanyOutreach(id, reason);
+  const cancelled = await endOutreach(id, "Outreach to the company was stopped by a person");
+  await logEvent("company.outreach_stopped", `Outreach to ${company.name} stopped: ${reason}`, {
     refType: "company",
     refId: id,
-    data: { domain: company.domain, cancelled },
+    data: { cancelled },
   });
-  return `${company.domain} added to the do-not-contact list${withdrawn(cancelled)}`;
+  return `Outreach to ${company.name} is stopped${withdrawn(cancelled)}`;
+}
+
+/** What a person has seen before they lift a stop: when it was made, and who there is not to be contacted. */
+export const stopKey = (company: Company, objectors: Objector[]) =>
+  `${company.outreach_stopped_at?.getTime() ?? 0}:${objectors.map((o) => o.id).join(",")}`;
+
+/** Lifts the stop. Whoever objected stays on the do-not-contact list, and sequences that ended do not start again. */
+export async function resumeOutreach(id: number, seen: string): Promise<string> {
+  const company = await getCompany(id);
+  if (!company) throw new Refusal("This company is not on record any more.");
+  if (!company.outreach_stopped_at) {
+    throw new Refusal(`Outreach to ${company.name} is not stopped any more.`);
+  }
+  // Somebody else may have objected since the page was drawn, and the confirmation did not name them.
+  if (stopKey(company, objectorsAmong(await listContacts(id))) !== seen) {
+    throw new Refusal("Something about this stop has changed in the meantime. Look again.");
+  }
+  await clearCompanyStop(id);
+  await logEvent("company.outreach_resumed", `The stop on ${company.name} was lifted`, {
+    refType: "company",
+    refId: id,
+    data: { reason: company.outreach_stopped_reason },
+  });
+  return `${company.name} may be written to again. Anyone who objected is still left alone`;
+}
+
+/** What a person types before someone's details are erased. */
+export const ERASE_PHRASE = "erase";
+
+/** Erases what is stored about a person, because they asked for it. The event about it is erasePerson's own. */
+export async function eraseContact(contactId: number, stop: boolean): Promise<string> {
+  const { erased, why } = await erasePerson(contactId, { suppress: stop });
+  if (!erased) throw new Refusal(why ?? "Their details could not be erased. Try again.");
+  return stop
+    ? "Their details are erased, and they are not written to again"
+    : "Their details are erased";
 }
 
 const exactSuppression = (kind: Suppression["kind"], value: string) =>
@@ -498,28 +743,40 @@ const SHARED_ENDING = /^(?:ac|co|com|edu|gov|net|org)\.[a-z]{2}$/;
 const address = z.email();
 
 /** Adds what a person typed, an address or a domain, to the do-not-contact list. */
-export async function addSuppression(typed: string, note: string): Promise<string> {
+export async function addSuppression(
+  typed: string,
+  note: string,
+  why: StopReason,
+): Promise<string> {
   const value = typed.trim().toLowerCase();
-  const why = note.trim() || "added by a person in the panel";
+  const words = note.trim() || (why === "asked" ? TOLD : "added by a person in the panel");
   if (value.includes("@") && !value.startsWith("@")) {
     const email = normalizeEmail(value);
     if (!address.safeParse(email).success) {
       throw new Refusal(`"${typed}" is not an email address.`);
     }
-    if (await exactSuppression("email", email)) {
+    if (final(await exactSuppression("email", email), why)) {
       throw new Refusal(`${email} is on the list already.`);
     }
     const covering = await coveringDomain(email.split("@")[1]);
-    if (covering) {
-      throw new Refusal(`${email} is covered by the entry for ${covering.value} already.`);
+    if (final(covering, why)) {
+      throw new Refusal(`${email} is covered by the entry for ${covering!.value} already.`);
     }
     const cancelled = await unsentCount("lower(to_addr) = $1", [email]);
+    // The entry first, with the person's own words. What is logged below says only how it came in: a note may name
+    // somebody, and the feed is also read by agents.
+    await suppress("email", email, LISTED_FOR[why], words);
     const contact = await getContactByEmail(email);
     if (contact) {
-      await stopContact(contact.id, email, "manual", why);
-      await dismissNotes([contact.id]);
+      if (why === "asked") await companyOptOut(contact, TOLD);
+      else await stopContact(contact.id, email, "manual", "added by a person in the panel");
+      await dismissNotes([contact.id], why === "asked" ? [contact.company_id] : []);
     } else {
-      await suppress("email", email, "manual", why);
+      await logEvent(
+        "suppression.added",
+        `${masked(email)} added to the do-not-contact list by a person`,
+        { data: { kind: "email", value: masked(email), cancelled } },
+      );
     }
     // Also what was drafted to the address for a record that is gone.
     await q(
@@ -537,14 +794,14 @@ export async function addSuppression(typed: string, note: string): Promise<strin
     );
   }
   const covered = await coveringDomain(domain);
-  if (covered) {
+  if (final(covered, why)) {
     throw new Refusal(
-      covered.value === domain
+      covered!.value === domain
         ? `${domain} is on the list already.`
-        : `${domain} is covered by the entry for ${covered.value} already.`,
+        : `${domain} is covered by the entry for ${covered!.value} already.`,
     );
   }
-  const cancelled = await blockDomain(domain, why);
+  const cancelled = await blockDomain(domain, words, why);
   await logEvent("suppression.added", `${domain} added to the do-not-contact list`, {
     data: { domain, cancelled },
   });
@@ -552,10 +809,10 @@ export async function addSuppression(typed: string, note: string): Promise<strin
 }
 
 /**
- * SQL: whether the entry `s` may be taken off the list by a person. Only one a person put there: not an unsubscribe,
- * a bounce or a complaint. The list keeps the first reason an address was added for, so someone added by hand who
- * unsubscribed or bounced afterwards is told apart by their record. The note is the one the inbox agent writes when
- * someone asks to be left alone from another address.
+ * SQL: whether the entry `s` may be taken off the list by a person. Only a decision of ours: not an unsubscribe, a
+ * bounce, a complaint, or an objection a person was told about. Entries from before the reason was asked for are all
+ * "manual", so of those one that turned into an unsubscribe or a bounce afterwards is told apart by the person's
+ * record, and one that the inbox agent made when someone wrote from another address by the note it left.
  */
 const REMOVABLE = `(s.reason = 'manual'
   and coalesce(s.note, '') <> 'asked from this address not to be contacted'
@@ -563,20 +820,24 @@ const REMOVABLE = `(s.reason = 'manual'
     select 1 from growth.contacts k
     where s.kind = 'email' and k.email = s.value and k.status in ('unsubscribed', 'bounced')))`;
 
+const STAYS =
+  "This entry stays: it comes from an unsubscribe, a bounce, a complaint or a request to be left alone.";
+
 export async function removeSuppression(id: number): Promise<string> {
   const entry = await one<Suppression & { removable: boolean }>(
     `select s.*, ${REMOVABLE} as removable from growth.suppressions s where s.id = $1`,
     [id],
   );
   if (!entry) throw new Refusal("This entry has been removed already.");
-  if (!entry.removable) {
-    throw new Refusal(
-      "This entry stays: it comes from an unsubscribe, a bounce, a complaint or a request to be left alone.",
-    );
+  if (!entry.removable) throw new Refusal(STAYS);
+  if (!(await unsuppress(id))) {
+    // Between the two statements a colleague took it off, or the person objected.
+    const still = await one(`select 1 from growth.suppressions where id = $1`, [id]);
+    throw new Refusal(still ? STAYS : "This entry has been removed already.");
   }
-  await unsuppress(id);
-  await logEvent("suppression.removed", `An entry was taken off the do-not-contact list`, {
-    data: { kind: entry.kind, value: entry.value },
+  const value = entry.kind === "email" ? masked(entry.value) : entry.value;
+  await logEvent("suppression.removed", `${value} was taken off the do-not-contact list`, {
+    data: { entry: id, kind: entry.kind, value },
   });
   return `${entry.value} removed from the list`;
 }
@@ -617,12 +878,164 @@ export async function findSuppressions(
 // ---------------------------------------------------------------------------------------------------------------------
 // Where the data comes from
 
-export async function importStarter(): Promise<string> {
+/** "Germany 12, France 3": the companies a closed country keeps out, the most first. */
+export const closedList = (closed: Record<string, number>): string =>
+  Object.entries(closed)
+    .sort(([a, n], [b, m]) => m - n || countryName(a).localeCompare(countryName(b)))
+    .map(([code, n]) => `${countryName(code)} ${count(n)}`)
+    .join(", ");
+
+export const closedCount = (closed: Record<string, number>) =>
+  Object.values(closed).reduce((sum, n) => sum + n, 0);
+
+async function refuseDuringDemo(): Promise<void> {
   if (await hasDemoData()) {
     throw new Refusal("Clear the demo data first, so that real companies are not mixed with it.");
   }
+}
+
+export async function importStarter(): Promise<string> {
+  await refuseDuringDemo();
   const r = await importStarterProspects();
-  return `Starter list: ${count(r.added)} added, ${count(r.updated)} updated, ${count(r.skipped)} skipped`;
+  const out = closedCount(r.closed);
+  return [
+    `Starter list: ${count(r.added)} added, ${count(r.updated)} updated, ${count(r.skipped)} skipped`,
+    out && `${count(out)} left out because their country is closed (${closedList(r.closed)})`,
+  ]
+    .filter(Boolean)
+    .join("; ");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// By hand: a company, a mailbox or a person, corrections of the record, and research on request
+
+/** Runs a check of the scout's. What it refuses is worded for a person too, so it is shown as it is. */
+async function asPerson<T>(work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (err) {
+    if (err instanceof ToolError) throw new Refusal(err.message);
+    throw err;
+  }
+}
+
+/** Adds a company a person has found, or adds to the one with that domain, and returns its id for the page to open. */
+export async function addCompany(entry: CompanyEntry): Promise<number> {
+  await refuseDuringDemo();
+  const { company, created } = await asPerson(recordCompany(entry, await getSettings()));
+  await logEvent(
+    created ? "company.added" : "company.edited",
+    created
+      ? `${company.name} added by hand`
+      : `${company.name} was on record already; what was entered by hand is added to it`,
+    { refType: "company", refId: company.id },
+  );
+  return company.id;
+}
+
+/** Adds a general mailbox, or a person while named people are switched on. */
+export async function addContact(entry: ContactEntry): Promise<string> {
+  const settings = await getSettings();
+  const { contact, created, note } = await asPerson(recordContact(entry, settings));
+  await logEvent(
+    "contact.added",
+    created ? "A contact was added by hand" : "A contact was completed by hand",
+    { refType: "contact", refId: contact.id },
+  );
+  return `${created ? "Added" : "On record already; what was new is added"}${note ? `. ${note}` : ""}`;
+}
+
+/**
+ * Corrects the country and the legal form, which decide whether anyone there may be emailed. An empty field keeps what
+ * is on record. Both stand as entered, also where they allow more than before: a person has read the page.
+ */
+export async function correctRecord(
+  id: number,
+  o: { country: string; legalForm: string; legalFormSource: string },
+): Promise<string> {
+  const company = await getCompany(id);
+  if (!company) throw new Refusal("This company is not on record any more.");
+  // "UK" is what most people type, and stored as it is it would escape the rule about legal forms.
+  const country = countryCode(o.country) ?? "";
+  if (country && !/^[A-Z]{2}$/.test(country)) {
+    throw new Refusal("The country must be a two-letter code, such as GB, US or AE.");
+  }
+  const form = o.legalForm.trim();
+  const source = o.legalFormSource.trim();
+  if (source && !form) throw new Refusal("Write the legal form that this page states.");
+  if (form && !/^https?:\/\/\S+\.\S+$/.test(source)) {
+    throw new Refusal("The legal form needs the address of the page that states it (https://...).");
+  }
+  if (
+    (!country || country === company.country) &&
+    (!form || (form === company.legal_form && source === company.legal_form_source))
+  ) {
+    throw new Refusal("Nothing is changed from what is on record.");
+  }
+  const { company: saved } = await upsertCompany(
+    {
+      name: company.name,
+      domain: company.domain,
+      country: country || null,
+      legal_form: form || null,
+      legal_form_source: form ? source : null,
+    },
+    { byPerson: true },
+  );
+  if (form && saved.legal_form_source !== source) {
+    // The same legal form read on a better page: the page is what is corrected.
+    await q(`update growth.companies set legal_form_source = $2 where id = $1`, [id, source]);
+  }
+  await logEvent("company.edited", `The record of ${company.name} was corrected by hand`, {
+    refType: "company",
+    refId: id,
+    data: {
+      ...(country ? { country, country_was: company.country } : {}),
+      ...(form ? { legal_form: form, legal_form_was: company.legal_form } : {}),
+    },
+  });
+  const settings = await getSettings();
+  if (!usableChannel(saved.country, settings)) {
+    return `Saved. Nobody there may be written to: ${closedReason(saved.country, settings)}`;
+  }
+  const missing = recipientRule(null, saved.country).corporateOnly && legalFormProblem(saved);
+  return missing ? `Saved. Nobody there may be emailed yet: ${missing}` : "Saved";
+}
+
+export interface ResearchRequest {
+  jobId: number;
+  message: string;
+}
+
+/** Asks the scout to research a company once more. It queues the run; the page starts it after the answer has gone out. */
+export async function researchAgain(id: number): Promise<ResearchRequest> {
+  const company = await getCompany(id);
+  if (!company) throw new Refusal("This company is not on record any more.");
+  await refuseWhileStopped();
+  const why = await whyNot("scout");
+  if (why) throw new Refusal(`${why}.`);
+  const settings = await getSettings();
+  // The run would skip these, and the person would wait for nothing.
+  const listed = await coveringDomain(company.domain);
+  if (listed) throw new Refusal(`${listed.value} is on the do-not-contact list.`);
+  if (company.outreach_stopped_at) {
+    throw new Refusal(`Outreach to ${company.name} is stopped. Lift the stop first.`);
+  }
+  if (company.country && !usableChannel(company.country, settings)) {
+    throw new Refusal(`${closedReason(company.country, settings)}.`);
+  }
+  await requestResearch(id);
+  const job = await requestRun("scout", "enrich", { companyId: id });
+  const busy = await one(
+    `select 1 from growth.jobs where agent = 'scout' and status = 'running' limit 1`,
+  );
+  const message =
+    (await spendToday()) >= settings.dailyBudgetUsd
+      ? "Queued. Today's model budget is used up, so the scout starts after 00:00 UTC."
+      : busy
+        ? "Queued. The scout is at work on something else and starts on this after it."
+        : "The scout is starting now. What it finds appears here in a few minutes.";
+  return { jobId: job.id, message };
 }
 
 export async function loadDemo(): Promise<string> {

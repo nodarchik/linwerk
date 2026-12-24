@@ -2,21 +2,38 @@ import type { ReactNode } from "react";
 import {
   cancelScheduledAction,
   reopenFailedAction,
+  setAsideAction,
 } from "@/app/(admin)/admin/(panel)/outreach/actions";
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { Disclosure } from "@/components/admin/disclosure";
-import { TextField } from "@/components/admin/form-fields";
 import { StatusBadge, ToneBadge } from "@/components/admin/status-badge";
 import { TextLink } from "@/components/admin/text-link";
 import { Time } from "@/components/admin/time";
 import { links } from "@/lib/admin/links";
+import { statusOf } from "@/lib/admin/status";
 import type { Settings } from "@/lib/growth/settings";
-import { frame, neverLeft, wasEdited, type EmailItem } from "@/lib/server/growth/admin/emails";
+import {
+  frame,
+  neverLeft,
+  recipientOf,
+  wasEdited,
+  type EmailItem,
+} from "@/lib/server/growth/admin/emails";
 import { AddedText, EmailText } from "./email-text";
-import { countryName, nameOf, touchLabel } from "./words";
+import { ReasonFields } from "./reason-fields";
+import { countryName, nameOf, stopChoice, touchLabel } from "./words";
 
 /** One email that has been decided: where it stands, and its text on demand. */
-export function EmailRow({ item, settings }: { item: EmailItem; settings: Settings }) {
+export function EmailRow({
+  item,
+  settings,
+  held,
+}: {
+  item: EmailItem;
+  settings: Settings;
+  /** Why it waits although it is approved: its campaign or its segment is paused. */
+  held: string | null;
+}) {
   const { email, contact, company } = item;
   const { status } = email;
   const waiting = status === "approved" || status === "sending";
@@ -24,7 +41,7 @@ export function EmailRow({ item, settings }: { item: EmailItem; settings: Settin
   const where = [
     contact?.title,
     countryName(contact?.country ?? company?.country),
-    (waiting ? contact?.email : null) ?? email.to_addr,
+    waiting ? recipientOf(item) : email.to_addr,
   ].filter(Boolean);
   const added = waiting ? frame(item, settings) : null;
 
@@ -45,6 +62,8 @@ export function EmailRow({ item, settings }: { item: EmailItem; settings: Settin
             {touchLabel(email, settings.outreach.sequenceDays.length)}
           </ToneBadge>
           {email.transport === "dry_run" && <ToneBadge>Dry run</ToneBadge>}
+          {held && <ToneBadge tone="warning">On hold</ToneBadge>}
+          {email.status === "failed" && email.settled_at && <ToneBadge>Set aside</ToneBadge>}
           {email.replied_at && <ToneBadge tone="success">Replied</ToneBadge>}
         </span>
         <span className="text-muted-foreground sm:ml-auto">
@@ -52,6 +71,12 @@ export function EmailRow({ item, settings }: { item: EmailItem; settings: Settin
         </span>
       </div>
       <p className="text-sm text-muted-foreground wrap-anywhere">{where.join(" · ")}</p>
+      {held && (
+        <p className="max-w-prose text-sm wrap-anywhere">
+          <span className="text-muted-foreground">Why it waits: </span>
+          {held}. It goes out once that is changed.
+        </p>
+      )}
       <Outcome item={item} />
       <div className="flex flex-wrap items-start justify-between gap-2">
         <Disclosure
@@ -80,27 +105,39 @@ export function EmailRow({ item, settings }: { item: EmailItem; settings: Settin
               label: "Do not send",
             }}
           >
-            <TextField
-              name="reason"
-              label="Reason (optional)"
-              rows={2}
-              maxLength={500}
-              hint="The agent and the coach learn from it."
-            />
+            <ReasonFields stop={stopChoice(contact, company)} optional />
           </ConfirmAction>
         )}
-        {neverLeft(email) && (
-          <ConfirmAction
-            action={reopenFailedAction}
-            hidden={{ id: email.id }}
-            trigger="Move to Needs approval"
-            confirm={{
-              title: `Move the email to ${company?.name ?? who} back to Needs approval?`,
-              description:
-                "It never left. There you can approve it again, change it or reject it. Nothing is sent before you do.",
-              label: "Move it back",
-            }}
-          />
+        {status === "failed" && (
+          <span className="flex flex-wrap gap-2">
+            {neverLeft(email) && (
+              <ConfirmAction
+                action={reopenFailedAction}
+                hidden={{ id: email.id }}
+                trigger="Try again"
+                confirm={{
+                  title: `Try the email to ${company?.name ?? who} again?`,
+                  description:
+                    "It never left. It goes back to Needs approval, where you can approve it as it is, change it or reject it. Nothing is sent before you do.",
+                  label: "Try again",
+                }}
+              />
+            )}
+            {!email.settled_at && (
+              <ConfirmAction
+                action={setAsideAction}
+                hidden={{ id: email.id }}
+                trigger="Set aside"
+                confirm={{
+                  title: `Set aside the email to ${company?.name ?? who}?`,
+                  description: neverLeft(email)
+                    ? `It never left. It stays in this list, marked as set aside, and no longer counts as waiting for you.${email.kind === "reply" ? " They still have no answer, so the task about their message opens again in the Inbox." : ""}`
+                    : `First look in the Sent folder of ${email.from_addr ?? "the mailbox it was sent from"}: it is there if it left. If it is not, write to them from your own mailbox; this email is not sent a second time. After that it stays in this list, marked as set aside, and no longer counts as waiting for you.`,
+                  label: "Set aside",
+                }}
+              />
+            )}
+          </span>
         )}
       </div>
     </li>
@@ -155,12 +192,7 @@ function Outcome({ item: { email } }: { item: EmailItem }) {
 }
 
 function Origin({ item: { email } }: { item: EmailItem }) {
-  const approved =
-    email.approved_by === "auto"
-      ? "Approved by the checks alone"
-      : email.approved_by === "person"
-        ? "Approved by a person"
-        : null;
+  const approved = email.approved_by && statusOf("approval", email.approved_by).label;
   return (
     <p className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted-foreground">
       <span>

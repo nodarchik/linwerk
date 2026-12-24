@@ -33,7 +33,7 @@ export async function POST(request: NextRequest) {
     return fromPage ? toPage(303, token, true) : new Response(null, { status: 503 });
   }
   if (fromPage) return toPage(303, token);
-  // The same answer for a forged token and for a person who is not on record.
+  // Says nothing about who is on record: a genuine link is accepted also after the person's details were erased.
   return new Response(null, { status: valid ? 200 : 400 });
 }
 

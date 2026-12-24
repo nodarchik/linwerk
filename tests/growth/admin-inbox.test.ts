@@ -12,7 +12,7 @@ before(resetDatabase);
 beforeEach(async () => {
   const { q } = await import("@/lib/server/growth/db");
   await q(`truncate growth.companies, growth.contacts, growth.emails, growth.handoffs, growth.events,
-    growth.suppressions, growth.kv restart identity cascade`);
+    growth.suppressions, growth.settings, growth.kv restart identity cascade`);
 });
 
 after(async () => {
@@ -23,6 +23,12 @@ after(async () => {
 const inbox = () => import("@/lib/server/growth/admin/inbox");
 const db = () => import("@/lib/server/growth/db");
 
+/** LinkedIn notes are written only while named people may be contacted, which is off by default. */
+async function allowNamed(on = true) {
+  const { saveSettings } = await import("@/lib/server/growth/store/settings");
+  await saveSettings({ outreach: { namedContacts: on } });
+}
+
 const DAY = 86_400_000;
 let n = 0;
 
@@ -32,6 +38,7 @@ async function lead(
     stage?: CompanyStage;
     status?: ContactStatus;
     classification?: ReplyClass | null;
+    text?: string;
     email?: string | null;
     linkedin?: string | null;
     comeBack?: Date;
@@ -74,7 +81,7 @@ async function lead(
     company_id: company.id,
     kind: "inbound",
     subject: "Re: Hello",
-    body_text: "Not this quarter.\nTry again in the spring.",
+    body_text: o.text ?? "Not this quarter.\nTry again in the spring.",
     from_addr: email,
     to_addr: "team@linwerk.example",
     message_id: `<reply-${n}@${domain}>`,
@@ -141,7 +148,28 @@ test("each outcome closes a to-do, and Done shows how it ended with the note", a
     const row = done.rows.find((r) => r.id === m.id)!;
     assert.equal(row.outcome, OUTCOMES[m.outcome]);
     assert.equal(row.note, m.outcome === "other" ? "Call in May" : null);
-    assert.equal(await stageOf(m.company), m.outcome === "meeting" ? "meeting" : "engaged");
+    const stage = {
+      meeting: "meeting",
+      not_a_fit: "disqualified",
+      answered: "engaged",
+      other: "engaged",
+    };
+    assert.equal(await stageOf(m.company), stage[m.outcome]);
+  }
+});
+
+test("closing a to-do counts as reading the message, so that answers do not wait for ever", async () => {
+  const { finishHandoff, dismissHandoff } = await inbox();
+  const readAs = (id: number) =>
+    get<{ classification: string }>("select classification from growth.emails where id = $1", id);
+  const close = [(id: number) => finishHandoff(id, "answered"), dismissHandoff];
+  for (const [i, by] of close.entries()) {
+    const unread = await lead({ classification: null });
+    await by((await todo(unread)).id);
+    assert.equal((await readAs(unread.reply!.id)).classification, "other", String(i));
+    const no = await lead({ classification: "not_now" });
+    await by((await todo(no)).id);
+    assert.equal((await readAs(no.reply!.id)).classification, "not_now", "a reading is kept");
   }
 });
 
@@ -167,6 +195,91 @@ test("a booked meeting moves the company to Meeting and is counted; a won compan
   assert.equal(t.meetings, 2);
 });
 
+test("closing as not a fit ends the outreach to the company, and is no opt-out", async () => {
+  const { finishHandoff } = await inbox();
+  const { upsertContact, isSuppressed, setContactStatus } =
+    await import("@/lib/server/growth/store/crm");
+  const { createOutbound } = await import("@/lib/server/growth/store/emails");
+  const { q } = await db();
+  const who = await lead({ status: "interested" });
+  const { contact: colleague } = await upsertContact({
+    company_id: who.company.id,
+    email: `info@${who.company.domain}`,
+  });
+  await setContactStatus(colleague.id, "in_sequence");
+  const next = await createOutbound({
+    contact_id: colleague.id,
+    company_id: who.company.id,
+    step: 1,
+    subject: "Again",
+    body_text: "Follow-up",
+    to_addr: colleague.email!,
+    status: "approved",
+    guard: { ok: true, blocks: [], warnings: [] },
+  });
+
+  const said = await finishHandoff((await todo(who)).id, "not_a_fit");
+  assert.match(said, /set aside and its sequences are ended\. 1 unsent email cancelled/);
+  assert.equal(await stageOf(who.company.id), "disqualified");
+  assert.equal((await contactOf(who.contact.id)).status, "finished");
+  assert.equal((await contactOf(colleague.id)).status, "finished");
+  const mail = await get<{ status: string }>(
+    "select status from growth.emails where id = $1",
+    next.id,
+  );
+  assert.equal(mail.status, "cancelled");
+  assert.equal(await isSuppressed(who.contact.email!), null);
+  const [event] = await q<{ data: Record<string, unknown> }>(
+    `select data from growth.events where type = 'company.disqualified'`,
+  );
+  assert.equal(event.data.from, "engaged", "so that it can be put back where it was");
+
+  const won = await lead({ stage: "won", status: "interested" });
+  assert.match(await finishHandoff((await todo(won)).id, "not_a_fit"), /stays at Won/);
+  assert.equal(await stageOf(won.company.id), "won");
+  assert.equal((await contactOf(won.contact.id)).status, "interested");
+});
+
+test("a to-do closed by mistake is opened again, but not one that no longer applies", async () => {
+  const { finishHandoff, dismissHandoff, reopenHandoff, listDone } = await inbox();
+  const { q } = await db();
+  const { suppress } = await import("@/lib/server/growth/store/crm");
+  const done = () => listDone(view({}, { view: null, kind: null }));
+  const who = await lead();
+  const h = await todo(who);
+  await finishHandoff(h.id, "answered", "Rang them");
+  assert.equal((await done()).rows[0].reopenable, true);
+  assert.match(await reopenHandoff(h.id), /Back in To do/);
+  assert.deepEqual(
+    (await openHandoffs()).map((o) => [o.id, o.closed_at]),
+    [[h.id, null]],
+  );
+  await assert.rejects(reopenHandoff(h.id), /in To do already/);
+  await assert.rejects(reopenHandoff(999), /no longer exists/);
+
+  // Closed by the system after that: the person's earlier decision does not count any more.
+  await q(`update growth.handoffs set status = 'dismissed', closed_at = now() where id = $1`, [
+    h.id,
+  ]);
+  assert.equal((await done()).rows[0].reopenable, false);
+  await assert.rejects(reopenHandoff(h.id), /The system closed this/);
+
+  const objector = await lead();
+  const theirs = await todo(objector);
+  await dismissHandoff(theirs.id);
+  await suppress("email", objector.contact.email!, "unsubscribed", "link");
+  await assert.rejects(reopenHandoff(theirs.id), /not to be contacted/);
+
+  await allowNamed();
+  const note = await todo(await lead({ email: null, status: "new" }), "linkedin_touch");
+  await dismissHandoff(note.id);
+  await allowNamed(false);
+  await assert.rejects(reopenHandoff(note.id), /switched off in Settings/);
+  await allowNamed();
+  await reopenHandoff(note.id);
+  assert.equal((await handoffOf(note.id)).status, "open");
+});
+
 test("a to-do is closed once, and a LinkedIn note only as sent or dismissed", async () => {
   const { finishHandoff, dismissHandoff, markNoteSent } = await inbox();
   const who = await lead();
@@ -187,6 +300,7 @@ test("a to-do is closed once, and a LinkedIn note only as sent or dismissed", as
 test("mark as sent closes the LinkedIn to-do and records the touch", async () => {
   const { markNoteSent, listDone } = await inbox();
   const { linkedinTouchesAtCompany } = await import("@/lib/server/growth/store/emails");
+  await allowNamed();
   const who = await lead({
     email: null,
     status: "new",
@@ -203,6 +317,48 @@ test("mark as sent closes the LinkedIn to-do and records the touch", async () =>
   await assert.rejects(markNoteSent(h.id), /marked done already/);
   const done = await listDone(view({}, { view: null, kind: null }));
   assert.equal(done.rows[0].outcome, "Note sent");
+});
+
+test("a note must not be sent, and the to-do says why, once named people are off or the company is stopped", async () => {
+  const { markNoteSent, listTodos } = await inbox();
+  const { stopCompanyOutreach, clearCompanyStop } = await import("@/lib/server/growth/store/crm");
+  await allowNamed();
+  const who = await lead({ email: null, status: "new" });
+  const h = await todo(who, "linkedin_touch", { draft: "Hi Dana" });
+  const problem = async () =>
+    (await listTodos(view({}, { view: null, kind: null }))).items[0].noteProblem;
+  assert.equal(await problem(), null);
+
+  await stopCompanyOutreach(who.company.id, "They are merging");
+  assert.match((await problem())!, /outreach to Firm \d+ is stopped/);
+  await assert.rejects(markNoteSent(h.id), /must not be sent: outreach to Firm/);
+  await clearCompanyStop(who.company.id);
+  await allowNamed(false);
+  assert.match((await problem())!, /switched off in Settings/);
+  await assert.rejects(markNoteSent(h.id), /switched off in Settings/);
+  assert.equal((await handoffOf(h.id)).status, "open");
+  assert.equal((await contactOf(who.contact.id)).last_contacted_at, null);
+});
+
+test("a to-do about someone's data offers to erase it, as long as there is something to erase", async () => {
+  const { listTodos } = await inbox();
+  const who = await lead();
+  const request = await todo(who, "review", {
+    title: "Dana at Firm: request about their data or a complaint, answer by 3 May",
+  });
+  await todo(await lead(), "review", { title: "Reply from Dana needs a look" });
+  const erasable = async () =>
+    (await listTodos(view({}, { view: null, kind: null }))).items
+      .filter((t) => t.erasable)
+      .map((t) => t.handoff.id);
+  assert.deepEqual(await erasable(), [request.id]);
+  const deletion = await todo(await lead(), "other", { title: "Data deletion request" });
+  const deleted = await todo(await lead(), "review", { title: "Dana wants everything deleted" });
+  assert.deepEqual(await erasable(), [request.id, deletion.id, deleted.id]);
+  const { q } = await db();
+  await q(`delete from growth.handoffs where id = any($1)`, [[deletion.id, deleted.id]]);
+  await q(`update growth.contacts set purged_at = now() where id = $1`, [who.contact.id]);
+  assert.deepEqual(await erasable(), []);
 });
 
 test("a note is not recorded as sent to someone who asked not to be contacted", async () => {
@@ -346,7 +502,9 @@ test("correction: come back in a number of days, also after a wrong reading", as
     assert.match(await comeBackIn(who.reply!.id, 30), /come back on/i);
     const contact = await contactOf(who.contact.id);
     assert.equal(contact.status, "replied", status);
-    assert.ok(Math.abs(contact.next_step_at!.getTime() - from - 30 * DAY) < 60_000, status);
+    // The database counts calendar days, and one of them may have 23 or 25 hours.
+    const off = Math.abs(contact.next_step_at!.getTime() - from - 30 * DAY);
+    assert.ok(off < 2 * 3_600_000, status);
     const row = await get<{ classification: string }>(
       "select classification from growth.emails where id = $1",
       who.reply!.id,
@@ -360,17 +518,261 @@ test("correction: come back in a number of days, also after a wrong reading", as
 
 test("correction: stop contacting puts them on the list for good", async () => {
   const { stopWriting, comeBackIn, markNotInterested } = await inbox();
-  const { isSuppressed } = await import("@/lib/server/growth/store/crm");
+  const { isSuppressed, getCompany } = await import("@/lib/server/growth/store/crm");
+  const { q } = await db();
+  const ours = await lead();
+  await stopWriting(ours.reply!.id, "ours");
+  assert.equal((await contactOf(ours.contact.id)).status, "do_not_contact");
+  assert.equal(await isSuppressed(ours.contact.email!), "manual");
+  assert.equal((await getCompany(ours.company.id))!.outreach_stopped_at, null);
+  await assert.rejects(stopWriting(ours.reply!.id, "ours"), /already/);
+
   const who = await lead();
   await todo(who);
-  assert.match(await stopWriting(who.reply!.id), /Nothing more will be sent/);
-  assert.equal((await contactOf(who.contact.id)).status, "do_not_contact");
-  assert.equal(await isSuppressed(who.contact.email!), "manual");
+  await q(`update growth.emails set from_addr = 'dana@private.example' where id = $1`, [
+    who.reply!.id,
+  ]);
+  assert.match(await stopWriting(who.reply!.id, "asked"), /Nothing more will be sent/);
+  assert.equal((await contactOf(who.contact.id)).status, "unsubscribed");
+  assert.equal(await isSuppressed(who.contact.email!), "unsubscribed");
+  assert.equal(await isSuppressed("dana@private.example"), "unsubscribed", "both addresses");
+  assert.ok((await getCompany(who.company.id))!.outreach_stopped_at, "it speaks for the company");
   assert.equal((await openHandoffs()).length, 0);
-  await assert.rejects(stopWriting(who.reply!.id), /already/);
+  await assert.rejects(stopWriting(who.reply!.id, "asked"), /already/);
   await assert.rejects(comeBackIn(who.reply!.id, 5), /asked not to be contacted/);
   await assert.rejects(markNotInterested(who.reply!.id), /do-not-contact/);
-  await assert.rejects(stopWriting(12345), /no longer exists/);
+  await assert.rejects(stopWriting(12345, "ours"), /no longer exists/);
+});
+
+/** Whatever would leave by itself: an email that is approved or on its way. */
+const leaving = async () => {
+  const { q } = await db();
+  return (
+    await q(
+      `select id from growth.emails where direction = 'out' and status in ('approved', 'sending')`,
+    )
+  ).length;
+};
+
+test("correction: a misread no becomes interest, for a person to answer, and nothing is sent", async () => {
+  const { markInterested } = await inbox();
+  const { createOutbound } = await import("@/lib/server/growth/store/emails");
+  const { q } = await db();
+  const who = await lead({
+    stage: "contacted",
+    status: "not_interested",
+    classification: "not_interested",
+  });
+  await createOutbound({
+    contact_id: who.contact.id,
+    company_id: who.company.id,
+    step: 1,
+    subject: "Again",
+    body_text: "Follow-up",
+    to_addr: who.contact.email!,
+    status: "approved",
+    guard: { ok: true, blocks: [], warnings: [] },
+  });
+  const before = (await q(`select id from growth.emails`)).length;
+
+  assert.match(await markInterested(who.reply!.id), /nothing was sent/);
+  const contact = await contactOf(who.contact.id);
+  assert.deepEqual([contact.status, contact.next_step_at], ["interested", null]);
+  assert.equal(await stageOf(who.company.id), "engaged");
+  const [open, ...more] = await openHandoffs();
+  assert.deepEqual([open.kind, open.email_id, more.length], ["reply_needed", who.reply!.id, 0]);
+  assert.equal(await leaving(), 0);
+  assert.equal((await q(`select id from growth.emails`)).length, before, "nothing was written");
+  const [event] = await q<{ data: unknown }>(
+    `select data from growth.events where type = 'reply.corrected'`,
+  );
+  assert.deepEqual(event.data, { classification: "interested", was: "not_interested" });
+  await assert.rejects(markInterested(who.reply!.id), /already/);
+
+  // A company closed over the wrong reading is open again; one that is further on keeps its stage.
+  for (const [stage, then] of [
+    ["lost", "engaged"],
+    ["disqualified", "engaged"],
+    ["meeting", "meeting"],
+  ] as const) {
+    const closed = await lead({
+      stage,
+      status: "not_interested",
+      classification: "not_interested",
+    });
+    await q(
+      `insert into growth.events (type, summary, ref_type, ref_id, data)
+       values ('company.stage', 'Moved', 'company', $1, jsonb_build_object('stage', $2::text))`,
+      [closed.company.id, stage],
+    );
+    await markInterested(closed.reply!.id);
+    assert.equal(await stageOf(closed.company.id), then, stage);
+  }
+
+  const counted = await q<{ stage: string }>(
+    `select data->>'stage' as stage from growth.events where type = 'company.stage'`,
+  );
+  assert.ok(!counted.some((e) => e.stage === "lost"), "the loss leaves the figures");
+
+  // With a to-do about the message open, there is no second one.
+  const asked = await lead({ classification: "question" });
+  await todo(asked);
+  const openBefore = (await openHandoffs()).length;
+  await markInterested(asked.reply!.id);
+  assert.equal((await openHandoffs()).length, openBefore);
+});
+
+test("correction: an opt-out is never lifted by the button for interest", async () => {
+  const { markInterested } = await inbox();
+  for (const status of ["unsubscribed", "do_not_contact"] as const) {
+    const who = await lead({ status, classification: "unsubscribe" });
+    await assert.rejects(markInterested(who.reply!.id), /asked not to be contacted/);
+    assert.equal((await contactOf(who.contact.id)).status, status);
+  }
+  assert.equal((await openHandoffs()).length, 0);
+});
+
+/** Someone whose message the inbox agent read as an opt-out, with all that follows from it. */
+async function readAsOptOut(
+  text = "Our company does not stop hiring. Tell me more.",
+  o: {
+    /** They wrote from this address and not from the one on record. */
+    from?: string;
+    /** What was on record before the message came. */
+    before?: (who: Awaited<ReturnType<typeof lead>>) => Promise<unknown>;
+  } = {},
+) {
+  const { companyOptOut, stopAddress } = await import("@/lib/server/growth/mail/unsubscribe");
+  const { logEvent } = await import("@/lib/server/growth/store/runs");
+  const { getContact } = await import("@/lib/server/growth/store/crm");
+  const { q } = await db();
+  const who = await lead({ classification: "unsubscribe", text });
+  await o.before?.(who);
+  // It came after all of that.
+  await q(
+    `update growth.emails set created_at = clock_timestamp(), from_addr = coalesce($2, from_addr) where id = $1`,
+    [who.reply!.id, o.from ?? null],
+  );
+  if (o.from) await stopAddress(o.from, "reply");
+  await companyOptOut((await getContact(who.contact.id))!, "reply");
+  await logEvent("reply.classified", "Dana at Firm: unsubscribe. Wants no more email.", {
+    agent: "inbox",
+    refType: "email",
+    refId: who.reply!.id,
+    data: { classification: "unsubscribe" },
+  });
+  return who;
+}
+
+test("correction: a message misread as an opt-out is put right, and nothing is sent", async () => {
+  const { correctOptOut, getReply } = await inbox();
+  const { getCompany, isSuppressed } = await import("@/lib/server/growth/store/crm");
+  const who = await readAsOptOut();
+  assert.deepEqual((await getReply(who.reply!.id))!.optOut, { problem: null });
+  assert.match(await correctOptOut(who.reply!.id), /nothing was sent\.$/);
+  assert.equal((await contactOf(who.contact.id)).status, "interested");
+  assert.equal(await isSuppressed(who.contact.email!), null);
+  assert.equal((await getCompany(who.company.id))!.outreach_stopped_at, null);
+  assert.equal((await openHandoffs()).length, 1);
+  assert.equal(await leaving(), 0);
+  await assert.rejects(correctOptOut(who.reply!.id), /they have not opted out/);
+
+  // Written from another address, which nobody had stopped before: both come off the list.
+  const alias = await readAsOptOut(undefined, { from: "dana@alias.example" });
+  await correctOptOut(alias.reply!.id);
+  assert.equal(await isSuppressed("dana@alias.example"), null);
+  assert.equal(await isSuppressed(alias.contact.email!), null);
+
+  // Somebody there whom nobody on record matches had asked before: that no still holds for the company.
+  const { stopCompany } = await import("@/lib/server/growth/mail/unsubscribe");
+  const objected = await readAsOptOut(undefined, {
+    before: (w) => stopCompany(w.company.id, null, "reply"),
+  });
+  assert.match(await correctOptOut(objected.reply!.id), /stays stopped/);
+  assert.ok((await getCompany(objected.company.id))!.outreach_stopped_at);
+});
+
+test("correction: an opt-out that may be real stands", async () => {
+  const { correctOptOut, stopWriting } = await inbox();
+  const { stopContact } = await import("@/lib/server/growth/mail/unsubscribe");
+  const { suppress, isSuppressed } = await import("@/lib/server/growth/store/crm");
+  const { q } = await db();
+  const cases: [string, RegExp, () => ReturnType<typeof readAsOptOut>][] = [
+    ["their own words", /own words ask for it/, () => readAsOptOut("Unsubscribe")],
+    [
+      "a request about their data",
+      /about their data/,
+      () => readAsOptOut("Interesting. What data do you have on me?"),
+    ],
+    [
+      "a click on the link as well",
+      /more on record/,
+      async () => {
+        const who = await readAsOptOut();
+        await stopContact(who.contact.id, who.contact.email, "unsubscribed", "link");
+        return who;
+      },
+    ],
+    [
+      "the mail reader's own judgement, not the agent's",
+      /not the inbox agent/,
+      async () => {
+        const who = await readAsOptOut();
+        await q(`delete from growth.events where type = 'reply.classified'`);
+        return who;
+      },
+    ],
+    [
+      "the company's domain on the list",
+      /more on record/,
+      async () => {
+        const who = await readAsOptOut();
+        await suppress("domain", who.company.domain, "unsubscribed", "told");
+        return who;
+      },
+    ],
+    [
+      "an earlier opt-out from the address they wrote from",
+      /more on record/,
+      () =>
+        readAsOptOut(undefined, {
+          from: "old@alias.example",
+          before: () => suppress("email", "old@alias.example", "unsubscribed", "reply"),
+        }),
+    ],
+    [
+      "a colleague's address, whose own opt-out must not go with it",
+      /somebody else on record/,
+      async () => {
+        const colleague = await lead();
+        return readAsOptOut(undefined, { from: colleague.contact.email! });
+      },
+    ],
+    [
+      "our own decision before that",
+      /more on record/,
+      () =>
+        readAsOptOut(undefined, {
+          before: (w) => stopContact(w.contact.id, w.contact.email, "manual", "by a person"),
+        }),
+    ],
+    [
+      "a person who was told",
+      /not this message/,
+      async () => {
+        const who = await lead();
+        await stopWriting(who.reply!.id, "asked");
+        return who;
+      },
+    ],
+  ];
+  for (const [name, why, make] of cases) {
+    const who = await make();
+    await assert.rejects(correctOptOut(who.reply!.id), why, name);
+    assert.equal((await contactOf(who.contact.id)).status, "unsubscribed", name);
+    assert.ok(await isSuppressed(who.contact.email!), name);
+  }
+  assert.equal((await openHandoffs()).length, 0);
 });
 
 test("come back later lists those whose date has arrived first", async () => {

@@ -14,6 +14,7 @@ let one: Db["one"];
 let crm: Crm;
 let emails: Emails;
 let totals: (typeof import("@/lib/server/growth/store/metrics"))["totals"];
+let settings: typeof import("@/lib/server/growth/store/settings");
 let stopContact: (typeof import("@/lib/server/growth/mail/unsubscribe"))["stopContact"];
 
 // Loaded after the database is set, like in the other tests: the growth modules read it when they are first used.
@@ -25,6 +26,7 @@ before(async () => {
   emails = await import("@/lib/server/growth/store/emails");
   ({ totals } = await import("@/lib/server/growth/store/metrics"));
   ({ stopContact } = await import("@/lib/server/growth/mail/unsubscribe"));
+  settings = await import("@/lib/server/growth/store/settings");
 });
 
 // The tables are made by the first query; each test starts from empty ones.
@@ -33,7 +35,7 @@ beforeEach(async () => {
   await ensureSchema();
   await q(
     `truncate growth.companies, growth.contacts, growth.emails, growth.handoffs, growth.suppressions,
-       growth.events, growth.kv restart identity cascade`,
+       growth.events, growth.settings, growth.jobs, growth.kv restart identity cascade`,
   );
 });
 
@@ -66,12 +68,13 @@ async function email(
   to: { id: number; company_id: number; email: string | null },
   status: EmailStatus,
   kind: "sequence" | "reply" = "sequence",
+  step = 0,
 ) {
   return emails.createOutbound({
     contact_id: to.id,
     company_id: to.company_id,
     kind,
-    step: 0,
+    step,
     subject: "Hello",
     body_text: "Body",
     to_addr: to.email ?? "",
@@ -221,9 +224,9 @@ test("stopping a person cancels their unsent email and suppresses the address", 
   const ann = await person(c.id, "ann@acme.com");
   const bob = await person(c.id, "bob@acme.com", "Bob Stone");
   await crm.setContactStatus(ann.id, "in_sequence");
-  const draft = await email(ann, "pending_approval");
-  const scheduled = await email(ann, "approved");
   const gone = await email(ann, "sent");
+  const scheduled = await email(ann, "approved", "sequence", 1);
+  const draft = await email(ann, "pending_approval", "sequence", 2);
   const other = await email(bob, "pending_approval");
   await q(
     `insert into growth.handoffs (kind, contact_id, company_id, title) values ('linkedin_touch', $1, $2, 'Note')`,
@@ -231,7 +234,7 @@ test("stopping a person cancels their unsent email and suppresses the address", 
   );
 
   assert.match(
-    await admin.stopPerson(ann.id),
+    await admin.stopPerson(ann.id, "ours"),
     /Ann Smith will not be contacted\. 2 unsent emails cancelled/,
   );
   assert.deepEqual(
@@ -246,10 +249,10 @@ test("stopping a person cancels their unsent email and suppresses the address", 
     (await one<{ status: string }>("select status from growth.handoffs"))!.status,
     "dismissed",
   );
-  await assert.rejects(admin.stopPerson(ann.id), refusal(/Nothing more is sent/));
+  await assert.rejects(admin.stopPerson(ann.id, "ours"), refusal(/Nothing more is sent/));
 
   const unreachable = await person(c.id, null, "Carla Ng");
-  await admin.stopPerson(unreachable.id);
+  await admin.stopPerson(unreachable.id, "ours");
   assert.equal(await contactStatus(unreachable.id), "do_not_contact");
 });
 
@@ -267,7 +270,10 @@ test("never contacting a company covers its domain and everyone recorded there",
   ];
   const untouched = await email(stranger, "approved");
 
-  assert.match(await admin.blockCompany(c.id), /acme\.com added.*3 unsent emails cancelled/);
+  assert.match(
+    await admin.blockCompany(c.id, "ours"),
+    /acme\.com added.*3 unsent emails cancelled/,
+  );
   for (const d of drafts) assert.equal(await statusOf(d.id), "cancelled");
   assert.equal(await statusOf(untouched.id), "approved");
   for (const k of [ann, abroad, sub]) {
@@ -278,7 +284,10 @@ test("never contacting a company covers its domain and everyone recorded there",
   const detail = (await admin.companyDetail(c.id))!;
   assert.equal(detail.domainBlock?.value, "acme.com");
   assert.equal(Object.keys(detail.blocked).length, 3);
-  await assert.rejects(admin.blockCompany(c.id), refusal(/on the do-not-contact list already/));
+  await assert.rejects(
+    admin.blockCompany(c.id, "ours"),
+    refusal(/on the do-not-contact list already/),
+  );
 });
 
 test("an address or a domain can be added by hand, and a manual entry removed", async () => {
@@ -287,14 +296,14 @@ test("an address or a domain can be added by hand, and a manual entry removed", 
   const draft = await email(ann, "approved");
 
   assert.match(
-    await admin.addSuppression("  Ann@ACME.com ", "Asked on the phone"),
+    await admin.addSuppression("  Ann@ACME.com ", "Asked on the phone", "ours"),
     /ann@acme\.com added to the list\. 1 unsent email cancelled/,
   );
   assert.equal(await statusOf(draft.id), "cancelled");
   assert.equal(await contactStatus(ann.id), "do_not_contact");
-  await admin.addSuppression("unknown@nowhere.org", "");
-  await admin.addSuppression("@https-test.io", "");
-  await admin.addSuppression("https://www.rival.com/about", "");
+  await admin.addSuppression("unknown@nowhere.org", "", "ours");
+  await admin.addSuppression("@https-test.io", "", "ours");
+  await admin.addSuppression("https://www.rival.com/about", "", "ours");
   const { rows, total } = await list({ sort: "value" });
   assert.equal(total, 4);
   assert.deepEqual(
@@ -310,12 +319,27 @@ test("an address or a domain can be added by hand, and a manual entry removed", 
   assert.equal((await list({ kind: "domain" })).total, 2);
   assert.equal((await list({ q: "phone" })).total, 1, "the note is searched too");
 
-  await assert.rejects(admin.addSuppression("ann@acme.com", ""), refusal(/on the list already/));
-  await assert.rejects(admin.addSuppression("x@mail.rival.com", ""), refusal(/covered by .*rival/));
-  await assert.rejects(admin.addSuppression("shop.rival.com", ""), refusal(/covered by .*rival/));
-  await assert.rejects(admin.addSuppression("co.uk", ""), refusal(/shared by many companies/));
-  await assert.rejects(admin.addSuppression("not a domain", ""), refusal(/not an email address/));
-  await assert.rejects(admin.addSuppression("a@b", ""), refusal(/not an email address/));
+  await assert.rejects(
+    admin.addSuppression("ann@acme.com", "", "ours"),
+    refusal(/on the list already/),
+  );
+  await assert.rejects(
+    admin.addSuppression("x@mail.rival.com", "", "ours"),
+    refusal(/covered by .*rival/),
+  );
+  await assert.rejects(
+    admin.addSuppression("shop.rival.com", "", "ours"),
+    refusal(/covered by .*rival/),
+  );
+  await assert.rejects(
+    admin.addSuppression("co.uk", "", "ours"),
+    refusal(/shared by many companies/),
+  );
+  await assert.rejects(
+    admin.addSuppression("not a domain", "", "ours"),
+    refusal(/not an email address/),
+  );
+  await assert.rejects(admin.addSuppression("a@b", "", "ours"), refusal(/not an email address/));
 
   const entry = rows.find((r) => r.value === "rival.com")!;
   assert.match(await admin.removeSuppression(entry.id), /rival\.com removed/);
@@ -330,9 +354,9 @@ test("an unsubscribe, a bounce or a complaint cannot be taken off the list", asy
   await crm.suppress("email", "b@x.com", "bounced");
   await crm.suppress("email", "c@x.com", "complaint");
   await crm.suppress("email", "d@x.com", "manual", "asked from this address not to be contacted");
-  // Added by hand first, unsubscribed afterwards: the list keeps the first reason.
+  // Added by hand first, unsubscribed afterwards: what they asked for counts from then on.
   const eve = await person(c.id, "eve@acme.com", "Eve Fox");
-  await admin.addSuppression("eve@acme.com", "");
+  await admin.addSuppression("eve@acme.com", "", "ours");
   await stopContact(eve.id, "eve@acme.com", "unsubscribed", "link");
 
   const { rows } = await list();
@@ -342,20 +366,363 @@ test("an unsubscribe, a bounce or a complaint cannot be taken off the list", asy
     await assert.rejects(admin.removeSuppression(row.id), refusal(/This entry stays/));
   }
   assert.equal((await list()).total, 5);
-  await assert.rejects(admin.stopPerson(ann.id), refusal(/Nothing more is sent/));
+  await assert.rejects(admin.stopPerson(ann.id, "ours"), refusal(/Nothing more is sent/));
+});
+
+test("whoever asked not to be contacted stays on the list, and our own decision can be taken back", async () => {
+  const c = await company("Acme", { stage: "contacted" });
+  const ann = await person(c.id, "ann@acme.com");
+  const bob = await person(c.id, "bob@acme.com", "Bob Stone");
+  const other = await company("Other");
+  const dee = await person(other.id, "dee@other.com", "Dee Lu");
+  const reasonOf = async (value: string) =>
+    (await list({ q: value })).rows.map((r) => [r.reason, r.removable])[0];
+
+  await admin.stopPerson(ann.id, "ours");
+  assert.deepEqual(await reasonOf("ann@acme.com"), ["manual", true]);
+  assert.equal((await crm.getCompany(c.id))!.outreach_stopped_at, null);
+  // Then she asks for it herself: the entry is hers now, and it speaks for the company like any opt-out.
+  await admin.stopPerson(ann.id, "asked");
+  assert.deepEqual(await reasonOf("ann@acme.com"), ["unsubscribed", false]);
+  assert.equal(await contactStatus(ann.id), "unsubscribed");
+  assert.equal(await contactStatus(bob.id), "finished");
+  assert.ok((await crm.getCompany(c.id))!.outreach_stopped_at);
+  const [entry] = (await list({ q: "ann@acme.com" })).rows;
+  await assert.rejects(admin.removeSuppression(entry.id), refusal(/This entry stays/));
+  await assert.rejects(admin.stopPerson(ann.id, "asked"), refusal(/Nothing more is sent/));
+
+  await admin.addSuppression("dee@other.com", "She rang us", "asked");
+  assert.deepEqual(await reasonOf("dee@other.com"), ["unsubscribed", false]);
+  assert.equal((await list({ q: "rang" })).total, 1, "the person's own words are the note");
+  assert.equal(await contactStatus(dee.id), "unsubscribed");
+  await admin.addSuppression("rival.com", "", "ours");
+  await admin.addSuppression("rival.com", "", "asked");
+  assert.deepEqual(await reasonOf("rival.com"), ["unsubscribed", false]);
+  await assert.rejects(
+    admin.addSuppression("x@rival.com", "", "asked"),
+    refusal(/covered by .*rival/),
+  );
+
+  const far = await company("Far");
+  await admin.blockCompany(far.id, "asked");
+  assert.deepEqual(await reasonOf("far.com"), ["unsubscribed", false]);
+  const quiet = await person(other.id, null, "Eve Fox");
+  await admin.stopPerson(quiet.id, "asked");
+  assert.equal(await contactStatus(quiet.id), "unsubscribed");
+});
+
+test("what is logged about the list holds no address", async () => {
+  const c = await company("Acme");
+  await person(c.id, "ann@acme.com");
+  await admin.addSuppression("ann@acme.com", "ann@acme.com said so", "asked");
+  await admin.addSuppression("unknown@nowhere.org", "", "ours");
+  const { rows } = await list({ q: "nowhere" });
+  await admin.removeSuppression(rows[0].id);
+  const events = await q<{ type: string; summary: string; data: Record<string, unknown> }>(
+    `select type, summary, data from growth.events order by id`,
+  );
+  const text = JSON.stringify(events);
+  assert.doesNotMatch(text, /ann@acme|unknown@/);
+  const removed = events.find((e) => e.type === "suppression.removed")!;
+  assert.deepEqual(removed.data, { entry: rows[0].id, kind: "email", value: "***@nowhere.org" });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A person's decisions about a company
+
+test("a person qualifies a company that waits, or sets it aside, and sees what was decided", async () => {
+  const good = await company("Good", { country: "US", fit_score: 80 });
+  const best = await company("Best", { country: "US", fit_score: 90 });
+  await company("Weak", { country: "US", fit_score: 20 });
+  await company("Unscored", { country: "US" });
+  const waiting = async () => {
+    const { rows, total } = await admin.awaitingDecision(await settings.getSettings());
+    assert.equal(total, rows.length);
+    return rows.map((c) => c.name);
+  };
+  assert.deepEqual(await waiting(), ["Best", "Good"]);
+
+  assert.match(await admin.moveStage(best.id, "qualify", "", "new"), /Best is ready for outreach$/);
+  assert.equal((await crm.getCompany(best.id))!.stage, "qualified");
+  await admin.moveStage(good.id, "disqualify", "They build it themselves", "new");
+  assert.deepEqual(await waiting(), []);
+  const { stageChange } = (await admin.companyDetail(good.id))!;
+  assert.deepEqual(
+    [stageChange?.stage, stageChange?.reason],
+    ["disqualified", "They build it themselves"],
+  );
+  // Both ways back: a yes after all, or where it was, which was still waiting.
+  await admin.moveStage(good.id, "back", "Too quick");
+  assert.equal((await crm.getCompany(good.id))!.stage, "new");
+  await admin.moveStage(good.id, "disqualify", "No");
+  await admin.moveStage(good.id, "qualify", "");
+  assert.equal((await crm.getCompany(good.id))!.stage, "qualified");
+  const events = await q<{ type: string }>(`select distinct type from growth.events order by type`);
+  assert.deepEqual(
+    events.map((e) => e.type),
+    ["company.disqualified", "company.qualified", "company.reopened"],
+  );
+});
+
+test("setting a company aside ends its outreach, and a company that is further on is not offered it", async () => {
+  const c = await company("Acme", { country: "US", fit_score: 80, stage: "qualified" });
+  const ann = await person(c.id, "ann@acme.com");
+  await crm.setContactStatus(ann.id, "in_sequence");
+  const draft = await email(ann, "approved");
+  assert.match(
+    await admin.moveStage(c.id, "disqualify", "No"),
+    /not a fit\. 1 unsent email cancelled/,
+  );
+  assert.equal(await statusOf(draft.id), "cancelled");
+  assert.equal(await contactStatus(ann.id), "finished");
+  assert.equal(await crm.isSuppressed("ann@acme.com"), null, "it is no opt-out");
+  const talking = await company("Talking", { country: "US", stage: "engaged" });
+  await assert.rejects(admin.moveStage(talking.id, "qualify", ""), refusal(/past that decision/));
+  await assert.rejects(admin.moveStage(talking.id, "disqualify", "x"), refusal(/Mark it lost/));
+});
+
+test("a stopped, listed or closed company cannot be qualified, and a stale page decides nothing", async () => {
+  const listed = await company("Listed", { country: "US", fit_score: 80 });
+  await crm.suppress("domain", "listed.com", "manual");
+  const stopped = await company("Stopped", { country: "US", fit_score: 80 });
+  await admin.stopOutreach(stopped.id, "They are a partner");
+  // Named people are off by default, and Germany is closed to unsolicited email altogether.
+  const closed = await company("Closed", { country: "DE", fit_score: 80 });
+  for (const [c, why] of [
+    [listed, /do-not-contact list/],
+    [stopped, /Outreach to Stopped is stopped/],
+    [closed, /Germany is closed/],
+  ] as const) {
+    await assert.rejects(admin.moveStage(c.id, "qualify", ""), refusal(why));
+    assert.equal((await crm.getCompany(c.id))!.stage, "new");
+  }
+  const { rows } = await admin.awaitingDecision(await settings.getSettings());
+  assert.deepEqual(
+    rows.map((c) => [c.name, Boolean(c.problem)]),
+    [
+      ["Listed", true],
+      ["Closed", true],
+    ],
+  );
+
+  const c = await company("Acme", { country: "US", fit_score: 80, stage: "disqualified" });
+  await assert.rejects(admin.moveStage(c.id, "qualify", "", "new"), refusal(/in the meantime/));
+  assert.equal((await crm.getCompany(c.id))!.stage, "disqualified");
+  const weak = await company("Weak", { country: "US", fit_score: 10 });
+  assert.match(await admin.moveStage(weak.id, "qualify", ""), /fit of 10 is below/);
+});
+
+test("outreach to a company is stopped by hand and lifted by whoever has seen who objected", async () => {
+  const c = await company("Acme", { country: "US", fit_score: 80, stage: "contacted" });
+  const ann = await person(c.id, "ann@acme.com");
+  const bob = await person(c.id, "bob@acme.com", "Bob Stone");
+  await crm.setContactStatus(ann.id, "in_sequence");
+  await crm.setContactStatus(bob.id, "replied");
+  const followUp = await email(ann, "approved");
+  const answer = await email(bob, "approved", "reply");
+
+  assert.match(
+    await admin.stopOutreach(c.id, "They are merging"),
+    /is stopped\. 1 unsent email cancelled/,
+  );
+  assert.equal(await statusOf(followUp.id), "cancelled");
+  assert.equal(await statusOf(answer.id), "approved", "an answer to someone who wrote still goes");
+  assert.equal((await list()).total, 0, "nobody is on the do-not-contact list for it");
+  let { company: now, objectors } = (await admin.companyDetail(c.id))!;
+  assert.equal(now.outreach_stopped_reason, "They are merging");
+  assert.deepEqual(objectors, []);
+  await assert.rejects(admin.stopOutreach(c.id, "again"), refusal(/stopped already/));
+
+  const seen = admin.stopKey(now, objectors);
+  await stopContact(bob.id, bob.email, "unsubscribed", "link");
+  await assert.rejects(admin.resumeOutreach(c.id, seen), refusal(/changed in the meantime/));
+  ({ company: now, objectors } = (await admin.companyDetail(c.id))!);
+  assert.deepEqual(objectors, [{ id: bob.id, name: "Bob Stone", asked: true }]);
+  await admin.resumeOutreach(c.id, admin.stopKey(now, objectors));
+  assert.equal((await crm.getCompany(c.id))!.outreach_stopped_at, null);
+  assert.equal(await crm.isSuppressed("bob@acme.com"), "unsubscribed", "his no still counts");
+  await assert.rejects(admin.resumeOutreach(c.id, seen), refusal(/not stopped any more/));
+});
+
+test("a person's details are erased on request, and nothing about it names them", async () => {
+  const c = await company("Acme", { country: "US" });
+  const ann = await person(c.id, "ann@acme.com");
+  const bob = await person(c.id, "bob@acme.com", "Bob Stone");
+  await admin.eraseContact(ann.id, true);
+  const gone = (await crm.getContact(ann.id))!;
+  assert.deepEqual([gone.full_name, gone.email], [null, null]);
+  assert.ok(gone.purged_at);
+  assert.equal(await crm.isSuppressed("ann@acme.com"), "unsubscribed");
+  await admin.eraseContact(bob.id, false);
+  assert.equal(await crm.isSuppressed("bob@acme.com"), null, "only when it is asked for");
+  const events = JSON.stringify(await q(`select summary, data from growth.events`));
+  assert.doesNotMatch(events, /Ann|Smith|Bob|Stone|ann@|bob@/);
+
+  await assert.rejects(admin.eraseContact(ann.id, true), refusal(/erased already/));
+  const cy = await person(c.id, "cy@acme.com", "Cy Roe");
+  await email(cy, "sending");
+  await assert.rejects(admin.eraseContact(cy.id, true), refusal(/being sent right now/));
+  assert.equal((await crm.getContact(cy.id))!.full_name, "Cy Roe");
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// By hand
+
+const entry = (o: Partial<Parameters<Admin["addCompany"]>[0]> = {}) => ({
+  name: "Hand Found",
+  domain: "https://www.handfound.com/about",
+  country: "US",
+  city: null,
+  industry: "Logistics software",
+  size: "51-200" as const,
+  legal_form: null,
+  legal_form_source: null,
+  segment: "scaleup-hiring",
+  summary: "Runs a booking platform for freight. It is hiring a platform team.",
+  signals: [
+    {
+      type: "hiring" as const,
+      detail: "Four platform roles are open",
+      url: "https://handfound.com/jobs",
+      date: null,
+    },
+  ],
+  fit_score: 80,
+  fit_reason: "Hiring for skills we have.",
+  source_url: "https://handfound.com",
+  ...o,
+});
+
+test("a company added by hand passes the scout's checks, and what they refuse is said in words", async () => {
+  const id = await admin.addCompany(entry());
+  const c = (await crm.getCompany(id))!;
+  assert.deepEqual([c.domain, c.stage, c.source], ["handfound.com", "qualified", "added by hand"]);
+  await assert.rejects(
+    admin.addCompany(entry({ domain: "elsewhere.de", country: "DE" })),
+    refusal(/Germany is closed/),
+  );
+  await assert.rejects(
+    admin.addCompany(entry({ domain: "nosource.com", source_url: "x" })),
+    refusal(/URL/),
+  );
+  await crm.suppress("domain", "listed.com", "manual");
+  await assert.rejects(
+    admin.addCompany(entry({ domain: "listed.com" })),
+    refusal(/do-not-contact/),
+  );
+  assert.equal((await admin.findCompanies(view())).total, 1);
+});
+
+test("a mailbox is added by hand with its page; a person only while named people are switched on", async () => {
+  const c = await company("Acme", { country: "US" });
+  const add = (o: Partial<Parameters<Admin["addContact"]>[0]> = {}) =>
+    admin.addContact({
+      company_id: c.id,
+      email: "info@acme.com",
+      email_source_url: "https://acme.com/contact",
+      country: null,
+      ...o,
+    } as Parameters<Admin["addContact"]>[0]);
+  await assert.rejects(add({ email_source_url: "" }), refusal(/public page/));
+  const ann = { full_name: "Ann Smith", email: null, email_source_url: null };
+  await assert.rejects(add(ann), refusal(/People are not recorded/));
+  assert.equal((await crm.listContacts(c.id)).length, 0);
+  assert.match(await add(), /^Added/);
+  const [box] = await crm.listContacts(c.id);
+  assert.deepEqual(
+    [box.email, box.email_kind, box.email_source],
+    ["info@acme.com", "role", "https://acme.com/contact"],
+  );
+  await settings.saveSettings({ outreach: { namedContacts: true } });
+  assert.match(await add(ann), /^Added/);
+  assert.equal((await crm.listContacts(c.id)).length, 2);
+});
+
+test("a person corrects the country and the legal form, with the page that states it", async () => {
+  const c = await company("Acme", { country: "GB" });
+  const fix = (o: Partial<Parameters<Admin["correctRecord"]>[1]>) =>
+    admin.correctRecord(c.id, { country: "", legalForm: "", legalFormSource: "", ...o });
+  await assert.rejects(fix({}), refusal(/Nothing is changed/));
+  await assert.rejects(fix({ country: "gb" }), refusal(/Nothing is changed/));
+  await assert.rejects(fix({ country: "UK" }), refusal(/Nothing is changed/));
+  await assert.rejects(fix({ legalForm: "Ltd" }), refusal(/needs the address of the page/));
+  await assert.rejects(fix({ country: "United" }), refusal(/two-letter code/));
+  assert.equal(await fix({ legalForm: "Ltd", legalFormSource: "https://acme.com/legal" }), "Saved");
+  await fix({ legalForm: "Ltd", legalFormSource: "https://register.example/acme" });
+  const now = (await crm.getCompany(c.id))!;
+  assert.deepEqual(
+    [now.country, now.legal_form, now.legal_form_source, now.name],
+    ["GB", "Ltd", "https://register.example/acme", "Acme"],
+  );
+  assert.match(await fix({ country: "de" }), /Nobody there may be written to: Germany/);
+  assert.equal((await crm.getCompany(c.id))!.country, "DE");
+
+  // As "UK" it would be a country nobody has checked, and the rule about British legal forms would not hold.
+  const british = await company("Brit", { country: "US" });
+  assert.match(
+    await admin.correctRecord(british.id, { country: "uk", legalForm: "", legalFormSource: "" }),
+    /Nobody there may be emailed yet: the company's legal form/,
+  );
+  assert.equal((await crm.getCompany(british.id))!.country, "GB");
+});
+
+test("research is asked for once more, once, and not where it leads nowhere", async (t) => {
+  // Without a key no run is queued. Nothing here starts one, so nothing is ever called with it.
+  const key = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = "test-key";
+  t.after(() => {
+    if (key === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = key;
+  });
+  const c = await company("Acme", { country: "US", fit_score: 40, stage: "disqualified" });
+  const { jobId, message } = await admin.researchAgain(c.id);
+  assert.match(message, /starting now/);
+  const job = await one<{ agent: string; kind: string; payload: unknown }>(
+    `select agent, kind, payload from growth.jobs where id = $1`,
+    [jobId],
+  );
+  assert.deepEqual(job, { agent: "scout", kind: "enrich", payload: { companyId: c.id } });
+  assert.ok((await crm.getCompany(c.id))!.research_requested_at);
+  assert.equal(
+    (await admin.researchAgain(c.id)).jobId,
+    jobId,
+    "a second click is the same request",
+  );
+
+  const closed = await company("Closed", { country: "DE" });
+  await assert.rejects(admin.researchAgain(closed.id), refusal(/Germany is closed/));
+  await admin.stopOutreach(c.id, "Pause");
+  await assert.rejects(admin.researchAgain(c.id), refusal(/Lift the stop first/));
+  await settings.saveSettings({ killSwitch: true });
+  await assert.rejects(admin.researchAgain(c.id), refusal(/./));
+  assert.equal((await one<{ n: number }>(`select count(*)::int as n from growth.jobs`))!.n, 1);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Where the data comes from
 
+test("the import says what it leaves out, as its question did", async () => {
+  const { starterPreview } = await import("@/lib/server/growth/seed");
+  await settings.saveSettings({ regions: { US: false } });
+  const { take, closed } = await starterPreview(await settings.getSettings());
+  assert.ok(take > 0 && closed.US > 0);
+  const said = await admin.importStarter();
+  assert.ok(said.startsWith(`Starter list: ${take} added, 0 updated`), said);
+  assert.match(
+    said,
+    new RegExp(`${admin.closedCount(closed)} left out .*United States ${closed.US}`),
+  );
+});
+
 test("the starter list and demo data refuse to mix", async () => {
   await assert.rejects(admin.clearDemo(), refusal(/no demo data to clear/));
-  assert.match(await admin.importStarter(), /^Starter list: 66 added, 0 updated, 0 skipped$/);
-  assert.match(await admin.importStarter(), /0 added, 66 updated, 0 skipped/);
+  assert.match(await admin.importStarter(), /^Starter list: 40 added, 0 updated, 0 skipped/);
+  assert.match(await admin.importStarter(), /0 added, 40 updated, 0 skipped/);
   await assert.rejects(admin.loadDemo(), refusal(/real companies/));
 
   await q("truncate growth.companies restart identity cascade");
   assert.match(await admin.loadDemo(), /Demo data loaded: \d+ fictional companies/);
+  await assert.rejects(admin.addCompany(entry()), refusal(/Clear the demo data first/));
   await assert.rejects(admin.importStarter(), refusal(/Clear the demo data first/));
   assert.equal(await admin.clearDemo(), "Demo data cleared");
   assert.equal((await admin.findCompanies(view())).total, 0);

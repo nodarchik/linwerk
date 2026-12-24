@@ -1,4 +1,5 @@
 import { FlaskConical, TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { DataTable, type Column } from "@/components/admin/data-table";
 import { EmptyState } from "@/components/admin/empty-state";
@@ -7,7 +8,13 @@ import { Pager } from "@/components/admin/pager";
 import { Panel } from "@/components/admin/panel";
 import { StatusBadge } from "@/components/admin/status-badge";
 import { Time } from "@/components/admin/time";
-import { concludeExperimentAction } from "@/app/(admin)/admin/(panel)/learning/actions";
+import { ActionForm, SubmitButton } from "@/components/admin/action-form";
+import {
+  answerConclusionAction,
+  answerExperimentAction,
+  concludeExperimentAction,
+} from "@/app/(admin)/admin/(panel)/learning/actions";
+import type { PanelAction } from "@/lib/admin/action-state";
 import { count, percent, plural } from "@/lib/admin/format";
 import { links } from "@/lib/admin/links";
 import type { View } from "@/lib/admin/view";
@@ -28,7 +35,7 @@ export async function Experiments({ view }: { view: View }) {
         <EmptyState
           icon={FlaskConical}
           title="No experiments yet"
-          description="The coach starts one when the outreach playbook names two ways of writing a first email."
+          description="The coach proposes one when the outreach playbook names two ways of writing a first email."
         />
       </Panel>
     );
@@ -46,9 +53,44 @@ export async function Experiments({ view }: { view: View }) {
   );
 }
 
+/** Something the coach wants to do with an experiment, and the two answers a person can give. */
+function Proposal({
+  action,
+  id,
+  title,
+  accept,
+  reject,
+  children,
+}: {
+  action: PanelAction;
+  id: number;
+  title: string;
+  accept: string;
+  reject: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col items-start gap-2 border-t px-4 py-3 text-sm">
+      <h3 className="font-semibold">{title}</h3>
+      <p className="max-w-prose whitespace-pre-wrap wrap-anywhere">{children}</p>
+      <ActionForm action={action} hidden={{ id }} className="gap-2" aria-label={title}>
+        <div className="flex flex-wrap gap-2">
+          <SubmitButton name="answer" value="accept" variant="outline" size="sm">
+            {accept}
+          </SubmitButton>
+          <SubmitButton name="answer" value="reject" variant="ghost" size="sm">
+            {reject}
+          </SubmitButton>
+        </div>
+      </ActionForm>
+    </div>
+  );
+}
+
 function ExperimentPanel({ result: r }: { result: ExperimentResult }) {
   const e = r.experiment;
   const metric = METRICS[e.metric] ?? e.metric;
+  const ran = e.status === "running" || e.status === "concluded";
   const hits = (v: Variant) => (e.metric === "positive_reply_rate" ? v.positive : v.replied);
   const columns: Column<Variant>[] = [
     {
@@ -98,7 +140,9 @@ function ExperimentPanel({ result: r }: { result: ExperimentResult }) {
         <span className="flex flex-wrap items-center gap-2">
           <StatusBadge kind="experiment" value={e.status} />
           <span>
-            Started <Time at={e.created_at} />
+            {/* A proposed one gets its start date when a person starts it. */}
+            {e.status === "proposed" || e.status === "rejected" ? "Proposed" : "Started"}{" "}
+            <Time at={e.created_at} />
             {e.concluded_at && (
               <>
                 , concluded <Time at={e.concluded_at} />
@@ -129,18 +173,42 @@ function ExperimentPanel({ result: r }: { result: ExperimentResult }) {
         <p className="max-w-prose text-sm/relaxed wrap-anywhere">{e.hypothesis}</p>
         <p className="text-sm text-muted-foreground">Compared on the {metric.toLowerCase()}.</p>
       </div>
+      {e.status === "proposed" && (
+        <Proposal
+          action={answerExperimentAction}
+          id={e.id}
+          title="The coach proposes this experiment"
+          accept="Start it"
+          reject="Reject"
+        >
+          Nothing is tried out until you start it. New first emails are then divided between the
+          variants, and only one experiment runs at a time.
+        </Proposal>
+      )}
+      {e.status === "running" && e.proposed_result && (
+        <Proposal
+          action={answerConclusionAction}
+          id={e.id}
+          title="The coach proposes to conclude it"
+          accept="Accept and conclude"
+          reject="Let it go on"
+        >
+          {e.proposed_result}
+        </Proposal>
+      )}
+      {/* One that has not started, or never did, has nobody to count. */}
       <div className="border-t">
         <DataTable
           label={`Results of ${e.name}`}
-          columns={columns}
+          columns={ran ? columns : columns.slice(0, 1)}
           rows={r.variants}
           rowKey={(v) => v.key}
           empty={<p className="px-4 py-3 text-sm text-muted-foreground">No variants.</p>}
         />
       </div>
-      {(r.caution || r.rehearsed > 0 || e.result) && (
+      {((ran && r.caution) || r.rehearsed > 0 || e.result) && (
         <div className="flex flex-col gap-3 border-t px-4 py-3 text-sm">
-          {r.caution && (
+          {ran && r.caution && (
             <p className="flex gap-2 text-warning">
               <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
               <span>{r.caution}</span>

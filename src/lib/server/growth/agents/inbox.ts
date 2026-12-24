@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
-import type { FactSheet, Settings } from "@/lib/growth/settings";
+import { isEchoable } from "@/lib/growth/quality";
+import type { Settings } from "@/lib/growth/settings";
 import {
   REPLY_CLASSES,
   type Company,
@@ -10,19 +11,21 @@ import {
   type Handoff,
   type ReplyClass,
 } from "@/lib/growth/types";
-import { checkEmailCopy, checkRecipient } from "../guards";
+import { one, q } from "../db";
+import { checkEmailCopy, checkRecipient, namesToGreet } from "../guards";
 import { defineTool, ToolError, type ToolDef } from "../llm/tools";
-import { stopContact } from "../mail/unsubscribe";
+import { addedBySystem, withoutFooter } from "../mail/compose";
+import { companyOptOut, stopAddress, stopContact } from "../mail/unsubscribe";
 import {
   advanceCompanyStage,
   getCompany,
   getContact,
+  isSuppressed,
   normalizeEmail,
   resumeSequence,
   setComeBackDate,
   setContactStatus,
   setEmailStatus,
-  suppress,
 } from "../store/crm";
 import {
   cancelUnsent,
@@ -32,12 +35,14 @@ import {
   createOutbound,
   dismissHandoffsForEmail,
   getEmail,
+  laterAnswer,
   markBounced,
   refileInbound,
   thread,
   updateHandoff,
 } from "../store/emails";
 import { logEvent } from "../store/runs";
+import { reviewAnswer } from "./review";
 import { CLOSING, factsBlock, json, learnedBlock, today, UNTRUSTED, type RunPlan } from "./shared";
 
 /** The classes that are followed by an answer. Everyone else hears nothing more. */
@@ -47,13 +52,27 @@ const HANDED_OVER: ReplyClass[] = ["interested", "question", "referral", "other"
 /** The only answers that may ever leave without a person. */
 const UNATTENDED: ReplyClass[] = ["question", "not_now"];
 
+/**
+ * How many answers one person may get without anybody reading along, in a rolling week. A machine that answers every
+ * email and does not say that it is one would otherwise be written to without end.
+ */
+const UNATTENDED_LIMIT = { answers: 2, days: 7 };
+/** How many messages of one person are read by the model in a day. Each run costs money and goes before other work. */
+const TRIAGE_PER_DAY = 5;
+
 /** What one run knows about the reply it handles. */
 interface Case {
   email: Email;
   contact: Contact;
   company: Company;
-  /** They wrote from an address other than the one on record: an alias, or a colleague it was forwarded to. */
+  /** The address they wrote from, which is where an answer goes. Empty only when neither is known. */
+  from: string;
+  /** They wrote from an address other than the one on record: an alias, or whoever reads the general mailbox. */
   otherAddress: boolean;
+  /** The other messages with this person that were really exchanged, oldest first. */
+  messages: Email[];
+  /** Nearly the same text as an earlier message of theirs, which is how a machine answers. */
+  repeated: boolean;
   classification: ReplyClass | null;
   /** The handoff classify raised, which the suggested answer is added to. */
   handoff: Handoff | null;
@@ -62,6 +81,22 @@ interface Case {
 
 const whoIs = ({ contact, company }: Pick<Case, "contact" | "company">) =>
   `${contact.full_name ?? "Someone"} at ${company.name}`;
+
+/** The words of a message without what changes from copy to copy, such as a date or a ticket number. */
+const wordsOf = (text: string) =>
+  new Set(
+    text
+      .toLowerCase()
+      .match(/[^\s\p{P}\p{S}]+/gu)
+      ?.filter((w) => !/\d/.test(w)) ?? [],
+  );
+
+function nearlySame(a: string, b: string): boolean {
+  const [x, y] = [wordsOf(a), wordsOf(b)];
+  const shared = [...x].filter((w) => y.has(w)).length;
+  const all = x.size + y.size - shared;
+  return all === 0 || shared / all >= 0.9;
+}
 
 const clampDays = (days: number, max: number) => Math.min(max, Math.max(1, Math.round(days)));
 
@@ -82,7 +117,9 @@ async function whyNotResume(c: Case, settings: Settings): Promise<string | null>
   return spoke ? "they have answered before, so the conversation is not automated any more" : null;
 }
 
-function classifyTool(c: Case): ToolDef {
+function classifyTool(c: Case, settings: Settings): ToolDef {
+  // A colleague who never heard from us is not written down anywhere while named people are switched off.
+  const named = settings.outreach.namedContacts;
   return defineTool({
     name: "classify",
     description:
@@ -107,7 +144,9 @@ function classifyTool(c: Case): ToolDef {
         .string()
         .nullable()
         .describe(
-          "For referral: the name, role and contact details of the colleague, exactly as the reply gives them. Null otherwise.",
+          named
+            ? "For referral: the name, role and email address of the colleague, exactly as the reply gives them. Leave out telephone numbers. Null otherwise."
+            : "Always null. A colleague they point to is not copied anywhere, in the summary and the brief neither: the team finds the details in the message.",
         ),
       days: z
         .number()
@@ -126,7 +165,7 @@ function classifyTool(c: Case): ToolDef {
       if (HANDED_OVER.includes(cls) && !input.brief?.trim()) {
         throw new ToolError(`A person takes over a reply of class ${cls}: give them a brief.`);
       }
-      if (cls === "referral" && !input.referred_person?.trim()) {
+      if (cls === "referral" && named && !input.referred_person?.trim()) {
         throw new ToolError("Give referred_person: whom they pointed to, as the reply says it.");
       }
       if (cls === "not_now" && input.days === null) {
@@ -136,7 +175,8 @@ function classifyTool(c: Case): ToolDef {
         throw new ToolError("Another run has already handled this reply.");
 
       const { email, contact, company } = c;
-      const address = contact.email ?? email.from_addr ?? "";
+      const address = contact.email ?? c.from;
+      const anonymous = cls === "referral" && !named;
       // Someone who opted out and writes again is answered by a person; their opt-out is not lifted by a reading.
       const optedOut = contact.status === "unsubscribed" || contact.status === "do_not_contact";
       const handOver = async (kind: Handoff["kind"], title: string) => {
@@ -148,11 +188,15 @@ function classifyTool(c: Case): ToolDef {
           run_id: ctx.runId,
           title,
           brief: [
-            input.brief,
-            cls === "referral" && `Referred to: ${input.referred_person}`,
+            // What the model wrote may hold the name all the same, so nothing of it is stored.
+            anonymous
+              ? "They named a colleague as the right person. Who it is stands in their message, and is not copied here because contacting named people is switched off."
+              : input.brief,
+            cls === "referral" && named && `Referred to: ${input.referred_person}`,
             optedOut &&
               "They had asked not to be contacted before this message, so the system will not email them.",
-            c.otherAddress && `They wrote from ${email.from_addr}, not from the address on record.`,
+            c.otherAddress &&
+              `They wrote from ${c.from}, so an answer goes there and not to ${contact.email}, the address on record.`,
           ]
             .filter(Boolean)
             .join("\n\n"),
@@ -180,7 +224,7 @@ function classifyTool(c: Case): ToolDef {
         case "referral":
           await handOver("reply_needed", `${whoIs(c)} pointed us to a colleague`);
           effect =
-            "A person has the colleague's details and decides whether to write to them. You may draft a short thank-you to the person who replied.";
+            "A person sees whom they pointed to and decides whether to write to them. You may draft a short thank-you to the person who replied.";
           break;
         case "not_now": {
           const days = clampDays(input.days!, 730);
@@ -198,16 +242,10 @@ function classifyTool(c: Case): ToolDef {
           effect = "Nothing more is sent to them.";
           break;
         case "unsubscribe":
-          await stopContact(contact.id, address, "unsubscribed", "reply");
-          if (c.otherAddress && email.from_addr) {
-            await suppress(
-              "email",
-              email.from_addr,
-              "manual",
-              "asked from this address not to be contacted",
-            );
-          }
-          effect = "All email to them is stopped for good.";
+          // The address they wrote from as well: it is an opt-out like the other, not a decision of ours.
+          if (c.from && c.from !== contact.email) await stopAddress(c.from, "reply");
+          await companyOptOut(contact, "reply");
+          effect = "All email to them and to their company is stopped for good.";
           break;
         case "out_of_office": {
           await refileInbound(email.id, "auto");
@@ -245,7 +283,7 @@ function classifyTool(c: Case): ToolDef {
       }
       await logEvent(
         "reply.classified",
-        `${whoIs(c)}: ${cls.replace(/_/g, " ")}. ${input.summary}`,
+        `${whoIs(c)}: ${cls.replace(/_/g, " ")}. ${anonymous ? "They named a colleague; the details are in the message" : input.summary}`,
         {
           agent: "inbox",
           refType: "email",
@@ -261,20 +299,38 @@ function classifyTool(c: Case): ToolDef {
   });
 }
 
-const AMOUNT =
-  /(?:[$€£₾]|\b(?:USD|EUR|GBP|GEL|AED|SAR)\b)\s?\d[\d,.]*|\d[\d,.]*\s?k?\s?(?:[$€£₾]|\b(?:USD|EUR|GBP|GEL|AED|SAR|dollars|euros|pounds)\b)/gi;
+/** How many answers this person was sent, or will be, that nobody read before. */
+async function unattendedAnswers(contactId: number): Promise<number> {
+  const row = await one<{ n: number }>(
+    `select count(*)::int as n from growth.emails
+     where contact_id = $1 and direction = 'out' and kind = 'reply' and approved_by = 'auto'
+       and status not in ('cancelled', 'rejected') and created_at > now() - make_interval(days => $2)`,
+    [contactId, UNATTENDED_LIMIT.days],
+  );
+  return row?.n ?? 0;
+}
 
-/** Amounts of money in an answer that the fact sheet does not hold. A price is a commitment only a person makes. */
-function priceProblems(text: string, facts: FactSheet): string[] {
-  const approved = [...facts.approvedClaims, ...facts.offers.map((o) => o.pitch)]
-    .join("\n")
-    .toLowerCase();
-  return [...new Set(text.match(AMOUNT) ?? [])]
-    .filter((hit) => !approved.includes(hit.toLowerCase()))
-    .map(
-      (hit) =>
-        `"${hit.trim()}" is an amount of money that is not on the approved fact sheet; a person quotes prices`,
-    );
+/** Whether they have written again since the message at hand, whatever the later one was read as. */
+const wroteAgain = async (c: Case) =>
+  (await thread(c.contact.id)).some(
+    (m) => m.direction === "in" && m.kind === "inbound" && m.id > c.email.id,
+  );
+const WROTE_AGAIN = "They have written again since the message this answers";
+
+/** Refuses an answer that a newer message has overtaken: one that is a no, or one that nobody has read yet. */
+async function refuseOvertaken(c: Case): Promise<void> {
+  const newer = await laterAnswer({
+    contact_id: c.contact.id,
+    in_reply_to: c.email.message_id,
+    // Only for a message without an id of its own, which must not count as newer than itself.
+    created_at: new Date(c.email.created_at.getTime() + 1),
+  });
+  if (!newer) return;
+  throw new ToolError(
+    newer === "no"
+      ? "They have written again since and do not want to go on. Draft nothing; they hear nothing more."
+      : "They have written again since. That message gets a run of its own, which answers both. Draft nothing here.",
+  );
 }
 
 /** Everything the rules say about one answer. */
@@ -286,8 +342,13 @@ async function judgeReply(
 ) {
   const { company, email } = c;
   const recipient = await checkRecipient({ contact, company }, 0, settings, { isReply: true });
+  const recipientBlocks = [...recipient.blocks];
+  if (c.otherAddress && (await isSuppressed(c.from))) {
+    recipientBlocks.push(`${c.from}, the address they wrote from, is on the do-not-contact list`);
+  }
+  const names = namesToGreet(contact, email);
   const check = (known: Company) =>
-    checkEmailCopy({ ...draft, step: null }, { contact, company: known }, settings);
+    checkEmailCopy({ ...draft, step: null }, { contact, company: known }, settings, names);
   const copy = check(company);
 
   // A figure they wrote themselves ("we need 3 engineers") may be repeated to them, but it may also be a question
@@ -297,23 +358,30 @@ async function judgeReply(
     ...company,
     summary: `${company.summary ?? ""}\n${email.subject}\n${email.body_text}`,
   }).blocks;
-  const echoed = copy.blocks.filter(
-    (b) => / is a (?:company figure|percentage) that /.test(b) && !known.includes(b),
-  );
+  const echoed = copy.blocks.filter((b) => isEchoable(b) && !known.includes(b));
 
   const review = echoed.map(
     (b) => `${b}; it repeats a figure from their message, check that it is not a claim about us`,
   );
   if (c.otherAddress) {
     review.push(
-      `They wrote from ${email.from_addr}; this answer goes to ${contact.email}, the address on record`,
+      `The answer goes to ${c.from}, the address they wrote from; the address on record is ${contact.email}`,
     );
   }
-  const later = (await thread(contact.id)).some(
-    (m) =>
-      m.direction === "in" && m.kind === "inbound" && m.id > email.id && m.classification === null,
-  );
-  if (later) review.push("They have written again since the message this answers");
+  if (await wroteAgain(c)) review.push(WROTE_AGAIN);
+  // These two count only where nobody would read the answer otherwise.
+  if (settings.agents.inbox.autonomy === "auto") {
+    if (c.repeated) {
+      review.push(
+        "Their message is nearly the same as an earlier one, so a machine may be answering",
+      );
+    }
+    if ((await unattendedAnswers(contact.id)) >= UNATTENDED_LIMIT.answers) {
+      review.push(
+        `They have had ${UNATTENDED_LIMIT.answers} answers in ${UNATTENDED_LIMIT.days} days that nobody read before they were sent, so a person reads the next one`,
+      );
+    }
+  }
 
   const verdict: GuardVerdict = {
     ok: true,
@@ -323,10 +391,10 @@ async function judgeReply(
     needsReview: recipient.needsReview || review.length > 0,
   };
   return {
-    recipientBlocks: recipient.blocks,
+    recipientBlocks,
     copyBlocks: [
       ...copy.blocks.filter((b) => !echoed.includes(b)),
-      ...priceProblems(`${draft.subject}\n${draft.body}`, settings.facts),
+      ...addedBySystem(draft.body, settings),
     ],
     verdict,
   };
@@ -365,6 +433,7 @@ function draftReplyTool(c: Case): ToolDef {
       const contact = await getContact(c.contact.id);
       if (!contact)
         throw new ToolError("This person is no longer on record. Do not write to them.");
+      await refuseOvertaken(c);
       const { recipientBlocks, copyBlocks, verdict } = await judgeReply(
         c,
         contact,
@@ -381,10 +450,40 @@ function draftReplyTool(c: Case): ToolDef {
           `The answer was not stored. Correct this and call again:\n- ${copyBlocks.join("\n- ")}`,
         );
 
-      const unattended =
+      let unattended =
         ctx.settings.agents.inbox.autonomy === "auto" &&
         UNATTENDED.includes(c.classification) &&
         !verdict.needsReview;
+      if (unattended) {
+        // The word patterns know the usual forms of an invented fact. Before nobody reads it, the model does.
+        const review = await reviewAnswer(ctx, {
+          theirs: `${c.email.subject}\n\n${c.email.body_text}`,
+          thread: c.messages.slice(-THREAD_LIMIT).map((m) => {
+            const { from, text } = threadEntry(m);
+            return { from, body: text };
+          }),
+          answer: { subject: input.subject, body: input.body },
+        });
+        if (review?.verdict !== "pass") {
+          unattended = false;
+          verdict.needsReview = true;
+          verdict.warnings.unshift(
+            ...(review
+              ? review.issues.map((issue) => `Second reading: ${issue}`)
+              : ["The second reading could not run, so a person has to read this answer"]),
+          );
+          if (review && !review.issues.length) {
+            verdict.warnings.unshift("The second reading did not let this answer pass");
+          }
+        }
+        // That reading takes up to a minute and a half, in which they may have written again.
+        await refuseOvertaken(c);
+        if (await wroteAgain(c)) {
+          unattended = false;
+          verdict.needsReview = true;
+          if (!verdict.warnings.includes(WROTE_AGAIN)) verdict.warnings.unshift(WROTE_AGAIN);
+        }
+      }
       const saved = await createOutbound({
         contact_id: contact.id,
         company_id: c.company.id,
@@ -393,7 +492,7 @@ function draftReplyTool(c: Case): ToolDef {
         step: null,
         subject: input.subject,
         body_text: input.body,
-        to_addr: contact.email!,
+        to_addr: c.from,
         status: unattended ? "approved" : "pending_approval",
         guard: verdict,
         in_reply_to: c.email.message_id,
@@ -401,7 +500,13 @@ function draftReplyTool(c: Case): ToolDef {
       c.answered = true;
       ctx.bump("replies_drafted");
 
-      const left = input.left_for_person?.trim();
+      // A colleague's name may stand in it, which the handoff of a referral leaves out while named people are off.
+      const anonymous = c.classification === "referral" && !ctx.settings.outreach.namedContacts;
+      const left =
+        input.left_for_person?.trim() &&
+        (anonymous
+          ? "something they asked; it stands in their message."
+          : input.left_for_person.trim());
       if (c.handoff) {
         if (unattended && !left) {
           // Fully answered without a person: an open handoff would have someone answer it a second time.
@@ -464,11 +569,17 @@ async function system(settings: Settings): Promise<string> {
   const { name, title } = settings.sender;
   return [
     `You are the inbox agent on Linwerk's growth team. Every reply to one of Linwerk's cold emails comes to you first. You decide what it means, apply what follows from it and draft the answer where one is due, so that an interested person is taken up by the team quickly and someone who said no is left in peace. The reply comes from a real person who spent time on a stranger's email; courtesy and accuracy matter more than any single lead.`,
+    // Before the facts and the rules, so that those have the last word.
+    await learnedBlock("inbox"),
     factsBlock(settings),
     `## What a reply can be
 - interested: they want to go further, such as asking for a call, CVs, a proposal or next steps. A person always takes these; you prepare the answer.
 - question: they ask something and have not said whether they want to go further.
-- referral: they point to someone else who is the right person. That colleague never heard from Linwerk, so writing to them is a new cold contact, which is a person's decision. Pass the details on and do not address the colleague.
+- referral: they point to someone else who is the right person. That colleague never heard from Linwerk, so writing to them is a new cold contact, which is a person's decision. ${
+      settings.outreach.namedContacts
+        ? "Pass the details on and do not address the colleague."
+        : "Say that they named someone, without the name or the contact details, which stay in the message, and do not address the colleague."
+    }
 - not_now: the door is open but the time is wrong.
 - not_interested: a no, however politely it is put. They hear nothing more, not even a thank-you, because another email after a no is what makes people report the sender.
 - unsubscribe: they ask not to be contacted, to be removed, or for their data to be deleted, in whatever words.
@@ -488,6 +599,8 @@ async function system(settings: Settings): Promise<string> {
         ? `Say that ${name} will follow up on that point. The email is signed by ${name}${title ? ` (${title})` : ""}, so write it in the first person.`
         : `Say that a person from the team will follow up on that point.`
     } Do not say when. List the point in left_for_person, which is how it reaches the team.
+- The answer goes to the address they wrote from. Greet them by the first name their message is signed with. If it is signed with none, use the name on record, but only when they wrote from the address on record and it is not a general mailbox (email_kind "role"); otherwise write "Hello," without a name.
+- When an earlier message of theirs in the thread has had no answer, answer it together with this one.
 - Propose a call only to someone who showed interest. To anyone else it is pressure.
 - Never argue with a no or with a "later", and do not ask for the reason.
 - Repeat a figure of theirs only when the answer needs it, and never in a way that could be read as a statement about Linwerk.
@@ -502,14 +615,10 @@ async function system(settings: Settings): Promise<string> {
 Read the reply and the thread, call classify once, then draft_reply when the class calls for an answer. Draft for interested and question whenever you have something true to say; for referral and not_now a line or two is enough. Classify applies the consequences at once and cannot be undone, so settle your reading before you call it.
 
 ${CLOSING}`,
-    await learnedBlock("inbox"),
   ]
     .filter(Boolean)
     .join("\n\n");
 }
-
-/** A sent email without the opt-out line and the signed unsubscribe link that mail/compose.ts puts under it. */
-const withoutFooter = (text: string) => text.split(/\n+Not relevant\? Reply "unsubscribe"/)[0];
 
 const THREAD_LIMIT = 12;
 
@@ -521,7 +630,48 @@ const threadEntry = (m: Email) => ({
   ...(m.classification ? { read_as: m.classification } : {}),
 });
 
-/** A run that reads one reply. Null when there is nothing to do: no such reply, or it was handled already. */
+/**
+ * How many other messages of this person have had a run in the last day, whatever came of it. A second try at the same
+ * message does not count: a fault of ours would otherwise be taken for someone who writes too often.
+ */
+async function othersReadToday(email: Email, contactId: number): Promise<number> {
+  const row = await one<{ n: number }>(
+    `select count(distinct input->>'email_id')::int as n from growth.runs
+     where agent = 'inbox' and kind = 'triage' and input->>'contact_id' = $1 and input->>'email_id' <> $2
+       and started_at > now() - interval '1 day'`,
+    [String(contactId), String(email.id)],
+  );
+  return row?.n ?? 0;
+}
+
+/**
+ * Leaves a message unread by the model, because this person has written more often today than it reads. All such
+ * messages of one person make one handoff. Each further one gets a handoff that is closed already: that is how the
+ * tick (settleLeftovers) sees that the message has been dealt with, and does not raise another one for it.
+ */
+async function leaveToPerson(email: Email, contact: Contact, company: Company): Promise<void> {
+  const who = whoIs({ contact, company });
+  const title = `Read the further messages from ${who}`;
+  const [open] = await q<Handoff>(
+    `select * from growth.handoffs where contact_id = $1 and kind = 'review' and status = 'open' and title = $2
+     order by id limit 1`,
+    [contact.id, title.slice(0, 200)],
+  );
+  const row = await createHandoff({
+    kind: "review",
+    contact_id: contact.id,
+    company_id: company.id,
+    email_id: email.id,
+    title,
+    brief: `They have written more than ${TRIAGE_PER_DAY} times in a day, and the inbox agent reads no more than that. This message and any that follow today are for you to read: one of them may be a no. If a machine is answering, stop contacting them. Nothing has been sent in answer to them.`,
+  });
+  if (open) await closeHandoff(row.id, "dismissed");
+}
+
+/**
+ * A run that reads one reply. Null when there is nothing for the model to do: no such reply, it was handled already, or
+ * this person has written so often today that a person takes over.
+ */
 export async function triageRun(settings: Settings, emailId: number): Promise<RunPlan | null> {
   const email = await getEmail(emailId);
   if (!email || email.direction !== "in" || email.kind !== "inbound" || email.classification)
@@ -529,25 +679,37 @@ export async function triageRun(settings: Settings, emailId: number): Promise<Ru
   const contact = email.contact_id ? await getContact(email.contact_id) : null;
   const company = contact ? await getCompany(contact.company_id) : null;
   if (!contact || !company) return null;
+  if ((await othersReadToday(email, contact.id)) >= TRIAGE_PER_DAY) {
+    await leaveToPerson(email, contact, company);
+    return null;
+  }
 
-  const c: Case = {
-    email,
-    contact,
-    company,
-    otherAddress: Boolean(
-      email.from_addr &&
-      contact.email &&
-      normalizeEmail(email.from_addr) !== normalizeEmail(contact.email),
-    ),
-    classification: null,
-    handoff: null,
-    answered: false,
-  };
   const messages = (await thread(contact.id)).filter(
     (m) =>
       m.id !== email.id &&
       (m.direction === "in" || ["sending", "sent", "bounced"].includes(m.status)),
   );
+  const from = normalizeEmail(email.from_addr ?? contact.email ?? "");
+  const c: Case = {
+    email,
+    contact,
+    company,
+    from,
+    otherAddress: contact.email !== null && from !== normalizeEmail(contact.email),
+    messages,
+    repeated: messages.some(
+      (m) => m.direction === "in" && m.id < email.id && nearlySame(m.body_text, email.body_text),
+    ),
+    classification: null,
+    handoff: null,
+    answered: false,
+  };
+  const notes = [
+    c.otherAddress &&
+      `Sent from another address than the one on record, ${contact.email}. The answer goes to the address they wrote from.`,
+    c.repeated &&
+      "Nearly the same text as an earlier message of theirs, so it may be an automatic answer.",
+  ].filter(Boolean);
 
   return {
     agent: "inbox",
@@ -564,9 +726,7 @@ ${json({
   received_at: (email.received_at ?? email.created_at).toISOString(),
   subject: email.subject,
   text: email.body_text,
-  ...(c.otherAddress
-    ? { note: `Sent from another address than the one on record, ${contact.email}.` }
-    : {}),
+  ...(notes.length ? { note: notes.join(" ") } : {}),
 })}
 
 The other messages with this person, oldest first${messages.length > THREAD_LIMIT ? ` (the last ${THREAD_LIMIT})` : ""}:
@@ -597,7 +757,7 @@ ${json({
   signals: company.signals,
   notes: company.notes,
 })}`,
-    tools: [classifyTool(c), draftReplyTool(c), handoffTool(c)],
+    tools: [classifyTool(c, settings), draftReplyTool(c), handoffTool(c)],
     maxTurns: 10,
     settings,
     input: { email_id: email.id, contact_id: contact.id },
@@ -638,7 +798,7 @@ export const seedPlaybook = `### By class
 
 ### Form
 - 40 to 90 words for most answers; under 40 for referral and not_now.
-- Greet them by the first name on record. For a shared mailbox (email_kind "role") or no name, write "Hello".
+- Greet them by the first name they signed with, or by the one on record when it is their own address.
 - Several questions: answer in the order they asked, one short paragraph each.
 - Leave out thanks for their interest, praise for the question and a summary of what Linwerk does.
 

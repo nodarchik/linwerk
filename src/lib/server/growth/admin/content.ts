@@ -2,17 +2,18 @@ import "server-only";
 import { z } from "zod";
 import { getArticle } from "@/data/articles";
 import { id, optionalText, text } from "@/lib/admin/fields";
-import { exactTime } from "@/lib/admin/format";
+import { exactTime, plural } from "@/lib/admin/format";
 import { statusOf } from "@/lib/admin/status";
 import type { View } from "@/lib/admin/view";
 import { splitWarnings, textToBlocks, type FigureCheck } from "@/lib/growth/article-text";
-import { blocksText, claimProblems, lintBlog, lintLinkedIn, wordCount } from "@/lib/growth/quality";
+import { blocksText, lintBlog, lintLinkedIn, wordCount } from "@/lib/growth/quality";
 import type { FactSheet, Settings } from "@/lib/growth/settings";
 import type { ArticleBlock, ContentItem, ContentStatus } from "@/lib/growth/types";
 import { one, q } from "../db";
 import { stoppedBy } from "../orchestrator/runner";
+import { citedBy, citedFigures, claimsIn } from "../publish/claims";
 import { hasLinkedIn } from "../publish/linkedin";
-import { DEMO_AUTHOR, getContent, listContent, publishedPost, slugTaken } from "../store/content";
+import { DEMO_AUTHOR, getContent, listContent, setMetrics, slugTaken } from "../store/content";
 import { logEvent } from "../store/runs";
 import { getSettings } from "../store/settings";
 import { explain, Refusal, refuseWhileStopped } from "./perform";
@@ -29,44 +30,63 @@ export const EDITABLE: ContentStatus[] = ["draft", "pending_approval", "approved
 // ---------------------------------------------------------------------------------------------------------------------
 // Lists
 
-export const CONTENT_VIEWS = ["approve", "ideas", "approved", "published", "rejected"] as const;
+export const CONTENT_VIEWS = [
+  "approve",
+  "drafts",
+  "ideas",
+  "approved",
+  "published",
+  "rejected",
+  "archived",
+] as const;
 export type ContentView = (typeof CONTENT_VIEWS)[number];
 
 export const CONTENT_FILTERS = {
-  view: ["ideas", "approved", "published", "rejected"],
+  view: ["drafts", "ideas", "approved", "published", "rejected", "archived"],
   channel: ["blog", "linkedin"],
 } as const;
 export const CONTENT_SORTS = ["title", "written", "when"] as const;
 
 const STATUS_OF_VIEW: Record<ContentView, ContentStatus> = {
   approve: "pending_approval",
+  drafts: "draft",
   ideas: "idea",
   approved: "approved",
   published: "published",
   rejected: "rejected",
+  archived: "archived",
 };
 
 /** The date a view is about: when it goes out, went out or was refused. */
 const WHEN: Record<ContentView, string> = {
   approve: "created_at",
+  drafts: "created_at",
   ideas: "coalesce(scheduled_at, created_at)",
   approved: "scheduled_at",
   published: "published_at",
   rejected: "updated_at",
+  archived: "updated_at",
 };
 
 const DEFAULT_ORDER: Record<ContentView, string> = {
   approve: "created_at desc",
+  drafts: "created_at desc",
   // The order the marketing agent reads them in.
   ideas: "coalesce(published_at, scheduled_at, created_at) desc",
   approved: "scheduled_at asc nulls first",
   published: "published_at desc",
   rejected: "updated_at desc",
+  archived: "updated_at desc",
 };
+
+/** An idea has a title and an angle and no text yet, also after it was archived. */
+export const isIdea = (item: Pick<ContentItem, "body">) => item.body.length === 0;
 
 export interface ContentRow extends ContentItem {
   /** Approved, and its time has come: it goes out at the next run. */
   due: boolean;
+  /** What would stop it as it stands, by the rules in force now: what its own page says too. */
+  problems: string[];
 }
 
 export async function findContent(view: View<"view" | "channel">, now = new Date()) {
@@ -95,9 +115,13 @@ export async function findContent(view: View<"view" | "channel">, now = new Date
   const counts = Object.fromEntries(
     CONTENT_VIEWS.map((v) => [v, byStatus.find((r) => r.status === STATUS_OF_VIEW[v])?.n ?? 0]),
   ) as Record<ContentView, number>;
+  // The fact sheet may have changed since the checks ran, so the verdict that is stored does not say enough.
+  const open = EDITABLE.includes(STATUS_OF_VIEW[current]);
+  const settings = open && rows.length ? await getSettings() : null;
+  const problems = await Promise.all(rows.map((r) => (settings ? problemsOf(r, settings) : [])));
   return {
     view: current,
-    rows: rows.map((r): ContentRow => ({ ...r, due: isDue(r, now) })),
+    rows: rows.map((r, i): ContentRow => ({ ...r, due: isDue(r, now), problems: problems[i] })),
     total: counts[current],
     counts,
     linkedInReady: hasLinkedIn(),
@@ -109,24 +133,7 @@ const isDue = (item: ContentItem, now: Date) => !item.scheduled_at || item.sched
 // ---------------------------------------------------------------------------------------------------------------------
 // The checks: the ones agents/marketing.ts applies when the agent saves, applied again to a person's words.
 
-const ABOUT_US = /\b(?:[Ll]inwerk|LINWERK|[Ww]e|[Oo]urs?|us)\b/;
 const MARKUP = /\*\*|__|`|\]\(|<\/?[a-z][^>]*>|^\s*(?:#{1,6}\s|[-*•]\s)/im;
-
-/** Claims the fact sheet does not carry. `cited` holds figures that come with a source; none counts about ourselves. */
-function claimsIn(words: string, facts: FactSheet, cited: string): string[] {
-  const prose = words.replace(/https?:\/\/\S+/gi, " ");
-  // "Since 2018" about the market is history; about Linwerk it is checked sentence by sentence below.
-  const out = claimProblems(prose, facts, cited).filter((p) => !p.includes("a founding date"));
-  for (const sentence of prose.split(/(?<=[.!?])\s+|\n+/)) {
-    if (ABOUT_US.test(sentence)) out.push(...claimProblems(sentence, facts));
-  }
-  return out;
-}
-
-const citedFigures = (item: ContentItem) =>
-  splitWarnings(item.guard?.warnings ?? [])
-    .figures.map((f) => f.figure)
-    .join(" ; ");
 
 interface Verdict {
   blocks: string[];
@@ -171,22 +178,10 @@ function reviewArticle(item: ContentItem, draft: ArticleDraft, facts: FactSheet)
   return { blocks: [...new Set(blocks)], warnings: lint.warnings };
 }
 
-/** The article a post is built on: its figures were checked when it was written, so the post may repeat them. */
-async function sourceArticle(item: ContentItem): Promise<string> {
-  for (const source of item.sources) {
-    const slug = source.url.match(/\/blog\/([a-z0-9-]+)$/)?.[1];
-    if (!slug) continue;
-    const article = getArticle(slug) ?? (await publishedPost(slug));
-    if (article) return [article.title, article.summary ?? "", blocksText(article.body)].join("\n");
-  }
-  return "";
-}
-
 async function reviewPost(item: ContentItem, post: string, facts: FactSheet): Promise<Verdict> {
   const lint = lintLinkedIn(post, facts);
-  const cited = `${citedFigures(item)}\n${await sourceArticle(item)}`;
   return {
-    blocks: [...new Set([...lint.blocks, ...claimsIn(post, facts, cited)])],
+    blocks: [...new Set([...lint.blocks, ...claimsIn(post, facts, await citedBy(item))])],
     warnings: lint.warnings,
   };
 }
@@ -407,6 +402,61 @@ async function markPosted({ id: contentId, url }: z.output<typeof postedInput>) 
   return "Marked as posted";
 }
 
+/** Brings back what was rejected or archived: a piece waits for approval again, an idea joins the open ideas. */
+async function restore({ id: contentId, version }: z.output<typeof versionInput>) {
+  const item = await current(contentId, ["rejected", "archived"], version);
+  const idea = isIdea(item);
+  // The reason goes with the rejection: on a waiting piece it would read as why the publisher gave it back.
+  await change(item, "status = $4, scheduled_at = null, reject_reason = null", [
+    idea ? "idea" : "pending_approval",
+  ]);
+  await log(item, "content.restored", `Brought back: "${item.title}"`);
+  return idea ? "It is among the ideas again" : "It waits for approval again";
+}
+
+/** What can be entered about a published piece, under the names the coach reads and the demo data uses. */
+export const METRICS: Record<
+  ContentItem["channel"],
+  { name: MetricName; label: string; one: string; many: string }[]
+> = {
+  blog: [{ name: "views", label: "Views", one: "view", many: "views" }],
+  linkedin: [
+    { name: "impressions", label: "Impressions", one: "impression", many: "impressions" },
+    { name: "reactions", label: "Reactions", one: "reaction", many: "reactions" },
+    { name: "comments", label: "Comments", one: "comment", many: "comments" },
+    { name: "clicks", label: "Clicks", one: "click", many: "clicks" },
+  ],
+};
+type MetricName = "views" | "impressions" | "reactions" | "comments" | "clicks";
+
+/** "300 impressions, 1 comment", in the order of the form. A name nobody here knows is shown as it is. */
+export function resultWords(metrics: Record<string, number>): string {
+  const known = [...METRICS.blog, ...METRICS.linkedin];
+  const names = new Set<string>(known.map((m) => m.name));
+  return [
+    ...known.filter((m) => m.name in metrics).map((m) => plural(metrics[m.name], m.one, m.many)),
+    ...Object.entries(metrics)
+      .filter(([name]) => !names.has(name))
+      .map(([name, value]) => plural(value, name, name)),
+  ].join(", ");
+}
+
+/** Nothing reads the figures from LinkedIn or from the website's statistics, so a person enters them for the coach. */
+async function saveResults({ id: contentId, ...entered }: z.output<typeof resultsInput>) {
+  const item = await current(contentId, ["published"]);
+  const metrics = { ...item.metrics };
+  for (const { name } of METRICS[item.channel]) {
+    // An empty field means that the figure is not known, which is not the same as zero.
+    if (entered[name] === "") delete metrics[name];
+    else metrics[name] = Number(entered[name]);
+  }
+  if (!Object.keys(metrics).length && !Object.keys(item.metrics).length)
+    throw new Refusal("Enter at least one number.");
+  await setMetrics(item.id, metrics);
+  await log(item, "content.results", `Results entered: "${item.title}"`);
+  return "Saved. The coach reads them at its next review.";
+}
+
 async function promoteIdea({ id: contentId }: z.output<typeof ideaInput>) {
   const item = await current(contentId, ["idea"]);
   const [top] = await listContent({ statuses: ["idea"], limit: 1 });
@@ -417,7 +467,7 @@ async function promoteIdea({ id: contentId }: z.output<typeof ideaInput>) {
     `scheduled_at = greatest(now(), (select max(coalesce(scheduled_at, created_at)) + interval '1 second'
        from growth.content where status = 'idea'))`,
   );
-  return "Moved to the top of the ideas";
+  return "Moved to the top. The writer takes the first idea for its channel next, unless it has a reason not to.";
 }
 
 async function discardIdea({ id: contentId }: z.output<typeof ideaInput>) {
@@ -573,10 +623,24 @@ const postedInput = z.object({
   ),
 });
 const ideaInput = z.object({ id });
+const metric = optionalText(20).refine(
+  (v) => v === "" || /^\d{1,9}$/.test(v),
+  "Enter a whole number, zero or more, without separators",
+);
+const resultsInput = z.object({
+  id,
+  views: metric,
+  impressions: metric,
+  reactions: metric,
+  comments: metric,
+  clicks: metric,
+});
 
 export const approveSpec = { input: approveInput, run: approve };
 export const rejectSpec = { input: rejectInput, run: reject };
 export const archiveSpec = { input: versionInput, run: archive };
+export const restoreSpec = { input: versionInput, run: restore };
+export const saveResultsSpec = { input: resultsInput, run: saveResults };
 export const unpublishInput = versionInput;
 export const markPostedSpec = { input: postedInput, run: markPosted };
 export const saveArticleSpec = { input: articleInput, run: saveArticle };

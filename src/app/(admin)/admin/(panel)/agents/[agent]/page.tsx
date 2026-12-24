@@ -96,7 +96,13 @@ export default async function AgentPage({
               {
                 label: "Next",
                 value: (
-                  <NextSlot agent={agent} enabled={own.enabled} next={data.next} still={still} />
+                  <NextSlot
+                    agent={agent}
+                    enabled={own.enabled}
+                    next={data.next}
+                    still={still}
+                    heldUntil={data.heldUntil}
+                  />
                 ),
               },
             ]}
@@ -104,7 +110,12 @@ export default async function AgentPage({
         </Panel>
         <Panel title="Run now">
           <div className="flex flex-col gap-3">
-            <WorkList work={data.work} notes={data.notes} still={still} />
+            <WorkList
+              work={data.work}
+              notes={data.notes}
+              still={still}
+              heldUntil={data.heldUntil}
+            />
             <RunButtons
               agent={agent}
               autonomy={own.autonomy}

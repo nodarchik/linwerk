@@ -26,8 +26,49 @@ const MODE_HINT = {
   live: "Approved emails go out",
 };
 
-/** What stops sending although it is on, or that it switched itself off. Nothing when all is as the owner set it. */
+/** What is wrong with sending: it stopped itself, something is missing, or a mailbox does not work. */
 export function SendingBanners({ state }: { state: SendingState }) {
+  return (
+    <>
+      <SendingStopped state={state} />
+      {state.trouble.length > 0 && <MailboxTrouble trouble={state.trouble} />}
+    </>
+  );
+}
+
+/** Mailboxes that cannot send or cannot be read. Emails are not lost by it: they wait and are tried again. */
+function MailboxTrouble({ trouble }: { trouble: SendingState["trouble"] }) {
+  return (
+    <Banner
+      tone="danger"
+      title={
+        trouble.length === 1
+          ? `The mailbox ${trouble[0].address} does not work`
+          : `${count(trouble.length)} mailboxes do not work`
+      }
+      actions={<TextLink href={links.settingsSection("health")}>Check the setup</TextLink>}
+    >
+      <ul className="flex flex-col gap-1">
+        {trouble.map((t) => (
+          <li key={t.address}>
+            {trouble.length > 1 && <span className="font-medium">{t.address}: </span>}
+            {t.reason.replace(/[.\s]+$/, "")}. Since <Time at={t.since} />
+            {t.nextTry && (
+              <>
+                , next try <Time at={t.nextTry} />
+              </>
+            )}
+            .
+          </li>
+        ))}
+      </ul>
+      <p className="mt-1">Approved emails are not lost: they wait until the mailbox works again.</p>
+    </Banner>
+  );
+}
+
+/** What stops sending although it is on, or that it switched itself off. Nothing when all is as the owner set it. */
+function SendingStopped({ state }: { state: SendingState }) {
   if (state.paused)
     return (
       <Banner
@@ -69,9 +110,9 @@ function WordTile({ label, value, hint }: { label: string; value: ReactNode; hin
 
 /** The state of sending in one row. */
 function SendingTiles({ state, settings }: { state: SendingState; settings: Settings }) {
-  const { mailboxes, cap, bounces } = state;
+  const { mailboxes, bounces } = state;
   const sent = mailboxes.reduce((sum, m) => sum + m.sent, 0);
-  const limit = cap * mailboxes.length;
+  const limit = mailboxes.reduce((sum, m) => sum + m.cap, 0);
   const pauseAt = settings.sending.pauseAtBounceRate;
   const next = nextEmail(state);
   return (
@@ -91,7 +132,7 @@ function SendingTiles({ state, settings }: { state: SendingState; settings: Sett
         value={mailboxes.length ? `${count(sent)} of ${count(limit)}` : "–"}
         hint={
           mailboxes.length
-            ? `${plural(mailboxes.length, "mailbox", "mailboxes")}, ${count(cap)} a day each`
+            ? `${plural(mailboxes.length, "mailbox", "mailboxes")}, each with a limit of its own`
             : "No mailbox is configured"
         }
       >
@@ -118,7 +159,9 @@ function SendingTiles({ state, settings }: { state: SendingState; settings: Sett
 
 /** When the next approved email leaves, or why none will. */
 function nextEmail(state: SendingState): { value: ReactNode; hint: string; held?: string } {
-  const { waiting, mailboxes, cap } = state;
+  const { waiting, mailboxes, trouble } = state;
+  const broken = (address: string) =>
+    trouble.some((t) => t.address === address && t.nextTry !== null && t.nextTry > new Date());
   const queue = [
     `${count(waiting.total)} scheduled`,
     waiting.due > 0 && `${count(waiting.due)} due now`,
@@ -132,9 +175,11 @@ function nextEmail(state: SendingState): { value: ReactNode; hint: string; held?
       ? "Sending is off"
       : state.schedulerLate
         ? "The scheduler is not calling"
-        : mailboxes.length > 0 && mailboxes.every((m) => m.sent >= cap)
-          ? "The daily limit is used up"
-          : null;
+        : mailboxes.length > 0 && mailboxes.every((m) => broken(m.address))
+          ? "No mailbox works at the moment"
+          : mailboxes.length > 0 && mailboxes.every((m) => m.sent >= m.cap)
+            ? "The daily limit is used up"
+            : state.heldByPlan;
   if (!waiting.total)
     return {
       value: "None",
@@ -192,7 +237,7 @@ export function SendingSection(props: {
 
 /** Each mailbox against its limit, and what is missing from the setup. */
 function Mailboxes({ state, settings }: { state: SendingState; settings: Settings }) {
-  const { mailboxes, cap, problems, rehearsal } = state;
+  const { mailboxes, problems, rehearsal } = state;
   const { dailyCapPerMailbox } = settings.sending;
   return (
     <Panel
@@ -210,7 +255,7 @@ function Mailboxes({ state, settings }: { state: SendingState; settings: Setting
                     {rehearsal ? "Dry run, without a mailbox" : m.address}
                   </span>
                   <span className="text-muted-foreground tabular-nums">
-                    {count(m.sent)} of {count(cap)}
+                    {count(m.sent)} of {count(m.cap)}
                     {m.last && (
                       <>
                         , last <Time at={m.last} />
@@ -220,14 +265,14 @@ function Mailboxes({ state, settings }: { state: SendingState; settings: Setting
                 </span>
                 <Meter
                   value={m.sent}
-                  max={cap}
-                  label={`${m.sent} of ${cap} emails sent from ${m.address}`}
+                  max={m.cap}
+                  label={`${m.sent} of ${m.cap} emails sent from ${m.address}`}
                 />
               </li>
             ))}
           </ul>
         )}
-        {cap < dailyCapPerMailbox && (
+        {mailboxes.some((m) => m.cap < dailyCapPerMailbox) && (
           <p className="text-muted-foreground">
             The limit starts low, so that mail servers learn to trust a new mailbox, and grows each
             week to {count(dailyCapPerMailbox)}.

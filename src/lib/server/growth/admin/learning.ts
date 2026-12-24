@@ -16,6 +16,10 @@ import {
   activeLessons,
   activePlaybook,
   addPlaybook,
+  decideConclusion,
+  decideExperiment,
+  decideRetire,
+  LESSONS_IN_PROMPT,
   listPlaybooks,
   rejectPlaybook,
 } from "../store/learning";
@@ -29,8 +33,6 @@ import { Refusal } from "./perform";
 /** The same limits the coach is held to, so that what a person writes fits a prompt as well as what it writes. */
 export const MAX_LESSON_CHARS = 300;
 export const MAX_PLAYBOOK_CHARS = 6000;
-/** How many active lessons reach an agent's prompt (the default of activeLessons). */
-const LESSONS_IN_PROMPT = 20;
 /** Fewer people than this in a variant cannot show a difference at the reply rates cold email gets. */
 export const MIN_PEOPLE_PER_VARIANT = 50;
 const MIN_REPLIES_TO_COMPARE = 5;
@@ -54,13 +56,15 @@ export interface Waiting {
   experiments: number;
 }
 
-/** The counts on the three tabs: proposals that wait, and experiments under way. */
+/** The counts on the three tabs: what waits for a person, by the same measure as pending() in store/metrics.ts. */
 export async function learningCounts(): Promise<Waiting> {
   const row = await one<Waiting>(
     `select
-      (select count(*)::int from growth.lessons where status = 'proposed') as lessons,
+      (select count(*)::int from growth.lessons where status = 'proposed'
+         or (status = 'active' and retire_proposed is not null)) as lessons,
       (select count(*)::int from growth.playbooks where status = 'proposed') as playbooks,
-      (select count(*)::int from growth.experiments where status = 'running') as experiments`,
+      (select count(*)::int from growth.experiments where status = 'proposed'
+         or (status = 'running' and proposed_result is not null)) as experiments`,
   );
   return row!;
 }
@@ -73,7 +77,7 @@ export const LESSON_FILTERS = {
   status: ["proposed", "active", "retired"],
 } as const;
 
-/** Proposed first, then active, strongest first. An agent's list holds the lessons for every agent too. */
+/** What waits for a person first (new lessons, then those to retire), then active, strongest first. An agent's list holds the lessons for every agent too. */
 export async function findLessons(
   view: View<"agent" | "status">,
 ): Promise<{ rows: Lesson[]; total: number }> {
@@ -83,7 +87,8 @@ export async function findLessons(
   const [rows, total] = await Promise.all([
     q<Lesson>(
       `select * from growth.lessons ${where}
-       order by case status when 'proposed' then 0 when 'active' then 1 else 2 end, confidence desc, id desc
+       order by case when status = 'proposed' then 0 when status = 'active' and retire_proposed is not null then 1
+         when status = 'active' then 2 else 3 end, confidence desc, id desc
        limit $3 offset $4`,
       [...params, view.perPage, view.offset],
     ),
@@ -107,8 +112,9 @@ async function moveLesson(
   to: Lesson["status"],
   text: string | null = null,
 ): Promise<Lesson> {
+  // Whatever a person does with a lesson answers a proposal to retire it.
   const row = await one<Lesson>(
-    `update growth.lessons set status = $3, lesson = coalesce($4, lesson), updated_at = now()
+    `update growth.lessons set status = $3, lesson = coalesce($4, lesson), retire_proposed = null, updated_at = now()
      where id = $1 and status = $2 returning *`,
     [id, from, to, text],
   );
@@ -176,6 +182,18 @@ export async function retireLesson(id: number): Promise<string> {
   return "Retired. It is out of use from the next run.";
 }
 
+/** Answers the coach's proposal to take a lesson out of use. */
+export async function answerRetire(id: number, accept: boolean): Promise<string> {
+  const lesson = await lessonById(id);
+  if (!(await decideRetire(id, accept))) throw new Refusal(DECIDED);
+  await note(
+    accept ? "lesson.retired" : "lesson.kept",
+    accept ? "Lesson retired" : "Lesson kept",
+    lesson,
+  );
+  return accept ? "Retired. It is out of use from the next run." : "Kept. It stays in force.";
+}
+
 export async function restoreLesson(id: number): Promise<string> {
   const lesson = await lessonById(id);
   if (lesson.status !== "retired") throw new Refusal(DECIDED);
@@ -224,21 +242,25 @@ async function logVersion(type: string, what: string, p: Playbook) {
   });
 }
 
+const rejected = (p: Playbook) =>
+  `Version ${p.version} has been rejected by a colleague in the meantime, so it cannot be put in force.`;
+
 /** Puts a proposed version in force, or an earlier one again. */
 export async function activateVersion(id: number): Promise<string> {
   const playbook = await versionById(id);
   if (playbook.status === "active") throw new Refusal("This version is in force already.");
+  if (playbook.status === "rejected") throw new Refusal(rejected(playbook));
   await refuseClaims(playbook.body);
-  await activatePlaybook(id);
+  if (!(await activatePlaybook(id))) throw new Refusal(rejected(playbook));
   await logVersion("playbook.activated", "Activated", playbook);
   return `Version ${playbook.version} is in force. ${AGENT_LABELS[playbook.agent].name} works by it from its next run.`;
 }
 
 export async function rejectVersion(id: number): Promise<string> {
   const playbook = await versionById(id);
-  if (playbook.status !== "proposed")
+  // Asked again in the statement itself: a colleague may have activated it since it was read.
+  if (playbook.status !== "proposed" || !(await rejectPlaybook(id)))
     throw new Refusal("This version has been decided already. The page shows where it stands now.");
-  await rejectPlaybook(id);
   await logVersion("playbook.rejected", "Rejected", playbook);
   return `Version ${playbook.version} is rejected`;
 }
@@ -315,14 +337,15 @@ async function resultsOf(experiment: Experiment, now: Date): Promise<ExperimentR
   return { experiment, variants, rehearsed: dry!.n, caution: tooSmall(experiment, variants) };
 }
 
-/** One page of experiments with their results, the running ones first. */
+/** One page of experiments with their results: the proposed ones first, then the running one. */
 export async function findExperiments(
   view: View,
   now = new Date(),
 ): Promise<{ rows: ExperimentResult[]; total: number }> {
   const [experiments, total] = await Promise.all([
     q<Experiment>(
-      `select * from growth.experiments order by (status = 'running') desc, created_at desc, id desc
+      `select * from growth.experiments order by case status when 'proposed' then 0 when 'running' then 1 else 2 end,
+         created_at desc, id desc
        limit $1 offset $2`,
       [view.perPage, view.offset],
     ),
@@ -331,10 +354,56 @@ export async function findExperiments(
   return { rows: await Promise.all(experiments.map((e) => resultsOf(e, now))), total: total!.n };
 }
 
-/** Ends an experiment with what a person makes of it. The counts are kept with the words, as the coach does. */
-export async function concludeByHand(id: number, result: string): Promise<string> {
+async function experimentById(id: number): Promise<Experiment> {
   const experiment = await one<Experiment>(`select * from growth.experiments where id = $1`, [id]);
   if (!experiment) throw new Refusal("This experiment has been deleted.");
+  return experiment;
+}
+
+const logExperiment = (type: string, summary: string, e: Experiment) =>
+  logEvent(type, `${summary}: ${e.name}`, { refType: "experiment", refId: e.id });
+
+const EXPERIMENT_DECIDED =
+  "This has been decided already. The page shows where the experiment stands now.";
+
+/** Answers the coach's proposal to start an experiment. Only one runs at a time, or neither would show anything. */
+export async function answerExperiment(id: number, accept: boolean): Promise<string> {
+  const experiment = await experimentById(id);
+  if (!(await decideExperiment(id, accept))) {
+    const now = await experimentById(id);
+    if (now.status !== "proposed") throw new Refusal(EXPERIMENT_DECIDED);
+    throw new Refusal("Another experiment is running. Conclude it first, then start this one.");
+  }
+  if (!accept) {
+    await logExperiment("experiment.rejected", "Experiment rejected", experiment);
+    return "Rejected. It does not run";
+  }
+  await logExperiment("experiment.started", "Experiment started", experiment);
+  return "Started. The outreach agent tries the variants from its next run";
+}
+
+/** Answers the coach's proposal to end an experiment with the conclusion it has written. */
+export async function answerConclusion(id: number, accept: boolean): Promise<string> {
+  const experiment = await experimentById(id);
+  if (!(await decideConclusion(id, accept))) throw new Refusal(EXPERIMENT_DECIDED);
+  if (!accept) {
+    await logExperiment(
+      "experiment.goes_on",
+      "Conclusion rejected, the experiment goes on",
+      experiment,
+    );
+    return "Rejected. The experiment goes on";
+  }
+  await logExperiment("experiment.concluded", "Experiment concluded", experiment);
+  return "Experiment concluded";
+}
+
+/** Ends an experiment with what a person makes of it. The counts are kept with the words, as the coach does. */
+export async function concludeByHand(id: number, result: string): Promise<string> {
+  const experiment = await experimentById(id);
+  if (experiment.status === "proposed") {
+    throw new Refusal("This experiment has not started. Reject it instead.");
+  }
   const gone = "This experiment has been concluded already.";
   if (experiment.status !== "running") throw new Refusal(gone);
   const { variants } = await resultsOf(experiment, new Date());
@@ -342,14 +411,11 @@ export async function concludeByHand(id: number, result: string): Promise<string
     .map((v) => `${v.key}: ${v.contacted} contacted, ${v.replied} replied, ${v.positive} positive`)
     .join("; ");
   const done = await one(
-    `update growth.experiments set status = 'concluded', result = $2, concluded_at = now()
+    `update growth.experiments set status = 'concluded', result = $2, proposed_result = null, concluded_at = now()
      where id = $1 and status = 'running' returning id`,
     [id, `${result.trim()}\n\nCounts when it ended: ${tally}.`],
   );
   if (!done) throw new Refusal(gone);
-  await logEvent("experiment.concluded", `Experiment concluded: ${experiment.name}`, {
-    refType: "experiment",
-    refId: id,
-  });
+  await logExperiment("experiment.concluded", "Experiment concluded", experiment);
   return "Experiment concluded";
 }

@@ -1,8 +1,15 @@
 import "server-only";
+import { closedReason, usableChannel } from "@/lib/growth/compliance";
 import type { Settings } from "@/lib/growth/settings";
-import { AGENT_IDS, type AgentId, type Job } from "@/lib/growth/types";
+import { AGENT_IDS, type AgentId, type Company, type Job } from "@/lib/growth/types";
 import type { sendTeamEmail } from "@/lib/server/mail";
-import { companiesLeftToEnrich } from "../store/crm";
+import { one } from "../db";
+import {
+  companiesLeftToEnrich,
+  companiesToResearchAgain,
+  getCompany,
+  knownDomains,
+} from "../store/crm";
 import { addFirstPlaybook, agentsWithPlaybook } from "../store/learning";
 import * as chief from "./chief";
 import * as coach from "./coach";
@@ -12,7 +19,11 @@ import * as outreach from "./outreach";
 import * as scout from "./scout";
 import { enabledSegments, type RunPlan } from "./shared";
 
-/** The jobs each agent knows. Payloads: scout/prospect { segment }, inbox/triage { email_id }, chief/ask { report_id }. */
+/**
+ * The jobs each agent knows. Payloads: scout/prospect { segment }, scout/enrich { companyId } when a person asks for one
+ * company and nothing otherwise, inbox/triage { email_id }, marketing/linkedin { slot } (the number of the post in the
+ * week, for the trace: a run writes one post, whichever it is), chief/ask { report_id }.
+ */
 export const JOB_KINDS = {
   scout: ["prospect", "enrich"],
   outreach: ["draft"],
@@ -28,7 +39,7 @@ export type JobKind<A extends AgentId = AgentId> = (typeof JOB_KINDS)[A][number]
 export const PARALLEL_KINDS: string[] = ["triage", "ask"];
 
 export interface PlanOptions {
-  /** The moment the morning report and the nightly review look back from. */
+  /** The moment the morning report and the nightly review look back from, and the week the content counts in. */
   now?: Date;
   /** Sends the morning report; tests pass their own. */
   sendTeam?: typeof sendTeamEmail;
@@ -38,6 +49,44 @@ const idIn = (job: Job, key: string): number => {
   const id = Number(job.payload[key]);
   return Number.isSafeInteger(id) && id > 0 ? id : 0;
 };
+
+/**
+ * Whether a research run with this company was declined by the model or ended by an error after the model had answered:
+ * the same condition as in companiesLeftToEnrich.
+ */
+const failedBefore = async (c: Company) =>
+  Boolean(
+    await one(
+      `select 1 from growth.runs where agent = 'scout' and kind = 'enrich'
+         and (status = 'refused' or (status = 'error' and turns > 0)) and input->'companies' ? $1 limit 1`,
+      [c.domain],
+    ),
+  );
+
+/** The companies of a research run that nobody asked for: imported ones first, then those worth another look. */
+async function companiesToResearch(settings: Settings): Promise<Company[]> {
+  const size = settings.scout.companiesPerRun;
+  const imported = await companiesLeftToEnrich(size, { settings, forRun: true });
+  // One that may have ended an earlier run is researched by itself, so that it cannot take others down with it.
+  if (imported.length === 1 && (await failedBefore(imported[0]))) return imported;
+  const room = size - imported.length;
+  const again = room > 0 ? await companiesToResearchAgain(settings, room) : [];
+  return [...imported, ...again.filter((c) => !imported.some((i) => i.id === c.id))];
+}
+
+/** The one company a person asked for, or why research on it leads nowhere. */
+async function companyToResearch(id: number, settings: Settings): Promise<Company | string> {
+  const company = await getCompany(id);
+  if (!company) return "The company no longer exists";
+  const { suppressed } = await knownDomains([company.domain]);
+  if (company.outreach_stopped_at || suppressed.length) {
+    return `Outreach to ${company.name} has been stopped, so there is nothing to research it for`;
+  }
+  if (company.country && !usableChannel(company.country, settings)) {
+    return closedReason(company.country, settings);
+  }
+  return company;
+}
 
 /** What a job runs, or why there is nothing for it to do. Throws for a job no agent knows. */
 export async function planFor(
@@ -54,8 +103,14 @@ export async function planFor(
       return scout.prospectRun(settings, segment);
     }
     case "scout/enrich": {
-      const companies = await companiesLeftToEnrich(settings.scout.companiesPerRun);
-      if (!companies.length) return { skip: "No imported company is waiting for research" };
+      if (job.payload.companyId !== undefined) {
+        const company = await companyToResearch(idIn(job, "companyId"), settings);
+        return typeof company === "string"
+          ? { skip: company }
+          : scout.enrichRun(settings, [company]);
+      }
+      const companies = await companiesToResearch(settings);
+      if (!companies.length) return { skip: "No company is waiting for research" };
       return scout.enrichRun(settings, companies);
     }
     case "outreach/draft":
@@ -63,14 +118,14 @@ export async function planFor(
     case "inbox/triage":
       return or(
         await inbox.triageRun(settings, idIn(job, "email_id")),
-        "The reply has been handled already, or no longer exists",
+        "The reply has been handled already, was left to a person, or no longer exists",
       );
     case "marketing/plan":
-      return or(await marketing.planRun(settings), "Enough ideas are open for the week");
+      return or(await marketing.planRun(settings, o.now), "Enough ideas are open for the week");
     case "marketing/blog":
-      return or(await marketing.blogRun(settings), "The week's articles are written");
+      return or(await marketing.blogRun(settings, o.now), "The week's articles are written");
     case "marketing/linkedin":
-      return or(await marketing.linkedinRun(settings), "The week's posts are written");
+      return or(await marketing.linkedinRun(settings, o.now), "The week's posts are written");
     case "coach/nightly":
       return or(
         await coach.coachRun(settings, o.now),

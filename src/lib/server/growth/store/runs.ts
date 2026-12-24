@@ -1,18 +1,29 @@
 import "server-only";
-import type { AgentId, GrowthEvent, Job, Run, RunStatus, Step } from "@/lib/growth/types";
+import { randomUUID } from "node:crypto";
+import { AGENT_LABELS } from "@/lib/growth/settings";
+import type { AgentId, Effort, GrowthEvent, Job, Run, RunStatus, Step } from "@/lib/growth/types";
 import { one, q, tx } from "../db";
+import { clip, redact, redactValue } from "../redact";
 
-const RUN_COLS = `id, job_id, agent, kind, trigger, status, model, title, summary, input, stats, turns, input_tokens,
-  output_tokens, cache_read_tokens, cache_write_tokens, web_searches, cost_usd::float8 as cost_usd, error, started_at,
-  finished_at`;
+const RUN_COLS = `id, job_id, agent, kind, trigger, status, model, effort, title, summary, input, stats, turns,
+  input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, web_searches, cost_usd::float8 as cost_usd, error,
+  started_at, finished_at`;
 
-/** Keeps a stored trace value small: long strings are cut, deep values are kept as they are. */
-export function clip(value: unknown, max = 12_000): unknown {
-  if (value === undefined) return null;
-  const s = typeof value === "string" ? value : JSON.stringify(value);
-  if (s === undefined || s.length <= max) return value;
-  return { clipped: true, chars: s.length, head: s.slice(0, max) };
+const MAX_VALUE_CHARS = 12_000;
+
+/**
+ * A value as the trace stores it: without credentials, and small. One that is too long is kept as the start of its
+ * text. The credentials go first, so that a cut cannot leave half of one.
+ */
+function stored(value: unknown): string {
+  const clean = redactValue(value ?? null);
+  const text = typeof clean === "string" ? clean : JSON.stringify(clean);
+  if (text.length <= MAX_VALUE_CHARS) return JSON.stringify(clean);
+  return JSON.stringify({ clipped: true, chars: text.length, head: clip(text, MAX_VALUE_CHARS) });
 }
+
+/** A message as it is stored: without credentials, and no longer than its place in the panel can use. */
+const line = (text: string, max: number) => clip(redact(text), max);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Events: the activity feed, and the record every dashboard number can be traced to.
@@ -27,10 +38,10 @@ export async function logEvent(
     [
       type,
       o.agent ?? null,
-      summary.slice(0, 500),
+      line(summary, 500),
       o.refType ?? null,
       o.refId ?? null,
-      JSON.stringify(o.data ?? {}),
+      JSON.stringify(redactValue(o.data ?? {})),
     ],
   );
 }
@@ -100,7 +111,7 @@ export async function finishJob(
 ) {
   await q(
     `update growth.jobs set status = $2, last_error = $3, locked_at = null, finished_at = now() where id = $1`,
-    [id, status, error?.slice(0, 2000) ?? null],
+    [id, status, error === undefined ? null : line(error, 2000)],
   );
 }
 
@@ -110,25 +121,41 @@ export async function retryJob(job: Job, error: string, delaySeconds: number) {
   await q(
     `update growth.jobs set status = 'queued', last_error = $2, locked_at = null,
        run_after = now() + make_interval(secs => $3) where id = $1`,
-    [job.id, error.slice(0, 2000), delaySeconds],
+    [job.id, line(error, 2000), delaySeconds],
   );
+}
+
+/** Records that a job has failed for good. The run list shows failed runs, but a job can also fail without one. */
+export async function logJobFailed(
+  job: Pick<Job, "id" | "agent" | "kind" | "attempts">,
+  error: string,
+) {
+  const who = job.agent === "system" ? "System" : AGENT_LABELS[job.agent].name;
+  const times = job.attempts === 1 ? "once" : `${job.attempts} times`;
+  await logEvent("job.failed", `${who}: "${job.kind}" failed ${times}. ${error}`, {
+    agent: job.agent,
+    refType: "job",
+    refId: job.id,
+  });
 }
 
 /** A function that was cut off leaves its job and run marked running; this puts them right. */
 export async function recoverStuck(minutes = 20) {
-  const jobs = await q<{ id: number }>(
+  const why = "The function ended before the job finished";
+  const jobs = await q<Job>(
     `update growth.jobs set
        status = case when attempts >= max_attempts then 'failed' else 'queued' end,
        finished_at = case when attempts >= max_attempts then now() else null end,
-       last_error = 'The function ended before the job finished', locked_at = null
-     where status = 'running' and locked_at < now() - make_interval(mins => $1) returning id`,
-    [minutes],
+       last_error = $2, locked_at = null
+     where status = 'running' and locked_at < now() - make_interval(mins => $1) returning *`,
+    [minutes, why],
   );
   await q(
     `update growth.runs set status = 'error', error = 'The function ended before the run finished', finished_at = now()
      where status = 'running' and started_at < now() - make_interval(mins => $1)`,
     [minutes],
   );
+  for (const job of jobs) if (job.status === "failed") await logJobFailed(job, why);
   return jobs.length;
 }
 
@@ -215,7 +242,7 @@ export async function releaseJob(id: number, reason: string) {
   await q(
     `update growth.jobs set status = 'queued', attempts = greatest(attempts - 1, 0), locked_at = null, last_error = $2
      where id = $1 and status = 'running'`,
-    [id, reason],
+    [id, line(reason, 2000)],
   );
 }
 
@@ -243,21 +270,29 @@ export function waitingJob(agent: string, kind: string, payload?: Record<string,
 // ---------------------------------------------------------------------------------------------------------------------
 // Leases: a named lock with an expiry, for work that must not run twice at once (sending, reading the mailbox).
 
-export async function acquireLease(name: string, seconds: number): Promise<boolean> {
+/** Takes a lease and returns the token that frees it, or null while someone else holds it. */
+export async function acquireLease(name: string, seconds: number): Promise<string | null> {
+  const token = randomUUID();
   const row = await one(
-    `insert into growth.kv (key, value) values ($1, jsonb_build_object('until', now() + make_interval(secs => $2)))
+    `insert into growth.kv (key, value)
+       values ($1, jsonb_build_object('until', now() + make_interval(secs => $2), 'token', $3::text))
      on conflict (key) do update set value = excluded.value, updated_at = now()
        where (growth.kv.value->>'until')::timestamptz < now()
      returning key`,
-    [`lease:${name}`, seconds],
+    [`lease:${name}`, seconds, token],
   );
-  return row !== null;
+  return row ? token : null;
 }
 
-export async function releaseLease(name: string) {
+/**
+ * Ends a lease. With the token from acquireLease only the holder's own: work that took longer than its lease must not
+ * free the lease of whoever took over from it. Without a token it ends whoever holds it.
+ */
+export async function releaseLease(name: string, token?: string): Promise<void> {
   await q(
-    `update growth.kv set value = jsonb_build_object('until', now() - interval '1 second') where key = $1`,
-    [`lease:${name}`],
+    `update growth.kv set value = jsonb_build_object('until', now() - interval '1 second')
+     where key = $1 and ($2::text is null or value->>'token' = $2)`,
+    [`lease:${name}`, token ?? null],
   );
 }
 
@@ -271,19 +306,22 @@ export async function createRun(r: {
   trigger: string;
   model: string;
   title: string;
+  /** The effort the model is asked for, for the trace. */
+  effort?: Effort;
   input?: Record<string, unknown>;
 }): Promise<Run> {
   const row = await one<Run>(
-    `insert into growth.runs (job_id, agent, kind, trigger, model, title, input)
-     values ($1, $2, $3, $4, $5, $6, $7::jsonb) returning ${RUN_COLS}`,
+    `insert into growth.runs (job_id, agent, kind, trigger, model, title, input, effort)
+     values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8) returning ${RUN_COLS}`,
     [
       r.jobId ?? null,
       r.agent,
       r.kind,
       r.trigger,
       r.model,
-      r.title,
-      JSON.stringify(clip(r.input ?? {})),
+      line(r.title, 500),
+      stored(r.input ?? {}),
+      r.effort ?? null,
     ],
   );
   return row!;
@@ -309,8 +347,8 @@ export async function addStep(
       seq,
       s.type,
       s.name ?? null,
-      JSON.stringify(clip(s.input)),
-      JSON.stringify(clip(s.output)),
+      stored(s.input),
+      stored(s.output),
       s.ok ?? true,
       s.ms === undefined ? null : Math.round(s.ms),
     ],
@@ -355,8 +393,8 @@ export async function finishRun(
     [
       runId,
       r.status,
-      r.summary?.slice(0, 8000) ?? null,
-      r.error?.slice(0, 4000) ?? null,
+      r.summary === undefined ? null : line(r.summary, 8000),
+      r.error === undefined ? null : line(r.error, 4000),
       JSON.stringify(r.stats ?? {}),
     ],
   );
@@ -381,11 +419,14 @@ export function listSteps(runId: number) {
   return q<Step>(`select * from growth.steps where run_id = $1 order by seq, id`, [runId]);
 }
 
-/** Model spend since the start of the current UTC day. */
+/**
+ * Model spend since the start of the current UTC day, by the runs that are still going on as well. One of those that
+ * began before midnight counts in full, so that no run escapes the day's budget by starting late.
+ */
 export async function spendToday(): Promise<number> {
   const row = await one<{ usd: number }>(
     `select coalesce(sum(cost_usd), 0)::float8 as usd from growth.runs
-     where started_at >= date_trunc('day', now() at time zone 'utc') at time zone 'utc'`,
+     where status = 'running' or started_at >= date_trunc('day', now() at time zone 'utc') at time zone 'utc'`,
   );
   return row?.usd ?? 0;
 }
@@ -423,6 +464,38 @@ export function eventsBetween(o: PeriodFilter & { except?: string[] }) {
      where created_at >= $1 and created_at < $2 and ($3::text is null or agent = $3) and type <> all($4::text[])
      order by created_at desc, id desc limit $5`,
     [o.from, o.to, o.agent ?? null, o.except ?? [], o.limit ?? 50],
+  );
+}
+
+/** An event, with how often the same one happened in the period. */
+export interface EventGroup extends GrowthEvent {
+  times: number;
+  first_at: Date;
+}
+
+/** Lines of one type in a grouped list, so that many different ones cannot fill it either. */
+const MAX_PER_TYPE = 8;
+
+/**
+ * The events of a period, newest first, where the same thing happening again counts as one: the last of them stands for
+ * all. Numbers do not make a difference, because an error often carries a time or an id.
+ */
+export function eventsGrouped(o: PeriodFilter & { except?: string[] }) {
+  return q<EventGroup>(
+    `with numbered as (
+       select e.*, row_number() over same as nth,
+         count(*) over (partition by type, agent, regexp_replace(summary, '\\d+', '#', 'g'))::int as times,
+         min(created_at) over (partition by type, agent, regexp_replace(summary, '\\d+', '#', 'g')) as first_at
+       from growth.events e
+       where created_at >= $1 and created_at < $2 and ($3::text is null or agent = $3) and type <> all($4::text[])
+       window same as (partition by type, agent, regexp_replace(summary, '\\d+', '#', 'g')
+         order by created_at desc, id desc)
+     ), ranked as (
+       select *, row_number() over (partition by type order by created_at desc, id desc) as in_type
+       from numbered where nth = 1
+     )
+     select * from ranked where in_type <= $6 order by created_at desc, id desc limit $5`,
+    [o.from, o.to, o.agent ?? null, o.except ?? [], o.limit ?? 50, MAX_PER_TYPE],
   );
 }
 

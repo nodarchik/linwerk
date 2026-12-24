@@ -9,7 +9,10 @@ import { Time } from "@/components/admin/time";
 import type { Settings } from "@/lib/growth/settings";
 import type { Company, Contact } from "@/lib/growth/types";
 import { approachFor } from "@/lib/server/growth/agents/shared";
+import { ContactForm } from "./contact-form";
+import { EraseButton } from "./erase";
 import { countryName } from "./labels";
+import { StopReasonField } from "./stop-reason";
 
 /** What to call a record: a person, or the company's own mailbox. */
 export function contactName(contact: Contact | undefined): string {
@@ -24,12 +27,15 @@ export function ContactsPanel({
   contacts,
   blocked,
   settings,
+  open,
 }: {
   company: Company;
   contacts: Contact[];
   /** Why an address is on the do-not-contact list, by address. */
   blocked: Record<string, string>;
   settings: Settings;
+  /** Somebody at the company may be written to, so a contact can be added. */
+  open: boolean;
 }) {
   return (
     <Panel title="Contacts" flush>
@@ -52,6 +58,7 @@ export function ContactsPanel({
           description="The scout adds a mailbox or people when it researches the company."
         />
       )}
+      {open && <ContactForm company={company} named={settings.outreach.namedContacts} />}
     </Panel>
   );
 }
@@ -117,24 +124,28 @@ function ContactRow({
           </p>
         )}
       </div>
-      {!stopped && (
-        <ConfirmAction
-          action={stopContactAction}
-          hidden={{ id: k.id }}
-          className="self-start"
-          destructive
-          variant="outline"
-          aria-label={`Stop contacting ${name}`}
-          trigger="Stop contacting"
-          confirm={{
-            title: `Stop contacting ${name}?`,
-            description: k.email
-              ? `${k.email} goes on the do-not-contact list. Unsent emails to it are cancelled and the sequence ends.`
-              : "They are marked Do not contact and LinkedIn notes waiting for them are dismissed.",
-            label: "Stop contacting",
-          }}
-        />
-      )}
+      <div className="flex shrink-0 flex-wrap items-start gap-2 self-start">
+        {!stopped && (
+          <ConfirmAction
+            action={stopContactAction}
+            hidden={{ id: k.id }}
+            destructive
+            variant="outline"
+            aria-label={`Stop contacting ${name}`}
+            trigger="Stop contacting"
+            confirm={{
+              title: `Stop contacting ${name}?`,
+              description: k.email
+                ? `${k.email} goes on the do-not-contact list. Unsent emails to it are cancelled and the sequence ends.`
+                : "They are marked Do not contact and LinkedIn notes waiting for them are dismissed.",
+              label: "Stop contacting",
+            }}
+          >
+            <StopReasonField />
+          </ConfirmAction>
+        )}
+        {!k.purged_at && <EraseButton contactId={k.id} name={name} />}
+      </div>
     </li>
   );
 }

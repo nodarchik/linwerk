@@ -1,10 +1,12 @@
-import { Building2 } from "lucide-react";
+import { Building2, Plus } from "lucide-react";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { EmptyState } from "@/components/admin/empty-state";
 import { FilterBar } from "@/components/admin/filter-bar";
 import { PageHeader } from "@/components/admin/page-header";
 import { Pager } from "@/components/admin/pager";
 import { Panel } from "@/components/admin/panel";
+import { AwaitingPanel } from "@/components/admin/pipeline/awaiting";
 import { CompanyTable } from "@/components/admin/pipeline/companies";
 import {
   ClearDemoButton,
@@ -16,11 +18,13 @@ import { countryName, segmentName } from "@/components/admin/pipeline/labels";
 import { ResultsPanels } from "@/components/admin/pipeline/results";
 import { StageStrip } from "@/components/admin/pipeline/stage-strip";
 import { ViewTabs } from "@/components/admin/view-tabs";
+import { Button } from "@/components/ui/button";
 import { links } from "@/lib/admin/links";
 import { statusOptions } from "@/lib/admin/status";
 import { viewHref, type SearchParams } from "@/lib/admin/view";
 import { requireAdmin } from "@/lib/server/admin-auth";
 import {
+  awaitingDecision,
   DNC_VIEW,
   findCompanies,
   findSuppressions,
@@ -32,6 +36,7 @@ import {
   type PipelineFacts,
 } from "@/lib/server/growth/admin/pipeline";
 import { panelSettings } from "@/lib/server/growth/admin/shell";
+import { starterPreview } from "@/lib/server/growth/seed";
 
 export const metadata: Metadata = { title: "Pipeline" };
 
@@ -68,12 +73,22 @@ function Tabs({ facts, current }: { facts: PipelineFacts; current: "companies" |
 }
 
 async function CompaniesPage({ view }: { view: CompanyView }) {
-  const [settings, facts, { rows, total }, outcome] = await Promise.all([
-    panelSettings(),
+  const settings = await panelSettings();
+  const [facts, { rows, total }, outcome, awaiting] = await Promise.all([
     pipelineFacts(view.filters.demo),
     findCompanies(view),
     results(),
+    awaitingDecision(settings),
   ]);
+  // Real companies are not mixed with demo data, so there is nothing to import while it is loaded.
+  const starter = facts.demo ? null : await starterPreview(settings);
+  // Only where a person has not asked for something else: the whole list, or its new companies.
+  const { stage, ...others } = view.filters;
+  const deciding =
+    (!stage || stage === "new") &&
+    !view.q &&
+    view.page === 1 &&
+    !Object.values(others).some(Boolean);
   const empty = facts.companies === 0;
   const segments = [...new Set([...settings.segments.map((s) => s.key), ...facts.segments])];
 
@@ -90,7 +105,13 @@ async function CompaniesPage({ view }: { view: CompanyView }) {
             <ClearDemoButton />
           ) : (
             <div className="flex flex-wrap items-start gap-2">
-              <ImportButton primary={empty} />
+              <Button asChild variant="outline" size="sm">
+                <Link href={`${links.pipeline}/new`}>
+                  <Plus aria-hidden />
+                  Add a company
+                </Link>
+              </Button>
+              {starter && <ImportButton preview={starter} primary={empty} />}
               {empty && <LoadDemoButton />}
             </div>
           )
@@ -107,6 +128,14 @@ async function CompaniesPage({ view }: { view: CompanyView }) {
         </Panel>
       ) : (
         <>
+          {deciding && (
+            <AwaitingPanel
+              rows={awaiting.rows}
+              total={awaiting.total}
+              minFitScore={settings.scout.minFitScore}
+              segments={settings.segments}
+            />
+          )}
           <StageStrip
             path={links.pipeline}
             params={view.params}

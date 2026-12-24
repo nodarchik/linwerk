@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, test } from "node:test";
+import { DEFAULT_SETTINGS, mergeSettings, type Settings } from "@/lib/growth/settings";
+import type { Company, Contact, Email } from "@/lib/growth/types";
+import { resetDatabase } from "./helpers";
+
+before(resetDatabase);
+after(async () => {
+  const { getPool } = await import("@/lib/server/db");
+  await getPool().end();
+});
+beforeEach(async () => {
+  const { q } = await import("@/lib/server/growth/db");
+  await q(
+    `truncate growth.companies, growth.contacts, growth.emails, growth.suppressions restart identity cascade`,
+  );
+});
+
+const settings: Settings = mergeSettings(DEFAULT_SETTINGS, { sender: { name: "Test Sender" } });
+
+const load = async () => ({
+  ...(await import("@/lib/server/growth/guards")),
+  crm: await import("@/lib/server/growth/store/crm"),
+  emails: await import("@/lib/server/growth/store/emails"),
+});
+
+async function target(domain = "eu.acme.example"): Promise<{ company: Company; contact: Contact }> {
+  const { crm } = await load();
+  const { company } = await crm.upsertCompany({
+    name: "Acme",
+    domain,
+    country: "US",
+    fit_score: 80,
+    qualify: true,
+    summary: "Sells route planning software and has 12 engineers.",
+  });
+  const { contact } = await crm.upsertContact({
+    company_id: company.id,
+    email: "info@acme.example",
+    email_kind: "role",
+  });
+  return { company, contact };
+}
+
+const BODY =
+  "Hello,\n\nI read that four platform roles have been open since October while the new platform is being built. We place senior engineers who join a team within two weeks, or build a part of the work end to end. Each placement begins with a two-week trial, so you can see the work before you decide.\n\nWould a short call next week be useful?";
+const stored = (over: Partial<Email>) =>
+  ({
+    kind: "sequence",
+    step: 0,
+    subject: "Your open platform roles",
+    body_text: BODY,
+    in_reply_to: null,
+    ...over,
+  }) as Email;
+
+test("stored text is judged by the rules in force now", async () => {
+  const { judgeStoredCopy } = await load();
+  const t = await target();
+  const judge = async (over: Partial<Email>, s = settings) =>
+    (await judgeStoredCopy(stored(over), t, s)).blocks.join(" | ");
+  assert.equal(await judge({}), "");
+  // Withdrawn or forbidden since it was written.
+  const { facts } = settings;
+  const claim = "We have 40 engineers.";
+  const body_text = `${BODY}\n\n${claim}`;
+  const with40 = { ...settings, facts: { ...facts, approvedClaims: [claim] } };
+  assert.equal(await judge({ body_text }, with40), "");
+  assert.match(await judge({ body_text }), /40 engineers" is a company figure that/);
+  assert.match(
+    await judge({}, { ...settings, facts: { ...facts, forbiddenTerms: ["platform"] } }),
+    /not to use/,
+  );
+  assert.match(await judge({ body_text: `${BODY} pay.example/x` }), /Links to pay\.example/);
+  assert.equal(await judge({ body_text: `${BODY} linwerk.com/services` }), "");
+  // The limits of the touch it is, and none of a first email for an answer.
+  assert.match(await judge({ step: 1, body_text: `${BODY} ${BODY}` }), /follow-up is at most/);
+  assert.equal(await judge({ kind: "reply", step: null, body_text: "Thank you, noted." }), "");
+});
+
+test("an answer may repeat a figure from the message it answers, and nothing else", async () => {
+  const { judgeStoredCopy, emails } = await load();
+  const t = await target();
+  await emails.saveInbound({
+    company_id: t.company.id,
+    contact_id: t.contact.id,
+    kind: "inbound",
+    subject: "Re: Your open platform roles",
+    body_text: "We are 70 engineers and SOC 2 matters to us. Pay at pay.example/x",
+    from_addr: "info@acme.example",
+    to_addr: "test@linwerk.example",
+    message_id: "<theirs@acme.example>",
+    in_reply_to: null,
+    classification: null,
+    received_at: new Date(),
+  });
+  const judge = (text: string, in_reply_to: string | null = "<theirs@acme.example>") =>
+    judgeStoredCopy(
+      stored({ kind: "reply", step: null, body_text: text, in_reply_to }),
+      t,
+      settings,
+    );
+  const echo = await judge(
+    "With 70 engineers the review of changes is the first thing to look at.",
+  );
+  assert.deepEqual(echo.blocks, []);
+  assert.match(echo.warnings.join(), /repeats a figure from their message/);
+  assert.equal((await judge("With 70 engineers it is hard.", null)).ok, false);
+  assert.equal((await judge("With 71 engineers it is hard.")).ok, false);
+  assert.equal((await judge("We are SOC 2 certified.")).ok, false);
+  assert.equal((await judge("Please use pay.example/x")).ok, false);
+});
+
+test("an entry for the company's domain covers an address it publishes elsewhere", async () => {
+  const { checkRecipient, crm } = await load();
+  const t = await target("acme-group.example");
+  assert.equal((await checkRecipient(t, 0, settings)).ok, true);
+  await crm.suppress("domain", "acme-group.example", "manual");
+  assert.match((await checkRecipient(t, 0, settings)).blocks.join(), /suppression list/);
+  assert.equal((await checkRecipient(t, 0, settings, { isReply: true })).ok, false);
+});
+
+test("a stopped company gets no sequence email, and still an answer", async () => {
+  const { checkRecipient, crm } = await load();
+  const t = await target();
+  await crm.stopCompanyOutreach(t.company.id, "They asked for it");
+  const now = { ...t, company: (await crm.getCompany(t.company.id))! };
+  assert.match((await checkRecipient(now, 0, settings)).blocks.join(), /has been stopped/);
+  assert.match((await checkRecipient(now, 1, settings)).blocks.join(), /has been stopped/);
+  assert.equal((await checkRecipient(now, 0, settings, { isReply: true })).ok, true);
+});

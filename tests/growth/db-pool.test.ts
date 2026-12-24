@@ -5,7 +5,7 @@ import { getPool } from "@/lib/server/db";
 import { TEST_DB } from "./helpers";
 
 /* The app's one pool against a real Postgres, reached through a relay that can stop answering or drop its
-   connections. Nothing is written to the database. */
+   connections. Nothing but the empty schema is written to the database. */
 
 const sockets = new Set<Socket>();
 let silent = false;
@@ -22,6 +22,14 @@ const relay = createServer((client) => {
   client.on("close", () => upstream.destroy());
   client.pipe(upstream).pipe(client);
 });
+
+/** The connections stay open, but nothing the database says gets through any more. */
+const freeze = () => {
+  for (const socket of sockets) {
+    socket.unpipe();
+    socket.pause();
+  }
+};
 
 const dropAll = () => {
   for (const socket of sockets) socket.destroy();
@@ -89,4 +97,85 @@ test("a dropped idle connection is logged without the password, and the pool car
   assert.ok(!password || !logged.includes(`:${password}@`));
   assert.ok(log.mock.calls.every((call) => call.arguments.every((a) => typeof a === "string")));
   assert.equal((await getPool().query("select 2 as n")).rows[0].n, 2);
+});
+
+/** Transactions through growth/db.ts, on a pool that holds no connection from before. */
+async function transactions() {
+  const { tx, ensureSchema } = await import("@/lib/server/growth/db");
+  await ensureSchema();
+  return tx;
+}
+
+test("a connection that drops in the middle of a transaction fails that transaction and nothing else", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const tx = await transactions();
+  await assert.rejects(
+    tx(async (client) => {
+      await client.query("select 1");
+      dropAll();
+      // The connection is idle inside the transaction when the link breaks: no query is there to carry the error.
+      await new Promise((done) => setTimeout(done, 200));
+      await client.query("select 2");
+    }),
+  );
+  assert.equal(await tx(async (c) => (await c.query("select 3 as n")).rows[0].n), 3);
+});
+
+test("a statement that takes too long is ended by the server, and the limit does not stay on the connection", async () => {
+  const tx = await transactions();
+  const pid = "select pg_backend_pid() as pid";
+  let slow = 0;
+  await assert.rejects(
+    tx(
+      async (client) => {
+        slow = (await client.query(pid)).rows[0].pid;
+        await client.query("select pg_sleep(5)");
+      },
+      { timeoutMs: 200 },
+    ),
+    /statement timeout/,
+  );
+  const next = await getPool().connect();
+  try {
+    assert.equal((await next.query(pid)).rows[0].pid, slow, "the connection still works");
+    assert.equal((await next.query("show statement_timeout")).rows[0].statement_timeout, "0");
+  } finally {
+    next.release();
+  }
+  await tx((client) => client.query("select pg_sleep(0.5)"));
+});
+
+test("a database that stalls in a transaction costs one connection, not the next caller", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const tx = await transactions();
+  const started = Date.now();
+  await assert.rejects(
+    tx(
+      async (client) => {
+        await client.query("select 1");
+        freeze();
+        await client.query("select 2");
+      },
+      { timeoutMs: 100 },
+    ),
+    /timeout/i,
+  );
+  const waited = Date.now() - started;
+  assert.ok(waited < 8000, `the rollback was not waited for as well (${waited} ms)`);
+  dropAll();
+  assert.equal(await tx(async (c) => (await c.query("select 4 as n")).rows[0].n), 4);
+});
+
+test("an ordinary failure rolls back and gives the connection back", async () => {
+  const tx = await transactions();
+  const before = getPool().totalCount;
+  for (let i = 0; i < 8; i++) {
+    await assert.rejects(
+      tx(async () => {
+        throw new Error("refused");
+      }),
+      /refused/,
+    );
+  }
+  assert.ok(getPool().totalCount <= Math.max(before, 1));
 });

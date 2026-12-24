@@ -53,6 +53,17 @@ export default async function AgentsPage() {
         </Banner>
       )}
 
+      {data.heldUntil && !data.stopped && (
+        <Banner
+          tone="warning"
+          title="Today's model budget is used up"
+          actions={<TextLink href={links.settings}>Change the budget</TextLink>}
+        >
+          Agents start no new run until <Time at={data.heldUntil} />. What is queued waits until
+          then.
+        </Banner>
+      )}
+
       <ul className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
         {data.cards.map((card) => (
           <li key={card.agent} className="min-w-0">

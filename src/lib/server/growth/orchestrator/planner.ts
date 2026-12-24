@@ -2,8 +2,9 @@ import "server-only";
 import type { Segment, Settings } from "@/lib/growth/settings";
 import { AGENT_IDS, type AgentId, type Job } from "@/lib/growth/types";
 import { enabledSegments } from "../agents/shared";
-import { kvGet, kvSet } from "../db";
-import { companiesLeftToEnrich } from "../store/crm";
+import { kvGet, kvSet, one, q } from "../db";
+import { contentSince } from "../store/content";
+import { companiesLeftToEnrich, companiesToResearchAgain } from "../store/crm";
 import { busyJobs, enqueueJob, type NewJob } from "../store/runs";
 
 /*
@@ -29,7 +30,7 @@ const HOUR = 60;
 const SCOUT_DAY = { from: 6 * HOUR, to: 20 * HOUR };
 const OUTREACH_TIMES = [7 * HOUR, 11 * HOUR, 15 * HOUR];
 const COACH_TIME = 2 * HOUR;
-/** In this order on a day that has several: posts are written from ideas, and one of them from the latest article. */
+/** In this order on a day that has several: what is written is taken from the ideas of the plan. */
 const MARKETING_TIMES = { plan: 8 * HOUR + 30, blog: 9 * HOUR, linkedin: 10 * HOUR };
 
 const [MON, TUE, WED, THU, FRI, SAT, SUN] = [1, 2, 3, 4, 5, 6, 0];
@@ -44,6 +45,25 @@ const WEEKDAYS = [
   [MON, TUE, WED, THU, FRI, SAT],
   [MON, TUE, WED, THU, FRI, SAT, SUN],
 ];
+const WORKDAYS = [MON, TUE, WED, THU, FRI];
+
+/**
+ * The days on which posts are written: each on its own, and as many as possible after the day of the first article, so
+ * that one of them can be about it.
+ */
+function postDays(posts: number, articles: number): number[] {
+  if (!articles) return WEEKDAYS[posts];
+  const first = WORKDAYS.indexOf(WEEKDAYS[articles][0]);
+  const after = WORKDAYS.slice(first + 1);
+  if (posts > after.length)
+    return [...after, ...WORKDAYS.slice(0, first + 1), SAT, SUN].slice(0, posts);
+  // Spread over the days there are: two posts after a Tuesday go to Wednesday and Friday.
+  const gap = posts > 1 ? (after.length - 1) / (posts - 1) : 0;
+  return Array.from({ length: posts }, (_, i) => after[Math.round(i * gap)]);
+}
+
+/** How often in a week a piece that is still missing is tried again, beyond the days it was planned for. */
+const EXTRA_TRIES = 2;
 
 const clamp = (n: number, max: number) => Math.min(max, Math.max(0, Math.round(n) || 0));
 
@@ -51,10 +71,10 @@ const clamp = (n: number, max: number) => Math.min(max, Math.max(0, Math.round(n
 // Local time
 
 /** The calendar day in a time zone, as YYYY-MM-DD. */
-const dayIn = (tz: string, at: Date) =>
+export const dayIn = (tz: string, at: Date) =>
   new Intl.DateTimeFormat("sv-SE", { timeZone: tz, dateStyle: "short" }).format(at);
 
-const addDays = (day: string, n: number) =>
+export const addDays = (day: string, n: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
 const weekdayOf = (day: string) => new Date(`${day}T00:00:00Z`).getUTCDay();
@@ -83,7 +103,7 @@ export function momentAt(day: string, minutes: number, tz: string): Date {
 
 export interface Slot {
   agent: Timed;
-  /** The kind of job. A scout slot is planned as "prospect" and becomes "enrich" while imported companies wait. */
+  /** The kind of job. A scout slot is planned as "prospect" and becomes "enrich" while companies wait for research. */
   kind: string;
   at: Date;
   /**
@@ -91,11 +111,53 @@ export interface Slot {
    * is not used a second time.
    */
   key: string;
+  /** For the plan, articles and posts: how many the timetable asks for from Monday up to this day. */
+  piece?: number;
+  /** A day on which nothing is planned, but on which a piece that is still missing is tried again. */
+  extra?: true;
 }
 
-/** Every slot of one local day, in no particular order. An agent that is switched off has none. */
+type Weekly = "plan" | "blog" | "linkedin";
+const isWeekly = (kind: string): kind is Weekly => kind in MARKETING_TIMES;
+
+/** Monday first. */
+const dayOfWeek = (weekday: number) => (weekday + 6) % 7;
+
+/** The slots of one day for what is due by the week: the planned ones, and from then on each workday as a second go. */
+function weeklySlots(day: string, settings: Settings): Slot[] {
+  const { agents, timezone, marketing } = settings;
+  if (!agents.marketing.enabled) return [];
+  const weekday = weekdayOf(day);
+  const blog = clamp(marketing.blogPerWeek, 7);
+  const linkedin = clamp(marketing.linkedinPerWeek, 7);
+  const days: Record<Weekly, number[]> = {
+    plan: blog + linkedin > 0 ? [MON] : [],
+    blog: WEEKDAYS[blog],
+    linkedin: postDays(linkedin, blog),
+  };
+  return (Object.keys(days) as Weekly[]).flatMap((kind): Slot[] => {
+    const planned = days[kind].includes(weekday);
+    const piece = days[kind].filter((d) => dayOfWeek(d) <= dayOfWeek(weekday)).length;
+    if (!piece || (!planned && !WORKDAYS.includes(weekday))) return [];
+    return [
+      {
+        agent: "marketing",
+        kind,
+        at: momentAt(day, MARKETING_TIMES[kind], timezone),
+        key: `slot:marketing:${kind}:${day}:1`,
+        piece,
+        ...(planned ? {} : { extra: true }),
+      },
+    ];
+  });
+}
+
+/**
+ * Every slot of one local day, in no particular order, those for a second go included. An agent that is switched off
+ * has none.
+ */
 export function slotsOn(day: string, settings: Settings): Slot[] {
-  const { agents, timezone, scout, marketing, report } = settings;
+  const { agents, timezone, scout, report } = settings;
   const weekday = weekdayOf(day);
   const slots: Slot[] = [];
   const add = (agent: Timed, kind: string, times: number[]) => {
@@ -120,16 +182,9 @@ export function slotsOn(day: string, settings: Settings): Slot[] {
 
   if (weekday !== SAT && weekday !== SUN) add("outreach", "draft", OUTREACH_TIMES);
 
-  const blog = clamp(marketing.blogPerWeek, 7);
-  const linkedin = clamp(marketing.linkedinPerWeek, 7);
-  if (weekday === MON && blog + linkedin > 0) add("marketing", "plan", [MARKETING_TIMES.plan]);
-  if (WEEKDAYS[blog].includes(weekday)) add("marketing", "blog", [MARKETING_TIMES.blog]);
-  if (WEEKDAYS[linkedin].includes(weekday))
-    add("marketing", "linkedin", [MARKETING_TIMES.linkedin]);
-
   add("coach", "nightly", [COACH_TIME]);
   add("chief", "daily", [clamp(report.hour, 23) * HOUR]);
-  return slots;
+  return [...slots, ...weeklySlots(day, settings)];
 }
 
 /**
@@ -158,7 +213,7 @@ export function schedulePreview(
   // A weekly slot is at most seven days away.
   const ahead = Array.from({ length: 8 }, (_, i) => slotsOn(addDays(day, i), settings))
     .flat()
-    .filter((s) => s.at > now)
+    .filter((s) => s.at > now && !s.extra)
     .sort((a, b) => a.at.getTime() - b.at.getTime());
   const next = (agent: AgentId) => {
     const slot = ahead.find((s) => s.agent === agent);
@@ -176,10 +231,19 @@ export function schedulePreview(
 export interface PlanState {
   /** Jobs waiting or running, as "agent/kind". */
   busy: string[];
-  /** Whether imported companies wait for research. */
+  /** Whether this scout slot goes to research: see researchIsDue. */
   toEnrich: boolean;
   /** The segment the last prospecting run was for. */
   lastSegment: string | null;
+  /** What this week has brought so far of the work that is planned by the week. */
+  week: Record<Weekly, WeekState>;
+}
+
+export interface WeekState {
+  /** How many pieces exist. A plan counts as one. */
+  have: number;
+  /** How many jobs the timetable has queued for it this week. */
+  tries: number;
 }
 
 /** The segment after the last one in the order of the settings, leaving out those that are switched off. */
@@ -210,7 +274,12 @@ export function planDue(settings: Settings, now: Date, state: PlanState): NewJob
     }
     // Not a second one on top of one that is still waiting. The slot is looked at again until its grace is over.
     if (state.busy.includes(`${slot.agent}/${slot.kind}`)) return [];
-    return [job];
+    if (!isWeekly(slot.kind) || slot.piece === undefined) return [job];
+    // The question is whether the piece exists, not whether a job for it ran: a run can end with nothing saved, and
+    // an article can be rejected. What is missing gets another go on a later day, but not without end.
+    const { have, tries } = state.week[slot.kind];
+    if (have >= slot.piece || tries >= slot.piece + EXTRA_TRIES) return [];
+    return [slot.kind === "linkedin" ? { ...job, payload: { slot: slot.piece } } : job];
   });
 }
 
@@ -222,15 +291,62 @@ export const upcomingSegment = async (settings: Settings) =>
 
 export const rememberSegment = (key: string) => kvSet(ROTATION, key);
 
+/** What the current week has brought so far. */
+async function weekSoFar(settings: Settings, now: Date): Promise<PlanState["week"]> {
+  const today = dayIn(settings.timezone, now);
+  const monday = addDays(today, -dayOfWeek(weekdayOf(today)));
+  const since = momentAt(monday, 0, settings.timezone);
+  const [blog, linkedin, plan, tries] = await Promise.all([
+    contentSince("blog", since),
+    contentSince("linkedin", since),
+    // A plan is there when a run saved ideas, or when a job found that enough of them were open and asked no model.
+    one<{ found: boolean }>(
+      `select exists (select 1 from growth.runs where agent = 'marketing' and kind = 'plan' and started_at >= $1
+                        and (stats->>'ideas_saved')::int > 0)
+           or exists (select 1 from growth.jobs j where agent = 'marketing' and kind = 'plan' and status = 'done'
+                        and created_at >= $1 and not exists (select 1 from growth.runs r where r.job_id = j.id)) as found`,
+      [since],
+    ),
+    // By the day in the key, which is the one the slot belongs to.
+    q<{ kind: string; n: number }>(
+      `select kind, count(*)::int as n from growth.jobs
+       where agent = 'marketing' and status <> 'cancelled' and dedupe_key like 'slot:marketing:%'
+         and split_part(dedupe_key, ':', 4) >= $1 group by kind`,
+      [monday],
+    ),
+  ]);
+  const triesOf = (kind: Weekly) => tries.find((t) => t.kind === kind)?.n ?? 0;
+  return {
+    plan: { have: plan?.found ? 1 : 0, tries: triesOf("plan") },
+    blog: { have: blog, tries: triesOf("blog") },
+    linkedin: { have: linkedin, tries: triesOf("linkedin") },
+  };
+}
+
+/**
+ * Whether the next scout slot goes to companies on record instead of looking for new ones. Imported ones take every
+ * slot until they are done. Those worth a second look (after a setting changed, or to fill a gap in the record) take
+ * turns with the search, since there may be hundreds of them.
+ */
+async function researchIsDue(settings: Settings): Promise<boolean> {
+  if ((await companiesLeftToEnrich(1, { settings })).length) return true;
+  const last = await one<{ kind: string }>(
+    `select kind from growth.jobs where agent = 'scout' and trigger = 'schedule' order by id desc limit 1`,
+  );
+  return last?.kind !== "enrich" && (await companiesToResearchAgain(settings, 1)).length > 0;
+}
+
 /** Queues the jobs that are due and returns those that were not queued before. */
 export async function planJobs(settings: Settings, now = new Date()): Promise<Job[]> {
-  const [busy, left, lastSegment] = await Promise.all([
+  const [busy, toEnrich, lastSegment, week] = await Promise.all([
     busyJobs(),
-    companiesLeftToEnrich(1),
+    researchIsDue(settings),
     kvGet<string>(ROTATION),
+    weekSoFar(settings, now),
   ]);
   const queued: Job[] = [];
-  for (const due of planDue(settings, now, { busy, toEnrich: left.length > 0, lastSegment })) {
+  const state: PlanState = { busy, toEnrich, lastSegment, week };
+  for (const due of planDue(settings, now, state)) {
     // Null when another tick has queued this slot already.
     const job = await enqueueJob(due);
     if (!job) continue;

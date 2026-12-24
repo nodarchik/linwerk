@@ -5,14 +5,72 @@ import {
   mailboxKind,
   recipientRule,
   regionOf,
+  ruleFor,
 } from "./compliance-rules";
 import type { Settings } from "./settings";
-import type { Company, Contact, GuardVerdict } from "./types";
+import type { Company, Contact, GuardVerdict, Region } from "./types";
+
+/**
+ * How far a country is open with the settings as they are.
+ *
+ * email            a named business contact may be emailed, and a general mailbox as well
+ * general_mailbox  only a mailbox the company publishes for enquiries, such as info@
+ * linkedin         no email; a person of the team may send a plain connection request by hand
+ */
+export type Channel = "email" | "general_mailbox" | "linkedin";
+
+/**
+ * The widest way in which anyone at a company in this country may be approached, or null when there is none: then
+ * nothing about a company there is worth the research. A country nobody has checked follows the table's cautious
+ * default. This is about the country alone; judgeRecipient decides about one recipient.
+ */
+export function usableChannel(country: string | null, settings: Settings): Channel | null {
+  if (!settings.regions[regionOf(country)]) return null;
+  const named = settings.outreach.namedContacts;
+  const { policy } = ruleFor(country);
+  if (policy === "block") return named ? "linkedin" : null;
+  return policy === "allow" && named ? "email" : "general_mailbox";
+}
+
+/** Why usableChannel says null, in a sentence for a person or an agent. */
+export function closedReason(country: string | null, settings: Settings): string {
+  const place = countryName(country);
+  const region = regionOf(country);
+  if (!settings.regions[region]) {
+    return `${place} is in a region that is switched off in Settings (${regionLabel(region)})`;
+  }
+  const { law } = ruleFor(country);
+  return `${place} is closed: no unsolicited email may go to a company there, its general mailbox included (${law})`;
+}
+
+/**
+ * A country as research or a person writes it, as the code the table knows. "UK" and "EL" are in common use for GB and
+ * GR; left alone they would count as countries nobody has checked, and a British company would be turned away.
+ */
+export function countryCode(country: string | null | undefined): string | null {
+  const code = country?.trim().toUpperCase() ?? "";
+  return { UK: "GB", EL: "GR" }[code] ?? (code || null);
+}
+
+const NAMES = new Intl.DisplayNames(["en"], { type: "region" });
+
+/** "Germany" for "DE". A code that is none comes back as it is. */
+export function countryName(country: string | null | undefined): string {
+  const code = country?.trim().toUpperCase() ?? "";
+  if (!code) return "An unknown country";
+  return /^[A-Z]{2}$/.test(code) ? (NAMES.of(code) ?? code) : code;
+}
+
+/** A region in the words of the settings page. */
+const regionLabel = (r: Region) => (r === "OTHER" ? "Everywhere else" : r);
 
 /** What must be known about a recipient before a message to them is allowed. */
 export interface RecipientFacts {
   contact: Pick<Contact, "email" | "email_kind" | "email_status" | "status" | "country">;
-  company: Pick<Company, "country" | "fit_score" | "stage" | "legal_form" | "legal_form_source">;
+  company: Pick<Company, "country" | "fit_score" | "stage" | "legal_form" | "legal_form_source"> & {
+    /** When somebody there, or a person of the team, ended all outreach to the company. */
+    outreach_stopped_at?: Date | string | null;
+  };
   /** The touch being written: 0 is the first email. */
   step: number;
   /** Why the address or its domain is on the suppression list, or null. */
@@ -90,10 +148,13 @@ export function judgeRecipient(f: RecipientFacts, settings: Settings): GuardVerd
     blocks.push("A personal mailbox (free-mail domain), not a company address");
   }
   if (STOPPED[f.contact.status]) blocks.push(STOPPED[f.contact.status]);
+  // Someone there who writes to us still gets an answer, which is why this stands below the case of a reply.
+  if (f.company.outreach_stopped_at) blocks.push("Outreach to this company has been stopped");
 
   const regions = [f.contact.country || f.company.country, f.company.country].map(regionOf);
   for (const region of new Set(regions)) {
-    if (!settings.regions[region]) blocks.push(`The region ${region} is switched off in settings`);
+    if (!settings.regions[region])
+      blocks.push(`The region ${regionLabel(region)} is switched off in settings`);
   }
   if (rule.policy === "block") {
     blocks.push(`${place}: no unsolicited email (${rule.law}). ${rule.note}`);
@@ -109,7 +170,7 @@ export function judgeRecipient(f: RecipientFacts, settings: Settings): GuardVerd
     );
   } else if (email && kind === "named" && !settings.outreach.namedContacts) {
     blocks.push(
-      "Not a general mailbox such as info@, so it counts as a named person's address, and the setting outreach.namedContacts is off: Georgia's data protection law (art. 12) may require their consent wherever they live",
+      `Not a general mailbox such as info@, so it counts as a named person's address, and "Contacting named people" is switched off in Settings: Georgia's data protection law (art. 12) may require their consent wherever they live`,
     );
   } else if (email && kind === "named" && rule.policy === "role_only") {
     blocks.push(

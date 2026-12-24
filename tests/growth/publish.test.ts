@@ -229,11 +229,33 @@ test("a due article is published once and its pages are refreshed", async () => 
   assert.deepEqual(await events(), ["content.published"]);
 
   assert.equal((await publish({ revalidate: (p) => paths.push(p) })).blog, 0);
-  assert.equal(paths.length, 3);
 
   // The given moment decides what is due.
   assert.equal((await publish({ now: new Date("3000-01-01"), revalidate: () => {} })).blog, 1);
   assert.equal((await row(later.id)).status, "published");
+});
+
+test("an article's pages are refreshed again for an hour, in case a function was cut off", async () => {
+  const { q } = await import("@/lib/server/growth/db");
+  const refreshed = async () => {
+    const paths: string[] = [];
+    const report = await publish({ revalidate: (p) => paths.push(p) });
+    assert.deepEqual(report, { blog: 0, linkedin: 0, waiting: 0, errors: [] });
+    return paths;
+  };
+  const item = await add("blog", { status: "pending_approval" });
+  await add("blog", { slug: "of-the-demo", status: "published", author: "Demo data" });
+  await q("update growth.content set published_at = now()");
+  assert.deepEqual(await refreshed(), []);
+
+  // As a tick leaves it that was killed right after it had marked the article.
+  await q("update growth.content set status = 'published' where id = $1", [item.id]);
+  const all = ["/blog/test-article", "/blog", "/"];
+  assert.deepEqual(await refreshed(), all);
+  await q("update growth.content set published_at = now() - interval '50 minutes'");
+  assert.deepEqual(await refreshed(), all);
+  await q("update growth.content set published_at = now() - interval '61 minutes'");
+  assert.deepEqual(await refreshed(), []);
 });
 
 test("publishing works outside a Next request", async () => {
@@ -252,6 +274,32 @@ test("an article the site could not show is handed back instead of published", a
   for (const item of [taken, nameless]) {
     assert.equal((await row(item.id)).status, "pending_approval");
     assert.match((await row(item.id)).reject_reason!, /slug/);
+  }
+});
+
+test("a piece whose claim has left the fact sheet since it was approved is handed back", async () => {
+  const { getSettings, saveSettings } = await import("@/lib/server/growth/store/settings");
+  const { facts } = await getSettings();
+  const claim = "Linwerk has 150+ specialists";
+  await saveSettings({ facts: { ...facts, approvedClaims: [...facts.approvedClaims, claim] } });
+  const text = `${claim}.`;
+  withLinkedIn();
+  const li = fakeLinkedIn(created());
+  const before = await add("blog", { text });
+  assert.equal((await publish({ revalidate: () => {} })).blog, 1);
+  assert.equal((await row(before.id)).status, "published");
+
+  await saveSettings({ facts });
+  const article = await add("blog", { slug: "second", text });
+  const post = await add("linkedin", { text });
+  const plain = await add("blog", { slug: "third" });
+  const report = await publish({ fetch: li.fetch, revalidate: () => {} });
+  assert.deepEqual([report.blog, report.linkedin, li.sent.length], [1, 0, 0]);
+  assert.equal((await row(plain.id)).status, "published");
+  for (const { id } of [article, post]) {
+    const held = await row(id);
+    assert.equal(held.status, "pending_approval");
+    assert.match(held.reject_reason!, /fact sheet no longer carries/);
   }
 });
 
@@ -367,7 +415,7 @@ test("nothing is published while another run holds the lease or the switch is on
   const li = fakeLinkedIn(created());
   const { acquireLease, releaseLease } = await import("@/lib/server/growth/store/runs");
 
-  assert.equal(await acquireLease("publish", 60), true);
+  assert.ok(await acquireLease("publish", 60));
   const held = await publish({ fetch: li.fetch });
   assert.ok(held.skipped);
   assert.equal(held.blog + held.linkedin, 0);
@@ -386,7 +434,7 @@ test("nothing is published while another run holds the lease or the switch is on
   assert.equal(li.sent.length, 0);
   assert.equal((await row(article.id)).status, "approved");
   assert.equal((await row(post.id)).status, "approved");
-  assert.equal(await acquireLease("publish", 60), true, "the lease is given back");
+  assert.ok(await acquireLease("publish", 60), "the lease is given back");
 });
 
 test("the demo's content is never due, never published and never on the site", async () => {
@@ -428,7 +476,7 @@ test("the demo's content is never due, never published and never on the site", a
 });
 
 test("published database articles are listed with the built-in ones, newest first", async () => {
-  const { listArticles, findArticle } = await import("@/lib/server/growth/blog");
+  const { findPost, listArticles } = await import("@/lib/server/growth/blog");
   const { q } = await import("@/lib/server/growth/db");
   const publishedOn = async (slug: string, at: string, title = slug) => {
     const item = await add("blog", { slug, title, status: "published", text: "word ".repeat(660) });
@@ -456,9 +504,11 @@ test("published database articles are listed with the built-in ones, newest firs
   assert.match(newest.img, /^\/blog\/(agency-launch|going-digital)\.webp$/);
   assert.equal(newest.summary.length, 200);
 
-  assert.deepEqual(await findArticle("newest"), newest);
-  assert.equal(await findArticle(ARTICLES[0].slug), ARTICLES[0]);
-  assert.equal(await findArticle("not-yet"), undefined);
+  const found = await findPost("newest");
+  assert.deepEqual(found?.article, newest);
+  assert.deepEqual(found?.publishedAt, new Date("2026-12-01T10:00:00Z"));
+  assert.equal((await findPost(ARTICLES[0].slug))?.article, ARTICLES[0]);
+  assert.equal(await findPost("not-yet"), undefined);
 });
 
 test("a database article keeps its own details and drops blocks the page cannot render", async () => {
@@ -480,37 +530,53 @@ test("a database article keeps its own details and drops blocks the page cannot 
   assert.equal(articleFromContent(item).img, article.img, "the cover follows from the slug");
 });
 
-test("without a database, or when it fails, only the built-in articles show", async (t) => {
-  const { listArticles, findArticle } = await import("@/lib/server/growth/blog");
-  const { q } = await import("@/lib/server/growth/db");
+test("without a database only the built-in articles show", async (t) => {
+  const { articlesInAnyCase, findPost, listArticles } = await import("@/lib/server/growth/blog");
   await add("blog", { slug: "hidden", status: "published" });
-  await q("update growth.content set published_at = now()");
   const warn = t.mock.method(console, "warn", () => {});
-  const builtIn = () => [...ARTICLES].reverse();
-
   delete process.env.DATABASE_URL;
   try {
-    assert.deepEqual(await listArticles(), builtIn());
-    assert.equal(await findArticle("hidden"), undefined);
+    assert.deepEqual(await listArticles(), [...ARTICLES].reverse());
+    assert.deepEqual(await articlesInAnyCase(), [...ARTICLES].reverse());
+    assert.equal(await findPost("hidden"), undefined);
     assert.equal(warn.mock.callCount(), 0, "an absent database is not worth a warning");
   } finally {
     process.env.DATABASE_URL = TEST_DB;
   }
+});
+
+// Next keeps the last good copy of a page when a refresh throws, and replaces it when the refresh succeeds.
+test("a failing database fails the refresh instead of emptying the blog", async (t) => {
+  const { articlesInAnyCase, findPost, listArticles } = await import("@/lib/server/growth/blog");
+  const { default: sitemap } = await import("@/app/sitemap");
+  const { q } = await import("@/lib/server/growth/db");
+  await add("blog", { slug: "live", status: "published" });
+  await q("update growth.content set published_at = now()");
+  const warn = t.mock.method(console, "warn", () => {});
 
   await q("alter table growth.content rename to content_away");
   try {
-    assert.deepEqual(await listArticles(), builtIn());
-    assert.equal(await findArticle("hidden"), undefined);
-    assert.equal(await findArticle(ARTICLES[0].slug), ARTICLES[0]);
+    for (const read of [listArticles, sitemap, () => findPost("live")])
+      await assert.rejects(async () => read(), /content/);
+    assert.equal((await findPost(ARTICLES[0].slug))?.article, ARTICLES[0]);
+
+    // A page that has other things to show opens all the same.
+    for (let i = 0; i < 2; i++)
+      assert.deepEqual(await articlesInAnyCase(), [...ARTICLES].reverse());
     assert.equal(warn.mock.callCount(), 1, "one warning, not one per request");
+
+    // A build has no older copy to keep, and must not fail with the database.
+    process.env.NEXT_PHASE = "phase-production-build";
+    assert.deepEqual(await listArticles(), [...ARTICLES].reverse());
   } finally {
+    delete process.env.NEXT_PHASE;
     await q("alter table growth.content_away rename to content");
   }
   assert.equal((await listArticles()).length, ARTICLES.length + 1);
 });
 
 test("a database that does not answer does not hold the page", async (t) => {
-  const { listArticles } = await import("@/lib/server/growth/blog");
+  const { articlesInAnyCase, listArticles } = await import("@/lib/server/growth/blog");
   const { getPool } = await import("@/lib/server/db");
   t.mock.method(console, "warn", () => {});
   const locker = await getPool().connect();
@@ -518,7 +584,9 @@ test("a database that does not answer does not hold the page", async (t) => {
     await locker.query("begin");
     await locker.query("lock table growth.content in access exclusive mode");
     const started = Date.now();
-    assert.equal((await listArticles()).length, ARTICLES.length);
+    const [strict, lenient] = await Promise.allSettled([listArticles(), articlesInAnyCase()]);
+    assert.equal(strict.status, "rejected");
+    assert.equal(lenient.status === "fulfilled" && lenient.value.length, ARTICLES.length);
     assert.ok(Date.now() - started < 8000);
   } finally {
     await locker.query("rollback");

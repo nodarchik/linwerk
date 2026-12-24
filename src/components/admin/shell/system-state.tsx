@@ -39,7 +39,8 @@ export function SystemBanners({ state }: { state: PanelState }) {
           title="The kill switch is on"
           actions={<TextLink href={links.settings}>Open settings</TextLink>}
         >
-          No agent runs, and nothing is sent or published.
+          No agent runs, nothing is sent or published, and no mail is read, so an opt-out sent by
+          email is not noted yet.
         </Banner>
       )}
       {state.demo && (
@@ -48,8 +49,8 @@ export function SystemBanners({ state }: { state: PanelState }) {
           title="Demo data is loaded"
           actions={<TextLink href={links.pipeline}>Clear it in Pipeline</TextLink>}
         >
-          The companies and people are fictional. No agent runs and nothing is sent until it is
-          cleared.
+          The companies and people are fictional. Until it is cleared, no agent runs, no mail is
+          read, and nothing is sent or published.
         </Banner>
       )}
     </>

@@ -3,23 +3,38 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { choice, flag, optionalText, text } from "@/lib/admin/fields";
 import { plural, usd } from "@/lib/admin/format";
+import { links } from "@/lib/admin/links";
 import { statusOf } from "@/lib/admin/status";
-import { senderProblems } from "@/lib/growth/compliance";
+import { countryName, senderProblems } from "@/lib/growth/compliance";
+import { mailboxKind } from "@/lib/growth/compliance-rules";
 import { AGENT_LABELS, type Pillar, type Segment, type Settings } from "@/lib/growth/settings";
-import { AGENT_IDS, REGIONS, type AgentId } from "@/lib/growth/types";
+import {
+  AGENT_IDS,
+  REGIONS,
+  type AgentId,
+  type Email,
+  type GuardVerdict,
+} from "@/lib/growth/types";
+import { kvGet, one, q, tx } from "../db";
 import { hasDemoData } from "../demo";
+import { judgeStoredCopy } from "../guards";
+import { pausedWork, planHold } from "../mail/holds";
 import { readMailboxes } from "../mail/mailboxes";
+import { bouncePause, dailyCap, mailboxStart, mailboxTrouble } from "../mail/sender";
 import { hasSecret } from "../mail/unsubscribe";
-import { lastTick, schedulePreview, type TickReport } from "../orchestrator/api";
+import { hasCronSecret, lastTick, schedulePreview, type TickReport } from "../orchestrator/api";
 import { health, type Health } from "../orchestrator/health";
 import { standstill } from "../orchestrator/runner";
-import { acquireLease, logEvent, releaseLease } from "../store/runs";
-import { getSettings, isKilled, saveSettings, type SettingsPatch } from "../store/settings";
+import { getCompany, getContact } from "../store/crm";
+import { logEvent } from "../store/runs";
+import { getSettings, saveSettings, type SettingsPatch } from "../store/settings";
 import { explain, Refusal, refuseWhileStopped, type ActionSpec } from "./perform";
-import { tickIsLate } from "./scheduler";
+import { budgetState, tickIsLate } from "./scheduler";
 
 /* What the settings screen changes. Each form is one ActionSpec below: its schema, and a save that touches only the
    keys the form shows. The page's actions.ts wraps them with the sign-in check. */
+
+const DAY_MS = 86_400_000;
 
 const spec = <S extends z.ZodType>(s: Pick<ActionSpec<S>, "input" | "run">) => s;
 
@@ -34,6 +49,7 @@ const PARTS = {
   limits: (s: Settings) => [
     s.scout.minFitScore,
     s.scout.runsPerDay,
+    s.scout.companiesPerRun,
     s.outreach.maxContactsPerCompany,
     s.outreach.draftsPerRun,
     s.outreach.sequenceDays,
@@ -45,6 +61,18 @@ const PARTS = {
     s.marketing.linkedinVoice,
   ],
   report: (s: Settings) => s.report,
+  sending: (s: Settings) => {
+    // The mode has its own buttons, and the system writes the start of the warm-up itself.
+    const { mode, warmupStartedAt, ...shown } = s.sending;
+    void mode;
+    void warmupStartedAt;
+    return shown;
+  },
+  defaults: (s: Settings) => [s.model, s.effort],
+  review: (s: Settings) => s.outreach.llmReview,
+  about: (s: Settings) => [s.facts.oneLiner, s.facts.location],
+  words: (s: Settings) => [s.facts.forbiddenTerms, s.facts.stack],
+  booking: (s: Settings) => s.facts.calendarUrl,
 };
 export type SettingsPart = keyof typeof PARTS;
 
@@ -57,7 +85,8 @@ const fingerprint = (value: unknown) =>
  */
 export const versionOf = (part: SettingsPart, s: Settings) => fingerprint(PARTS[part](s));
 export const agentVersion = (agent: AgentId, s: Settings) => fingerprint(s.agents[agent]);
-export const itemVersion = (item: Segment | Pillar) => fingerprint(item);
+export const itemVersion = (item: Segment | Pillar | Settings["facts"]["offers"][number]) =>
+  fingerprint(item);
 
 const seen = z.string({ error: "Reload the page and try again" }).max(40);
 /** The risky choices the person said yes to in the dialog, as SaveForm sends them. */
@@ -76,27 +105,12 @@ function mustBeSure(confirmed: string, choice: string) {
     throw new Refusal("This change has to be confirmed first, so nothing was saved.");
 }
 
-const LEASE = "settings";
-
-/** saveSettings reads and then writes: two saves at the same moment would lose one of them, so they take turns. */
-async function inTurn<T>(work: () => Promise<T>): Promise<T> {
-  for (let attempt = 0; !(await acquireLease(LEASE, 15)); attempt++) {
-    if (attempt === 20) throw new Refusal("Another change is being saved. Try again in a moment.");
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  try {
-    return await work();
-  } finally {
-    await releaseLease(LEASE);
-  }
-}
-
-/** Reads the settings in force, saves what `patch` makes of them, and notes it in the activity feed. */
-async function save(
-  note: string,
-  patch: (s: Settings) => SettingsPatch | Promise<SettingsPatch>,
-): Promise<void> {
-  await inTurn(async () => saveSettings(await patch(await getSettings())));
+/**
+ * Saves what `patch` makes of the settings in force, and notes it in the activity feed. saveSettings runs the function
+ * with the other saves held off, so what it checks there (mustMatch) is still so when it writes.
+ */
+async function save(note: string, patch: (s: Settings) => SettingsPatch): Promise<void> {
+  await saveSettings(patch);
   await logEvent("settings.changed", note);
 }
 
@@ -194,23 +208,33 @@ const typedAs = (phrase: string) =>
 export const killSwitch = spec({
   input: z.object({ on: flag }),
   run: async ({ on }) => {
-    if (on) {
-      // At once, without waiting for a turn. A save that was under way may still write over it, so look again after.
-      await saveSettings({ killSwitch: true });
-      await inTurn(async () => {
-        if (!(await isKilled())) await saveSettings({ killSwitch: true });
-      }).catch((err) => console.error("[admin] the kill switch could not be checked", err));
-      await logEvent("settings.changed", "The kill switch was switched on");
-      return "Everything is stopped";
-    }
-    await save("The kill switch was switched off", () => ({ killSwitch: false }));
-    return "The kill switch is off";
+    await save(`The kill switch was switched ${on ? "on" : "off"}`, () => ({ killSwitch: on }));
+    return on ? "Everything is stopped" : "The kill switch is off";
   },
 });
 
+/** Without these the sender skips every round, a rehearsal included. */
+function sendingBasics(settings: Settings): { sender: string[]; secret: string[] } {
+  return {
+    sender: senderProblems(settings).map((p) => p.replace(/^Settings: t/, "T")),
+    secret: hasSecret()
+      ? []
+      : [
+          "GROWTH_SECRET is not set (at least 16 characters), so unsubscribe links cannot be signed",
+        ],
+  };
+}
+
+/** Only the scheduler calls the sender, and its route answers nobody without this. */
+const unscheduled = () =>
+  hasCronSecret()
+    ? []
+    : ["CRON_SECRET is not set (at least 16 characters), so the scheduler cannot call the sender"];
+
 /** What has to be put right before real email may be sent; empty when nothing is missing. */
 export async function liveBlockers(settings: Settings): Promise<string[]> {
-  const out = senderProblems(settings).map((p) => p.replace(/^Settings: t/, "T"));
+  const basics = sendingBasics(settings);
+  const out = [...basics.sender];
   const { mailboxes, problem } = readMailboxes();
   const deaf = mailboxes.filter((m) => !m.imap).length;
   if (problem) out.push(problem);
@@ -221,13 +245,115 @@ export async function liveBlockers(settings: Settings): Promise<string[]> {
     out.push(
       `Replies cannot be read in ${plural(deaf, "mailbox", "mailboxes")}: imap is missing in OUTREACH_MAILBOXES`,
     );
-  if (!hasSecret())
-    out.push(
-      "GROWTH_SECRET is not set (at least 16 characters), so unsubscribe links cannot be signed",
-    );
+  out.push(...basics.secret, ...unscheduled());
   if (await hasDemoData()) out.push("Demo data is loaded: clear it on the Pipeline page");
   if (settings.killSwitch) out.push("The kill switch is on: switch it off first");
   return out;
+}
+
+/** What would leave a dry run doing nothing at all; empty when it can start. */
+export async function dryRunBlockers(settings: Settings): Promise<string[]> {
+  const { sender, secret } = sendingBasics(settings);
+  const out = [...sender, ...secret, ...unscheduled()];
+  if (await hasDemoData()) out.push("Demo data is loaded: clear it on the Pipeline page");
+  if (settings.killSwitch) out.push("The kill switch is on: switch it off first");
+  return out;
+}
+
+/** What is missing although Go live is not refused for it: without the model's key nothing new is written. */
+export async function alsoMissing(): Promise<string[]> {
+  const { checks } = await health();
+  return checks.some((c) => c.part === "model" && !c.ok)
+    ? ["ANTHROPIC_API_KEY is not set, so the agents write nothing new"]
+    : [];
+}
+
+/** What going live starts, as things stand now. Read only: the dialog shows it before the person says yes. */
+export interface GoLivePlan {
+  /** Each with how many it may send a day at present, and when its own warm-up began. */
+  mailboxes: { address: string; cap: number; since: Date | null }[];
+  /** Approved emails of a sequence, and approved answers to people who wrote to us. */
+  emails: number;
+  answers: number;
+  /** How many of both can leave within the next 24 hours, at the most. */
+  today: number;
+  /** Where the recipients of the approved emails are, the largest first. */
+  countries: { name: string; emails: number }[];
+  auto: AgentId[];
+  named: boolean;
+  /** What else keeps email from going out, although Go live is not refused for it. */
+  also: string[];
+  /**
+   * Too many of the week's emails bounced, or null. `accepted`: going live means accepting them. It does only after the
+   * sender has paused itself for them; until then the next scheduler call still switches sending off.
+   */
+  bounces: { sent: number; bounced: number; clearsAt: Date | null; accepted: boolean } | null;
+}
+
+export async function goLivePlan(settings: Settings, now = new Date()): Promise<GoLivePlan> {
+  const approved = await q<Email>(
+    // A follow-up to somebody who was only rehearsed is cancelled when sending goes live, so it is not counted.
+    `select * from growth.emails e where direction = 'out' and status = 'approved'
+       and not (kind = 'sequence' and exists (select 1 from growth.emails r where r.contact_id = e.contact_id
+         and r.direction = 'out' and r.kind = 'sequence' and r.transport = 'dry_run' and r.status = 'sent'))
+     order by id`,
+  );
+  const soon = new Date(now.getTime() + DAY_MS);
+  const paused = await pausedWork(settings);
+  const countries = new Map<string, number>();
+  let answers = 0;
+  let due = 0;
+  for (const email of approved) {
+    const [contact, company] = await Promise.all([
+      email.contact_id === null ? null : getContact(email.contact_id),
+      email.company_id === null ? null : getCompany(email.company_id),
+    ]);
+    const name = countryName(contact?.country ?? company?.country);
+    countries.set(name, (countries.get(name) ?? 0) + 1);
+    if (email.kind === "reply") answers += 1;
+    else if (
+      (!email.send_after || email.send_after <= soon) &&
+      !(company && (await planHold({ email, company }, paused)))
+    )
+      due += 1;
+  }
+  let room = 0;
+  const mailboxes = [];
+  const unread: string[] = [];
+  for (const box of readMailboxes().mailboxes) {
+    const since = await mailboxStart(box.address);
+    const cap = dailyCap(settings, now, since);
+    // What it sent in the last 24 hours is not taken off: each of those frees its place again within the next 24, and
+    // those of a rehearsal do as soon as sending goes live.
+    room += dailyCap(settings, soon, since);
+    mailboxes.push({ address: box.address, cap, since });
+    // The sender holds every first email back while any mailbox may hold an opt-out nobody reads.
+    if (!box.imap)
+      unread.push(
+        `${box.address} has no imap setting, so its answers are never read and no first email or follow-up is sent`,
+      );
+  }
+  const [bounces, onceLive, trouble, missing] = await Promise.all([
+    bouncePause(settings, now),
+    bouncePause({ ...settings, sending: { ...settings.sending, mode: "live" } }, now),
+    mailboxTrouble(),
+    alsoMissing(),
+  ]);
+  return {
+    mailboxes,
+    emails: approved.length - answers,
+    answers,
+    today: answers + Math.min(due, room),
+    countries: [...countries]
+      .map(([name, emails]) => ({ name, emails }))
+      .sort((a, b) => b.emails - a.emails || a.name.localeCompare(b.name, "en")),
+    auto: AGENT_IDS.filter(
+      (a) => hasAutonomy(a) && settings.agents[a].enabled && settings.agents[a].autonomy === "auto",
+    ),
+    named: settings.outreach.namedContacts,
+    also: [...missing, ...unread, ...trouble.map((t) => `${t.address}: ${t.reason}`)],
+    bounces: bounces.over ? { ...bounces, accepted: !onceLive.over } : null,
+  };
 }
 
 export const LIVE_PHRASE = "send live";
@@ -247,16 +373,43 @@ export const sendingMode = spec({
   run: async ({ mode }) => {
     if (mode === "dry_run") await refuseWhileStopped();
     const label = statusOf("sending", mode).label;
-    await save(`Sending mode: ${label.toLowerCase()}`, async (s) => {
-      if (mode === "live") {
-        const missing = await liveBlockers(s);
-        if (missing.length) throw new Refusal(`Sending cannot go live yet. ${missing.join(". ")}.`);
+    let stillMissing: string[] = [];
+    let bouncing = false;
+    if (mode !== "off") {
+      const settings = await getSettings();
+      const missing = await (mode === "live" ? liveBlockers : dryRunBlockers)(settings);
+      if (missing.length) {
+        const refused =
+          mode === "live" ? "Sending cannot go live yet" : "A dry run would do nothing yet";
+        throw new Refusal(`${refused}. ${missing.join(". ")}.`);
       }
-      return { sending: { mode } };
+      // A rehearsal needs no mailbox, so say what live sending will still ask for.
+      if (mode === "dry_run")
+        stillMissing = [...(await liveBlockers(settings)), ...(await alsoMissing())];
+      // Seen as it stands now: once the mode is live, the sender takes these bounces as accepted.
+      bouncing = mode === "live" && (await bouncePause(settings)).over;
+    }
+    await save(`Sending mode: ${label.toLowerCase()}`, (s) => {
+      // Both can have changed since they were looked at above.
+      if (mode !== "off") {
+        const { sender } = sendingBasics(s);
+        if (s.killSwitch) sender.push("The kill switch is on: switch it off first");
+        if (sender.length) throw new Refusal(`Sending was left as it is. ${sender.join(". ")}.`);
+      }
+      return { sending: { mode } as Settings["sending"] };
     });
+    if (mode === "live") {
+      const after = await bouncePause(await getSettings());
+      if (after.over)
+        return `Sending is live, but the next scheduler call switches it off again: ${after.bounced} of ${after.sent} emails bounced in 7 days. Switch it on once more after that to accept them`;
+      if (bouncing)
+        return "Sending is live. You have accepted the bounces so far: only emails sent from now on count towards the limit";
+    }
     return {
       off: "Sending is off",
-      dry_run: "Sending is a dry run now: nothing leaves",
+      dry_run: `Sending is a dry run now: nothing leaves${
+        stillMissing.length ? `. Before live sending: ${stillMissing.join(". ")}.` : ""
+      }`,
       live: "Sending is live",
     }[mode];
   },
@@ -282,6 +435,61 @@ export const budget = spec({
   },
 });
 
+/** An amount with at most one decimal, in per cent. */
+const percentage = z
+  .string({ error: "Write a percentage" })
+  .trim()
+  .regex(/^\d{1,2}(?:\.\d)?$/, "Write a percentage, such as 3 or 2.5")
+  .transform(Number)
+  .pipe(z.number().min(0.5, "At least 0.5").max(10, "At most 10"));
+
+export const sendingLimits = spec({
+  input: z
+    .object({
+      seen,
+      dailyCapPerMailbox: whole(1, 100),
+      warmupStartCap: whole(1, 50),
+      warmupWeeklyStep: whole(0, 25),
+      windowStartHour: whole(0, 23),
+      windowEndHour: whole(1, 24),
+      weekdaysOnly: flag,
+      gapMinutes: whole(1, 240),
+      maxPerCompanyDomainPerDay: whole(1, 5),
+      bouncePercent: percentage,
+      publicBaseUrl: website,
+    })
+    .superRefine((v, ctx) => {
+      if (v.windowEndHour <= v.windowStartHour)
+        ctx.addIssue({
+          code: "custom",
+          path: ["windowEndHour"],
+          message: "The last hour has to be after the first",
+        });
+      if (v.warmupStartCap > v.dailyCapPerMailbox)
+        ctx.addIssue({
+          code: "custom",
+          path: ["warmupStartCap"],
+          message: "The first week cannot be above the daily limit",
+        });
+    }),
+  run: async ({ seen, gapMinutes, bouncePercent, ...next }) => {
+    await save(
+      `Sending limits: up to ${next.dailyCapPerMailbox} a mailbox a day, ${next.warmupStartCap} in the first week, bounce limit ${bouncePercent}%`,
+      (s) => {
+        mustMatch(seen, versionOf("sending", s));
+        return {
+          sending: {
+            ...next,
+            minGapSeconds: gapMinutes * 60,
+            pauseAtBounceRate: bouncePercent / 100,
+          } as Settings["sending"],
+        };
+      },
+    );
+    return "Sending limits saved";
+  },
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Agents
 
@@ -292,6 +500,40 @@ export const hasAutonomy = (agent: AgentId) => agent !== "chief";
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 /** What the forms send for "the system's choice"; it is stored as null. */
 export const DEFAULT_CHOICE = "default";
+
+/**
+ * Companies that reach the fit score and still have the stage "new": they wait for a person to qualify them, because
+ * the scout saved them on "review" or because the bar was lowered afterwards. Outreach never writes to them until then.
+ */
+export async function companiesAwaitingDecision(minFitScore: number): Promise<number> {
+  const row = await one<{ n: number }>(
+    `select count(*)::int as n from growth.companies
+     where stage = 'new' and fit_score >= $1 and outreach_stopped_at is null`,
+    [minFitScore],
+  );
+  return row?.n ?? 0;
+}
+
+/** The sentence that says so, with a space before it, or nothing when none waits. */
+async function awaitingNote(): Promise<string> {
+  const n = await companiesAwaitingDecision((await getSettings()).scout.minFitScore);
+  return n
+    ? ` ${plural(n, "company with a high enough fit score waits", "companies with a high enough fit score wait")} in Pipeline for your decision.`
+    : "";
+}
+
+/**
+ * Approved emails that an agent approved by itself. Outreach writes the sequence and the inbox agent the answers, so
+ * these are the ones the sender holds back once the agent is on "review" again.
+ */
+async function approvedByItself(agent: "outreach" | "inbox"): Promise<number> {
+  const row = await one<{ n: number }>(
+    `select count(*)::int as n from growth.emails
+     where direction = 'out' and status = 'approved' and approved_by = 'auto' and (kind = 'reply') = $1`,
+    [agent === "inbox"],
+  );
+  return row?.n ?? 0;
+}
 
 export const agentSettings = spec({
   input: z.object({
@@ -306,6 +548,7 @@ export const agentSettings = spec({
   run: async ({ seen, sure, agent, enabled, autonomy, model, effort }) => {
     const { name } = AGENT_LABELS[agent];
     const mode = hasAutonomy(agent) ? autonomy : undefined;
+    let takenBack = false;
     await save(
       `${name}: ${[enabled ? "on" : "off", mode, `model ${model}`, `effort ${effort}`].filter(Boolean).join(", ")}`,
       (s) => {
@@ -313,6 +556,7 @@ export const agentSettings = spec({
         mustMatch(seen, agentVersion(agent, s));
         if (mode === "auto" && now.autonomy !== "auto" && OUTWARD.includes(agent))
           mustBeSure(sure, "auto");
+        takenBack = mode === "review" && now.autonomy === "auto";
         // One without a price would run without being counted against the budget.
         if (model !== DEFAULT_CHOICE && !Object.hasOwn(s.prices, model))
           throw new Refusal("This model has no price on file. Choose one from the list.");
@@ -328,7 +572,38 @@ export const agentSettings = spec({
         };
       },
     );
+    const held =
+      takenBack && (agent === "outreach" || agent === "inbox") ? await approvedByItself(agent) : 0;
+    if (held)
+      return `${name} saved. ${plural(held, "approved email that no person read is", "approved emails that no person read are")} not sent: ${held === 1 ? "it goes" : "they go"} back to waiting for your approval.`;
+    if (agent === "scout" && mode === "review") return `${name} saved.${await awaitingNote()}`;
     return `${name} saved`;
+  },
+});
+
+/** The model and effort of every agent that has none of its own. */
+export const defaultModel = spec({
+  input: z.object({ seen, model: text(100, "a model"), effort: choice(EFFORTS) }),
+  run: async ({ seen, model, effort }) => {
+    await save(`Default model ${model}, effort ${effort}`, (s) => {
+      mustMatch(seen, versionOf("defaults", s));
+      if (!Object.hasOwn(s.prices, model))
+        throw new Refusal("This model has no price on file. Choose one from the list.");
+      return { model, effort };
+    });
+    return "Default model saved";
+  },
+});
+
+export const outreachReview = spec({
+  input: z.object({ seen, sure, llmReview: choice(["on", "off"]) }),
+  run: async ({ seen, sure, llmReview }) => {
+    await save(`Second reading of drafts switched ${llmReview}`, (s) => {
+      mustMatch(seen, versionOf("review", s));
+      if (llmReview === "off" && s.outreach.llmReview) mustBeSure(sure, "off");
+      return { outreach: { llmReview: llmReview === "on" } };
+    });
+    return llmReview === "on" ? "Drafts are read a second time" : "Drafts are read once only";
   },
 });
 
@@ -351,6 +626,7 @@ export const sender = spec({
     ),
     website,
     aiDisclosure: choice(["auto_only", "always", "never"]),
+    commercialLine: optionalLine(200),
   }),
   run: async ({ seen, sure, ...next }) => {
     await save("The sender's details were changed", (s) => {
@@ -373,6 +649,58 @@ export const sender = spec({
 export const NAMED_PHRASE = "a lawyer has confirmed this";
 const isNamedPhrase = typedAs(NAMED_PHRASE);
 
+/** Why an email or a note to a named person is not sent once the switch is off. */
+const NAMED_OFF = '"Contacting named people" was switched off in Settings';
+
+/** Unsent emails to named people, by the same test of the address that judgeRecipient uses. */
+async function unsentToNamed(): Promise<{ id: number; guard: GuardVerdict | null }[]> {
+  const rows = await q<{ id: number; to: string | null; guard: GuardVerdict | null }>(
+    `select e.id, coalesce(k.email, e.to_addr) as "to", e.guard from growth.emails e
+     left join growth.contacts k on k.id = e.contact_id
+     where e.direction = 'out' and e.kind <> 'reply' and e.status in ('draft', 'pending_approval', 'approved')`,
+  );
+  return rows.filter((r) => r.to && mailboxKind(r.to) === "named");
+}
+
+/** What switching named people off withdraws, for the dialog that asks first. */
+export async function namedWaiting(): Promise<{ notes: number; emails: number }> {
+  const [notes, emails] = await Promise.all([
+    one<{ n: number }>(
+      `select count(*)::int as n from growth.handoffs where kind = 'linkedin_touch' and status = 'open'`,
+    ),
+    unsentToNamed(),
+  ]);
+  return { notes: notes?.n ?? 0, emails: emails.length };
+}
+
+/**
+ * The switch is how the owners stop all writing to named people, so what already waits goes too: a note a teammate
+ * could still copy and send, and an email that somebody could still approve.
+ */
+async function withdrawNamed(): Promise<{ notes: number; emails: number }> {
+  const closed = await q(
+    `update growth.handoffs set status = 'dismissed', closed_at = now()
+     where kind = 'linkedin_touch' and status = 'open' returning id`,
+  );
+  let emails = 0;
+  for (const email of await unsentToNamed()) {
+    const guard: GuardVerdict = {
+      ...email.guard,
+      ok: false,
+      blocks: [NAMED_OFF],
+      warnings: email.guard?.warnings ?? [],
+    };
+    const row = await one(
+      `update growth.emails set status = 'blocked', approved_by = null, approved_body = null, guard = $2::jsonb,
+         updated_at = now()
+       where id = $1 and status in ('draft', 'pending_approval', 'approved') returning id`,
+      [email.id, JSON.stringify(guard)],
+    );
+    if (row) emails += 1;
+  }
+  return { notes: closed.length, emails };
+}
+
 export const namedContacts = spec({
   input: z.object({ on: flag, typed: z.string().max(100).optional() }).superRefine((v, ctx) => {
     if (v.on && !isNamedPhrase.safeParse(v.typed).success)
@@ -386,9 +714,15 @@ export const namedContacts = spec({
     await save(`Contacting named people was switched ${on ? "on" : "off"}`, () => ({
       outreach: { namedContacts: on },
     }));
-    return on
-      ? "Named people may be contacted where the country rules allow it"
-      : "Only general mailboxes are contacted";
+    if (on) return "Named people may be contacted where the country rules allow it";
+    // After the switch is saved, so that no run that starts meanwhile adds to it. What a run already under way still
+    // saves cannot leave: approving, sending and marking a note as sent all look at the switch.
+    const { notes, emails } = await withdrawNamed();
+    const done = [
+      ...(notes ? [`${plural(notes, "LinkedIn note", "LinkedIn notes")} closed`] : []),
+      ...(emails ? [`${plural(emails, "unsent email", "unsent emails")} set to Blocked`] : []),
+    ];
+    return `Only general mailboxes are contacted${done.length ? `. ${done.join(" and ")}.` : ""}`;
   },
 });
 
@@ -437,20 +771,24 @@ export const limits = spec({
     gaps,
     draftsPerRun: whole(1, 20),
     runsPerDay: whole(1, 12),
+    companiesPerRun: whole(1, 20),
   }),
-  run: async ({ seen, gaps, minFitScore, runsPerDay, maxContactsPerCompany, draftsPerRun }) => {
+  run: async ({ seen, gaps, maxContactsPerCompany, draftsPerRun, ...scout }) => {
+    const { minFitScore } = scout;
+    let lowered = false;
     const sequenceDays = gaps.reduce((days, gap) => [...days, days.at(-1)! + gap], [0]);
     await save(
       `Limits: fit score ${minFitScore}, ${plural(maxContactsPerCompany, "person", "people")} per company, emails on days ${sequenceDays.join(", ")}`,
       (s) => {
         mustMatch(seen, versionOf("limits", s));
+        lowered = minFitScore < s.scout.minFitScore;
         return {
-          scout: { minFitScore, runsPerDay },
+          scout,
           outreach: { maxContactsPerCompany, draftsPerRun, sequenceDays },
         };
       },
     );
-    return "Limits saved";
+    return lowered ? `Limits saved.${await awaitingNote()}` : "Limits saved";
   },
 });
 
@@ -473,6 +811,11 @@ export const segmentSwitch = spec({
   },
 });
 
+const segmentRegionFlags = Object.fromEntries(REGIONS.map((r) => [`region_${r}`, flag])) as Record<
+  `region_${(typeof REGIONS)[number]}`,
+  typeof flag
+>;
+
 export const segment = spec({
   input: z.object({
     seen,
@@ -482,9 +825,14 @@ export const segment = spec({
     description: line(800, "who these companies are"),
     angle: line(500, "what to lead with"),
     titles: lines({ min: 1, max: 15, length: 80, empty: "Write at least one job title" }),
+    signals: lines({ min: 1, max: 15, length: 200, empty: "Write at least one signal" }),
+    ...segmentRegionFlags,
   }),
-  run: async ({ seen, key, ...next }) => {
-    await save(`Segment "${next.name}" was edited`, (s) => ({
+  run: async ({ seen, key, name, offer, description, angle, titles, signals, ...flags }) => {
+    const regions = REGIONS.filter((r) => flags[`region_${r}`]);
+    if (!regions.length) throw new Refusal("Choose at least one region for this segment.");
+    const next = { name, offer, description, angle, titles, signals, regions };
+    await save(`Segment "${name}" was edited`, (s) => ({
       segments: withItem(s.segments, key, (i) => {
         mustMatch(seen, itemVersion(i));
         return { ...i, ...next };
@@ -526,6 +874,184 @@ function mustBeApproved(s: Settings, claim: string) {
     throw new Refusal("This claim was changed or removed already.");
 }
 
+// A claim is often said a second time: in an offer, in the one-line description, in what a segment leads with. Removing
+// it from the list takes it out of none of those, so they are searched and named.
+
+/** A text of the fact sheet or the targeting that the agents read, and where its form is. */
+export interface Place {
+  label: string;
+  href: string;
+}
+
+const NUMBERS = "zero one two three four five six seven eight nine ten eleven twelve".split(" ");
+const STOPWORDS = new Set(
+  "a an the and or of to in on at for with within is are be there no not its their that this as by from after before each every it your our we you they has have can will set out which who during under into than more linwerk client".split(
+    " ",
+  ),
+);
+/** Words that many different promises share: alone they do not make two sentences say the same. */
+const WEAK = new Set("day week month year hour busines".split(" "));
+
+/** Roughly the stem, the same for "delivers" and "delivered", "fees" and "fee". */
+function stem(word: string): string {
+  const n = NUMBERS.indexOf(word);
+  if (n >= 0) return String(n);
+  const short = word.replace(/ies$/, "y").replace(/(?:ing|ed|es|s)$/, "");
+  return (short.length >= 2 ? short : word).replace(/e$/, "");
+}
+
+const words = (sentence: string) =>
+  sentence
+    .toLowerCase()
+    .replace(/['’]s\b/g, "")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w && !STOPWORDS.has(w))
+    .map(stem);
+
+/** Names of places and things, such as Tbilisi: capitalised inside a sentence. */
+const names = (sentence: string) =>
+  new Set(
+    [...sentence.matchAll(/(?<=[^.!?]\s|\()\p{Lu}[\p{L}]+/gu)]
+      .map((m) => m[0])
+      .filter((w) => w !== "Linwerk"),
+  );
+
+/** "90 day", "2 week": a figure with what it counts. */
+const figures = (list: string[]) =>
+  list.flatMap((w, i) => (/^\d+$/.test(w) && list[i + 1] ? [`${w} ${list[i + 1]}`] : []));
+
+/**
+ * Whether a sentence says what a claim says. Generous on purpose: a place named for nothing costs the owner a look,
+ * one that is missed leaves a withdrawn promise going out.
+ */
+function says(sentence: string, claim: string): boolean {
+  const of = words(claim);
+  const own = new Set(of);
+  const there = words(sentence);
+  const shared = [...own].filter((w) => there.includes(w));
+  const telling = shared.filter((w) => !/^\d+$/.test(w) && !WEAK.has(w));
+  if (!telling.length) return false;
+  if (figures(of).some((f) => figures(there).includes(f))) return true;
+  if (shared.length >= 2 && shared.length * 2 >= own.size) return true;
+  const named = names(sentence);
+  return [...names(claim)].filter((n) => named.has(n)).length >= 2;
+}
+
+/** Where the texts the agents read still say what `claim` says. `except` is the wording that took its place. */
+export function statedElsewhere(settings: Settings, claim: string, except?: string): Place[] {
+  const { facts, segments } = settings;
+  const about = (anchor: string) => `${links.settingsSection("facts")}#${anchor}`;
+  const texts: (Place & { text: string })[] = [
+    { label: "the one-line description", href: about("about"), text: facts.oneLiner },
+    { label: "the location", href: about("about"), text: `Based in ${facts.location}.` },
+    ...facts.offers.map((o) => ({
+      label: `the offer “${o.name}”`,
+      href: about(`offer-${o.key}`),
+      text: o.pitch,
+    })),
+    ...segments.map((s) => ({
+      label: `the segment “${s.name}”`,
+      href: `${links.settingsSection("targeting")}#segment-${s.key}`,
+      text: s.angle,
+    })),
+    ...facts.approvedClaims
+      .filter((c) => c !== claim && c !== except)
+      .map((c) => ({ label: "another approved claim", href: about("claims"), text: c })),
+  ];
+  const found = texts.filter((t) =>
+    t.text.split(/(?<=[.!?])\s+/).some((sentence) => says(sentence, claim)),
+  );
+  return found
+    .filter((t, i) => found.findIndex((u) => u.label === t.label) === i)
+    .map(({ label, href }) => ({ label, href }));
+}
+
+/** "the offer “A” and the segment “B”". */
+const namesOf = (places: Place[]) =>
+  new Intl.ListFormat("en-GB").format(places.map((p) => p.label));
+
+/** The claims that were taken off the list, kept so that the page can go on showing where they are still said. */
+const WITHDRAWN = "claims:withdrawn";
+interface Withdrawn {
+  claim: string;
+  replacedBy?: string;
+}
+const withdrawnList = async () => (await kvGet<Withdrawn[]>(WITHDRAWN)) ?? [];
+
+/** Reads the list and writes what `change` makes of it, one caller at a time, or one claim would push out another. */
+const changeWithdrawn = (change: (list: Withdrawn[]) => Withdrawn[]) =>
+  tx(async (client) => {
+    await client.query("select pg_advisory_xact_lock(hashtext('linwerk.growth.withdrawn'))");
+    const { rows } = await client.query<{ value: Withdrawn[] }>(
+      "select value from growth.kv where key = $1",
+      [WITHDRAWN],
+    );
+    await client.query(
+      `insert into growth.kv (key, value) values ($1, $2::jsonb)
+       on conflict (key) do update set value = excluded.value, updated_at = now()`,
+      [WITHDRAWN, JSON.stringify(change(rows[0]?.value ?? []))],
+    );
+  });
+
+const rememberWithdrawn = (next: Withdrawn) =>
+  changeWithdrawn((list) => [next, ...list.filter((w) => w.claim !== next.claim)].slice(0, 30));
+
+/** Claims no longer approved that another text still says. One disappears when that text is changed. */
+export async function stillStated(
+  settings: Settings,
+): Promise<{ claim: string; places: Place[] }[]> {
+  return (await withdrawnList())
+    .filter((w) => !has(settings.facts.approvedClaims, w.claim))
+    .map((w) => ({ claim: w.claim, places: statedElsewhere(settings, w.claim, w.replacedBy) }))
+    .filter((w) => w.places.length);
+}
+
+/** The owner has looked and the texts are right as they are. */
+export const dismissWithdrawn = spec({
+  input: z.object({ claim }),
+  run: async ({ claim }) => {
+    await changeWithdrawn((list) => list.filter((w) => w.claim !== claim));
+    return "Taken off this list";
+  },
+});
+
+/**
+ * Checks every email that waits, approved or not, against the rules in force now, and blocks those that no longer
+ * pass: a draft carries the verdict of the day it was written, and the sender does not read the words again.
+ */
+export async function recheckWaiting(): Promise<{ blocked: number }> {
+  const settings = await getSettings();
+  const waiting = await q<Email>(
+    `select * from growth.emails where direction = 'out' and status in ('pending_approval', 'approved') order by id`,
+  );
+  let blocked = 0;
+  for (const email of waiting) {
+    const [contact, company] = await Promise.all([
+      email.contact_id === null ? null : getContact(email.contact_id),
+      email.company_id === null ? null : getCompany(email.company_id),
+    ]);
+    if (!contact || !company) continue;
+    const verdict = await judgeStoredCopy(email, { contact, company }, settings);
+    if (verdict.ok) continue;
+    // Only the text that was read: an edit made meanwhile has been checked with the new rules already.
+    const row = await one(
+      `update growth.emails set status = 'blocked', approved_by = null, approved_body = null, guard = $2::jsonb,
+         updated_at = now()
+       where id = $1 and status in ('pending_approval', 'approved') and subject = $3 and body_text = $4
+       returning id`,
+      [email.id, JSON.stringify({ ...email.guard, ...verdict }), email.subject, email.body_text],
+    );
+    if (row) blocked += 1;
+  }
+  if (blocked)
+    await logEvent(
+      "email.blocked",
+      `${plural(blocked, "waiting email no longer passes", "waiting emails no longer pass")} the checks after a change in Settings`,
+      { agent: "outreach" },
+    );
+  return { blocked };
+}
+
 export const addClaim = spec({
   input: z.object({ text: claimText }),
   run: async ({ text }) => {
@@ -539,28 +1065,45 @@ export const addClaim = spec({
   },
 });
 
+/** Changes the fact sheet and then holds every email that still waits against it. */
+async function narrow(note: string, patch: (s: Settings) => SettingsPatch): Promise<string> {
+  await save(note, patch);
+  const { blocked } = await recheckWaiting();
+  return blocked
+    ? ` ${plural(blocked, "waiting email no longer passes", "waiting emails no longer pass")} the checks and ${blocked === 1 ? "is" : "are"} now Blocked.`
+    : "";
+}
+
 export const editClaim = spec({
   input: z.object({ claim, text: claimText }),
   run: async ({ claim, text }) => {
-    await save(`Approved claim changed: ${text}`, (s) => {
+    const note = await narrow(`Approved claim changed: ${text}`, (s) => {
       mustBeApproved(s, claim);
       mustBeNew(s, text, claim);
       return {
         facts: { approvedClaims: s.facts.approvedClaims.map((c) => (c === claim ? text : c)) },
       };
     });
-    return "Claim saved";
+    // A full stop or a capital changes nothing that another text could still say.
+    if (plain(claim) === plain(text)) return `Claim saved.${note}`;
+    await rememberWithdrawn({ claim, replacedBy: text });
+    const places = statedElsewhere(await getSettings(), claim, text);
+    return `Claim saved.${note}${places.length ? ` The old wording is still said in ${namesOf(places)}. Change it there too.` : ""}`;
   },
 });
 
 export const removeClaim = spec({
   input: z.object({ claim }),
   run: async ({ claim }) => {
-    await save(`Approved claim removed: ${claim}`, (s) => {
+    const note = await narrow(`Approved claim removed: ${claim}`, (s) => {
       mustBeApproved(s, claim);
       return { facts: { approvedClaims: s.facts.approvedClaims.filter((c) => c !== claim) } };
     });
-    return "Claim removed. The agents no longer state it";
+    await rememberWithdrawn({ claim });
+    const places = statedElsewhere(await getSettings(), claim);
+    return places.length
+      ? `Removed from the approved list.${note} The same is still said in ${namesOf(places)}. Change it there, or the agents go on saying it.`
+      : `Removed from the approved list.${note} The agents also read the offers, the one-line description and the segments: check them if in doubt.`;
   },
 });
 
@@ -582,6 +1125,79 @@ export const confirmClaim = spec({
   },
 });
 
+export const offer = spec({
+  input: z.object({ seen, key, name: line(80, "a name"), pitch: line(600, "what is offered") }),
+  run: async ({ seen, key, ...next }) => {
+    const note = await narrow(`The offer "${next.name}" was edited`, (s) => ({
+      facts: {
+        offers: withItem(s.facts.offers, key, (o) => {
+          mustMatch(seen, itemVersion(o));
+          return { ...o, ...next };
+        }),
+      },
+    }));
+    return `Offer saved.${note}`;
+  },
+});
+
+export const about = spec({
+  input: z.object({
+    seen,
+    oneLiner: line(300, "what the company is, in one or two sentences"),
+    location: line(100, "where the company is"),
+  }),
+  run: async ({ seen, ...next }) => {
+    const note = await narrow("The description of the company was changed", (s) => {
+      mustMatch(seen, versionOf("about", s));
+      return { facts: next };
+    });
+    return `Description saved.${note}`;
+  },
+});
+
+export const vocabulary = spec({
+  input: z.object({
+    seen,
+    forbiddenTerms: lines({ min: 0, max: 60, length: 60, empty: "" }),
+    stack: lines({
+      min: 1,
+      max: 20,
+      length: 120,
+      empty: "Write at least one line about the stack",
+    }),
+  }),
+  run: async ({ seen, ...next }) => {
+    const note = await narrow("The words not to use and the stack were changed", (s) => {
+      mustMatch(seen, versionOf("words", s));
+      return { facts: next };
+    });
+    return `Saved.${note}`;
+  },
+});
+
+/** A booking link may carry a query, as calendar services write them. Empty means there is none. */
+const bookingLink = optionalText(300).transform((v, ctx) => {
+  if (!v) return "";
+  const url = /^https:\/\/\S+$/i.test(v) && URL.canParse(v) ? new URL(v) : null;
+  if (url && url.hostname.includes(".") && !url.username) return v;
+  ctx.addIssue({ code: "custom", message: "Write the whole address, starting with https://" });
+  return z.NEVER;
+});
+
+export const booking = spec({
+  input: z.object({ seen, calendarUrl: bookingLink }),
+  run: async ({ seen, calendarUrl }) => {
+    const note = await narrow(
+      calendarUrl ? "The booking link was changed" : "The booking link was removed",
+      (s) => {
+        mustMatch(seen, versionOf("booking", s));
+        return { facts: { calendarUrl } };
+      },
+    );
+    return calendarUrl ? `Booking link saved.${note}` : `There is no booking link now.${note}`;
+  },
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Data, content and the report
 
@@ -591,10 +1207,12 @@ export const retention = spec({
     neverContactedDays: whole(1, 365),
     // Unsubscribe links are checked against the stored address and must work for 60 days.
     noResponseDays: whole(60, 1095),
+    answeredDays: whole(90, 1825),
+    traceDays: whole(7, 365),
   }),
   run: async ({ seen, ...next }) => {
     await save(
-      `Details are kept ${plural(next.neverContactedDays, "day", "days")} (never written to) and ${plural(next.noResponseDays, "day", "days")} (no answer)`,
+      `Details are kept ${plural(next.neverContactedDays, "day", "days")} (never written to), ${plural(next.noResponseDays, "day", "days")} (no answer) and ${plural(next.answeredDays, "day", "days")} (answered); agents' work records ${plural(next.traceDays, "day", "days")}`,
       (s) => {
         mustMatch(seen, versionOf("retention", s));
         return { retention: next };
@@ -723,8 +1341,10 @@ const STEP_NAMES: Record<keyof TickReport["steps"], string> = {
   publish: "Publishing",
   retention: "The daily clean-up",
   comeBacks: "Bringing back people who asked for later",
+  alerts: "Telling the team what stands still",
   plan: "Planning the agents' work",
   run: "Running the agents",
+  report: "Finishing the morning report",
   leftovers: "Handing over what was left",
 };
 
@@ -746,6 +1366,8 @@ export interface HealthView {
   /** Why no agent can run now, or null. */
   standstill: string | null;
   next: { agent: AgentId; enabled: boolean; kind: string | null; at: Date | null }[];
+  /** Today's model budget is used up: nothing new starts before this. */
+  heldUntil: Date | null;
 }
 
 /** Every sentence that comes from elsewhere goes through explain(), which takes the values of secrets out. */
@@ -758,7 +1380,12 @@ const whyStopped = (s: string | null) =>
     : clean(s);
 
 export async function healthView(settings: Settings, now = new Date()): Promise<HealthView> {
-  const [parts, tick, stopped] = await Promise.all([health(), lastTick(), standstill(settings)]);
+  const [parts, tick, stopped, budget] = await Promise.all([
+    health(),
+    lastTick(),
+    standstill(settings),
+    budgetState(),
+  ]);
   const slots = schedulePreview(settings, now);
   const steps = tick?.steps ?? {};
   return {
@@ -776,6 +1403,7 @@ export async function healthView(settings: Settings, now = new Date()): Promise<
       unreadMailboxes: steps.inbox?.result?.errors.length ?? 0,
     },
     standstill: clean(stopped),
+    heldUntil: budget.usedUp ? budget.resetsAt : null,
     next: AGENT_IDS.map((agent) => ({
       agent,
       enabled: settings.agents[agent].enabled,

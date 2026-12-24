@@ -308,6 +308,53 @@ test("the six agents: last run, week, queue, next slot and the scheduler's last 
   await logEvent("test", "unused");
 });
 
+test("a used-up budget says until when the agents wait, for planned and for queued work", async () => {
+  const a = await load();
+  await a.q(`delete from growth.runs`);
+  await a.q(`insert into growth.jobs (agent, kind) values ('outreach', 'draft')`);
+  const view = parseView({}, { filters: { status: null, kind: null } });
+  const settings = await a.getSettings();
+  assert.equal((await a.agentsOverview(settings)).heldUntil, null);
+  assert.equal((await a.agentDetail("scout", settings, view)).heldUntil, null);
+
+  await seedRun("scout", "prospect", "ok", 0, 1, 25);
+  // Seeded against a fixed clock; the budget counts from today's midnight.
+  await a.q(`update growth.runs set started_at = now()`);
+  const { heldUntil } = await a.agentsOverview(settings);
+  const midnight = new Date();
+  midnight.setUTCHours(24, 0, 0, 0);
+  assert.equal(heldUntil?.getTime(), midnight.getTime());
+  assert.equal(
+    (await a.agentDetail("scout", settings, view)).heldUntil?.getTime(),
+    midnight.getTime(),
+  );
+
+  const hour = 3_600_000;
+  const before = new Date(midnight.getTime() - hour);
+  const later = new Date(midnight.getTime() + hour);
+  assert.equal(a.waitsForBudget(before, heldUntil), heldUntil, "a slot of today waits");
+  assert.equal(a.waitsForBudget(null, heldUntil), heldUntil, "and so does what is queued");
+  assert.equal(a.waitsForBudget(later, heldUntil), null, "tomorrow's slot is not affected");
+  assert.equal(a.waitsForBudget(before, null), null);
+  await a.q(`delete from growth.runs`);
+});
+
+test("a run shows the effort it had, and an old title no credential", async () => {
+  const a = await load();
+  await a.q(`delete from growth.runs`);
+  const id = await seedRun("scout", "prospect", "ok", 1, 30, 0.1);
+  assert.equal(a.effortOf((await a.runTrace(id))!.run), "Not recorded");
+  await a.q(
+    `update growth.runs set effort = 'high', title = 'Key sk-ant-test-not-a-real-key' where id = $1`,
+    [id],
+  );
+  assert.equal(a.effortOf((await a.runTrace(id))!.run), "High");
+  const view = parseView({}, { filters: { status: null, kind: null } });
+  const { rows } = await a.findRuns("scout", view);
+  assert.equal(rows[0].title, "Key [hidden]");
+  assert.ok(rows[0].started_at instanceof Date);
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The trace
 

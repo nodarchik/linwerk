@@ -31,12 +31,53 @@ async function settingsWith(patch: SettingsPatch = {}) {
 
 const auto = { agents: { marketing: { autonomy: "auto" } } } as unknown as SettingsPatch;
 
+let fetches = 0;
+/** A page opened with web_fetch, as it stands in the model's own message. */
+const opened = (url: string, text: string) => {
+  const id = `srvtoolu_${++fetches}`;
+  return [
+    { type: "server_tool_use", id, name: "web_fetch", input: { url } },
+    {
+      type: "web_fetch_tool_result",
+      tool_use_id: id,
+      content: {
+        type: "web_fetch_result",
+        url,
+        retrieved_at: null,
+        content: {
+          type: "document",
+          title: null,
+          citations: null,
+          source: { type: "text", media_type: "text/plain", data: text },
+        },
+      },
+    },
+  ];
+};
+
+/** The pages the sources of these tests stand for. */
+const PAGES = [
+  ...opened(
+    "https://survey.example/report",
+    "Synthetic delivery survey\n\nIn the survey, 42% of teams said that a role\nstayed open for a full quarter. The median cost was €40,000 per role. Estimates ranged from 30-45% across sectors.",
+  ),
+  ...opened("https://guide.example/trials", "Synthetic contract guide\n\nHow trials are agreed."),
+];
+
 /** Runs a plan with one scripted turn per entry (the tool calls of that turn) and a closing sentence. */
-async function drive(plan: RunPlan | null, ...turns: [string, unknown][][]) {
+const drive = (plan: RunPlan | null, ...turns: [string, unknown][][]) =>
+  driveWith(PAGES, plan, ...turns);
+
+/** The same, with the web results given that stand in front of the first turn's calls. */
+async function driveWith(web: unknown[], plan: RunPlan | null, ...turns: [string, unknown][][]) {
   assert.ok(plan, "there is something to do");
   const { runLoop } = await import("@/lib/server/growth/llm/loop");
   const model = scripted([
-    ...turns.map((calls) => reply(calls.map(([name, input]) => call(name, input)))),
+    ...turns.map((calls, i) =>
+      reply([...(i ? [] : web), ...calls.map(([name, input]) => call(name, input))] as Parameters<
+        typeof reply
+      >[0]),
+    ),
     reply("Done."),
   ]);
   const result = await runLoop({
@@ -305,6 +346,8 @@ test("an article with unsupported statements is refused with the reason, and a c
       withLine("Some seventy per cent of projects slip."),
       /statistic in words/,
     ],
+    ["a share in words", withLine("Nine out of ten migrations slip."), /statistic in words/],
+    ["a fraction", withLine("Half of all projects run late."), /statistic in words/],
     [
       "a client story",
       withLine("We recently helped a fintech replace its ledger."),
@@ -392,9 +435,39 @@ test("a taken or malformed slug is refused", async () => {
   assert.equal(await store.contentSince("blog", new Date(0)), 0);
 });
 
-test("LinkedIn posts wait for a person even in auto mode, and one is built on the latest article", async () => {
+test("LinkedIn posts wait for a person even in auto mode: one a run, on days of their own, the article's first", async () => {
   const { marketing, store } = await load();
   const settings = await settingsWith(auto);
+  // A Monday, ten in the morning in Tbilisi. The database's clock runs apart from it, which the quota allows for.
+  const monday = new Date("2026-06-01T06:00:00Z");
+  const day = (n: number) => new Date(monday.getTime() + n * 86_400_000);
+  const first = await store.createContent({
+    channel: "linkedin",
+    status: "idea",
+    title: "The team's first choice",
+    summary: "Angle",
+    body: [],
+  });
+
+  // Nothing has been published yet, so Monday's post comes from the ideas, and there is only one.
+  const plan = await marketing.linkedinRun(settings, monday);
+  assert.match(plan!.task, /Write one LinkedIn post/);
+  assert.match(plan!.task, /Take the first one/);
+  assert.doesNotMatch(plan!.task, /most recently published article/);
+  assert.match(plan!.system, /the Linwerk company page/);
+  const one = await drive(plan, [
+    ["save_post", post({ idea_id: first.id })],
+    ["save_post", post({ label: "Second in the same run" })],
+  ]);
+  assert.deepEqual(
+    one.results.map((r) => Boolean(r.is_error)),
+    [false, true],
+  );
+  assert.match(one.results[0].content, /approved by a person, whatever the autonomy/);
+  assert.match(one.results[1].content, /written on a later day/);
+  assert.equal((await store.getContent(first.id))?.status, "archived");
+
+  // The article has appeared on Tuesday: Wednesday's post is built on it, although ideas are open.
   const written = await store.createContent({
     channel: "blog",
     status: "approved",
@@ -405,62 +478,186 @@ test("LinkedIn posts wait for a person even in auto mode, and one is built on th
     sources: [{ title: SOURCE.title, url: SOURCE.url }],
   });
   await store.markPublished(written.id);
-  const idea = await store.createContent({
-    channel: "linkedin",
-    status: "idea",
-    title: "An idea",
-    summary: "Angle",
-    body: [],
-  });
-
-  const plan = await marketing.linkedinRun(settings);
-  assert.match(plan!.task, /Write 3 LinkedIn posts/);
-  assert.match(plan!.task, /https:\/\/linwerk\.com\/blog\/vacant-role-cost/);
-  assert.match(plan!.system, /the Linwerk company page/);
-
+  await store.createContent({ channel: "linkedin", status: "idea", title: "Another", body: [] });
+  const wednesday = await marketing.linkedinRun(settings, day(2));
+  assert.match(wednesday!.task, /https:\/\/linwerk\.com\/blog\/vacant-role-cost/);
   const cited = `${POST}\n\nThe survey put it at 42% of teams.\n\nhttps://linwerk.com/blog/vacant-role-cost`;
-  const { results } = await drive(plan, [
+  const two = await drive(wednesday, [
     ["save_post", post({ text: cited })],
     ["save_post", post({ text: cited, article_slug: "vacant-role-cost" })],
-    ["save_post", post({ idea_id: idea.id })],
-    ["save_post", post({ label: "Third" })],
-    ["save_post", post({ label: "Fourth" })],
   ]);
   assert.deepEqual(
-    results.map((r) => Boolean(r.is_error)),
-    [true, false, false, false, true],
+    two.results.map((r) => Boolean(r.is_error)),
+    [true, false],
   );
   assert.match(
-    results[0].content,
+    two.results[0].content,
     /"42%" has no cited source/,
     "the figure is supported only by the article",
   );
-  assert.match(results[1].content, /approved by a person, whatever the autonomy/);
 
-  const posts = await store.listContent({
-    channel: "linkedin",
-    statuses: ["pending_approval", "approved", "published"],
+  // Friday: the article has had its post.
+  const friday = await marketing.linkedinRun(settings, day(4));
+  assert.doesNotMatch(friday!.task, /most recently published article/);
+  await drive(friday, [["save_post", post({ label: "Third" })]]);
+  assert.equal(await marketing.linkedinRun(settings, day(4)), null, "the week's posts are written");
+
+  const posts = (
+    await store.listContent({
+      channel: "linkedin",
+      statuses: ["pending_approval", "approved", "published"],
+    })
+  ).sort((a, b) => a.id - b.id);
+  assert.ok(posts.every((p) => p.status === "pending_approval" && p.guard?.needsReview));
+  assert.deepEqual(
+    posts.map((p) => p.scheduled_at?.toISOString()),
+    ["2026-06-01T08:00:00.000Z", "2026-06-03T08:00:00.000Z", "2026-06-05T08:00:00.000Z"],
+    "each is meant for noon of the day it was written on",
+  );
+  assert.deepEqual(posts[1].body, [cited]);
+  assert.equal(posts[1].sources[0].url, "https://linwerk.com/blog/vacant-role-cost");
+});
+
+test("two posts are never meant for the same day, nor one for a weekend", async () => {
+  const { marketing, store } = await load();
+  const settings = await settingsWith();
+  const save = async (now: string) => {
+    const { results } = await drive(await marketing.linkedinRun(settings, new Date(now)), [
+      ["save_post", post()],
+    ]);
+    assert.ok(!results[0].is_error, results[0].content);
+    const [{ id }] = await store
+      .listContent({ channel: "linkedin", limit: 500 })
+      .then((all) => all.sort((a, b) => b.id - a.id));
+    return (await store.getContent(id))!.scheduled_at!.toISOString();
+  };
+  // Friday afternoon, twice: noon has passed, so Monday and, that being taken, Tuesday.
+  assert.equal(await save("2026-06-05T12:00:00Z"), "2026-06-08T08:00:00.000Z");
+  assert.equal(await save("2026-06-05T12:00:00Z"), "2026-06-09T08:00:00.000Z");
+  // A post for every day of the week has to use the weekend.
+  Object.assign(settings.marketing, { linkedinPerWeek: 7 });
+  assert.equal(await save("2026-06-06T06:00:00Z"), "2026-06-06T08:00:00.000Z");
+});
+
+test("a source is a page that was opened in this run, and a quote stands on it", async () => {
+  const { marketing, store } = await load();
+  const settings = await settingsWith(auto);
+  const survey = "https://survey.example/report";
+  const invented = article({
+    sources: [{ ...SOURCE, url: "https://never-opened.example/report" }],
   });
-  assert.equal(posts.length, 3);
-  assert.ok(
-    posts.every(
-      (p) => p.status === "pending_approval" && p.scheduled_at === null && p.guard?.needsReview,
-    ),
+  const { results } = await driveWith(
+    [
+      ...opened("https://survey.example/report/", "In the survey, 42% of teams left a role open."),
+      {
+        type: "server_tool_use",
+        id: "srvtoolu_search",
+        name: "web_search",
+        input: { query: "trials" },
+      },
+      {
+        type: "web_search_tool_result",
+        tool_use_id: "srvtoolu_search",
+        content: [
+          {
+            type: "web_search_result",
+            url: "https://guide.example/trials",
+            title: "Guide",
+            encrypted_content: "x",
+            page_age: null,
+          },
+        ],
+      },
+      {
+        type: "server_tool_use",
+        id: "srvtoolu_gone",
+        name: "web_fetch",
+        input: { url: "https://gone.example/page" },
+      },
+      {
+        type: "web_fetch_tool_result",
+        tool_use_id: "srvtoolu_gone",
+        content: { type: "web_fetch_tool_result_error", error_code: "url_not_accessible" },
+      },
+    ],
+    await marketing.blogRun(settings),
+    [
+      ["save_article", invented],
+      ["save_article", article()],
+      [
+        "save_article",
+        article({
+          sources: [{ title: "Gone", url: "https://gone.example/page", figures: SOURCE.figures }],
+        }),
+      ],
+      [
+        "save_article",
+        article({
+          sources: [
+            {
+              ...SOURCE,
+              // Another case, line break and dash than on the page: still the same sentence.
+              figures: [
+                { figure: "42%", quote: "“In the survey,  42% of teams left a role open.”" },
+              ],
+            },
+          ],
+        }),
+      ],
+    ],
   );
-  const built = posts.find((p) => p.sources.length)!;
-  assert.deepEqual(built.body, [cited]);
-  assert.equal(built.sources[0].url, "https://linwerk.com/blog/vacant-role-cost");
-  assert.equal((await store.getContent(idea.id))?.status, "archived");
-  assert.equal(await marketing.linkedinRun(settings), null, "the week's posts are written");
+  assert.match(results[0].content, /never-opened\.example\/report\) was not opened in this run/);
+  assert.match(results[1].content, new RegExp(`is not on the page ${survey}`));
+  assert.match(results[1].content, /guide\.example\/trials\) was only listed in search results/);
+  assert.match(
+    results[2].content,
+    /was not opened/,
+    "a page that could not be opened is no source",
+  );
+  assert.ok(!results[3].is_error, results[3].content);
+  assert.equal((await store.listContent({ channel: "blog" })).length, 1);
 
-  // Next week, with no newer article, the same one is not used again.
-  const { q } = await import("@/lib/server/growth/db");
-  await q(
-    "update growth.content set created_at = created_at - interval '8 days' where channel = 'linkedin'",
+  // The same holds for a post.
+  const { results: posts } = await driveWith([], await marketing.linkedinRun(settings), [
+    ["save_post", post({ text: `${POST}\n\nA survey found 42%.`, sources: [SOURCE] })],
+  ]);
+  assert.match(posts[0].content, /was not opened/);
+});
+
+test("when an opened page came without text, a person checks the article even in auto mode", async () => {
+  const { marketing, store } = await load();
+  const settings = await settingsWith(auto);
+  const { results } = await driveWith(
+    [...opened(SOURCE.url, ""), ...opened("https://guide.example/trials", "Guide")],
+    await marketing.blogRun(settings),
+    [["save_article", article()]],
   );
-  const next = await marketing.linkedinRun(settings);
-  assert.ok(next);
-  assert.doesNotMatch(next.task, /most recently published article/);
+  assert.ok(!results[0].is_error, results[0].content);
+  const [saved] = await store.listContent({ channel: "blog" });
+  assert.equal(saved.status, "pending_approval");
+  assert.equal(saved.scheduled_at, null);
+  assert.equal(saved.guard?.needsReview, true);
+  assert.match(saved.guard!.warnings.join(), /could not be read/);
+});
+
+test("the ideas come in the team's order, and the writer is told to take the first", async () => {
+  const { marketing, store } = await load();
+  const { q } = await import("@/lib/server/growth/db");
+  const settings = await settingsWith();
+  const idea = (channel: "blog" | "linkedin", title: string) =>
+    store.createContent({ channel, status: "idea", title, body: [] });
+  for (const channel of ["blog", "linkedin"] as const) {
+    const top = await idea(channel, `${channel}: moved to the top`);
+    await idea(channel, `${channel}: written later`);
+    // What "Move to top" does in the panel.
+    await q("update growth.content set scheduled_at = now() + interval '1 second' where id = $1", [
+      top.id,
+    ]);
+    const plan = await (channel === "blog" ? marketing.blogRun : marketing.linkedinRun)(settings);
+    assert.match(plan!.task, /in the order the team wants them written\. Take the first one\./);
+    assert.match(plan!.task, /closing words which idea you passed over and why/);
+    assert.ok(plan!.task.indexOf("moved to the top") < plan!.task.indexOf("written later"));
+  }
 });
 
 test("a LinkedIn post that breaks a rule is refused with the reason", async () => {
@@ -514,7 +711,12 @@ test("a rejected piece reopens the week, and its reason reaches the next run", a
 test("a quota belongs to the calendar week in the team's time zone", async () => {
   const { marketing, store } = await load();
   const { q } = await import("@/lib/server/growth/db");
-  for (const timezone of ["Asia/Tbilisi", "America/New_York"]) {
+  // A fixed Wednesday, and Monday's midnight in each zone: on a Sunday evening the two zones are in different weeks.
+  const wednesday = new Date("2026-06-03T12:00:00Z");
+  for (const [timezone, monday] of [
+    ["Asia/Tbilisi", "2026-05-31T20:00:00Z"],
+    ["America/New_York", "2026-06-01T04:00:00Z"],
+  ]) {
     const settings = { ...(await settingsWith()), timezone };
     const c = await store.createContent({
       channel: "blog",
@@ -523,19 +725,19 @@ test("a quota belongs to the calendar week in the team's time zone", async () =>
       slug: null,
       body: ["x"],
     });
-    const move = (offset: string) =>
-      q(
-        `update growth.content set created_at = (date_trunc('week', now() at time zone $2) at time zone $2) + $3::interval where id = $1`,
-        [c.id, timezone, offset],
-      );
-    await move("0 seconds");
+    const writtenAt = (at: number) =>
+      q("update growth.content set created_at = $2 where id = $1", [c.id, new Date(at)]);
+    await writtenAt(Date.parse(monday));
     assert.equal(
-      await marketing.blogRun(settings),
+      await marketing.blogRun(settings, wednesday),
       null,
       "written on Monday at midnight counts for this week",
     );
-    await move("-1 second");
-    assert.ok(await marketing.blogRun(settings), "written a second earlier belongs to last week");
+    await writtenAt(Date.parse(monday) - 1000);
+    assert.ok(
+      await marketing.blogRun(settings, wednesday),
+      "written a second earlier belongs to last week",
+    );
   }
 });
 

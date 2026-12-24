@@ -1,14 +1,28 @@
 import type { LegalDoc } from "@/data/legal";
+import { DEFAULT_SETTINGS } from "@/lib/growth/settings";
+
+/** A period in the words people use for it: 30 days, 12 months, 2 years. */
+function period(days: number): string {
+  if (days >= 730 && days % 365 === 0) return `${days / 365} years`;
+  if (days === 365) return "12 months";
+  return `${days} days`;
+}
+
+/**
+ * The periods the system starts with. The page is built without the database, so it cannot follow a change made in the
+ * panel: Settings says there that this text has to be changed too.
+ */
+const { neverContactedDays, noResponseDays, answeredDays, traceDays } = DEFAULT_SETTINGS.retention;
 
 /**
  * What we tell the business contacts we write to (Article 14 of the GDPR). It describes what the growth system does,
- * so it changes when that changes: the periods are settings.retention, and what is held is the contacts table.
+ * so it changes when that changes: what is held is the contacts table, and what is erased when is in retention.ts.
  */
 export const PROSPECT_NOTICE: LegalDoc = {
   title: "How we handle business contact details",
   summary:
     "What Linwerk records about the business contacts it writes to, where the details come from, and how to stop it.",
-  updated: "23 December 2026",
+  updated: "24 December 2026",
   body: [
     "This page is for people we contact, or may contact, because of their work. You did not give us your details yourself, so here is what we hold, why, and how to make us stop.",
     { h: "You can stop this at any time" },
@@ -23,26 +37,39 @@ export const PROSPECT_NOTICE: LegalDoc = {
         "A link to your public professional profile, if we found one.",
         "The public page where we found your email address.",
         "The messages between us, and short work notes about them.",
+        "The work records of our AI system, which can mention any of these.",
       ],
     },
     "We do not look for private addresses, phone numbers or anything about your life outside work.",
     { h: "Where we found your details" },
-    "On your company’s own website and in public professional sources. We never buy contact lists. Our emails to people in Europe and the UK say where we found the address. If yours does not, ask us and we will tell you.",
+    "On your company’s own website and in public professional sources. We may also use an address finder: a service that looks up the work email address for a name and a company, and tells us the public page it found it on. A colleague of yours may have given us your name or address when they answered us. We never buy contact lists. Our emails to people in Europe and the UK say where we found the address. If yours does not, ask us and we will tell you.",
     { h: "Why we use them, and our legal basis" },
     "We use your details to offer our engineering services to companies that are likely to need them, and to answer you if you reply.",
     "The legal basis is our legitimate interest in finding clients (Article 6(1)(f) of the GDPR and of the UK GDPR). We weighed it against your interests: we use only work details that were already public, write only about your company’s work, send few messages and stop when you ask.",
     { h: "How long we keep them" },
     {
       list: [
-        "If we never write to you: we erase your details 30 days after we recorded them.",
-        "If we write and you do not answer: we erase them 12 months after our last message.",
-        "If you answer: we keep them while we are in contact, or until you ask us to erase them.",
-        "If you object: we keep your email address on a list of people we must not contact, for as long as we send emails like these. We use that list for nothing else.",
+        `If we never write to you: we erase your details ${period(neverContactedDays)} after we recorded them.`,
+        `If we write and you do not answer: we erase them ${period(noResponseDays)} after our last message.`,
+        `If you answer: we erase them ${period(answeredDays)} after the last message between us.`,
+        `If you object: we stop writing to you, and we erase your details ${period(noResponseDays)} after the last message between us, or sooner if you ask. Your email address stays on a list of people we must not contact, also after we have erased everything else. We use that list for nothing else.`,
       ],
     },
-    "After we erase your details, we keep the text of the emails we sent, without your address. The greeting may still show your first name.",
+    "Erasing covers your name, your role, your address, the link to your profile, the messages between us and our notes about you.",
+    "We keep your details longer in these cases:",
+    {
+      list: [
+        "Something about you is still waiting for one of us, such as a question you asked.",
+        "You answered and your company is our client.",
+        "You asked us to come back to you later. We then keep your details until that date has passed.",
+      ],
+    },
+    `The work records of our AI system are deleted after ${period(traceDays)}. If we erase your details before that, we take your name, your address and the link to your profile out of these records too.`,
+    `If a colleague gave us your name or address, it stays in their message and in our note about it. We erase both together with your colleague’s details, or ${period(answeredDays)} after the message if it came from a shared address of your company.`,
+    "A shared address of a company, such as info@, is not erased, because it does not belong to one person.",
+    "The erasing runs by itself once a day. While we have paused our system it waits, and it catches up when the system runs again. It does not reach the copies of messages in our own mailboxes. If you ask us to erase your details, tell us if you want those deleted as well.",
     { h: "Who receives them" },
-    "Companies that work for us: the providers of our email, of our website and database hosting, and of the AI system described below. They may use your details only to provide their service to us. We also give details to authorities where the law requires it. We do not sell them.",
+    "Companies that work for us: the providers of our email, of our website and database hosting, and of the AI system described below. If we use an address finder, it receives your name and your company’s web address. These companies may use your details only to provide their service to us. We also give details to authorities where the law requires it. We do not sell them.",
     { h: "Outside your country" },
     "We are in Georgia, which is outside the European Economic Area and the UK, so your details are used there. Some of our providers may handle them in other countries as well. When we pass them on, we use the safeguards the law requires, such as standard contractual clauses. Write to us if you want to know more about them.",
     { h: "How we use AI" },

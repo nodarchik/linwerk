@@ -179,6 +179,17 @@ export function publishedPost(slug: string) {
   );
 }
 
+/** The addresses and titles of the articles that went out since a moment, without the demo's. */
+export function articlesPublishedSince(since: Date) {
+  return q<{ slug: string; title: string }>(
+    `select slug, title from growth.content
+     where channel = 'blog' and status = 'published' and slug is not null and published_at >= $1
+       and author is distinct from $2
+     order by published_at, id`,
+    [since, DEMO_AUTHOR],
+  );
+}
+
 export async function setMetrics(id: number, metrics: Record<string, number>) {
   await q(`update growth.content set metrics = $2::jsonb, updated_at = now() where id = $1`, [
     id,

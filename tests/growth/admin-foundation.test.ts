@@ -498,7 +498,8 @@ test("the overview works on an empty database and counts what happened", async (
   const empty = await overview(settings, 7);
   assert.deepEqual(
     empty.needs.map((n) => n.key),
-    ["messages", "learning"],
+    ["scheduler", "messages", "learning"],
+    "a scheduler that has never called is not nothing",
   );
   assert.equal(empty.daily.length, 7);
   assert.equal(empty.tickLate, true);
@@ -530,7 +531,7 @@ test("the overview works on an empty database and counts what happened", async (
   const full = await overview(settings, 7);
   assert.deepEqual(
     full.needs.map((n) => n.key),
-    ["messages", "learning", "failed", "runs"],
+    ["scheduler", "messages", "learning", "failed", "runs"],
   );
   assert.deepEqual([full.now.sent, full.rehearsed, full.now.companies], [1, 1, 1]);
   assert.equal(full.daily.at(-1)!.sent, 1, "the chart and the tile count the same days");

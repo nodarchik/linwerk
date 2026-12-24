@@ -5,24 +5,53 @@ import {
   loadDemoAction,
 } from "@/app/(admin)/admin/(panel)/pipeline/actions";
 import { ActionForm, SubmitButton } from "@/components/admin/action-form";
-import starterProspects from "@/data/growth/starter-prospects.json";
-import { count } from "@/lib/admin/format";
+import { plural } from "@/lib/admin/format";
+import { closedCount, closedList } from "@/lib/server/growth/admin/pipeline";
+import type { starterPreview } from "@/lib/server/growth/seed";
 import { Progress, Result } from "./progress";
 
 /* Where companies come from besides the scout. Each action says first what it will do. */
 
 const FORM = "max-w-72 gap-1.5";
 
-export function ImportButton({ primary = false }: { primary?: boolean }) {
-  const companies = count(starterProspects.length);
+export function ImportButton({
+  preview: { take, known, closed },
+  primary = false,
+}: {
+  preview: Awaited<ReturnType<typeof starterPreview>>;
+  primary?: boolean;
+}) {
+  const out = closedCount(closed);
   return (
     <ActionForm action={importStarterAction} className={FORM}>
       <SubmitButton
         variant={primary ? "default" : "outline"}
         size="sm"
         confirm={{
-          title: `Import the ${companies} starter companies?`,
-          description: `These are real companies, researched by hand, without any people. The scout scores them and looks for contacts on its next runs. Companies already researched or on the do-not-contact list are skipped.`,
+          title: take
+            ? `Import ${plural(take, "starter company", "starter companies")}?`
+            : "Import the starter list again?",
+          description: (
+            <div className="flex flex-col gap-2">
+              <p>
+                {take
+                  ? `${plural(take, "company", "companies")} will be added: real ones, researched by hand, without any people. The scout scores them and looks for contacts on its next runs.`
+                  : "It holds no company that is new here and may be written to."}
+              </p>
+              {known > 0 && (
+                <p>
+                  {plural(known, "company is", "companies are")} on record already. Those the scout
+                  has not researched yet are brought up to date, and the rest stay as they are.
+                </p>
+              )}
+              {out > 0 && (
+                <p>
+                  {plural(out, "company is", "companies are")} left out because nobody in their
+                  country may be emailed under the present settings: {closedList(closed)}.
+                </p>
+              )}
+            </div>
+          ),
           label: "Import companies",
         }}
       >

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import type { ReactElement, ReactNode } from "react";
 import { ARTICLES } from "@/data/articles";
@@ -45,6 +46,15 @@ const links = (tree: ReactNode) =>
     .filter((el) => el.type === Link)
     .map((el) => [el.props.href, text(el.props.children).trim()]);
 
+/** The articles whose cards a tree shows, in order. */
+const cards = async (tree: ReactNode) => {
+  const { ArticleCard } = await import("@/components/blog/ArticleCard");
+  return elements(tree)
+    .filter((el) => el.type === ArticleCard)
+    .map((el) => el.props as unknown as Parameters<typeof ArticleCard>[0])
+    .map((props) => links(ArticleCard(props))[0][0]);
+};
+
 const outward = (tree: ReactNode) =>
   elements(tree)
     .filter((el) => el.type === "a")
@@ -87,12 +97,14 @@ async function publish(slug: string, sources: ContentSource[]) {
   await markPublished(item.id);
 }
 
+const page = () => import("@/app/(site)/blog/[slug]/page");
+const props = (slug: string) => ({
+  params: Promise.resolve({ slug }),
+  searchParams: Promise.resolve({}),
+});
+
 async function open(slug: string) {
-  const page = await import("@/app/(site)/blog/[slug]/page");
-  const tree = await page.default({
-    params: Promise.resolve({ slug }),
-    searchParams: Promise.resolve({}),
-  });
+  const tree = await (await page()).default(props(slug));
   const ArticleView = await view();
   const shown = elements(tree).find((el) => el.type === ArticleView);
   assert.ok(shown, "the page renders the article");
@@ -104,10 +116,12 @@ test("the footer, the home page's Blog section and the breadcrumb lead to /blog"
   const { Blog } = await import("@/components/sections/home/Blog");
   const ArticleView = await view();
   assert.ok(links(SiteFooter()).some(([href, label]) => href === "/blog" && label === "Blog"));
-  assert.deepEqual(
-    links(Blog()).map(([href]) => href),
-    ["/blog", "/blog/agency-launch", "/blog/why-going-digital-is-hard"],
-  );
+  const section = await Blog();
+  assert.deepEqual(links(section), [["/blog", "All articles"]]);
+  assert.deepEqual(await cards(section), [
+    "/blog/why-going-digital-is-hard",
+    "/blog/agency-launch",
+  ]);
   const crumbs = links(ArticleView({ article: ARTICLES[0], next: ARTICLES[1] }));
   assert.deepEqual(crumbs.slice(0, 2), [
     ["/", "Home"],
@@ -168,4 +182,83 @@ test("an article that does not exist is not found, and a failing database is an 
   } finally {
     await q("alter table growth.content_gone rename to content");
   }
+});
+
+test("the home page shows the two newest articles, and opens when the database fails", async (t) => {
+  const { Blog } = await import("@/components/sections/home/Blog");
+  t.mock.method(console, "warn", () => {});
+  await q("delete from growth.content");
+  await publish("first-one", []);
+  await publish("second-one", []);
+  await q("update growth.content set published_at = '2026-12-01' where slug = 'first-one'");
+  await q("update growth.content set published_at = '2026-12-08' where slug = 'second-one'");
+  assert.deepEqual(await cards(await Blog()), ["/blog/second-one", "/blog/first-one"]);
+  await q("alter table growth.content rename to content_gone");
+  try {
+    assert.equal((await cards(await Blog())).length, 2);
+  } finally {
+    await q("alter table growth.content_gone rename to content");
+  }
+  const home = readFileSync("src/app/(site)/page.tsx", "utf8");
+  assert.match(home, /^export const revalidate = 3600;$/m, "so that such a page corrects itself");
+});
+
+test("a shared article shows its own title, summary, picture and date", async () => {
+  const { generateMetadata } = await page();
+  await publish("shared", []);
+  await q(
+    `update growth.content set summary = 'The summary of this one.', img = '/blog/going-digital.webp',
+       published_at = '2026-12-01T10:00:00Z' where slug = 'shared'`,
+  );
+  const { title, description, openGraph, twitter, alternates } = await generateMetadata(
+    props("shared"),
+  );
+  const own = { title: "Synthetic article shared", description: "The summary of this one." };
+  assert.deepEqual({ title, description }, own);
+  const images = [{ url: "/blog/going-digital.jpg", width: 1200, height: 600, alt: own.title }];
+  assert.deepEqual(openGraph, {
+    ...own,
+    type: "article",
+    siteName: "Linwerk",
+    url: "/blog/shared",
+    images,
+    publishedTime: "2026-12-01T10:00:00.000Z",
+  });
+  assert.deepEqual(twitter, { ...own, card: "summary_large_image", images });
+  assert.equal(alternates?.canonical, "/blog/shared");
+
+  const builtIn = await generateMetadata(props(ARTICLES[0].slug));
+  assert.equal(builtIn.openGraph?.description, ARTICLES[0].summary);
+  assert.equal(
+    (builtIn.openGraph as { publishedTime?: string }).publishedTime,
+    "2026-11-03T00:00:00.000Z",
+  );
+});
+
+test("the picture of every cover exists, and no other page announces the general text as its own", async () => {
+  const { shareImage, siteMetadata } = await import("@/app/site-metadata");
+  for (const { img } of ARTICLES) {
+    const { url } = shareImage(img, "");
+    assert.match(url, /\.jpg$/);
+    assert.ok(existsSync(`public${url}`), url);
+  }
+  assert.ok(existsSync(`public${shareImage("/blog/unknown.webp", "").url}`));
+  // Next fills both in from the description of the page, but only where the site has not set one.
+  assert.ok(siteMetadata.description);
+  assert.equal(siteMetadata.openGraph?.description, undefined);
+  assert.equal(siteMetadata.twitter?.description, undefined);
+});
+
+test("an address no article can have is not found without a query, and its tab says so", async () => {
+  const { generateMetadata } = await page();
+  await q("alter table growth.content rename to content_gone");
+  try {
+    for (const slug of ["x\0y", "\0", "Capital", "a b", "a--b", "-a", "", "a/b", "a".repeat(71)]) {
+      await assert.rejects(open(slug), /NOT_FOUND/, JSON.stringify(slug));
+      assert.deepEqual(await generateMetadata(props(slug)), { title: "Page not found" });
+    }
+  } finally {
+    await q("alter table growth.content_gone rename to content");
+  }
+  assert.deepEqual(await generateMetadata(props("well-formed")), { title: "Page not found" });
 });

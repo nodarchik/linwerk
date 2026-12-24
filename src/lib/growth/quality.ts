@@ -10,46 +10,186 @@ import type { ArticleBlock, GuardVerdict } from "./types";
 /** Thousands, millions and billions as they are written behind a number: 20k, 1.5M, 3 million. */
 const MAGNITUDE = String.raw`(?:\s?(?:thousand|million|billion)|k|mn?|bn?)\b`;
 
-const CLAIMS: [RegExp, string][] = [
-  [/\bISO[\s/-]?(?:IEC[\s-]?)?\d{4,5}\b/gi, "a certification"],
-  [/\bSOC[\s-]?2\b/gi, "a certification"],
-  [/\bCyber Essentials\b/gi, "a certification"],
-  [/\b(?:HIPAA|GDPR|PCI[\s-]?DSS)[\s-](?:certified|compliant)\b/gi, "a compliance claim"],
-  [/\b(?:Clutch|GoodFirms)\b/gi, "an award or ranking"],
-  [
-    /\b(?:AWS|Amazon|Google Cloud|Google|GCP|Microsoft|Azure|Shopify)\s+(?:(?:certified|premier|select|gold|silver|advanced|official|authori[sz]ed|consulting|technology|services?|solutions?|tier)[\s-]+){0,3}partner(?:s|ship)?\b/gi,
+const ONES =
+  "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(
+    " ",
+  );
+const TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+const SCALES: Record<string, number> = {
+  hundred: 100,
+  dozen: 12,
+  thousand: 1e3,
+  million: 1e6,
+  billion: 1e9,
+};
+const BELOW_100 = `(?:(?:${TENS.join("|")})(?:[\\s-](?:${ONES.slice(0, 9).join("|")}))?|${ONES.join("|")})`;
+/** A number written in words: forty, forty-five, a hundred, two hundred and fifty, dozens of. Not "one" alone. */
+const IN_WORDS = String.raw`\b(?:(?:a|several|${BELOW_100})\s+(?:few\s+)?(?:hundred|dozen|thousand|million|billion)(?:\s+(?:thousand|million|billion))?(?:\s+(?:and\s+)?${BELOW_100})?|(?:hundreds|dozens|thousands|scores)\s+of|(?!one\b(?![\s-]hundred))${BELOW_100})`;
+
+/** The value of a number in words, or null when it names none ("dozens of", "several hundred"). */
+function valueOfWords(text: string): number | null {
+  let total = 0;
+  let part = 0;
+  for (const w of text.toLowerCase().match(/[a-z]+/g) ?? []) {
+    if (ONES.includes(w)) part += ONES.indexOf(w) + 1;
+    else if (TENS.includes(w)) part += (TENS.indexOf(w) + 2) * 10;
+    else if (w === "hundred" || w === "dozen") part = (part || 1) * SCALES[w];
+    else if (SCALES[w]) {
+      total += (part || 1) * SCALES[w];
+      part = 0;
+    } else if (w !== "a" && w !== "and") return null;
+  }
+  return total + part || null;
+}
+
+/**
+ * Behind "we", "our" or "Linwerk" in the same sentence, with nothing between that turns to somebody else ("your 12
+ * engineers", "teams where two developers", "we read that"). What stands there is said about Linwerk.
+ */
+const OURS = String.raw`(?<=\b(?:we|our|linwerk)\b(?:(?!\b(?:you|your|yours|they|their|its|where|that|which|who|whose|when|if|teams|companies|read|saw|see|seen|noticed|heard|understand|know)\b)[^.!?\n]){0,60})`;
+
+const TRADE = String.raw`(?:(?:senior|junior|software|full[- ]stack|back[- ]?end|front[- ]?end|mobile|in[- ]house|vetted|skilled|experienced|happy|enterprise|successful|completed|delivered|qualified|permanent|platform|cloud|data|web|devops|qa|ai|ml|go|java|kotlin|swift|python|react|node(?:\.js)?|typescript)\s+){0,3}`;
+const COUNTED = "(?:engineers|specialists|developers|experts|clients|customers|projects|countries)";
+const BADGE = String.raw`(?:ISO|SOC|HIPAA|GDPR|PCI(?:[\s-]?DSS)?)`;
+const VENDOR = "(?:AWS|Amazon|Google Cloud|Google|GCP|Microsoft|Azure|Shopify)";
+const YEARS = String.raw`(?:\d{1,2}\s?\+?|${IN_WORDS})[\s-]?years?['’]?`;
+/** One or more words that start with a capital: a company's name, or a product's. */
+const NAME = String.raw`(?<name>[A-Z][\w&’'-]*(?:\.\w+)*(?:\s+[A-Z][\w&’'-]*(?:\.\w+)*)*)`;
+
+interface ClaimPattern {
+  re: RegExp;
+  what: string;
+  /** The pattern itself makes sure that Linwerk is spoken of, so the hit counts in an article as well. */
+  ours?: boolean;
+}
+
+const claim = (source: string, what: string, o: { ours?: boolean; flags?: string } = {}) => ({
+  re: new RegExp(source, o.flags ?? "gi"),
+  what,
+  ours: o.ours,
+});
+
+const CLAIMS: ClaimPattern[] = [
+  claim(String.raw`\bISO[\s/-]?(?:IEC[\s-]?)?\d{4,5}\b`, "a certification"),
+  claim(String.raw`\bSOC[\s-]?2\b`, "a certification"),
+  claim(String.raw`\bCyber Essentials\b`, "a certification"),
+  claim(
+    String.raw`\b${BADGE}[\s-]+(?:certified|accredited|compliant|audited)\b`,
+    "a certification",
+  ),
+  claim(
+    String.raw`\b(?:certified|accredited|audited)\s+(?:to|for|under|by|against)\s+(?:the\s+)?${BADGE}\b`,
+    "a certification",
+  ),
+  claim(
+    String.raw`${OURS}\b${BADGE}[\s-]+(?:certifications?|certificates?|accreditation|compliance|audits?|reports?|standards?)\b`,
+    "a certification",
+  ),
+  claim(
+    String.raw`${OURS}\bcertified\s+(?:[\w-]+\s+){0,2}(?:agency|company|partner|team|engineers|developers|specialists)\b`,
+    "a certification",
+  ),
+  claim(
+    String.raw`${OURS}\bcompl(?:y|ies|iant)\s+with\s+(?:the\s+)?${BADGE}\b`,
+    "a compliance claim",
+  ),
+  claim(
+    String.raw`\b(?:Clutch|GoodFirms|Good Firms|Awwwards|DesignRush|Design Rush|TechBehemoths)\b`,
+    "an award or ranking",
+  ),
+  // Only in capitals: "the manifest" is a file.
+  claim(String.raw`\bThe Manifest\b`, "an award or ranking", { flags: "g" }),
+  // Elsewhere an award may be the recipient's, which is a good reason to write to them.
+  claim(
+    String.raw`${OURS}(?:\bwon\b|\baward(?:s|ed)?\b|\bshortlisted\b|\bfinalists?\b|\bbest[- ]rated\b|\branked\b)`,
+    "an award or ranking",
+  ),
+  claim(
+    String.raw`\b${VENDOR}\s+(?:(?:certified|premier|select|gold|silver|advanced|official|authori[sz]ed|consulting|technology|services?|solutions?|tier)[\s-]+){0,3}partner(?:s|ship)?\b`,
     "a partnership",
-  ],
-  [
-    /\b(?:LVMH|Bulgari|Dior|Hennessy|Louis Vuitton|Mo[eë]t|Sephora|TAG Heuer|Tiffany)\b/gi,
+  ),
+  claim(
+    String.raw`${OURS}\bpartner(?:s|ed|ing|ships?)?\s+(?:of|with|at)\s+(?:${VENDOR}|Meta|Oracle|SAP|Salesforce)\b`,
+    "a partnership",
+  ),
+  claim(
+    String.raw`\b(?:LVMH|Bulgari|Dior|Hennessy|Louis Vuitton|Mo[eë]t|Sephora|TAG Heuer|Tiffany)\b`,
     "a client name",
-  ],
-  [
-    new RegExp(
-      String.raw`\b\d[\d,.]*(?:${MAGNITUDE})?\s?\+?\s?(?:(?:senior|software|full[- ]stack|back[- ]?end|front[- ]?end|mobile|in[- ]house|vetted|skilled|experienced|happy|enterprise|successful|completed|delivered)\s+){0,3}(?:engineers|specialists|developers|experts|clients|customers|projects|countries)\b`,
-      "gi",
-    ),
+  ),
+  claim(
+    String.raw`\bour\s+(?:[\w-]+\s+){0,2}(?:clients|customers)\s+(?:include|range from|such as|like)\b`,
+    "a statement about clients",
+  ),
+  claim(
+    String.raw`\b(?:(?:among|one of) our (?:clients|customers)|(?:clients|customers) of ours)\b`,
+    "a statement about clients",
+  ),
+  claim(
+    String.raw`\b(?:[Ww]e|Linwerk)(?:['’]ve| have| has| had)?(?: also| already| currently| previously| recently| \w+ly)?\s+(?:work|works|worked|working|partnered)\s+(?:with|for|at)\s+${NAME}`,
+    "a client name",
+    { flags: "g" },
+  ),
+  claim(
+    String.raw`\b(?:[Ww]e|Linwerk)\b[^.!?\n]{0,30}?\b(?:built|rebuilt|delivered|shipped|migrated|designed|developed|launched)\b[^.!?\n]{0,60}?\bfor\s+${NAME}`,
+    "a client name",
+    { flags: "g" },
+  ),
+  claim(
+    String.raw`(?<=\b(?:[Ww]e|[Oo]ur|Linwerk)\b(?:(?!\byour?\b)[^.!?\n]){0,40})\b(?:offices?|branch|branches|subsidiary|subsidiaries|entity|headquartered|based)\s+in\s+${NAME}`,
+    "a location",
+    { flags: "g" },
+  ),
+  claim(String.raw`\b[Oo]ur\s+${NAME}\s+(?:office|branch|subsidiary)\b`, "a location", {
+    flags: "g",
+  }),
+  claim(String.raw`\b\d[\d,.]*(?:${MAGNITUDE})?\s?\+?\s?${TRADE}${COUNTED}\b`, "a company figure"),
+  // In words a small number is ordinary advice ("a team of two engineers"), so it counts only when it is about us.
+  claim(String.raw`${OURS}${IN_WORDS}\s+${TRADE}${COUNTED}\b`, "a company figure", { ours: true }),
+  claim(
+    String.raw`${OURS}(?:\b\d[\d,.]*\s?\+?|${IN_WORDS})\s+(?:people|staff|employees|colleagues|offices)\b`,
     "a company figure",
-  ],
-  [
-    /\b\d[\d,.]*\+?[\s-](?:person|strong|engineer)[\s-](?:team|company|firm)\b/gi,
+    { ours: true },
+  ),
+  claim(
+    String.raw`\b\d[\d,.]*\+?[\s-](?:person|strong|engineer)[\s-](?:team|company|firm)\b`,
     "a company figure",
-  ],
-  [/\bteam of (?:over |more than |about )?\d[\d,.]*\+?/gi, "a company figure"],
-  [/\b\d{1,3}(?:\.\d+)?\s?(?:%|percent\b|per cent\b)/gi, "a percentage"],
-  [
-    /\b\d{1,2}\s?\+?[\s-]?years?['’]?[\s-](?:of\s+)?(?:\w+\s+)?(?:experience|in (?:business|the (?:industry|market)))\b/gi,
+  ),
+  claim(
+    String.raw`${OURS}${IN_WORDS}[\s-](?:person|strong|engineer)[\s-](?:team|company|firm)\b`,
+    "a company figure",
+    { ours: true },
+  ),
+  claim(String.raw`\bteam of (?:over |more than |about )?\d[\d,.]*\+?`, "a company figure"),
+  claim(String.raw`${OURS}team of (?:over |more than |about )?${IN_WORDS}\b`, "a company figure", {
+    ours: true,
+  }),
+  claim(
+    String.raw`(?:\b\d[\d,.]*\s?\+?|${IN_WORDS})\s+(?:of our\s+)?${TRADE}(?:engineers|developers|specialists)\s+(?:(?:are|is)\s+)?(?:(?:now|currently|already)\s+)?(?:free|available|(?:could|can)\s+start|ready to start)\b`,
+    "a promise of availability",
+    { ours: true },
+  ),
+  claim(
+    String.raw`(?:\b\d{1,3}(?:\.\d+)?|${IN_WORDS})\s?(?:%|percent\b|per cent\b)`,
+    "a percentage",
+  ),
+  claim(
+    String.raw`(?:\b\d{1,2}\s?\+?|${IN_WORDS})[\s-]?years?['’]?[\s-](?:of\s+)?(?:\w+\s+)?(?:experience|in (?:business|the (?:industry|market)))\b`,
     "a figure for years in business",
-  ],
-  [
-    /\b(?:a|two|three) decades? (?:of|in) (?:\w+\s+)?(?:experience|business)\b/gi,
+  ),
+  claim(
+    String.raw`${OURS}(?:in business|on the market|around|working|building|doing (?:this|it)|(?:built|shipped|delivered)\s+(?:[\w-]+\s+){0,2})\s*for\s+(?:over |more than |nearly |almost |about )?(?:${YEARS}|(?:a|two|three)\s+decades?)`,
     "a figure for years in business",
-  ],
-  [/\b(?:since|founded in|established in)\s+(?:19|20)\d{2}\b/gi, "a founding date"],
-  [
-    /(?:\baward[- ]winning|(?<![\w#])#\s?1\b|\bnumber one\b|\btop[- ]rated|\bmarket[- ]leading|\btrusted by|\bindustry[- ]leading)/gi,
+    { ours: true },
+  ),
+  claim(
+    String.raw`\b(?:a|two|three) decades? (?:of|in) (?:\w+\s+)?(?:experience|business)\b`,
+    "a figure for years in business",
+  ),
+  claim(String.raw`\b(?:since|founded in|established in)\s+(?:19|20)\d{2}\b`, "a founding date"),
+  claim(
+    String.raw`(?:\baward[- ]winning|(?<![\w#])#\s?1\b|\bnumber one\b|\btop[- ]rated|\bmarket[- ]leading|\btrusted by|\bindustry[- ]leading)`,
     "a superlative",
-  ],
+  ),
 ];
 
 /** The kinds of claim that are a number, which may be the other party's own number. */
@@ -60,6 +200,40 @@ const FIGURES = new Set([
   "a figure for years in business",
 ]);
 
+/**
+ * Names behind "we work with" that are no client: tools, kinds of people and places. The stack on the fact sheet is
+ * added to them.
+ */
+const NO_CLIENT = new Set(
+  `agile scrum kanban jira github gitlab bitbucket slack figma linear notion docker linux windows android ios macos
+   python rust php ruby rails laravel django vue angular svelte kafka redis mongodb mysql postgres oracle azure gcp
+   aws google cloud kubernetes node.js next.js graphql rest git ci ai ml llms llm api apis sql qa ui ux
+   ctos ceos cios coos cpos vps ctos founders saas b2b smes smbs series
+   eu uk us usa europe european american british irish french german dutch belgian swedish nordic baltic gulf emirati
+   english georgian western central eastern northern southern middle east monday tuesday wednesday thursday friday
+   the a an`
+    .split(/\s+/)
+    .filter(Boolean),
+);
+
+/** Whether a name found behind "we work with", "for" or "office in" says something other than what was looked for. */
+function harmlessName(name: string, what: string, facts: FactSheet): boolean {
+  const first = norm(name)
+    .replace(/[.,'’]+s?$/, "")
+    .split(" ")[0]
+    .replace(/[.,'’]+s?$/, "");
+  if (what === "a location") return norm(facts.location).includes(first);
+  return (
+    NO_CLIENT.has(first) ||
+    norm(facts.company) === first ||
+    facts.stack.some((s) =>
+      norm(s)
+        .split(/[\s,]+/)
+        .includes(first),
+    )
+  );
+}
+
 /** A sentence that speaks of Linwerk, so a figure in it is ours and not a fact about the market. */
 const ABOUT_US =
   /\b(?:linwerk|our (?:[\w+,.-]+ ){0,3}(?:team|company|firm|agency|bench|staff|clients?|customers?|engineers|developers|specialists|experts|projects|retention)|we(?:['’]ve| have| are| now)?(?: already)? (?:a team of|more than|over|\d|employ|serve|served|delivered|completed|shipped|built|worked|work with|count|been))/i;
@@ -69,14 +243,108 @@ const SHORTENERS =
 const TRACKING =
   /[?&](?:utm_[a-z]+|mc_eid|fbclid|gclid|msclkid|_hsenc|_hsmi|mkt_tok|li_fat_id|igshid)=/i;
 const LINK = /(?:https?:\/\/|\bwww\.)\S+/gi;
+
+/** Any address with a scheme, or a host name that a mail program may turn into a link by itself. */
+const LINK_LIKE =
+  /[a-z][a-z0-9+.-]*:\/\/[^\s<>"']+|(?<![\p{L}\p{N}@._+-])(?:\d{1,3}(?:\.\d{1,3}){3}(?=[:/])|(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+\p{L}{2,})(?![\p{L}\p{N}@_-])(?:[:/?#][^\s<>"']*)?/giu;
+/** Endings that are common in made-up and in real web addresses. A bare name with another ending is not a link. */
+const ENDINGS = new Set(
+  `com org net edu gov mil int info biz name pro mobi app dev page web site online store shop blog cloud digital tech
+   technology software systems solutions services agency company group team studio design media news live link click
+   work works tools network host website space world today email support help finance capital money bank legal law
+   health care academy education events consulting engineering ventures partners jobs careers top xyz icu vip win bid
+   club casino bet lol zone rocks monster quest sbs cfd cyou buzz rest ink
+   loan download zip mov party review science stream trade date racing cam fit fun life example test invalid`
+    .split(/\s+/)
+    .filter(Boolean),
+);
+/** Two-letter endings of files and tools. Every other pair of letters may be a country's. */
+const FILE_ENDINGS = new Set("js ts rb cs vb go db hs kt".split(" "));
+/** The same, but these are countries as well: with a path behind it, such a name is an address. */
+const FILE_OR_COUNTRY = new Set("py rs md sh pm ml".split(" "));
+/** Software that is named like a web address. */
+const DOTTED_NAMES = new Set("asp.net vb.net ado.net ml.net socket.io".split(" "));
+
+interface TextLink {
+  /** Lower case, without "www."; what stands there when it is no proper address, so that it never passes as ours. */
+  host: string;
+  /** A host name alone, without a scheme or a path. */
+  bare: boolean;
+}
+
+function linksIn(text: string): TextLink[] {
+  const out: TextLink[] = [];
+  for (const m of text.matchAll(LINK_LIKE)) {
+    const raw = m[0].replace(/[.,;:!?)\]}'"»”’]+$/u, "");
+    const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw);
+    if (!scheme) {
+      const name = raw.split(/[:/?#]/)[0];
+      const ending = name.split(".").at(-1)!;
+      const lower = ending.toLowerCase();
+      if (DOTTED_NAMES.has(name.toLowerCase()) || FILE_ENDINGS.has(lower)) continue;
+      const path = /[:/?#]./.test(raw.slice(name.length));
+      if (FILE_OR_COUNTRY.has(lower) && raw[name.length] !== "/") continue;
+      const isHost =
+        path ||
+        /^www\./i.test(name) ||
+        ENDINGS.has(lower) ||
+        // "in two weeks.No fee" is a missing space.
+        (lower.length === 2 && (ending === lower || name === name.toUpperCase()));
+      if (!isHost) continue;
+    }
+    let host = raw.toLowerCase();
+    try {
+      host = new URL(scheme ? raw : `http://${raw}`).hostname.toLowerCase() || host;
+    } catch {
+      // Kept as written.
+    }
+    out.push({
+      host: host.replace(/^www\./, "").replace(/\.$/, ""),
+      bare: !scheme && !/[:/?#]./.test(raw),
+    });
+  }
+  return out;
+}
+
+/**
+ * The hosts a text links to, each once, in lower case and without "www.". A bare name such as evil.example counts,
+ * because mail programs and the renderer of a page make it a link; an email address and Node.js do not.
+ */
+export const linkHosts = (text: string): string[] => [...new Set(linksIn(text).map((l) => l.host))];
+
+/**
+ * The hosts in a text that are neither one of `sites` (addresses or host names of our own) nor named on the fact
+ * sheet. A subdomain belongs to its site. An outsider who can bring an agent to write to us must not be able to put
+ * a link of theirs into our mail.
+ */
+export function foreignHosts(text: string, facts: FactSheet, sites: string[] = []): string[] {
+  const own = ownHosts(facts, sites);
+  return linkHosts(text).filter((h) => !isOwn(h, own));
+}
+
+const ownHosts = (facts: FactSheet, sites: string[]) =>
+  linkHosts(
+    [
+      ...sites,
+      facts.calendarUrl,
+      ...facts.approvedClaims,
+      ...facts.offers.map((o) => o.pitch),
+    ].join(" \n "),
+  );
+const isOwn = (host: string, own: string[]) =>
+  own.some((o) => host === o || host.endsWith(`.${o}`));
+
 const PLACEHOLDER =
-  /\{\{|\}\}|\[(?:first[ _]?name|last[ _]?name|name|company|title|role|signal|your|their|insert|recipient|industry|x|\.\.\.)[^\]]*\]|\{\s*(?:(?:first|last|full|company|contact)[ _]?)?(?:name|company|title|role)\s*\}|<(?:first[ _]?name|name|company)>|\blorem ipsum\b/i;
+  /\{\{|\}\}|\[(?:first[ _]?name|last[ _]?name|name|company|title|role|signal|your|their|insert|recipient|industry|erased|x|\.\.\.)[^\]]*\]|\{\s*(?:(?:first|last|full|company|contact)[ _]?)?(?:name|company|title|role)\s*\}|<(?:first[ _]?name|name|company)>|\blorem ipsum\b/i;
 /** Notes a writer leaves for later. Only in capitals: "insert" and "todo" are ordinary words. */
 const MARKERS = /\b(?:INSERT|TODO|TBD|XXX)\b/;
 const SPAM_SUBJECT =
   /\b(?:free|guarantee[ds]?|act now|limited time|urgent|risk[- ]free|winner|cash|discount|cheap|last chance)\b|\b100%|!!|\$\$/i;
 const CLICHES =
   /\b(?:in today'?s (?:fast[- ]paced|digital|ever[- ]changing)|game[- ]chang(?:er|ing)|unlock (?:the )?(?:power|potential)|delve|leverage synerg|revolutioni[sz]e|cutting[- ]edge|seamless(?:ly)?|hope this (?:email|message) finds you well|i hope you'?re doing well|quick question|touch(?:ing)? base|circle back|pick your brain)\b/i;
+
+const EARLIER_MEETING =
+  /\b(?:we|I)(?: have|['’]ve)? (?:met|spoke|spoken|talked|chatted)\b|\b(?:nice|great|good) (?:meeting|talking to|speaking (?:to|with)) you\b/i;
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ");
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -126,9 +394,7 @@ function figureOf(g: Record<string, string | undefined>): Figure {
   return {
     value: Number((Number(plain) * scale).toPrecision(12)),
     kind: money ? "money" : g.percent ? "percent" : "count",
-    currency: money
-      ? (CURRENCIES.find(([re]) => re.test(money))?.[1] ?? money.toUpperCase().slice(0, 3))
-      : null,
+    currency: money ? currencyOf(money) : null,
   };
 }
 
@@ -147,38 +413,93 @@ function figuresIn(context: string): Figure[] {
     .replace(/https?:\/\/\S+/g, " ")
     .replace(/\b((?:19|20)\d{2})-\d{2}(?:-\d{2})?/g, "$1 ")
     .replace(DAY_OF_MONTH, " ");
-  return [...text.matchAll(new RegExp(NUMBER, "giu"))]
+  const digits = [...text.matchAll(new RegExp(NUMBER, "giu"))]
     .filter((m) => !/^(?:\p{L}|\p{N}|\/\p{N})/u.test(text.slice(m.index + m[0].length)))
     .map((m) => figureOf(m.groups ?? {}));
+  const words = [...text.matchAll(WORD_FIGURE)].flatMap((m) => figureInWords(m.groups ?? {}) ?? []);
+  return [...digits, ...words];
 }
+
+const WORD_FIGURE = new RegExp(
+  String.raw`(?<words>${IN_WORDS})(?!\w)(?:\s+(?<after>${AFTER})|\s+(?<percent>percent\b|per cent\b))?`,
+  "gi",
+);
+
+/** The same for "forty dollars" or "twelve". Null when the words name no number. */
+function figureInWords(g: Record<string, string | undefined>): Figure | null {
+  const value = valueOfWords(g.words ?? "");
+  if (!value) return null;
+  return {
+    value,
+    kind: g.after ? "money" : g.percent ? "percent" : "count",
+    currency: g.after ? currencyOf(g.after) : null,
+  };
+}
+
+const currencyOf = (s: string) =>
+  CURRENCIES.find(([re]) => re.test(s))?.[1] ?? s.toUpperCase().slice(0, 3);
 
 /** Whether a number in a claim is the other party's, as their research record has it. */
 function isTheirs(hit: string, what: string, figures: Figure[]): boolean {
   if (!FIGURES.has(what)) return false;
   const groups = hit.match(new RegExp(NUMBER, "iu"))?.groups;
-  if (!groups) return false;
-  const { value } = figureOf(groups);
+  const value = groups
+    ? figureOf(groups).value
+    : valueOfWords(hit.match(new RegExp(IN_WORDS, "i"))?.[0] ?? "");
+  if (!value) return false;
   // A percentage has to be one there too: "40 open roles" does not support "40%", nor "$20M" or "20%" "20 engineers".
   const kind = what === "a percentage" ? "percent" : "count";
   return figures.some((f) => f.kind === kind && f.value === value);
 }
 
+/** "We could place two engineers in your team": the size of an offer, and no statement about how many there are. */
+const PROPOSAL =
+  /\b(?:we|linwerk)(?:['’](?:d|ll)|\s+(?:can|could|would|will|might|may|suggest|propose|recommend|send))\b[^.!?\n]*$/i;
+const FEW_PEOPLE = new RegExp(
+  `^(?:team of )?(?:${ONES.slice(1, 9).join("|")})(?:$|\\s(?!hundred|dozen|thousand|million|billion).*(?:engineers|developers|specialists|experts)$)`,
+);
+const isProposal = (text: string, at: number, hit: string) =>
+  FEW_PEOPLE.test(hit) && PROPOSAL.test(text.slice(Math.max(0, at - 120), at));
+
+/** Whether what stands at `at` is said about Linwerk, so that the same figure on their record is no excuse for it. */
+const OURS_HERE = new RegExp(OURS, "iy");
+function saidOfUs(text: string, at: number): boolean {
+  OURS_HERE.lastIndex = at;
+  return OURS_HERE.test(text);
+}
+
+interface Claim {
+  what: string;
+  ours: boolean;
+}
+
 /** Every claim in the text that the approved list does not carry, with its kind. */
-function findClaims(text: string, facts: FactSheet, context = ""): Map<string, string> {
+function findClaims(text: string, facts: FactSheet, context = ""): Map<string, Claim> {
   const approved = approvedText(facts);
   const figures = figuresIn(context);
-  const found = new Map<string, string>();
-  for (const [re, what] of CLAIMS) {
+  const found = new Map<string, Claim>();
+  for (const { re, what, ours = false } of CLAIMS) {
     for (const m of text.matchAll(re)) {
       const hit = norm(m[0]).trim();
-      if (!hasPhrase(approved, hit) && !isTheirs(hit, what, figures)) found.set(hit, what);
+      if (hasPhrase(approved, hit)) continue;
+      if (what === "a company figure" && isProposal(text, m.index, hit)) continue;
+      if (m.groups?.name && harmlessName(m.groups.name, what, facts)) continue;
+      if (isTheirs(hit, what, figures) && !saidOfUs(text, m.index)) continue;
+      found.set(hit, { what, ours: ours || (found.get(hit)?.ours ?? false) });
     }
   }
   return found;
 }
 
-const claimMessages = (found: Map<string, string>) =>
-  [...found].map(([hit, what]) => `"${hit}" is ${what} that is not on the approved fact sheet`);
+const claimMessages = (found: Map<string, Claim>) =>
+  [...found].map(([hit, { what }]) => `"${hit}" is ${what} that is not on the approved fact sheet`);
+
+/**
+ * Whether a block of checkEmailCopy is about a figure that the other side may have written first, so that an answer
+ * that repeats it can go to a person with a warning. It reads the wording of claimMessages: change both together.
+ */
+export const isEchoable = (block: string): boolean =>
+  / is a (?:company figure|percentage) that /.test(block);
 
 function forbiddenProblems(text: string, facts: FactSheet): string[] {
   const approved = approvedText(facts);
@@ -206,6 +527,11 @@ const PER = String.raw`(?:\s+(?:per|an?|each|every)\s+(?:[\w-]+\s+){0,2}?(?:(?:p
 const PRICE = new RegExp(
   `${NUMBER}(?<rate>${PER}(?:hour|hr|h|day|month|mo)s?\\b)?|(?:hourly|daily|day|monthly)\\s+rates?\\s+(?:is |are |of |at |from |starts? at |starts? from ){0,2}(?<bare>\\d[\\d.,]*\\d|\\d)`,
   "giu",
+);
+/** "Forty dollars an hour", and a rate without a currency only from twenty an hour: "one an hour" may be anything. */
+const PRICE_IN_WORDS = new RegExp(
+  String.raw`(?<words>${IN_WORDS})\s+(?<after>${AFTER})(?<rate>${PER}(?:hour|hr|day|month|mo)s?\b)?|\b(?:${TENS.join("|")}|a hundred)(?:[\s-]\w+)?(?<bare>${PER}hour\b)`,
+  "gi",
 );
 /** Words of a sentence about what something costs: an amount in it is a price, whoever else has the same figure. */
 const COSTS =
@@ -235,6 +561,15 @@ export function priceProblems(text: string, facts: FactSheet, context = ""): str
           : theirs.some((f) => f.value === figure.value && f.currency === figure.currency));
       if (!quoted) found.add(hit);
     }
+    for (const m of sentence.matchAll(PRICE_IN_WORDS)) {
+      const hit = norm(m[0]).trim();
+      const figure = figureInWords(m.groups ?? {});
+      const quoted =
+        !COSTS.test(sentence) &&
+        !m.groups?.rate &&
+        theirs.some((f) => f.value === figure?.value && f.currency === figure.currency);
+      if (!hasPhrase(approved, hit) && !quoted) found.add(hit);
+    }
   }
   return [...found].map(
     (hit) => `"${hit}" is a price or an amount that is not on the approved fact sheet`,
@@ -249,15 +584,22 @@ export function priceProblems(text: string, facts: FactSheet, context = ""): str
 function contentClaimProblems(text: string, facts: FactSheet): string[] {
   const unconfirmed = new Set(
     facts.unverifiedClaims.flatMap((c) =>
-      [...findClaims(c, facts)].filter(([, what]) => what !== "a percentage").map(([hit]) => hit),
+      [...findClaims(c, facts)]
+        .filter(([, { what }]) => what !== "a percentage")
+        .map(([hit]) => hit),
     ),
   );
-  const found = new Map<string, string>();
+  const found = new Map<string, Claim>();
   const prices: string[] = [];
   for (const sentence of text.split(/\n+|(?<=[.!?])\s+/)) {
-    for (const [hit, what] of findClaims(sentence, facts)) {
-      if (!FIGURES.has(what) || ABOUT_US.test(sentence) || unconfirmed.has(hit))
-        found.set(hit, what);
+    for (const [hit, claimed] of findClaims(sentence, facts)) {
+      if (
+        !FIGURES.has(claimed.what) ||
+        claimed.ours ||
+        ABOUT_US.test(sentence) ||
+        unconfirmed.has(hit)
+      )
+        found.set(hit, claimed);
     }
     // A market price is a fact like any other figure; one in a sentence about our costs is an offer.
     if (ABOUT_US.test(sentence) || (/\b(?:we|our)\b/i.test(sentence) && COSTS.test(sentence)))
@@ -276,6 +618,10 @@ export interface EmailDraft {
   senderName: string;
   /** Research on the recipient's company, so their own figures are not mistaken for claims. */
   context: string;
+  /** Linwerk's own sites, the only ones an email may link to besides those on the fact sheet. */
+  sites?: string[];
+  /** The recipient's company. Some are called like their address (Booking.com), and may be addressed so. */
+  companyName?: string;
 }
 
 export function lintEmail(
@@ -308,10 +654,18 @@ export function lintEmail(
     blocks.push("The body contains HTML; emails go out as plain text");
   if (unfilled(`${subject}\n${body}`)) blocks.push("An unfilled placeholder is left in the text");
 
-  const links = body.match(LINK) ?? [];
+  const own = ownHosts(facts, d.sites ?? []);
+  const theirName = norm(d.companyName ?? "");
+  const isName = (l: TextLink) => l.bare && hasPhrase(theirName, l.host);
+  const links = linksIn(body).filter((l) => !isName(l));
   if (links.length > 1)
     blocks.push(
       `${links.length} links in the body; one at most (the unsubscribe link is added for you)`,
+    );
+  const foreign = [...linksIn(subject), ...links].filter((l) => !isName(l) && !isOwn(l.host, own));
+  if (foreign.length)
+    blocks.push(
+      `Links to ${[...new Set(foreign.map((l) => l.host))].join(", ")}; an email may link only to Linwerk's own site or an address on the approved fact sheet`,
     );
   if (SHORTENERS.test(body)) blocks.push("A link shortener hides where the link goes");
   if (TRACKING.test(body)) {
@@ -330,6 +684,10 @@ export function lintEmail(
   } else if (words > 220) {
     warnings.push(`${words} words; a reply this long is rarely read to the end`);
   }
+
+  // Somebody who has written to us may have been spoken to as well, so an answer is left alone.
+  if (!reply && EARLIER_MEETING.test(body))
+    warnings.push("Speaks of an earlier meeting or talk; make sure that it took place");
 
   // "Hi Anna" or "Hi, Anna," but not "Hi, saw you are hiring".
   const greeting =

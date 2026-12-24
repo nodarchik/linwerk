@@ -5,7 +5,7 @@ import { JOB_KINDS, planFor, type PlanOptions } from "../agents/registry";
 import { hasDemoData } from "../demo";
 import { runLoop, type LoopResult } from "../llm/loop";
 import { hasModelKey, type ModelClient } from "../llm/model";
-import { finishJob, logEvent, releaseJob, retryJob } from "../store/runs";
+import { finishJob, logEvent, logJobFailed, releaseJob, retryJob } from "../store/runs";
 import { getSettings } from "../store/settings";
 
 export interface RunOptions extends PlanOptions {
@@ -88,13 +88,7 @@ export async function runJob(job: Job, o: RunOptions): Promise<JobOutcome> {
       return outcome("retry", error, run);
     }
     await finishJob(job.id, "failed", error);
-    const who = job.agent === "system" ? "System" : AGENT_LABELS[job.agent].name;
-    // The run list shows failed runs, but a job can also fail before it has one.
-    await logEvent("job.failed", `${who}: "${job.kind}" failed ${job.attempts} times. ${error}`, {
-      agent: job.agent,
-      refType: "job",
-      refId: job.id,
-    });
+    await logJobFailed(job, error);
     return outcome("failed", error, run);
   };
 

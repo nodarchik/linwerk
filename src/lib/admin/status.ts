@@ -5,6 +5,7 @@ import type {
   Contact,
   ContactStatus,
   ContentStatus,
+  Email,
   EmailStatus,
   Experiment,
   Handoff,
@@ -40,6 +41,13 @@ const email: Record<EmailStatus, Status> = {
   cancelled: s("Cancelled", "neutral"),
   bounced: s("Bounced", "danger"),
   received: s("Received", "info"),
+};
+
+/** Who approved an email. "Together" is a person's decision too, taken without reading each one. */
+const approval: Record<NonNullable<Email["approved_by"]>, Status> = {
+  person: s("Approved by a person", "success"),
+  bulk: s("Approved together with others, unread", "warning"),
+  auto: s("Approved by the checks alone", "neutral"),
 };
 
 const contact: Record<ContactStatus, Status> = {
@@ -121,11 +129,16 @@ const lesson: Record<Lesson["status"], Status> = {
   retired: s("Retired", "neutral"),
 };
 
-const playbook: Record<Playbook["status"], Status> = lesson;
+const playbook: Record<Playbook["status"], Status> = {
+  ...lesson,
+  rejected: s("Rejected", "neutral"),
+};
 
 const experiment: Record<Experiment["status"], Status> = {
+  proposed: s("Proposed", "warning"),
   running: s("Running", "info"),
   concluded: s("Concluded", "neutral"),
+  rejected: s("Rejected", "neutral"),
 };
 
 const campaign: Record<Campaign["status"], Status> = {
@@ -154,6 +167,7 @@ const sending: Record<Settings["sending"]["mode"], Status> = {
 
 export const STATUSES = {
   email,
+  approval,
   contact,
   address,
   company,

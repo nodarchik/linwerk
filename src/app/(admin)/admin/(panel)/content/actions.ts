@@ -9,8 +9,10 @@ import {
   markPostedSpec,
   promoteIdeaSpec,
   rejectSpec,
+  restoreSpec,
   saveArticleSpec,
   savePostSpec,
+  saveResultsSpec,
   unpublishArticle,
   unpublishInput,
 } from "@/lib/server/growth/admin/content";
@@ -18,6 +20,8 @@ import {
 export const approveContentAction = adminAction(approveSpec);
 export const rejectContentAction = adminAction(rejectSpec);
 export const archiveContentAction = adminAction(archiveSpec);
+export const restoreContentAction = adminAction(restoreSpec);
+export const saveResultsAction = adminAction(saveResultsSpec);
 export const markPostedAction = adminAction(markPostedSpec);
 export const saveArticleAction = adminAction(saveArticleSpec);
 export const savePostAction = adminAction(savePostSpec);

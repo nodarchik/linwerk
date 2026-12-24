@@ -7,7 +7,11 @@ import { EmptyState } from "@/components/admin/empty-state";
 import { PageHeader } from "@/components/admin/page-header";
 import { Panel } from "@/components/admin/panel";
 import { ApproachPanel } from "@/components/admin/pipeline/approach";
-import { CompanyActions } from "@/components/admin/pipeline/company-actions";
+import {
+  CompanyActions,
+  LeaveAlonePanel,
+  ResumeButton,
+} from "@/components/admin/pipeline/company-actions";
 import { ContactsPanel } from "@/components/admin/pipeline/contacts";
 import { ConversationPanel } from "@/components/admin/pipeline/conversation";
 import { HandoffsPanel } from "@/components/admin/pipeline/handoffs";
@@ -22,9 +26,12 @@ import { links } from "@/lib/admin/links";
 import { statusOf } from "@/lib/admin/status";
 import { viewHref } from "@/lib/admin/view";
 import { requireAdmin } from "@/lib/server/admin-auth";
-import { companyDetail, DNC_VIEW } from "@/lib/server/growth/admin/pipeline";
+import { companyDetail, DNC_VIEW, qualifyProblem } from "@/lib/server/growth/admin/pipeline";
 import { panelSettings } from "@/lib/server/growth/admin/shell";
 import { detailTitle } from "@/lib/server/growth/admin/title";
+
+/** "Research again" goes on after the answer, as a run that was started on the Agents page does. */
+export const maxDuration = 800;
 
 /** A row id from the address, or null. Above the column's range the query would fail instead of finding nothing. */
 function rowId(text: string): number | null {
@@ -50,8 +57,10 @@ export default async function CompanyPage({ params }: PageProps<"/admin/pipeline
   const { id } = await params;
   const [settings, detail] = await Promise.all([panelSettings(), load(id)]);
   if (!detail) notFound();
-  const { company, contacts, emails, handoffs, activity, domainBlock, blocked, stageChange } =
-    detail;
+  const { company, contacts, emails, handoffs, activity, domainBlock, blocked } = detail;
+  const { stageChange, objectors } = detail;
+  // Why nobody there may be written to at all, which is also why there is no use in more research or contacts.
+  const problem = qualifyProblem(company, domainBlock?.value ?? null, settings);
 
   return (
     <>
@@ -76,7 +85,13 @@ export default async function CompanyPage({ params }: PageProps<"/admin/pipeline
             </p>
           </div>
         }
-        actions={<CompanyActions company={company} listed={domainBlock !== null} />}
+        actions={
+          <CompanyActions
+            company={company}
+            problem={problem}
+            minFitScore={settings.scout.minFitScore}
+          />
+        }
       />
 
       {domainBlock && (
@@ -92,22 +107,35 @@ export default async function CompanyPage({ params }: PageProps<"/admin/pipeline
           Nothing is sent to anyone at this company. Added <Time at={domainBlock.created_at} />.
         </Banner>
       )}
+      {company.outreach_stopped_at && (
+        <Banner
+          tone="warning"
+          title={`Outreach to ${company.name} is stopped`}
+          actions={<ResumeButton company={company} objectors={objectors} />}
+        >
+          Since <Time at={company.outreach_stopped_at} />
+          {company.outreach_stopped_reason && `: ${company.outreach_stopped_reason}`}. Nobody there
+          is written to first; an answer to someone who wrote to us still goes out.
+        </Banner>
+      )}
       {stageChange && stageChange.stage === company.stage && (
         <p className="max-w-prose text-sm text-muted-foreground wrap-anywhere">
           {stageChange.reopened
             ? "Put back"
             : `Marked ${statusOf("company", company.stage).label.toLowerCase()}`}{" "}
-          <Time at={stageChange.at} />: {stageChange.reason}
+          <Time at={stageChange.at} />
+          {stageChange.reason && `: ${stageChange.reason}`}
         </p>
       )}
 
       {/* One column on a phone, in this order. On a wide screen the rules and the record stand beside the rest; the
           second row takes up their height, so no gap opens under the research. */}
       <div className="grid items-start gap-3 lg:grid-cols-3 lg:grid-rows-[auto_1fr]">
-        <ResearchPanel company={company} />
+        <ResearchPanel company={company} open={problem === null} />
         <div className="flex min-w-0 flex-col gap-3 lg:col-start-3 lg:row-span-2 lg:row-start-1">
           <ApproachPanel company={company} settings={settings} />
           <FactsPanel company={company} settings={settings} />
+          <LeaveAlonePanel company={company} listed={domainBlock !== null} />
         </div>
         <div className="flex min-w-0 flex-col gap-3 lg:col-span-2">
           <ContactsPanel
@@ -115,6 +143,7 @@ export default async function CompanyPage({ params }: PageProps<"/admin/pipeline
             contacts={contacts}
             blocked={blocked}
             settings={settings}
+            open={problem === null}
           />
           <ConversationPanel emails={emails} contacts={contacts} />
           <HandoffsPanel handoffs={handoffs} />

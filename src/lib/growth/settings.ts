@@ -61,6 +61,8 @@ export interface ModelPrice {
   output: number;
   cacheRead: number;
   cacheWrite: number;
+  /** The dearer rate card of a model whose price depends on the prompt: it applies above `tokens` of prompt. */
+  above?: { tokens: number; input: number; output: number; cacheRead: number; cacheWrite: number };
 }
 
 export interface Settings {
@@ -85,6 +87,11 @@ export interface Settings {
      * person approved. always: every email. never: none, a choice to take to a lawyer first.
      */
     aiDisclosure: "auto_only" | "always" | "never";
+    /**
+     * The sentence in the footer of first emails and follow-ups that says the message is commercial; {company} stands
+     * for the company's name. Empty leaves it out. Answers to people who wrote to us never carry it.
+     */
+    commercialLine: string;
   };
   sending: {
     /** off: approved emails wait. dry_run: they are marked sent without leaving (for a rehearsal). live: they go out. */
@@ -94,7 +101,7 @@ export interface Settings {
     /** The cap of the first week; it grows by warmupWeeklyStep each week until dailyCapPerMailbox. */
     warmupStartCap: number;
     warmupWeeklyStep: number;
-    /** ISO date the first live send happened; set by the system. */
+    /** ISO date before which no mailbox begins its warm-up. Each mailbox counts from its own first live send. */
     warmupStartedAt: string | null;
     maxPerCompanyDomainPerDay: number;
     /** Hours of the recipient's local day between which an email may arrive. */
@@ -149,8 +156,15 @@ export interface Settings {
   retention: {
     /** Days after a person was stored, when nobody has written to them. */
     neverContactedDays: number;
-    /** Days after the last message to a person who never answered. Below 60 it counts as 60: opt-out links must work. */
+    /**
+     * Days after the last message with a person who never answered, or who objected. Below 60 it counts as 60, because
+     * opt-out links must work that long.
+     */
     noResponseDays: number;
+    /** Days after the last message with a person who answered and with whom nothing is open. */
+    answeredDays: number;
+    /** Days the agents' work records are kept in full: steps, the text of runs, finished jobs and events. */
+    traceDays: number;
   };
   facts: FactSheet;
   prices: Record<string, ModelPrice>;
@@ -164,6 +178,10 @@ const agent = (autonomy: Autonomy = "review"): AgentSettings => ({
   effort: null,
 });
 
+/**
+ * An angle is what the writer leads with, so it may only use what the fact sheet below states: the approved claims,
+ * the offers and the stack. The reviewer refuses anything else, and a draft that follows its own angle is blocked.
+ */
 export const DEFAULT_SEGMENTS: Segment[] = [
   {
     key: "scaleup-hiring",
@@ -198,7 +216,7 @@ export const DEFAULT_SEGMENTS: Segment[] = [
       "Case studies in a stack Linwerk works in",
     ],
     angle:
-      "White-label senior engineers who work under the agency's management and process, so it can say yes to the next project without hiring ahead of revenue.",
+      "Vetted senior engineers who work under the agency's own management, with matched CVs in two business days and no recruitment fee, so it can say yes to the next project without hiring ahead of revenue.",
   },
   {
     key: "midmarket-modernisation",
@@ -232,16 +250,17 @@ export const DEFAULT_SEGMENTS: Segment[] = [
       "A leader writing publicly about evaluation, cost or reliability of AI features",
     ],
     angle:
-      "Senior engineers who build with AI every day, placed in the team or delivering the feature end to end.",
+      "The AI feature built end to end: discovery of one to two weeks, then a fixed-price or time-and-materials build with a 90-day warranty after launch, on a stack that includes PyTorch, LLMs and agents. Or a code audit first, with a written report in two weeks after the repository is shared.",
   },
   {
     key: "gulf-digital",
     name: "Gulf companies in digital programmes",
     enabled: true,
     offer: "delivery",
+    // Which Gulf countries may be emailed is decided in compliance-rules.ts; the description has to agree with it.
     regions: ["MENA"],
     description:
-      "Companies in the UAE, Saudi Arabia and Qatar (fintech, e-commerce, logistics, real estate, government-linked) running digital programmes on tight national timelines, close to Tbilisi's time zone.",
+      "Companies in the United Arab Emirates and Bahrain (fintech, e-commerce, logistics, real estate, government-linked) running digital programmes on tight national timelines, close to Tbilisi's time zone. They are written to at the general mailbox they publish. Saudi Arabia and Qatar are closed to unsolicited email: a company there can only be reached by a LinkedIn note that a teammate sends, and only while named contacts are switched on.",
     titles: ["CTO", "Chief Digital Officer", "Head of IT", "Head of Engineering", "Founder"],
     signals: [
       "A new platform, app or licence announced",
@@ -249,7 +268,7 @@ export const DEFAULT_SEGMENTS: Segment[] = [
       "Engineering roles open for weeks",
     ],
     angle:
-      "A senior team in a neighbouring time zone (UTC+4, the same as the UAE) that can start in two weeks.",
+      "A team in Tbilisi, at UTC+4 like the UAE, that plans, builds and runs the whole product: a quote within two business days, discovery of one to two weeks, and a 90-day warranty after launch.",
   },
 ];
 
@@ -301,6 +320,7 @@ export const DEFAULT_SETTINGS: Settings = {
     postalAddress: "",
     website: "https://linwerk.com",
     aiDisclosure: "auto_only",
+    commercialLine: "This is a business enquiry from {company}; you can opt out below.",
   },
   sending: {
     mode: "off",
@@ -333,7 +353,7 @@ export const DEFAULT_SETTINGS: Settings = {
     linkedinVoice: "the Linwerk company page",
   },
   report: { hour: 8, email: true, recipients: [] },
-  retention: { neverContactedDays: 30, noResponseDays: 365 },
+  retention: { neverContactedDays: 30, noResponseDays: 365, answeredDays: 730, traceDays: 90 },
   facts: {
     company: "Linwerk",
     oneLiner:
@@ -379,6 +399,8 @@ export const DEFAULT_SETTINGS: Settings = {
       "ISO 27001, SOC 2 Type II, ISO 9001 and Cyber Essentials certifications",
       "AWS, Google Cloud, Microsoft and Shopify partnerships",
       "Clutch and GoodFirms awards",
+      "Awwwards",
+      "The Manifest",
       "Work for LVMH group brands (Bulgari, Dior, Hennessy, Louis Vuitton, Moët & Chandon, Sephora, TAG Heuer, Tiffany & Co.)",
     ],
     forbiddenTerms: [
@@ -407,8 +429,17 @@ export const DEFAULT_SETTINGS: Settings = {
     "claude-fable-5-2": { input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 },
     "claude-opus-5-6": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
     "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+    // Never chosen here, but the API may answer with one of these two when the model asked for declines.
+    "claude-opus-5": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
+    "claude-opus-4-8": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
     "claude-sonnet-5-6": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-    "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+    "claude-haiku-5-5": {
+      input: 0.1,
+      output: 0.5,
+      cacheRead: 0.01,
+      cacheWrite: 0.125,
+      above: { tokens: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 },
+    },
   },
   webSearchUsdPer1000: 10,
 };

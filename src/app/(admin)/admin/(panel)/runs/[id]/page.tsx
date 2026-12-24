@@ -21,7 +21,7 @@ import { count, duration, plural, usd } from "@/lib/admin/format";
 import { links } from "@/lib/admin/links";
 import type { Run } from "@/lib/growth/types";
 import { requireAdmin } from "@/lib/server/admin-auth";
-import { kindLabel, runTrace, triggerLabel } from "@/lib/server/growth/admin/agents";
+import { effortOf, kindLabel, runTrace, triggerLabel } from "@/lib/server/growth/admin/agents";
 import { panelSettings } from "@/lib/server/growth/admin/shell";
 import { detailTitle } from "@/lib/server/growth/admin/title";
 
@@ -139,8 +139,7 @@ export default async function RunPage({ params }: PageProps<"/admin/runs/[id]">)
             { label: "Why it ended", value: WHY_ENDED[run.status] },
             { label: "Cost", value: usd(run.cost_usd) },
             { label: "Model", value: run.model },
-            // A run does not record the effort it was given, and today's setting may not be that one.
-            { label: "Effort", value: "Not recorded" },
+            { label: "Effort", value: effortOf(run) },
             { label: "Turns", value: count(run.turns) },
             { label: "Tokens in", value: count(run.input_tokens) },
             { label: "Tokens out", value: count(run.output_tokens) },

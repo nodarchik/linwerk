@@ -62,7 +62,10 @@ export async function Playbooks({ choice }: { choice: PlaybookChoice }) {
   const { agent, active, versions, proposed } = shown;
   const name = agentName(agent);
   const next = (versions[0]?.version ?? 0) + 1;
-  const old = versions.find((v) => v.version === choice.version && v.status === "retired");
+  // A rejected version may be read like an earlier one, but not put in force.
+  const old = versions.find(
+    (v) => v.version === choice.version && (v.status === "retired" || v.status === "rejected"),
+  );
 
   return (
     <>
@@ -79,7 +82,7 @@ export async function Playbooks({ choice }: { choice: PlaybookChoice }) {
               <Button asChild variant="ghost" size="sm">
                 <Link href={hrefFor(agent)}>Close</Link>
               </Button>
-              <Activate playbook={old} active={active} />
+              {old.status === "retired" && <Activate playbook={old} active={active} />}
             </>
           }
         >
@@ -247,7 +250,7 @@ function Proposal({
               title: `Reject version ${p.version} of the ${agentName(p.agent)} playbook?`,
               description: `${
                 active ? `Version ${active.version} stays in force. ` : ""
-              }The rejected version is kept in the history.`,
+              }The rejected version is kept in the history and cannot be activated any more.`,
               label: "Reject version",
             }}
           />
@@ -337,14 +340,14 @@ function History({ shown, view }: { shown: AgentPlaybooks; view: View }) {
                 <p className="text-muted-foreground wrap-anywhere">{v.change_note}</p>
               )}
             </div>
-            {v.status === "retired" && (
+            {(v.status === "retired" || v.status === "rejected") && (
               <div className="flex flex-wrap gap-2">
                 <Button asChild variant="ghost" size="sm">
                   <Link href={hrefFor(agent, { version: v.version })}>
                     Compare<span className="sr-only"> version {v.version}</span>
                   </Link>
                 </Button>
-                <Activate playbook={v} active={active} />
+                {v.status === "retired" && <Activate playbook={v} active={active} />}
               </div>
             )}
           </li>

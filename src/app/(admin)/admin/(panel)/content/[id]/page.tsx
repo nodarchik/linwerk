@@ -5,22 +5,32 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import { Banner } from "@/components/admin/banner";
 import { ChecksPanel, SourcesPanel } from "@/components/admin/content/checks-panel";
-import { DecisionPanel } from "@/components/admin/content/decision-panel";
+import { DecisionPanel, Restore } from "@/components/admin/content/decision-panel";
 import { Editor } from "@/components/admin/content/editor";
 import { IdeaButtons } from "@/components/admin/content/idea-list";
-import { CHANNEL_LABELS, Written } from "@/components/admin/content/labels";
+import { CHANNEL_LABELS, VIEW_LABELS, Written } from "@/components/admin/content/labels";
 import { ArticlePreview, PostPreview } from "@/components/admin/content/preview";
+import { ResultsPanel } from "@/components/admin/content/results-panel";
 import { DefinitionList } from "@/components/admin/definition-list";
 import { PageHeader } from "@/components/admin/page-header";
 import { Panel } from "@/components/admin/panel";
 import { CrumbLabel } from "@/components/admin/shell/crumbs";
 import { StatusBadge } from "@/components/admin/status-badge";
+import { TextLink } from "@/components/admin/text-link";
 import { Button } from "@/components/ui/button";
-import { count } from "@/lib/admin/format";
 import { links } from "@/lib/admin/links";
-import { parseView } from "@/lib/admin/view";
+import { parseView, viewHref } from "@/lib/admin/view";
 import { requireAdmin } from "@/lib/server/admin-auth";
-import { contentDetail, EDITABLE, type ContentDetail } from "@/lib/server/growth/admin/content";
+import {
+  CONTENT_FILTERS,
+  CONTENT_SORTS,
+  contentDetail,
+  EDITABLE,
+  isIdea,
+  resultWords,
+  type ContentDetail,
+  type ContentView,
+} from "@/lib/server/growth/admin/content";
 import { detailTitle } from "@/lib/server/growth/admin/title";
 
 /** The largest number the id column holds; a longer one in the address is no piece at all. */
@@ -50,11 +60,23 @@ export default async function ContentItemPage({
   const { item } = detail;
   const path = links.contentItem(item.id);
   const editable = EDITABLE.includes(item.status);
-  const editing = editable && parseView(query, { filters: { edit: ["1"] } }).filters.edit === "1";
+  // Besides "edit", the address carries the tab, the filter and the page of the list this was opened from.
+  const view = parseView(query, {
+    filters: { ...CONTENT_FILTERS, edit: ["1"] },
+    sorts: CONTENT_SORTS,
+  });
+  const editing = editable && view.filters.edit === "1";
+  const list = (path: string, edit: string | null = null) =>
+    viewHref(path, view.params, { edit, page: view.page });
 
   return (
     <>
       <CrumbLabel>{item.title}</CrumbLabel>
+      <p className="text-sm">
+        <TextLink href={list(links.content)}>
+          Back to {VIEW_LABELS[(view.filters.view ?? "approve") as ContentView]}
+        </TextLink>
+      </p>
       <PageHeader
         title={item.title}
         description={
@@ -70,12 +92,12 @@ export default async function ContentItemPage({
           editable && (
             <Button asChild variant="outline">
               {editing ? (
-                <Link href={path}>
+                <Link href={list(path)}>
                   <ArrowLeft aria-hidden />
                   Back to preview
                 </Link>
               ) : (
-                <Link href={`${path}?edit=1`}>
+                <Link href={list(path, "1")}>
                   <PencilLine aria-hidden />
                   Edit
                 </Link>
@@ -96,7 +118,7 @@ export default async function ContentItemPage({
         </Banner>
       )}
 
-      {item.status === "idea" ? (
+      {item.status === "idea" || isIdea(item) ? (
         <Idea detail={detail} />
       ) : (
         <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,24rem)]">
@@ -114,6 +136,7 @@ export default async function ContentItemPage({
             <SourcesPanel detail={detail} />
             {/* While editing there is nothing to decide: what is on screen is not what is stored. */}
             {!editing && <DecisionPanel detail={detail} />}
+            {item.status === "published" && <ResultsPanel item={item} />}
             {!editing && <Details detail={detail} />}
           </div>
         </div>
@@ -124,9 +147,6 @@ export default async function ContentItemPage({
 
 function Details({ detail }: { detail: ContentDetail }) {
   const { item } = detail;
-  const metrics = Object.entries(item.metrics)
-    .map(([name, value]) => `${count(value)} ${name}`)
-    .join(", ");
   const items = [
     ...(item.channel === "blog"
       ? [
@@ -137,7 +157,7 @@ function Details({ detail }: { detail: ContentDetail }) {
         ]
       : [{ label: "Name of the post", value: item.title }]),
     { label: "Written as", value: item.author },
-    { label: "Results", value: metrics },
+    { label: "Results", value: resultWords(item.metrics) },
   ];
   return (
     <Panel title="Details">
@@ -149,7 +169,14 @@ function Details({ detail }: { detail: ContentDetail }) {
 function Idea({ detail }: { detail: ContentDetail }) {
   const { item } = detail;
   return (
-    <Panel title="Idea" description="The marketing agent writes the piece from this.">
+    <Panel
+      title="Idea"
+      description={
+        item.status === "idea"
+          ? "The marketing agent writes the piece from this."
+          : "Archived: it was discarded, or a piece has been written from it."
+      }
+    >
       <div className="flex flex-col gap-4">
         <DefinitionList
           items={[
@@ -157,7 +184,7 @@ function Idea({ detail }: { detail: ContentDetail }) {
             { label: "Keyword", value: item.keyword },
           ]}
         />
-        <IdeaButtons idea={item} />
+        {item.status === "idea" ? <IdeaButtons idea={item} /> : <Restore item={item} />}
       </div>
     </Panel>
   );

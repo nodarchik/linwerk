@@ -27,10 +27,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { IDLE, type ActionState, type PanelAction } from "@/lib/admin/action-state";
+import { refusalWatch } from "@/lib/admin/refusal";
 import { cn } from "@/lib/utils";
-
-/** How long a refusal must have been on screen to count as seen. */
-const SEEN_MS = 1000;
 
 interface FormContext {
   state: ActionState;
@@ -71,21 +69,20 @@ export function ActionForm({
 }) {
   const form = useRef<HTMLFormElement>(null);
   const [pressed, setPressed] = useState("");
-  const unseen = useRef("");
-  useEffect(
-    () => () => {
-      if (unseen.current) toast.error(unseen.current);
-    },
-    [],
-  );
+  const [watch] = useState(() => refusalWatch((text) => toast.error(text)));
+  useEffect(() => {
+    watch.shown();
+    return watch.gone;
+  }, [watch]);
   const [state, dispatch, pending] = useActionState(
     async (previous: ActionState, data: FormData): Promise<ActionState> => {
       let next: ActionState;
+      watch.started();
       try {
         next = await action(previous, data);
       } catch (err) {
         unstable_rethrow(err); // a redirect
-        return {
+        next = {
           status: "error",
           message:
             "The request did not go through. Check your connection, reload the page and try again.",
@@ -97,10 +94,7 @@ export function ActionForm({
         if (resetOnSuccess) form.current?.reset();
         onSuccess?.();
       }
-      if (next.status === "error" && !next.fields) {
-        unseen.current = next.message;
-        setTimeout(() => (unseen.current = ""), SEEN_MS);
-      }
+      if (next.status === "error") watch.refused(next.message, next.fields !== undefined);
       // An error that a field shows under itself is not said twice.
       const shown = (name: string) =>
         form.current?.querySelector(`[data-field="${CSS.escape(name)}"]`);

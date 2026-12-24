@@ -11,6 +11,7 @@ import {
   AGENT_WORK,
   autonomyText,
   kindLabel,
+  waitsForBudget,
   type AgentCard as Card,
   type AgentsOverview,
 } from "@/lib/server/growth/admin/agents";
@@ -27,19 +28,34 @@ export function NextSlot({
   enabled,
   next,
   still,
+  heldUntil = null,
 }: {
   agent: Card["agent"];
   enabled: boolean;
   next: Card["next"];
   still: boolean;
+  /** Today's model budget is used up: nothing new starts before this. */
+  heldUntil?: Date | null;
 }) {
   if (!enabled) return "None while it is switched off";
-  if (agent === "inbox") return "When a reply arrives";
-  if (!next) return "Nothing planned";
+  if (!next && agent !== "inbox") return "Nothing planned";
+  const held = still ? null : waitsForBudget(next?.at ?? null, heldUntil);
   return (
     <>
-      {kindLabel(agent, next.kind)}, <Time at={next.at} />
-      {still && " (paused)"}
+      {next ? (
+        <>
+          {kindLabel(agent, next.kind)}, <Time at={next.at} />
+        </>
+      ) : (
+        "When a reply arrives"
+      )}
+      {still && next && " (paused)"}
+      {held && (
+        <>
+          ; waits until <Time at={held} />, because today&apos;s model budget is used up.{" "}
+          <TextLink href={links.settings}>Change the budget</TextLink>
+        </>
+      )}
     </>
   );
 }
@@ -49,7 +65,7 @@ export function AgentCard({
   overview,
 }: {
   card: Card;
-  overview: Pick<AgentsOverview, "segments" | "toEnrich" | "stopped">;
+  overview: Pick<AgentsOverview, "segments" | "toEnrich" | "stopped" | "heldUntil">;
 }) {
   const { agent, settings, last, week } = card;
   const still = overview.stopped !== null;
@@ -88,7 +104,13 @@ export function AgentCard({
           )}
           <dt className="text-muted-foreground">Next</dt>
           <dd>
-            <NextSlot agent={agent} enabled={settings.enabled} next={card.next} still={still} />
+            <NextSlot
+              agent={agent}
+              enabled={settings.enabled}
+              next={card.next}
+              still={still}
+              heldUntil={overview.heldUntil}
+            />
           </dd>
           <dt className="text-muted-foreground">7 days</dt>
           <dd>
@@ -128,7 +150,12 @@ export function AgentCard({
       </div>
 
       <div className="flex flex-col gap-3 px-4 py-3">
-        <WorkList work={card.work} notes={card.notes} still={still} />
+        <WorkList
+          work={card.work}
+          notes={card.notes}
+          still={still}
+          heldUntil={overview.heldUntil}
+        />
         <RunButtons
           agent={agent}
           autonomy={settings.autonomy}

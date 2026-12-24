@@ -3,6 +3,9 @@ import { test } from "node:test";
 import {
   claimProblems,
   connectionNoteProblems,
+  foreignHosts,
+  isEchoable,
+  linkHosts,
   lintBlog,
   lintEmail,
   lintLinkedIn,
@@ -72,13 +75,15 @@ test("HTML, placeholders, extra links, shorteners and tracking are blocked", () 
     "{company}",
     "TODO",
     "[signal]",
+    "[erased]",
   ]) {
     assert.match(blocks({ body: body(`About ${hole}.`) }), /placeholder/, hole);
   }
   // Ordinary words that only look like a writer's notes.
   assert.equal(blocks({ body: body("We could insert a person into your todo app team.") }), "");
   assert.match(blocks({ body: body("https://a.example and www.b.example") }), /2 links/);
-  assert.equal(blocks({ body: body("Details: https://www.a.example/audit") }), "");
+  const sites = ["https://a.example"];
+  assert.equal(blocks({ body: body("Details: https://www.a.example/audit"), sites }), "");
   assert.match(blocks({ body: body("https://bit.ly/abc") }), /shortener/);
   assert.match(blocks({ body: body("https://a.example/?utm_source=mail") }), /Tracking/);
   assert.match(blocks({ body: body("https://a.example/?x=1&fbclid=abc") }), /Tracking/);
@@ -369,4 +374,172 @@ test("LinkedIn posts have limits and the same claim check", () => {
     assert.notDeepEqual(post(claim).blocks, [], claim);
   }
   assert.deepEqual(post("Teams that review code ship 20% fewer defects.").blocks, []);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Claims in other words
+
+const about = (sentence: string) => [
+  ...claimProblems(sentence, sheet),
+  ...priceProblems(sentence, sheet),
+];
+
+test("figures in words, common claims and names are caught when they are said about us", () => {
+  const unapproved = `We are ISO-certified.
+Certified to ISO standards.
+We won a Webby award last year.
+We were shortlisted for an award.
+We are listed on Awwwards.
+The Manifest named us a top company.
+We are an award winner on DesignRush.
+Our clients include Heineken and Philips.
+We have worked with Revolut.
+We built the platform for Heineken.
+We have forty engineers and a hundred clients.
+We are a team of forty engineers.
+We employ two hundred people.
+We have 150 engineers, a hundred of them senior.
+Two Go engineers are free and could start on Monday.
+Ninety-five percent of our clients stay.
+We have been in business for five years.
+We have shipped software for over ten years.
+We comply with GDPR and HIPAA.
+We are partners of AWS and Google Cloud.
+Linwerk is a certified agency.
+We have an office in Berlin.
+We are based in Berlin.
+It costs forty dollars an hour.
+Our rate is forty-five dollars an hour.
+It is forty euros an hour.
+Among our clients are Heineken and Philips.
+Heineken is one of our clients.
+Clients of ours include Heineken.
+Our ISO certificate is available on request.
+Our Berlin office is open.
+We have been doing this for a decade.
+We could offer forty engineers.
+We would bring two hundred engineers.
+We have two engineers in Kutaisi.`.split("\n");
+  for (const sentence of unapproved) {
+    assert.notDeepEqual(about(sentence), [], sentence);
+    assert.notEqual(blocks({ body: body(sentence), step: null }), "", sentence);
+  }
+});
+
+test("what is approved, ordinary or said about them is not taken for a claim", () => {
+  const fine = `We work with React and Next.js every day.
+We work with CTOs who are short of people.
+We work with European product teams.
+We are based in Tbilisi.
+I read that you have two hundred engineers.
+We read that you hired forty engineers.
+Your GDPR compliance programme was announced.
+I saw that you won a Webby award.
+A team of two engineers can do this in a month.
+We can send matched CVs within two business days.
+We work for you, not for an agency.
+We built this habit for teams that ship weekly.
+We could take on part of the platform move.
+Discovery takes one to two weeks.
+We write the plan with you in the first two weeks.
+We can start in two weeks.
+We could place two engineers in the platform team within two weeks.
+We would suggest a team of three engineers for this.
+We'd start with two senior developers.`.split("\n");
+  for (const sentence of fine) assert.deepEqual(about(sentence), [], sentence);
+});
+
+test("no default text about Linwerk trips the check: offers, approved claims and angles", () => {
+  const own = [
+    sheet.oneLiner,
+    ...sheet.approvedClaims,
+    ...sheet.offers.flatMap((o) => [o.name, o.pitch]),
+    ...DEFAULT_SETTINGS.segments.map((s) => s.angle),
+    sheet.stack.join(", "),
+  ];
+  for (const text of own) assert.deepEqual(about(text), [], text);
+  // As the one sentence of an answer that gives the facts, with nothing about the reader on record.
+  for (const text of [...sheet.approvedClaims, ...sheet.offers.map((o) => o.pitch)])
+    assert.equal(blocks({ body: body(text), step: null }), "", text);
+});
+
+test("their record excuses a figure said about them, not one said about us", () => {
+  const context = "It has forty engineers and 200 clients.";
+  assert.deepEqual(claimProblems("You have forty engineers.", sheet, context), []);
+  assert.deepEqual(claimProblems("Your 200 clients rely on it.", sheet, context), []);
+  assert.notDeepEqual(claimProblems("We have forty engineers.", sheet, context), []);
+  assert.notDeepEqual(claimProblems("We have 200 clients.", sheet, context), []);
+});
+
+test("an article may give advice with small numbers in words, but no such figure about us", () => {
+  const of = (sentence: string) =>
+    lintBlog(article({ body: [{ h: "H" }, words(600), sentence] }), sheet).blocks;
+  assert.deepEqual(of("A team of six engineers needs one lead and two reviewers."), []);
+  assert.deepEqual(of("Expect three projects to slip in the first year."), []);
+  assert.notDeepEqual(of("We have forty engineers."), []);
+  assert.notDeepEqual(of("Our clients include Heineken."), []);
+});
+
+test("only figures and percentages may be an echo of their own message", () => {
+  const [figure] = claimProblems("You have 40 engineers.", sheet);
+  const [share] = claimProblems("You grew 40%.", sheet);
+  assert.match(figure, /is a company figure that/);
+  assert.match(share, /is a percentage that/);
+  assert.ok(isEchoable(figure) && isEchoable(share));
+  for (const sentence of ["We are SOC 2 certified.", "Our clients include Nike.", "It is $40."])
+    for (const block of about(sentence)) assert.ok(!isEchoable(block), block);
+  for (const block of lintEmail(draft({ body: "x https://evil.example/a" }), sheet).blocks)
+    assert.ok(!isEchoable(block), block);
+});
+
+test("an email to somebody who has not answered is marked when it speaks of a meeting", () => {
+  const met = "We met at Web Summit last month.";
+  const warnings = (step: number | null) =>
+    lintEmail(draft({ body: body(met), step }), sheet).warnings.join();
+  assert.match(warnings(0), /earlier meeting/);
+  assert.match(warnings(1), /earlier meeting/);
+  assert.doesNotMatch(warnings(null), /earlier meeting/);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Links
+
+test("links are found with and without http, and names with a dot are none", () => {
+  const cases: [string, string[]][] = [
+    ["See calendly.com/nika and linwerk.com/x for more.", ["calendly.com", "linwerk.com"]],
+    ["EVIL.EXAMPLE.", ["evil.example"]],
+    ["[x](https://www.a.example/b).", ["a.example"]],
+    ["https://linwerk.com@evil.example/x", ["evil.example"]],
+    ["https://linwerk.com.evil.example", ["linwerk.com.evil.example"]],
+    ["//evil.example/x and evil.example:8080", ["evil.example"]],
+    ["http://1.2.3.4/x", ["1.2.3.4"]],
+    ["win at evil.club or evil.casino", ["evil.club", "evil.casino"]],
+    ["go to evil.md/x", ["evil.md"]],
+    ["Next.js, Node.js/React, D3.js, ASP.NET, README.md and main.py", []],
+    ["Write to info@acme.example.", []],
+    ["At 24/7, e.g. this, i.e. v1.2 for 1.5M in 3.5 weeks. U.S. market.", []],
+    ["It takes two weeks.No fee.", []],
+  ];
+  for (const [text, hosts] of cases) assert.deepEqual(linkHosts(text), hosts, text);
+});
+
+test("an email links only to our own site or an address on the fact sheet", () => {
+  const sites = ["https://linwerk.com", "https://www.linwerk.example"];
+  for (const step of [0, 1, null]) {
+    for (const text of ["Book at evil.example/pay", "https://linwerk.com.evil.example/a"])
+      assert.match(blocks({ body: body(text), step, sites }), /Links to [\w.]*evil\.example/, text);
+    for (const text of [
+      "See linwerk.com/services",
+      "See https://linwerk.example",
+      "At info@b.example",
+    ])
+      assert.equal(blocks({ body: body(text), step, sites }), "", text);
+  }
+  const facts = { ...sheet, approvedClaims: ["Our code is at https://code.example/linwerk."] };
+  assert.deepEqual(foreignHosts("See code.example/linwerk", facts), []);
+  assert.deepEqual(foreignHosts("See code.example/linwerk", sheet), ["code.example"]);
+  // A company whose name is its address may be called by its name.
+  const companyName = "Booking.example";
+  assert.equal(blocks({ body: body("I read about Booking.example."), companyName }), "");
+  assert.match(blocks({ body: body("https://booking.example/x"), companyName }), /Links to/);
 });

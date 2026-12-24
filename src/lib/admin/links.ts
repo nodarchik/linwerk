@@ -89,9 +89,25 @@ export function crumbsFor(
   return [...trail, { label: label || fallback, href: pathname }];
 }
 
-/** A path inside the panel to go to after signing in; anything else becomes the overview. */
+/**
+ * A path inside the panel to go to after signing in; anything else becomes the overview. What counts is where a browser
+ * would go, so the text is resolved the way a browser does it and the result is returned, never the input: a check of
+ * the first characters lets "/admin/..//evil.example" through, which leads to another site.
+ */
 export function safeReturnPath(to: unknown): string {
-  if (typeof to !== "string" || to.length > 500) return links.overview;
-  if (!/^\/admin(?:$|[/?])/.test(to) || /[\\\s]/.test(to)) return links.overview;
-  return to.startsWith(links.login) ? links.overview : to;
+  if (typeof to !== "string" || to.length > 500 || !to.startsWith("/")) return links.overview;
+  // Browsers read a backslash as a slash and drop line breaks and tabs, so none of them belongs in here.
+  if (/[\\\s\u0000-\u001f\u007f]/.test(to)) return links.overview;
+  const origin = "http://panel.invalid";
+  let url: URL;
+  try {
+    url = new URL(to, origin);
+  } catch {
+    return links.overview;
+  }
+  const { pathname, search } = url;
+  if (url.origin !== origin || pathname.includes("//")) return links.overview;
+  if (!/^\/admin(?:\/|$)/.test(pathname) || /^\/admin\/login(?:\/|$)/.test(pathname))
+    return links.overview;
+  return pathname + search;
 }

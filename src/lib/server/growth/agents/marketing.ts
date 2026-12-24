@@ -4,7 +4,7 @@ import { ARTICLES, getArticle } from "@/data/articles";
 import { blocksText, claimProblems, lintBlog, lintLinkedIn, wordCount } from "@/lib/growth/quality";
 import type { FactSheet, Settings } from "@/lib/growth/settings";
 import type { ContentItem, ContentSource, GuardVerdict } from "@/lib/growth/types";
-import { defineTool, ToolError } from "../llm/tools";
+import { defineTool, ToolError, type RunCtx, type ToolDef } from "../llm/tools";
 import {
   contentSince,
   createContent,
@@ -37,6 +37,8 @@ type Channel = "blog" | "linkedin";
 const DAY = 86_400_000;
 /** Local hour a finished article is scheduled for when no person has to approve it. */
 const PUBLISH_HOUR = 10;
+/** Local hour proposed for a post: two hours after it is written, so that a person has time to read it. */
+const POST_HOUR = 12;
 
 const localParts = (tz: string, at: Date) => {
   const p = Object.fromEntries(
@@ -77,6 +79,27 @@ function weekStart(tz: string, now = new Date()): Date {
 }
 
 /**
+ * When a post is meant to appear: at noon today when that is still an hour away, or on the next weekday, and never on
+ * a day that has a post already. More than five posts a week need the weekend too. It is a proposal: the person who approves the post decides.
+ */
+async function nextPostSlot(settings: Settings, now = new Date()): Promise<Date> {
+  const tz = settings.timezone;
+  const free = settings.marketing.linkedinPerWeek > 5 ? [] : [0, 6];
+  const planned = await listContent({
+    channel: "linkedin",
+    statuses: ["pending_approval", "approved"],
+  });
+  const taken = new Set(
+    planned.flatMap((c) => (c.scheduled_at ? [localParts(tz, c.scheduled_at).day] : [])),
+  );
+  const today = localParts(tz, now).day;
+  const early = atLocalHour(tz, today, POST_HOUR).getTime() - now.getTime() >= 3_600_000;
+  let day = early ? today : today + DAY;
+  while (taken.has(day) || free.includes(new Date(day).getUTCDay())) day += DAY;
+  return atLocalHour(tz, day, POST_HOUR);
+}
+
+/**
  * The next weekday morning without an article already scheduled. Never today: the team sees the article in the
  * morning report and has time to pull it.
  */
@@ -95,11 +118,16 @@ const quotaOf = (settings: Settings, channel: Channel) =>
   channel === "blog" ? settings.marketing.blogPerWeek : settings.marketing.linkedinPerWeek;
 
 /** How many pieces of a channel this calendar week still needs. */
-async function missingThisWeek(settings: Settings, channel: Channel): Promise<number> {
-  const written = await contentSince(channel, weekStart(settings.timezone));
+async function missingThisWeek(
+  settings: Settings,
+  channel: Channel,
+  now = new Date(),
+): Promise<number> {
+  const written = await contentSince(channel, weekStart(settings.timezone, now));
   return Math.max(0, quotaOf(settings, channel) - written);
 }
 
+/** The open ideas in the order the team sees and arranges them in: the one at the top comes first. */
 const openIdeas = (channel: Channel) => listContent({ channel, statuses: ["idea"] });
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -184,7 +212,7 @@ function supportProblems(text: string, facts: FactSheet, cited: ReadonlySet<stri
       `The figure "${f.raw}" has no cited source. List it under the source it comes from, or remove it; a number that is only advice or a count is written in words`,
     );
   }
-  for (const m of prose.matchAll(NUMBER_WORD_PERCENT)) {
+  for (const m of [...prose.matchAll(NUMBER_WORD_PERCENT), ...prose.matchAll(FRACTION)]) {
     problems.add(
       `"${m[0]}" is a statistic in words. Write it in digits and list it under its source, or remove it`,
     );
@@ -215,11 +243,18 @@ function supportProblems(text: string, facts: FactSheet, cited: ReadonlySet<stri
   return [...problems];
 }
 
+const FRACTION =
+  /\b(?:half|(?:a|one)[ -](?:third|quarter|fifth)|two[ -]thirds|three[ -]quarters)\s+of\s+(?:all\s+|the\s+)?(?:\w+\s+)?(?:projects|teams|companies|firms|startups|start-ups|buyers|engineers|developers|hires|roles|migrations|vendors|clients|customers|organi[sz]ations)\b|\b(?:one|two|three|four|five|six|seven|eight|nine)\s+(?:out\s+of|in)\s+(?:every\s+)?(?:three|four|five|six|seven|eight|nine|ten)\b/gi;
+
 const MARKUP = /\*\*|__|`|\]\(|<\/?[a-z][^>]*>|^\s*(?:#{1,6}\s|[-*•]\s)/im;
 
 const sourceInput = z.object({
   title: z.string().describe("The page's title and who publishes it."),
-  url: z.string().describe("The https address of the page itself, which you have opened."),
+  url: z
+    .string()
+    .describe(
+      "The https address of the page itself, which you have opened with web_fetch in this run. A page that was only listed in search results is refused.",
+    ),
   figures: z
     .array(
       z.object({
@@ -234,14 +269,58 @@ const sourceInput = z.object({
     ),
 });
 
-/** Reads the declared sources: what they support, what is wrong with them, and what a reviewer should compare. */
-function readSources(sources: z.infer<typeof sourceInput>[]) {
+/** One form for the ways the same page is addressed, so that a source is recognised as the page that was opened. */
+function pageKey(url: string): string {
+  const at = url.trim();
+  if (!URL.canParse(at)) return at;
+  const { hostname, pathname, search } = new URL(at);
+  return `${hostname.replace(/^www\./, "")}${pathname.replace(/\/+$/, "")}${search}`;
+}
+
+/** Text as it is compared: without case, line breaks and the different forms of quotes and dashes. */
+const comparable = (s: string) =>
+  s
+    .normalize("NFKC")
+    .replace(/[\u2018\u2019\u201a\u201b\u2032]/g, "'")
+    .replace(/[\u201c-\u201f\u2033\u00ab\u00bb]/g, '"')
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(/\u00ad|[\u200b-\u200d\ufeff]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+
+/** The sentence as it was quoted, without the quotation marks or the dots a writer puts around it. */
+const quoted = (s: string) =>
+  comparable(s)
+    .replace(/^(?:["']|\.{3})+|(?:["']|\.{3})+$/g, "")
+    .trim();
+
+/**
+ * Reads the declared sources: what they support, what is wrong with them, and what a reviewer should compare. What the
+ * model says about a page proves nothing, so a source must be a page it opened in this run and every quotation must
+ * stand in that page's text. `unread` is true when a page was opened but came without text (a scanned PDF): then a
+ * person has to look.
+ */
+function readSources(sources: z.infer<typeof sourceInput>[], web: RunCtx["web"] | undefined) {
   const cited = new Set<string>();
   const problems: string[] = [];
   const checks: string[] = [];
+  let unread = false;
+  const opened = new Map([...(web?.fetched ?? [])].map(([url, text]) => [pageKey(url), text]));
+  const found = new Set([...(web?.found ?? [])].map(pageKey));
   for (const s of sources) {
-    if (!/^https:\/\/[^\s/]+\.[^\s/]+/.test(s.url))
+    if (!/^https:\/\/[^\s/]+\.[^\s/]+/.test(s.url)) {
       problems.push(`The source "${s.title}" has no valid https link`);
+      continue;
+    }
+    const page = opened.get(pageKey(s.url));
+    if (page === undefined) {
+      problems.push(
+        `The source "${s.title}" (${s.url}) was ${found.has(pageKey(s.url)) ? "only listed in search results" : "not opened"} in this run. Open it with web_fetch and read it there, or leave it out with everything that rests on it`,
+      );
+      continue;
+    }
+    const text = comparable(page);
     for (const { figure, quote } of s.figures) {
       const declared = figuresIn(figure);
       const inQuote = new Set(figuresIn(quote).map((f) => f.key));
@@ -253,14 +332,21 @@ function readSources(sources: z.infer<typeof sourceInput>[]) {
         problems.push(
           `The quote given for "${figure}" (source "${s.title}") does not contain that figure`,
         );
+      } else if (text && !text.includes(quoted(quote))) {
+        problems.push(
+          `The quote given for "${figure}" is not on the page ${s.url}. Copy the sentence as it stands there, or remove the figure`,
+        );
       } else {
+        if (!text) unread = true;
         for (const f of declared) cited.add(f.key);
         checks.push(`Compare "${figure}" with ${s.url}: "${quote.trim().slice(0, 240)}"`);
       }
     }
   }
   const links: ContentSource[] = sources.map((s) => ({ title: s.title.trim(), url: s.url.trim() }));
-  return { cited, problems, checks, links };
+  if (unread)
+    checks.unshift("The text of a source could not be read, so its quotes were not checked");
+  return { cited, problems, checks, links, unread };
 }
 
 function refuse(problems: string[]) {
@@ -398,7 +484,7 @@ const saveArticle = defineTool({
     checkPillar(settings, input.pillar);
     await checkIdea(input.idea_id, "blog");
 
-    const { cited, problems, checks, links } = readSources(input.sources);
+    const { cited, problems, checks, links, unread } = readSources(input.sources, ctx.web);
     const slug = input.slug.trim();
     const title = input.title.trim();
     const summary = input.summary.trim();
@@ -441,7 +527,7 @@ const saveArticle = defineTool({
     problems.push(...supportProblems([title, summary, text].join("\n"), settings.facts, cited));
     refuse(problems);
 
-    const auto = settings.agents.marketing.autonomy === "auto";
+    const auto = settings.agents.marketing.autonomy === "auto" && !unread;
     const scheduledAt = auto ? await nextArticleSlot(settings.timezone) : null;
     const article = await createContent({
       run_id: ctx.runId,
@@ -457,7 +543,7 @@ const saveArticle = defineTool({
       minutes: Math.max(1, Math.round(words / 220)),
       author: settings.sender.company,
       sources: links,
-      guard: passed([...lint.warnings, ...checks]),
+      guard: { ...passed([...lint.warnings, ...checks]), ...(unread ? { needsReview: true } : {}) },
       scheduled_at: scheduledAt,
     });
     await closeIdea(input.idea_id);
@@ -488,98 +574,112 @@ const BAIT =
 const articleUrl = (settings: Settings, slug: string) =>
   `${settings.sender.website.replace(/\/+$/, "")}/blog/${slug}`;
 
-const savePost = defineTool({
-  name: "save_post",
-  description:
-    "Saves one LinkedIn post for approval and checks it: length, links, hashtags, and that every figure and every statement about Linwerk is supported. A person approves every post before it is published. When something is wrong nothing is saved and the answer lists what to put right.",
-  input: z.object({
-    idea_id: z.number().nullable().describe("The idea this post was written from, or null."),
-    article_slug: z
-      .string()
-      .nullable()
-      .describe(
-        "The slug of the published article this post is built on, or null. Figures from that article need no further source.",
-      ),
-    label: z.string().describe("A few words that name the post in the team's list. Not published."),
-    text: z
-      .string()
-      .describe("The post exactly as it will appear, in plain text with line breaks."),
-    pillar: z.string().describe("The key of the pillar it belongs to."),
-    sources: z
-      .array(sourceInput)
-      .describe(
-        "The pages behind any figure or outside fact in the post. Empty when it states none.",
-      ),
-  }),
-  async run(input, ctx) {
-    const { settings } = ctx;
-    if (!(await missingThisWeek(settings, "linkedin"))) {
-      throw new ToolError("This week's posts are already written. Do not write another.");
-    }
-    checkPillar(settings, input.pillar);
-    await checkIdea(input.idea_id, "linkedin");
-    if (!input.label.trim()) throw new ToolError("Give the post a label.");
+/** `run` holds what this run has saved: it writes one post, and the week's next one belongs to a later day. */
+const savePost = (run: { saved: boolean }, now?: Date): ToolDef =>
+  defineTool({
+    name: "save_post",
+    description:
+      "Saves the LinkedIn post of this run for approval and checks it: length, links, hashtags, and that every figure and every statement about Linwerk is supported. A person approves every post before it is published. When something is wrong nothing is saved and the answer lists what to put right.",
+    input: z.object({
+      idea_id: z.number().nullable().describe("The idea this post was written from, or null."),
+      article_slug: z
+        .string()
+        .nullable()
+        .describe(
+          "The slug of the published article this post is built on, or null. Figures from that article need no further source.",
+        ),
+      label: z
+        .string()
+        .describe("A few words that name the post in the team's list. Not published."),
+      text: z
+        .string()
+        .describe("The post exactly as it will appear, in plain text with line breaks."),
+      pillar: z.string().describe("The key of the pillar it belongs to."),
+      sources: z
+        .array(sourceInput)
+        .describe(
+          "The pages behind any figure or outside fact in the post. Empty when it states none.",
+        ),
+    }),
+    async run(input, ctx) {
+      const { settings } = ctx;
+      if (run.saved) {
+        throw new ToolError(
+          "The post of this run is saved. The next one is written on a later day; do not write another.",
+        );
+      }
+      if (!(await missingThisWeek(settings, "linkedin", now))) {
+        throw new ToolError("This week's posts are already written. Do not write another.");
+      }
+      checkPillar(settings, input.pillar);
+      await checkIdea(input.idea_id, "linkedin");
+      if (!input.label.trim()) throw new ToolError("Give the post a label.");
 
-    const { cited, problems, checks, links } = readSources(input.sources);
-    if (input.article_slug) {
-      const article = await publishedPost(input.article_slug);
-      if (!article)
-        throw new ToolError(`There is no published article with the slug "${input.article_slug}".`);
-      // The article's figures were checked when it was saved, and a reader of the post can follow them there.
-      for (const f of figuresIn(
-        [article.title, article.summary ?? "", blocksText(article.body)].join("\n"),
-      ))
-        cited.add(f.key);
-      links.unshift({ title: article.title, url: articleUrl(settings, article.slug!) });
-    }
+      const { cited, problems, checks, links } = readSources(input.sources, ctx.web);
+      if (input.article_slug) {
+        const article = await publishedPost(input.article_slug);
+        if (!article)
+          throw new ToolError(
+            `There is no published article with the slug "${input.article_slug}".`,
+          );
+        // The article's figures were checked when it was saved, and a reader of the post can follow them there.
+        for (const f of figuresIn(
+          [article.title, article.summary ?? "", blocksText(article.body)].join("\n"),
+        ))
+          cited.add(f.key);
+        links.unshift({ title: article.title, url: articleUrl(settings, article.slug!) });
+      }
 
-    const text = input.text.trim();
-    const lint = lintLinkedIn(text, settings.facts);
-    problems.push(...lint.blocks);
-    if ((text.match(EMOJI) ?? []).length > 2) problems.push("More than two emoji");
-    if (BAIT.test(text))
-      problems.push(
-        "Asks for likes, comments, shares or follows. End on the point, or on a question you want answered",
-      );
-    if (MARKUP.test(text.replace(/^\s*[-•]\s/gm, "")))
-      problems.push("Markdown or HTML in the text; LinkedIn prints it as it stands");
-    const own = text.match(/https?:\/\/[^\s/]*linwerk[^\s/]*\/blog\/([a-z0-9-]+)/i)?.[1];
-    if (own && !getArticle(own) && !(await publishedPost(own))) {
-      problems.push(`The link goes to /blog/${own}, which is not a published article`);
-    }
-    problems.push(...supportProblems(text, settings.facts, cited));
-    refuse(problems);
+      const text = input.text.trim();
+      const lint = lintLinkedIn(text, settings.facts);
+      problems.push(...lint.blocks);
+      if ((text.match(EMOJI) ?? []).length > 2) problems.push("More than two emoji");
+      if (BAIT.test(text))
+        problems.push(
+          "Asks for likes, comments, shares or follows. End on the point, or on a question you want answered",
+        );
+      if (MARKUP.test(text.replace(/^\s*[-•]\s/gm, "")))
+        problems.push("Markdown or HTML in the text; LinkedIn prints it as it stands");
+      const own = text.match(/https?:\/\/[^\s/]*linwerk[^\s/]*\/blog\/([a-z0-9-]+)/i)?.[1];
+      if (own && !getArticle(own) && !(await publishedPost(own))) {
+        problems.push(`The link goes to /blog/${own}, which is not a published article`);
+      }
+      problems.push(...supportProblems(text, settings.facts, cited));
+      refuse(problems);
 
-    // Always pending_approval, also when this agent's autonomy is "auto". LinkedIn's API Terms of Use (section 3.1)
-    // forbid using the API to automate posting, so a person approves every post, and the system publishes only what
-    // a person approved. Do not make this depend on a setting.
-    const post = await createContent({
-      run_id: ctx.runId,
-      channel: "linkedin",
-      status: "pending_approval",
-      pillar: input.pillar,
-      title: input.label,
-      body: [text],
-      author: settings.marketing.linkedinVoice,
-      sources: links,
-      guard: { ...passed([...lint.warnings, ...checks]), needsReview: true },
-    });
-    await closeIdea(input.idea_id);
-    ctx.bump("posts_written");
-    await logEvent("content.drafted", `LinkedIn post: ${post.title}`.slice(0, 300), {
-      agent: "marketing",
-      refType: "content",
-      refId: post.id,
-    });
-    return {
-      content_id: post.id,
-      status: post.status,
-      note: "Waiting for a person. LinkedIn's API terms do not allow automated posting, so every post is approved by a person, whatever the autonomy setting.",
-      worth_a_look: lint.warnings,
-      still_to_write: await missingThisWeek(settings, "linkedin"),
-    };
-  },
-});
+      // Always pending_approval, also when this agent's autonomy is "auto". LinkedIn's API Terms of Use (section 3.1)
+      // forbid using the API to automate posting, so a person approves every post, and the system publishes only what
+      // a person approved. Do not make this depend on a setting.
+      const post = await createContent({
+        run_id: ctx.runId,
+        channel: "linkedin",
+        status: "pending_approval",
+        pillar: input.pillar,
+        title: input.label,
+        body: [text],
+        author: settings.marketing.linkedinVoice,
+        sources: links,
+        guard: { ...passed([...lint.warnings, ...checks]), needsReview: true },
+        // The day it is meant for, as a proposal to the person who approves it: posts are spread over the week.
+        scheduled_at: await nextPostSlot(settings, now),
+      });
+      run.saved = true;
+      await closeIdea(input.idea_id);
+      ctx.bump("posts_written");
+      await logEvent("content.drafted", `LinkedIn post: ${post.title}`.slice(0, 300), {
+        agent: "marketing",
+        refType: "content",
+        refId: post.id,
+      });
+      return {
+        content_id: post.id,
+        status: post.status,
+        note: "Waiting for a person. LinkedIn's API terms do not allow automated posting, so every post is approved by a person, whatever the autonomy setting.",
+        meant_for: post.scheduled_at?.toISOString() ?? null,
+        worth_a_look: lint.warnings,
+      };
+    },
+  });
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Prompts
@@ -601,7 +701,7 @@ You write from the position of people who do the work: calm, exact, a little dry
 - No client stories, and nothing that hints at one. Linwerk's case studies are not confirmed facts, and an anonymous client who cannot be checked is worse than none. Describe a situation in general terms instead: what usually happens, and why. For the same reason, do not claim surveys, measurements or numbers of Linwerk's own.
 
 ## Figures and sources
-- Every figure has a source that a reader can open. Open the page yourself and read the figure there, because a search snippet or a second-hand article is often wrong. Prefer the original publisher over a site that repeats it, and leave out a figure you cannot trace.
+- Every figure has a source that a reader can open. Open the page yourself and read the figure there, because a search snippet or a second-hand article is often wrong. Prefer the original publisher over a site that repeats it, and leave out a figure you cannot trace. Both are checked when you save: a source has to be a page you opened in this run, and a quoted sentence has to stand on it word for word.
 - Name the source in the sentence that uses the figure, with its year. Then list the figure under that source, with the sentence you read it in: a person compares the two before publication.
 - The check reads every number in digits as a figure that needs a source, apart from years and the approved facts about Linwerk. Write counts and advice in words ("two interviews", not "2 interviews"), and keep them recognisable as advice, since a guess that reads as a finding misleads just as much in words.
 - Keep a market figure out of sentences about Linwerk, where it would read as Linwerk's own result.
@@ -634,6 +734,8 @@ async function system(settings: Settings, parts: string[]): Promise<string> {
   const segments = enabledSegments(settings);
   return [
     `You run content on Linwerk's growth team: the blog and LinkedIn. Linwerk sells engineering capacity to CTOs, heads of engineering and founders whom many vendors approach. They look Linwerk up before they answer a cold email and again before they agree to work together. Your content is what they find. It has one purpose, to earn their trust by showing that the people at Linwerk understand the problems they have.`,
+    // Before the facts and the rules, so that those have the last word.
+    await learnedBlock("marketing"),
     factsBlock(settings),
     segments.length
       ? `## Who reads this\nThese are the companies Linwerk is approaching at the moment.\n\n${segments.map((s) => segmentBlock(s, settings)).join("\n\n")}`
@@ -641,7 +743,6 @@ async function system(settings: Settings, parts: string[]): Promise<string> {
     `## The pillars\nEvery piece belongs to one of these subjects.\n${settings.marketing.pillars.map((p) => `- ${p.name} ("${p.key}"): ${p.description}`).join("\n")}`,
     ...parts,
     CLOSING,
-    await learnedBlock("marketing"),
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -729,7 +830,7 @@ const siteArticles = () =>
   ARTICLES.map((a) => ({ title: a.title, tag: a.tag, summary: a.summary }));
 
 /** Weekly: fills the list of ideas for the coming week. Null when enough ideas are open. */
-export async function planRun(settings: Settings): Promise<RunPlan | null> {
+export async function planRun(settings: Settings, now?: Date): Promise<RunPlan | null> {
   const [blogIdeas, postIdeas] = await Promise.all([openIdeas("blog"), openIdeas("linkedin")]);
   const blog = Math.max(0, settings.marketing.blogPerWeek - blogIdeas.length);
   const linkedin = Math.max(0, settings.marketing.linkedinPerWeek - postIdeas.length);
@@ -744,7 +845,7 @@ export async function planRun(settings: Settings): Promise<RunPlan | null> {
     kind: "plan",
     title: "Plan the week's content",
     system: await system(settings, [PLANNING]),
-    task: `Today is ${today(settings.timezone)}.
+    task: `Today is ${today(settings.timezone, now)}.
 
 Plan the coming week. Save ${wanted.join(" and ")} with save_idea. Run a few web searches first to see what these buyers are asking now.
 
@@ -768,19 +869,19 @@ ${json([...blogIdeas, ...postIdeas].map((c) => ({ channel: c.channel, ...ideaVie
 }
 
 /** Writes one article. Null when the week's articles are written. */
-export async function blogRun(settings: Settings): Promise<RunPlan | null> {
-  if (!(await missingThisWeek(settings, "blog"))) return null;
+export async function blogRun(settings: Settings, now?: Date): Promise<RunPlan | null> {
+  if (!(await missingThisWeek(settings, "blog", now))) return null;
   const [ideas, articles] = await Promise.all([openIdeas("blog"), recentWork("blog")]);
   return {
     agent: "marketing",
     kind: "blog",
     title: "Write an article",
     system: await system(settings, [WRITING, ARTICLE]),
-    task: `Today is ${today(settings.timezone)}.
+    task: `Today is ${today(settings.timezone, now)}.
 
 Write one article and save it with save_article. ${
       ideas.length
-        ? "Take the strongest of the open ideas below: the one a buyer needs most and that you can support best. Research may change its angle or its title."
+        ? "The open ideas below stand in the order the team wants them written. Take the first one. Take another only for a reason, such as facts you cannot find or an article that already answers the question, and then say in your closing words which idea you passed over and why. Research may change its angle or its title."
         : "There is no open idea, so choose the subject yourself: a question a buyer asks before choosing a partner, which the articles below do not answer. Pass null as idea_id."
     } Research it on the web before you write, and open the pages you rely on.
 
@@ -802,10 +903,12 @@ ${json(articles)}`,
   };
 }
 
-/** Writes the posts the week still needs. Null when they are written. */
-export async function linkedinRun(settings: Settings): Promise<RunPlan | null> {
-  const missing = await missingThisWeek(settings, "linkedin");
-  if (!missing) return null;
+/**
+ * Writes one post. The planner gives each post of the week a day of its own, so that a later one can take up the
+ * article that has appeared meanwhile. Null when the week's posts are written.
+ */
+export async function linkedinRun(settings: Settings, now?: Date): Promise<RunPlan | null> {
+  if (!(await missingThisWeek(settings, "linkedin", now))) return null;
   const [ideas, posts, [latest], drafted] = await Promise.all([
     openIdeas("linkedin"),
     recentWork("linkedin"),
@@ -820,22 +923,20 @@ export async function linkedinRun(settings: Settings): Promise<RunPlan | null> {
   const url = latest ? articleUrl(settings, latest.slug!) : "";
   const article =
     latest && !drafted.some((p) => p.sources.some((s) => s.url === url)) ? latest : null;
-  const fromIdeas = missing - (article ? 1 : 0);
+  const subject = article
+    ? "Build it on the article below and pass its slug as article_slug. The open ideas are for the posts of other days."
+    : ideas.length
+      ? "The open ideas below stand in the order the team wants them written. Take the first one. Take another only for a reason, and then say in your closing words which idea you passed over and why."
+      : "There is no open idea, so choose the subject yourself and pass null as idea_id.";
 
   return {
     agent: "marketing",
     kind: "linkedin",
-    title: missing === 1 ? "Write a LinkedIn post" : `Write ${missing} LinkedIn posts`,
+    title: "Write a LinkedIn post",
     system: await system(settings, [WRITING, POSTS(settings)]),
-    task: `Today is ${today(settings.timezone)}.
+    task: `Today is ${today(settings.timezone, now)}.
 
-Write ${missing} LinkedIn ${missing === 1 ? "post" : "posts"} and save each with save_post.${
-      article ? ` Build one of them on the article below and pass its slug as article_slug.` : ""
-    }${
-      fromIdeas
-        ? ` Take ${article ? "the others" : "them"} from the open ideas, the strongest first; where the ideas run out, choose the subject yourself and pass null as idea_id.`
-        : ""
-    } Give each post a different format and, where you can, a different pillar. Search the web only for a fact or a figure a post needs.
+Write one LinkedIn post and save it with save_post. ${subject} Choose a format, and where you can a pillar, that the posts of recent weeks have not just used. Search the web only for a fact or a figure the post needs.
 ${
   article
     ? `
@@ -857,10 +958,10 @@ ${json(ideas.map(ideaView))}
 
 Posts of recent weeks:
 ${json(posts)}`,
-    tools: [savePost],
+    tools: [savePost({ saved: false }, now)],
     web: { searches: 3, fetches: 3, maxSearchesPerRun: 10 },
     maxTurns: 24,
     settings,
-    input: { posts: missing, article: article?.id ?? null, ideas: ideas.map((c) => c.id) },
+    input: { posts: 1, article: article?.id ?? null, ideas: ideas.map((c) => c.id) },
   };
 }

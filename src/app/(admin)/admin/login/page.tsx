@@ -5,7 +5,12 @@ import { Banner } from "@/components/admin/banner";
 import { TextField } from "@/components/admin/form-fields";
 import { Panel } from "@/components/admin/panel";
 import { safeReturnPath } from "@/lib/admin/links";
-import { hasPassword, isSignedIn } from "@/lib/server/admin-auth";
+import {
+  hasPassword,
+  isSignedIn,
+  MIN_PASSWORD_LENGTH,
+  passwordProblem,
+} from "@/lib/server/admin-auth";
 import { signInAction } from "./actions";
 
 export const metadata: Metadata = { title: "Sign in" };
@@ -35,7 +40,11 @@ export default async function LoginPage({ searchParams }: PageProps<"/admin/logi
         </Panel>
       ) : (
         <Banner tone="warning" title="The panel is closed">
-          No password is set. Set the ADMIN_PASSWORD environment variable and redeploy.
+          {passwordProblem() === "short"
+            ? "The password that is set is too short."
+            : "No password is set."}{" "}
+          Set the ADMIN_PASSWORD environment variable to a password of at least{" "}
+          {MIN_PASSWORD_LENGTH} characters, better a long phrase, and redeploy.
         </Banner>
       )}
     </main>

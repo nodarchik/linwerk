@@ -102,6 +102,8 @@ export interface Run {
   trigger: string;
   status: RunStatus;
   model: string | null;
+  /** The effort the model was asked for; null for runs from before it was recorded. */
+  effort: string | null;
   title: string | null;
   summary: string | null;
   input: Record<string, unknown> | null;
@@ -137,6 +139,8 @@ export interface Company {
   domain: string;
   website: string | null;
   country: string | null;
+  /** Where the country came from: the page research read it on, "starter list", or "person" for an edit by hand. */
+  country_source: string | null;
   region: Region | null;
   city: string | null;
   industry: string | null;
@@ -154,6 +158,12 @@ export interface Company {
   source: string | null;
   source_url: string | null;
   notes: string | null;
+  /** Set when the company as a whole is not to be written to any more, because someone there asked for it. */
+  outreach_stopped_at: Date | null;
+  outreach_stopped_reason: string | null;
+  /** When a person asked for the company to be researched again, and when that was last done. */
+  research_requested_at: Date | null;
+  researched_again_at: Date | null;
   is_demo: boolean;
   created_at: Date;
   updated_at: Date;
@@ -206,12 +216,19 @@ export interface Email {
   variant: string | null;
   subject: string;
   body_text: string;
+  /** The agent's own subject and text, before anyone edited them. */
+  original_subject: string | null;
   original_body: string | null;
+  /** The text as it was approved, without the footer and the AI line that sending adds to body_text. */
+  approved_body: string | null;
   from_addr: string | null;
   to_addr: string | null;
   status: EmailStatus;
-  /** Null until approved: "person" from the admin panel, "auto" when the agent runs in auto mode. */
-  approved_by: "person" | "auto" | null;
+  /**
+   * Null until approved. "person": read and approved in the admin panel. "bulk": approved there with others, unread.
+   * "auto": the agent runs in auto mode.
+   */
+  approved_by: "person" | "auto" | "bulk" | null;
   /** How many times sending was tried. */
   attempts: number;
   guard: GuardVerdict | null;
@@ -226,6 +243,8 @@ export interface Email {
   sent_at: Date | null;
   received_at: Date | null;
   replied_at: Date | null;
+  /** When a person set a failed email aside, so that it no longer counts as waiting for them. */
+  settled_at: Date | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -290,6 +309,8 @@ export interface Lesson {
   evidence: string;
   confidence: number;
   status: "proposed" | "active" | "retired";
+  /** Why the coach wants to retire it; null when it does not. The lesson stays in force until a person decides. */
+  retire_proposed: string | null;
   run_id: number | null;
   created_at: Date;
   updated_at: Date;
@@ -301,7 +322,8 @@ export interface Playbook {
   version: number;
   body: string;
   change_note: string;
-  status: "proposed" | "active" | "retired";
+  /** retired: it was in force once and can be gone back to. rejected: a person turned the proposal down. */
+  status: "proposed" | "active" | "retired" | "rejected";
   created_by: string;
   created_at: Date;
 }
@@ -312,8 +334,10 @@ export interface Experiment {
   hypothesis: string;
   metric: string;
   variants: { key: string; description: string }[];
-  status: "running" | "concluded";
+  status: "proposed" | "running" | "concluded" | "rejected";
   result: string | null;
+  /** The conclusion the coach wants to record; null when there is none. It runs on until a person decides. */
+  proposed_result: string | null;
   created_at: Date;
   concluded_at: Date | null;
 }

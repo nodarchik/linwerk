@@ -14,7 +14,7 @@ after(async () => {
 beforeEach(async () => {
   const { q } = await import("@/lib/server/growth/db");
   await q(
-    `truncate growth.companies, growth.contacts, growth.events, growth.runs, growth.steps, growth.settings
+    `truncate growth.companies, growth.contacts, growth.suppressions, growth.events, growth.runs, growth.steps, growth.settings
        restart identity cascade`,
   );
 });
@@ -27,10 +27,17 @@ const load = async () => ({
   crm: await import("@/lib/server/growth/store/crm"),
 });
 
-async function settingsWith(namedContacts: boolean): Promise<Settings> {
+async function settingsWith(
+  namedContacts: boolean,
+  scout: Partial<Settings["agents"]["scout"]> = {},
+): Promise<Settings> {
   const { getSettings } = await import("@/lib/server/growth/store/settings");
   const s = await getSettings();
-  return { ...s, outreach: { ...s.outreach, namedContacts } };
+  return {
+    ...s,
+    outreach: { ...s.outreach, namedContacts },
+    agents: { ...s.agents, scout: { ...s.agents.scout, ...scout } },
+  };
 }
 
 const company = (domain: string, country: string, over: Record<string, unknown> = {}) =>
@@ -65,10 +72,15 @@ interface Result {
 }
 const resultsIn = (r: ModelRequest) => r.messages.at(-1)!.content as unknown as Result[];
 
-/** Runs the scout against a script and returns the tool results of every turn and what was stored. */
-async function run(settings: Settings, turns: ReturnType<typeof call>[][]) {
-  const { prospectRun, runLoop, q } = await load();
-  const plan = await prospectRun(settings, settings.segments[0]);
+/**
+ * Runs the scout against a script and returns the tool results of every turn and what was stored. With `batch` it is a
+ * research run on those companies, and what follows the run is done as well.
+ */
+async function run(settings: Settings, turns: ReturnType<typeof call>[][], batch?: Company[]) {
+  const { prospectRun, enrichRun, runLoop, q } = await load();
+  const { onDone, ...plan } = batch
+    ? await enrichRun(settings, batch)
+    : await prospectRun(settings, settings.segments[0]);
   const script: ModelMessage[] = [...turns.map((t) => reply(t)), reply("Done.")];
   const model = scripted(script);
   const result = await runLoop({
@@ -78,6 +90,7 @@ async function run(settings: Settings, turns: ReturnType<typeof call>[][]) {
     client: model.client,
   });
   assert.equal(result.status, "ok", result.error);
+  await onDone?.(result);
   return {
     plan,
     results: model.requests.slice(1).map(resultsIn),
@@ -104,7 +117,7 @@ const someone = (id: number, over: Record<string, unknown> = {}) =>
 
 test("with named people switched off the scout stores general mailboxes and no person", async () => {
   const out = await run(await settingsWith(false), [
-    [company("one.example", "US"), company("two.example", "DE")],
+    [company("one.example", "US"), company("two.example", "IE")],
     [
       // A model that ignores its instructions and sends a person's details all the same.
       box(1, "info@one.example", {
@@ -115,14 +128,13 @@ test("with named people switched off the scout stores general mailboxes and no p
       box(1, "test.person@one.example"),
       box(1, "jane@one.example"),
       box(1, "careers@one.example"),
-      box(2, "info@two.example"),
+      box(2, "info@two.example", { country: "DE" }),
       box(1, "hello@one.example", { country: "DE" }),
     ],
   ]);
   const [saved, contacts] = out.results;
   assert.match(saved[0].content, /Record no person/);
   assert.match(saved[0].content, /neither stored nor written to in any country/);
-  assert.match(saved[1].content, /save no contact/);
   assert.deepEqual(
     contacts.map((r) => Boolean(r.is_error)),
     [false, true, true, true, true, true],
@@ -130,8 +142,8 @@ test("with named people switched off the scout stores general mailboxes and no p
   assert.match(contacts[1].content, /counts as a person's address/);
   assert.match(contacts[2].content, /counts as a person's address/);
   assert.match(contacts[3].content, /another purpose/);
-  assert.match(contacts[4].content, /No unsolicited email goes to this country/);
-  assert.match(contacts[5].content, /No unsolicited email goes to this country/);
+  assert.match(contacts[4].content, /Germany is closed/);
+  assert.match(contacts[5].content, /Germany is closed/);
 
   assert.equal(out.contacts.length, 1);
   const [k] = out.contacts;
@@ -210,12 +222,12 @@ test("the legal form is stored with its page, and its absence is reported for a 
     [company("four.example", "GB", { ...ltd, legal_form: "Sole trader" })],
   ]);
   const [first, second, third, fourth] = out.results;
-  assert.match(first[0].content, /legal_form_needed/);
-  assert.ok(!first[1].content.includes("legal_form_needed"), "only UK law asks for it");
+  assert.match(first[0].content, /may be emailed yet: the company's legal form is not on record/);
+  assert.ok(!first[1].content.includes("may be emailed yet"), "only UK law asks for it");
   assert.equal(first[2].is_error, true);
-  assert.match(first[2].content, /needs legal_form_source/);
-  assert.ok(!second[0].content.includes("legal_form_needed"));
-  assert.ok(!third[0].content.includes("legal_form_needed"), "saving again without it keeps it");
+  assert.match(first[2].content, /legal form needs the URL of the page/);
+  assert.ok(!second[0].content.includes("may be emailed yet"));
+  assert.ok(!third[0].content.includes("may be emailed yet"), "saving again without it keeps it");
   assert.match(fourth[0].content, /Sole trader/);
   assert.deepEqual(
     out.companies.map((c) => [c.domain, c.legal_form, c.legal_form_source]),
@@ -255,4 +267,440 @@ test("what an agent is told about a country never allows named people while the 
     for (const settings of [on, off])
       assert.equal(approachFor(country, { settings }).email, "none");
   }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Which companies are taken
+
+test("a company in a closed country is refused, and the prompt lists the countries by the same rule", async () => {
+  const off = await settingsWith(false);
+  const out = await run(off, [
+    [
+      company("one.example", "DE"),
+      company("two.example", "SA"),
+      company("three.example", "AU"),
+      company("four.example", "AE"),
+      company("five.example", "BE"),
+    ],
+  ]);
+  const [de, sa, au, ae, be] = out.results[0];
+  assert.equal(de.is_error, true);
+  assert.match(de.content, /Germany is closed: no unsolicited email .*go on with the next/);
+  assert.equal(sa.is_error, true);
+  assert.match(sa.content, /Saudi Arabia is closed/);
+  assert.equal(au.is_error, true);
+  assert.match(au.content, /Australia is in a region that is switched off/);
+  assert.ok(!ae.is_error && !be.is_error);
+  assert.deepEqual(
+    out.companies.map((c) => c.domain),
+    ["four.example", "five.example"],
+  );
+
+  const { usableChannel, countryName } = await import("@/lib/growth/compliance");
+  const { COUNTRIES_BY_REGION } = await import("@/lib/growth/compliance-rules");
+  const { prospectRun } = await load();
+  const labels = {
+    email: "- Open, a named",
+    general_mailbox: "- Open, but only",
+    linkedin: "- No email.",
+    closed: "- Closed:",
+  };
+  for (const settings of [off, await settingsWith(true)]) {
+    const { system, task } = await prospectRun(settings, settings.segments[0]);
+    const listed = (country: string, under: string) =>
+      system
+        .split("\n")
+        .find((l) => l.startsWith(under))
+        ?.replace(/\.$/, "")
+        .split(/: |, /)
+        .includes(countryName(country));
+    for (const country of Object.values(COUNTRIES_BY_REGION).flat()) {
+      const channel = usableChannel(country, settings) ?? "closed";
+      for (const [key, label] of Object.entries(labels))
+        assert.equal(listed(country, label) ?? false, key === channel, `${country} ${key}`);
+    }
+    assert.match(task, /The countries open there are/);
+    assert.equal(task.includes("Germany"), settings.outreach.namedContacts);
+  }
+});
+
+test("a company given as UK is a British one, by whoever enters it", async () => {
+  const out = await run(await settingsWith(false), [
+    [company("one.example", "UK")],
+    [box(1, "info@one.example", { country: "UK" })],
+  ]);
+  assert.ok(!out.results[0][0].is_error, out.results[0][0].content);
+  assert.match(out.results[0][0].content, /legal form is not on record/);
+  assert.deepEqual([out.companies[0].country, out.companies[0].region], ["GB", "UK"]);
+  assert.ok(!out.results[1][0].is_error, out.results[1][0].content);
+  assert.equal(out.contacts[0].country, "GB");
+});
+
+test("with named people switched on a country closed to email is taken for LinkedIn alone", async () => {
+  const out = await run(await settingsWith(true), [[company("one.example", "DE")]]);
+  assert.ok(!out.results[0][0].is_error);
+  assert.match(out.results[0][0].content, /Do not look for email addresses/);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Research on companies already on record
+
+const imported = async (domain: string, country = "US", over: Record<string, unknown> = {}) => {
+  const { crm } = await load();
+  return (await crm.upsertCompany({ name: `Sample ${domain}`, domain, country, ...over })).company;
+};
+
+test("a company on record that has closed or fits nothing is saved with its low score", async () => {
+  const batch = [await imported("one.example"), await imported("two.example")];
+  const nothing = {
+    signals: [],
+    segment: null,
+    country: null,
+    source_url: "",
+    fit_score: 5,
+    fit_reason: "The company was wound up in May",
+  };
+  const settings = await settingsWith(false);
+  const out = await run(
+    settings,
+    [
+      [
+        company("one.example", "US", nothing),
+        // A good score still needs its evidence, a low one its reason, and a new company of this kind is left out.
+        company("two.example", "US", { ...nothing, fit_score: 80 }),
+        company("two.example", "US", { ...nothing, fit_reason: " " }),
+        company("new.example", "US", { ...nothing, country: "US" }),
+      ],
+      [company("two.example", "DE", { fit_score: 85 })],
+    ],
+    batch,
+  );
+  const [first, second] = out.results;
+  assert.deepEqual(
+    first.map((r) => Boolean(r.is_error)),
+    [false, true, true, true],
+  );
+  assert.match(first[0].content, /Set aside/);
+  assert.match(first[1].content, /only be saved with a fit score below 65/);
+  assert.deepEqual(
+    [out.companies[0].fit_score, out.companies[0].fit_reason, out.companies[0].country],
+    [5, nothing.fit_reason, "US"],
+  );
+  // One that turns out to be in a closed country is on record already: the finding is kept, and nobody is looked for.
+  assert.ok(!second[0].is_error);
+  assert.match(second[0].content, /Germany is closed/);
+  assert.match(second[0].content, /save no contact/);
+  assert.deepEqual([out.companies[1].country, out.companies[1].stage], ["DE", "new"]);
+  assert.equal(out.companies.length, 2);
+  assert.match(out.plan.task, /signals may be empty, segment may be null/);
+
+  const { crm } = await load();
+  assert.deepEqual(await crm.companiesLeftToEnrich(6, { settings }), []);
+});
+
+test("research again says what is stored and why, and is not repeated", async () => {
+  const { crm } = await load();
+  const researched = {
+    fit_score: 80,
+    fit_reason: "Three platform roles open",
+    segment: "scaleup-hiring",
+    qualify: true,
+  };
+  await imported("one.example", "US", researched);
+  await imported("two.example", "GB", researched);
+  const settings = await settingsWith(true, { autonomy: "auto" });
+  const batch = await crm.companiesToResearchAgain(settings, 6);
+  assert.equal(batch.length, 2);
+  // Only one of the two is saved: the other has had its second look all the same.
+  const out = await run(settings, [[company("one.example", "US")]], batch);
+  assert.match(out.plan.task, /Three platform roles open/);
+  assert.match(out.plan.task, /People may be recorded now, and nobody is on record/);
+  assert.match(out.plan.task, /legal form is not on record/);
+  assert.ok(!out.plan.task.includes("From an imported list"));
+  assert.deepEqual(await crm.companiesToResearchAgain(settings, 6), []);
+});
+
+test("the first research on an imported company does not put off the second look", async () => {
+  const { crm } = await load();
+  const off = await settingsWith(false, { autonomy: "auto" });
+  const batch = [await imported("one.example"), await imported("gb.example", "GB")];
+  await run(off, [[company("one.example", "US"), company("gb.example", "GB")]], batch);
+  // The British company's form was looked for a moment ago; it does not come straight back.
+  assert.deepEqual(await crm.companiesToResearchAgain(off, 6), []);
+  // People are switched on the week after: whoever has just been researched is looked at for them.
+  const on = await settingsWith(true, { autonomy: "auto" });
+  const again = await crm.companiesToResearchAgain(on, 6);
+  assert.deepEqual(
+    again.map((c) => c.domain),
+    ["one.example"],
+  );
+});
+
+test("a run cut short leaves the companies it did not reach for the next one", async () => {
+  const { enrichRun, q } = await load();
+  const settings = await settingsWith(false);
+  const seen = { fit_score: 80 };
+  const batch = [
+    await imported("one.example", "US", seen),
+    await imported("two.example", "US", seen),
+  ];
+  const marked = async () =>
+    (await q("select 1 from growth.companies where researched_again_at is not null")).length;
+  const end = async (status: "stopped" | "error", stats: Record<string, number>, costUsd: number) =>
+    (await enrichRun(settings, batch)).onDone!({ runId: 1, status, summary: "", stats, costUsd });
+  await end("stopped", { companies_updated: 1 }, 0.5);
+  await end("error", {}, 0);
+  assert.equal(await marked(), 0);
+  // Nothing came of it and it cost money: the same companies must not take the next run as well.
+  await end("error", {}, 0.5);
+  assert.equal(await marked(), 2);
+});
+
+test("a better verdict brings back a company that had been set aside, but no stop is undone", async () => {
+  const { crm } = await load();
+  for (const [autonomy, stage] of [
+    ["auto", "qualified"],
+    ["review", "new"],
+  ] as const) {
+    const domain = `${autonomy}.example`;
+    const c = await imported(domain, "US", { fit_score: 30, fit_reason: "Too small" });
+    await crm.setCompanyStage(c.id, "disqualified");
+    const settings = await settingsWith(false, { autonomy });
+    const low = await run(
+      settings,
+      [[company(domain, "US", { fit_score: 40 })]],
+      [(await crm.getCompany(c.id))!],
+    );
+    assert.equal(low.companies.find((x) => x.id === c.id)?.stage, "disqualified");
+    const high = await run(settings, [[company(domain, "US")]], [(await crm.getCompany(c.id))!]);
+    assert.equal(high.companies.find((x) => x.id === c.id)?.stage, stage);
+  }
+  const stopped = await imported("stopped.example");
+  await crm.stopCompanyOutreach(stopped.id, "They asked for it");
+  const out = await run(await settingsWith(false), [
+    [company("stopped.example", "US")],
+    [box(stopped.id, "info@stopped.example")],
+  ]);
+  assert.match(out.results[0][0].content, /has been stopped/);
+  assert.match(out.results[1][0].content, /has been stopped/);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// People
+
+test("an address on the do-not-contact list is not stored again, and the answer gives nothing away", async () => {
+  const { crm } = await load();
+  // What an erasure leaves: an entry on the list, and no person.
+  await crm.suppress("email", "jane.sample@one.example", "unsubscribed");
+  await crm.suppress("email", "info@one.example", "manual");
+  const jane = { full_name: "Jane Sample", email: "jane.sample@one.example" };
+  const out = await run(await settingsWith(true), [
+    [company("one.example", "US"), company("two.example", "DE")],
+    [
+      someone(1, jane),
+      someone(1, { email: "info@one.example", full_name: null, linkedin_url: null }),
+      // The country would have the address dropped and the person kept: the objection comes first.
+      someone(1, { ...jane, country: "DE" }),
+    ],
+  ]);
+  for (const r of out.results[1]) {
+    assert.equal(r.is_error, true);
+    assert.match(r.content, /not to be contacted.*Do not store them again/);
+    assert.ok(!/jane|unsubscribed|manual/i.test(r.content), r.content);
+  }
+  assert.deepEqual(out.contacts, []);
+});
+
+test("somebody who objected is recognised by name, without an address", async () => {
+  const { crm } = await load();
+  const c = await imported("one.example", "US", { fit_score: 80 });
+  const { contact } = await crm.upsertContact({ company_id: c.id, full_name: "Jane Sample" });
+  await crm.setContactStatus(contact.id, "unsubscribed");
+  const out = await run(await settingsWith(true), [
+    [someone(c.id, { full_name: "Jane Sample", email: null, email_source_url: null })],
+  ]);
+  assert.equal(out.results[0][0].is_error, true);
+  assert.match(out.results[0][0].content, /Do not store them again/);
+  assert.equal(out.contacts.length, 1);
+  assert.equal(out.contacts[0].linkedin_url, null);
+});
+
+test("a company's record holds no person's address, profile or, while people are off, name", async () => {
+  const signals = (detail: string, url = "https://one.example/news") => [
+    { type: "leadership", detail, url, date: null },
+  ];
+  const refused: [Record<string, unknown>, RegExp][] = [
+    [{ summary: "Sells software. Write to jane.sample@one.example." }, /person's email address/],
+    [{ fit_reason: "Asked by jane@one.example" }, /person's email address/],
+    [{ signals: signals("New hire: https://linkedin.com/in/jane-sample") }, /LinkedIn profile/],
+    [{ signals: signals("New CTO", "https://de.linkedin.com/in/jane-sample") }, /LinkedIn profile/],
+    [{ source_url: "https://www.linkedin.com/in/jane-sample" }, /LinkedIn profile/],
+  ];
+  const named: Record<string, unknown>[] = [
+    { signals: signals("Jane Sample joins as its new CTO") },
+    { signals: signals("Appointed new CTO Jane Sample in May") },
+    { summary: "Sells software. Its founder, Zoë van Sample, wants to rebuild it." },
+    { fit_reason: "Jane O’Sample (VP Engineering) says the team is short" },
+    { fit_reason: "Jane Sample was appointed Chief Technology Officer" },
+    { summary: "Sells software. Founded by Jane Sample in Boston." },
+    { signals: signals("Jane Sample promoted to VP of Engineering") },
+    { signals: signals("Jane Sample takes over as CTO") },
+  ];
+  const fine: Record<string, unknown>[] = [
+    { name: "Keller Logistics", summary: "Keller Logistics, CTO wanted. It moves freight." },
+    { signals: signals("A new CTO started in March", "https://www.linkedin.com/company/one") },
+    { summary: "Sells software. Its mailbox is info@one.example." },
+    { fit_reason: "Hiring a Head of Engineering in New York and a VP Data Platform" },
+    { fit_reason: "Sample Group appointed a CTO; Series B led by Morgan Stanley" },
+    // A job advert: the role, then the city or the next role.
+    { signals: signals("Open role: VP Engineering, San Francisco") },
+    { signals: signals("Hiring a Head of Engineering (Los Angeles)") },
+    { signals: signals("Open roles: Head of Data, Staff Engineer and Machine Learning Lead") },
+  ];
+  const off = await run(await settingsWith(false), [
+    [...refused.map(([o]) => o), ...named, ...fine].map((o) => company("one.example", "US", o)),
+  ]);
+  const results = off.results[0];
+  refused.forEach(([o, why], i) => {
+    assert.equal(results[i].is_error, true, JSON.stringify(o));
+    assert.match(results[i].content, why);
+  });
+  named.forEach((o, i) => {
+    const r = results[refused.length + i];
+    assert.equal(r.is_error, true, JSON.stringify(o));
+    assert.match(r.content, /reads like a person's name.*Write the role and the event/);
+  });
+  fine.forEach((o, i) => {
+    const r = results[refused.length + named.length + i];
+    assert.ok(!r.is_error, `${JSON.stringify(o)}: ${r.content}`);
+  });
+
+  // Switched on, a name may stand in the record; an address or a profile still may not.
+  const on = await run(await settingsWith(true), [
+    [...refused.map(([o]) => o), named[0]].map((o) => company("two.example", "US", o)),
+  ]);
+  assert.deepEqual(
+    on.results[0].map((r) => Boolean(r.is_error)),
+    [...refused.map(() => true), false],
+  );
+});
+
+test("what a person enters by hand passes the same checks as the agent", async () => {
+  const { recordCompany, recordContact, companyInput, mailboxInput } = await load();
+  const { ToolError } = await import("@/lib/server/growth/llm/tools");
+  const settings = await settingsWith(false);
+  const entry = (domain: string, country: string, over: Record<string, unknown> = {}) =>
+    companyInput.parse({ ...(company(domain, country) as { input?: object }).input, ...over });
+  const refuses = (work: Promise<unknown>, why: RegExp) =>
+    assert.rejects(work, (err) => err instanceof ToolError && why.test(err.message));
+
+  await refuses(recordCompany(entry("de.example", "DE"), settings), /Germany is closed/);
+  await refuses(
+    recordCompany(entry("one.example", "US", { source_url: "" }), settings),
+    /URL of the main page/,
+  );
+  await refuses(
+    recordCompany(entry("one.example", "US", { summary: "CTO Jane Sample leads it" }), settings),
+    /person's name/,
+  );
+  const saved = await recordCompany(entry("one.example", "US"), settings);
+  assert.deepEqual(
+    [saved.created, saved.company.stage, saved.company.source, saved.note],
+    [true, "qualified", "added by hand", undefined],
+  );
+  const british = await recordCompany(entry("gb.example", "GB"), settings);
+  assert.match(british.note!, /legal form is not on record/);
+  // A person may correct what research has to hold on to.
+  await recordCompany(
+    entry("gb.example", "GB", {
+      legal_form: "Sole trader",
+      legal_form_source: "https://a.example",
+    }),
+    settings,
+  );
+  const form = { legal_form: "Ltd", legal_form_source: "https://gb.example/legal" };
+  const kept = await recordCompany(entry("gb.example", "GB", form), settings, { run: 1 });
+  assert.match(kept.note!, /stays "Sole trader"/);
+  const mended = await recordCompany(entry("gb.example", "GB", form), settings);
+  assert.deepEqual([mended.company.legal_form, mended.note], ["Ltd", undefined]);
+
+  const mailbox = mailboxInput.parse(
+    (box(saved.company.id, "info@one.example") as { input?: object }).input,
+  );
+  const { contact, created } = await recordContact(mailbox, settings);
+  assert.deepEqual(
+    [contact.email, contact.email_kind, created],
+    ["info@one.example", "role", true],
+  );
+  await refuses(
+    recordContact({ ...mailbox, email_source_url: "" }, settings),
+    /public page where it is published/,
+  );
+  await refuses(
+    recordContact(
+      { ...mailbox, full_name: "Jane Sample", title: null, linkedin_url: null },
+      settings,
+    ),
+    /switched off in Settings/,
+  );
+  await refuses(recordContact({ ...mailbox, company_id: 99 }, settings), /no company with id 99/);
+});
+
+test("the email finder's word is taken only with a public page, a good score and no objection", async (t) => {
+  const { crm, scoutTools } = await load();
+  const { findEmail } = await import("@/lib/server/growth/enrich");
+  const c = await imported("one.example", "US", { fit_score: 80 });
+  const before = process.env.HUNTER_API_KEY;
+  process.env.HUNTER_API_KEY = "synthetic-key";
+  t.after(() => {
+    if (before === undefined) delete process.env.HUNTER_API_KEY;
+    else process.env.HUNTER_API_KEY = before;
+  });
+  let data: Record<string, unknown> = {};
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data }));
+  const answer = (over: Record<string, unknown> = {}) => ({
+    email: "Jane.Sample@one.example",
+    score: 92,
+    verification: { status: "valid" },
+    sources: [{ uri: null }, { uri: "https://one.example/team" }],
+    ...over,
+  });
+  const settings = await settingsWith(true);
+  const tool = scoutTools(settings).find((x) => x.name === "find_email")!;
+  const look = async (over: Record<string, unknown> = {}) => {
+    data = answer(over);
+    return tool.run({ company_id: c.id, first_name: "Jane", last_name: "Sample" }, {
+      settings,
+    } as never) as Promise<Record<string, unknown>>;
+  };
+
+  const hit = await look();
+  assert.deepEqual(
+    [hit.found, hit.email, hit.email_source_url],
+    [true, "jane.sample@one.example", "https://one.example/team"],
+  );
+  for (const over of [
+    { sources: [] },
+    { sources: null },
+    { sources: [{ domain: "one.example" }] },
+    { score: 69 },
+    { verification: { status: "accept_all" } },
+  ])
+    assert.deepEqual(await look(over), { found: false }, JSON.stringify(over));
+  data = answer({ sources: [] });
+  assert.equal(await findEmail("one.example", "Jane", "Sample"), null);
+
+  await crm.suppress("email", "jane.sample@one.example", "unsubscribed");
+  const stopped = await look();
+  assert.equal(stopped.found, false);
+  assert.equal(stopped.email, undefined);
+  assert.match(String(stopped.note), /Do not store them again/);
+
+  const out = await run(settings, [
+    [
+      someone(c.id, { email_source_url: "https://hunter.io" }),
+      someone(c.id, { email_source_url: "https://api.hunter.io/v2/x" }),
+    ],
+  ]);
+  for (const r of out.results[0]) assert.match(r.content, /email finder is not a source/);
 });

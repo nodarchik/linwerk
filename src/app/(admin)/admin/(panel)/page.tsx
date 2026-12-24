@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { CheckCheck, FileText, History } from "lucide-react";
+import { CheckCheck, FileText, History, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { AgentBadge } from "@/components/admin/agent-badge";
 import { Banner } from "@/components/admin/banner";
@@ -66,7 +66,7 @@ export default async function OverviewPage({ searchParams }: PageProps<"/admin">
             }))}
           />
         </div>
-        <Numbers data={data} before={before} budget={settings.dailyBudgetUsd} />
+        <Numbers data={data} before={before} />
         <div className="grid gap-3 lg:grid-cols-3">
           <Panel title="Emails sent and replies, per day" className="lg:col-span-2">
             <DayChart
@@ -137,11 +137,15 @@ function Needs({ needs }: { needs: Need[] }) {
                     n.problem && "text-destructive",
                   )}
                 >
-                  {count(n.count)}
+                  {n.state ? (
+                    <TriangleAlert aria-hidden="true" className="size-6" />
+                  ) : (
+                    count(n.count)
+                  )}
                 </span>
                 <span className="min-w-0 text-sm">
                   <span className="block font-medium">{n.label}</span>
-                  <span className="block text-muted-foreground">{n.hint}</span>
+                  <span className="block text-muted-foreground wrap-anywhere">{n.hint}</span>
                 </span>
               </Link>
             </li>
@@ -158,9 +162,9 @@ function Needs({ needs }: { needs: Need[] }) {
   );
 }
 
-function Numbers({ data, before, budget }: { data: Overview; before: string; budget: number }) {
-  const { now, before: then } = data;
-  const spent = `${usd(data.spentToday)} of ${usd(budget)}`;
+function Numbers({ data, before }: { data: Overview; before: string }) {
+  const { now, before: then, budget } = data;
+  const spent = `${usd(budget.spent)} of ${usd(budget.limit)}`;
   return (
     <StatGrid>
       <StatTile
@@ -211,11 +215,11 @@ function Numbers({ data, before, budget }: { data: Overview; before: string; bud
       />
       <StatTile
         label="Spent today"
-        value={data.spentToday}
+        value={budget.spent}
         unit="usd"
         hint={`${spent}, since midnight UTC`}
       >
-        <Meter value={data.spentToday} max={budget} label={`${spent}, the daily budget`} />
+        <Meter value={budget.spent} max={budget.limit} label={`${spent}, the daily budget`} />
       </StatTile>
     </StatGrid>
   );
@@ -278,6 +282,15 @@ function Agents({ data }: { data: Overview }) {
           ) : null}
         </p>
       </div>
+      {!data.standstill && data.budget.usedUp && (
+        <Banner
+          tone="warning"
+          title="Today's model budget is used up"
+          actions={<TextLink href={links.settings}>Change the budget</TextLink>}
+        >
+          Agents start no new run until <Time at={data.budget.resetsAt} />.
+        </Banner>
+      )}
       {!data.standstill && data.tickLate && (
         <Banner
           tone="warning"
@@ -293,7 +306,11 @@ function Agents({ data }: { data: Overview }) {
       <ul className="grid overflow-hidden rounded-lg border bg-card sm:grid-cols-2 lg:grid-cols-3">
         {data.agents.map((line) => (
           <li key={line.agent} className="-mr-px -mb-px border-r border-b">
-            <AgentCell line={line} still={data.standstill !== null} />
+            <AgentCell
+              line={line}
+              still={data.standstill !== null}
+              heldUntil={data.budget.usedUp ? data.budget.resetsAt : null}
+            />
           </li>
         ))}
       </ul>
@@ -301,7 +318,16 @@ function Agents({ data }: { data: Overview }) {
   );
 }
 
-function AgentCell({ line, still }: { line: AgentLine; still: boolean }) {
+function AgentCell({
+  line,
+  still,
+  heldUntil,
+}: {
+  line: AgentLine;
+  still: boolean;
+  /** The day's budget is used up: nothing starts before this, whatever the timetable says. */
+  heldUntil: Date | null;
+}) {
   const { agent, enabled, last, next } = line;
   return (
     <Link
@@ -323,6 +349,10 @@ function AgentCell({ line, still }: { line: AgentLine; still: boolean }) {
         {" · "}
         {!enabled ? (
           "switched off"
+        ) : heldUntil && !still && (!next || next < heldUntil) ? (
+          <>
+            waits for the budget until <Time at={heldUntil} />
+          </>
         ) : next ? (
           <>
             next <Time at={next} />

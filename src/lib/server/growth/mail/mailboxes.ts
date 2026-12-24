@@ -9,7 +9,8 @@ import { z } from "zod";
  *      "smtp": { "host": "smtp.gmail.com", "port": 465 }, "imap": { "host": "imap.gmail.com", "port": 993 } }]
  *
  * `user` defaults to the address. Port 465 (SMTP) and 993 (IMAP) use TLS from the start; 587 upgrades with STARTTLS.
- * These must be mailboxes on a domain kept for outreach, not the main domain: see docs/growth/setup.md.
+ * Without `imap` nothing is sent from the mailbox but answers: an opt-out would arrive there unread.
+ * These must be mailboxes on a domain kept for outreach, not the main domain: see docs/growth/runbook.md.
  */
 const server = z.object({ host: z.string().min(1), port: z.number().int().positive() });
 const mailbox = z.object({

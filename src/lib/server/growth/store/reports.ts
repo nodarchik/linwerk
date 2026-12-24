@@ -1,6 +1,12 @@
 import "server-only";
 import type { Report } from "@/lib/growth/types";
 import { one, q } from "../db";
+import { clip } from "../redact";
+
+const MAX_TITLE = 200;
+
+/** A text of any length, without the few characters Postgres refuses. */
+const whole = (text: string) => clip(text, text.length);
 
 export async function addReport(r: {
   run_id?: number | null;
@@ -18,9 +24,9 @@ export async function addReport(r: {
     [
       r.run_id ?? null,
       r.kind,
-      r.title.slice(0, 200),
-      r.question ?? null,
-      r.body_md,
+      clip(r.title, MAX_TITLE),
+      r.question == null ? null : whole(r.question),
+      whole(r.body_md),
       JSON.stringify(r.metrics ?? {}),
       r.period_start ?? null,
       r.period_end ?? null,
@@ -33,7 +39,7 @@ export async function addReport(r: {
 export async function fillReport(id: number, title: string, body: string, runId: number | null) {
   await q(
     `update growth.reports set title = $2, body_md = $3, run_id = coalesce($4, run_id) where id = $1`,
-    [id, title.slice(0, 200), body, runId],
+    [id, clip(title, MAX_TITLE), whole(body), runId],
   );
 }
 

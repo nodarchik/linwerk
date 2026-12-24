@@ -2,6 +2,7 @@ import { addSuppressionAction } from "@/app/(admin)/admin/(panel)/pipeline/actio
 import { ActionForm, SubmitButton } from "@/components/admin/action-form";
 import { TextField } from "@/components/admin/form-fields";
 import { Panel } from "@/components/admin/panel";
+import { StopReasonField } from "./stop-reason";
 
 /** Adds an address or a whole domain by hand. */
 export function AddForm() {
@@ -20,6 +21,7 @@ export function AddForm() {
             autoComplete="off"
             required
           />
+          <StopReasonField />
           <TextField name="note" label="Note (optional)" maxLength={300} autoComplete="off" />
         </div>
         <div>

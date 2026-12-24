@@ -3,9 +3,13 @@ import { ActionForm, SubmitButton } from "@/components/admin/action-form";
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { TextField } from "@/components/admin/form-fields";
 import { Panel } from "@/components/admin/panel";
+import { StopReasonField } from "@/components/admin/pipeline/stop-reason";
 import type { ContactStatus, ReplyClass } from "@/lib/growth/types";
+import { NO_OPT_OUT_PHRASE } from "@/lib/server/growth/admin/inbox";
 import {
   comeBackAction,
+  correctOptOutAction,
+  interestedAction,
   notInterestedAction,
   stopWritingAction,
 } from "@/app/(admin)/admin/(panel)/inbox/actions";
@@ -37,6 +41,8 @@ export function Corrections({
   bounce,
   status,
   classification,
+  interest,
+  optOut,
 }: {
   emailId: number;
   name: string;
@@ -44,13 +50,19 @@ export function Corrections({
   bounce: boolean;
   status: ContactStatus;
   classification: ReplyClass | null;
+  /** It may be marked as interest. */
+  interest: boolean;
+  /** For someone who counts as having opted out: why that stands, or a null problem when it may be corrected. */
+  optOut: { problem: string | null } | null;
 }) {
+  if (optOut && optOut.problem === null) return <MisreadOptOut emailId={emailId} name={name} />;
   const stopped = status === "unsubscribed" || status === "do_not_contact";
   if (stopped) {
     return (
       <Panel title="Correct the reading">
         <p className="text-sm text-muted-foreground">
           {name} is on the do-not-contact list, so there is nothing left to change here.
+          {optOut?.problem && ` The opt-out stands: ${optOut.problem}.`}
         </p>
       </Panel>
     );
@@ -61,6 +73,24 @@ export function Corrections({
   return (
     <Panel title="Correct the reading" description="For when the inbox agent got it wrong." flush>
       <div className="flex flex-col divide-y">
+        {interest && (
+          <Choice
+            title="Interested"
+            description="Puts the message in To do for a person to answer, and marks the person as interested and the company as engaged. Nothing is sent."
+          >
+            <ConfirmAction
+              action={interestedAction}
+              hidden={{ id: emailId }}
+              trigger="Mark as interested"
+              confirm={{
+                title: `Is ${name} interested?`,
+                description:
+                  "Their message goes to To do, so that you or a colleague can answer it. Automated emails to them stay stopped, and nothing is sent.",
+                label: "Mark as interested",
+              }}
+            />
+          </Choice>
+        )}
         {canPause && (
           <Choice
             title="Not now"
@@ -117,7 +147,7 @@ export function Corrections({
         )}
         <Choice
           title="Stop contacting"
-          description="Puts their address on the do-not-contact list for good."
+          description="Puts their address on the do-not-contact list."
         >
           <ConfirmAction
             action={stopWritingAction}
@@ -127,11 +157,51 @@ export function Corrections({
             confirm={{
               title: `Stop contacting ${name}?`,
               description:
-                "Their address goes on the do-not-contact list and unsent emails are withdrawn. This cannot be undone here.",
+                "Their address goes on the do-not-contact list and unsent emails are withdrawn.",
               label: "Stop contacting",
             }}
-          />
+          >
+            <StopReasonField />
+          </ConfirmAction>
         </Choice>
+      </div>
+    </Panel>
+  );
+}
+
+/**
+ * The inbox agent took a message for an opt-out, and nothing else on record says that they opted out. A person may
+ * correct that, but has to read the message and say so in words: an email to someone who did opt out breaks the law.
+ */
+function MisreadOptOut({ emailId, name }: { emailId: number; name: string }) {
+  return (
+    <Panel title="Correct the reading">
+      <div className="flex flex-col items-start gap-3 text-sm">
+        <p className="max-w-prose">
+          The inbox agent read this message as a request to be left alone, so {name} is on the
+          do-not-contact list. If you are not sure, leave it so.
+        </p>
+        <ConfirmAction
+          action={correctOptOutAction}
+          hidden={{ id: emailId }}
+          destructive
+          variant="outline"
+          trigger="This was no opt-out"
+          confirm={{
+            title: `Did ${name} not ask to be left alone?`,
+            description:
+              "Read the message once more. If it can be understood as “do not write to me”, in whatever words, cancel. Otherwise their address comes off the do-not-contact list and the message goes to To do for a person to answer. Nothing is sent, and no sequence starts again.",
+            label: "Take them off the list",
+          }}
+        >
+          <TextField
+            name="typed"
+            label={`Type "${NO_OPT_OUT_PHRASE}" to confirm`}
+            autoComplete="off"
+            maxLength={60}
+            required
+          />
+        </ConfirmAction>
       </div>
     </Panel>
   );

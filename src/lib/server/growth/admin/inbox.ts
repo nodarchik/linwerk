@@ -1,7 +1,8 @@
 import "server-only";
 import type { PoolClient } from "pg";
-import { shortDate } from "@/lib/admin/format";
+import { plural, shortDate } from "@/lib/admin/format";
 import type { View } from "@/lib/admin/view";
+import { needsPerson, optsOut, type RawMail } from "@/lib/growth/inbound";
 import type {
   CompanyStage,
   Contact,
@@ -13,8 +14,9 @@ import type {
 } from "@/lib/growth/types";
 import { one, q, tx } from "../db";
 import { withoutDisclosure } from "../mail/compose";
-import { stopContact } from "../mail/unsubscribe";
+import { stopAddress, stopCompany, stopContact } from "../mail/unsubscribe";
 import {
+  advanceCompanyStage,
   domainCovered,
   getContact,
   isSuppressed,
@@ -23,10 +25,11 @@ import {
   setContactStatus,
   suppress,
 } from "../store/crm";
-import { cancelUnsent, classify, getEmail, type HandoffRow } from "../store/emails";
+import { cancelUnsent, classify, createHandoff, getEmail, type HandoffRow } from "../store/emails";
 import { logEvent } from "../store/runs";
 import { getSettings } from "../store/settings";
 import { Refusal } from "./perform";
+import { endOutreach, TOLD, type StopReason } from "./pipeline";
 
 /*
  * The inbox of the panel: what a person has to pick up, every reply, the people to come back to, and what was closed.
@@ -131,6 +134,38 @@ async function askedToStop(contactIds: number[]): Promise<Set<number>> {
   return new Set(rows.map((r) => r.id));
 }
 
+/**
+ * Why a LinkedIn note must not be sent, by the to-do it is in: named people may not be contacted at all, the person is
+ * stopped, or outreach to their company is. Notes wait here for days, so what was right when one was written may not be.
+ */
+async function noteProblems(handoffs: Handoff[]): Promise<Map<number, string>> {
+  const notes = handoffs.filter((h) => h.kind === "linkedin_touch");
+  if (!notes.length) return new Map();
+  const companyIds = notes.flatMap((h) => (h.company_id ? [h.company_id] : []));
+  const [settings, stopped, paused] = await Promise.all([
+    getSettings(),
+    askedToStop(notes.flatMap((h) => (h.contact_id ? [h.contact_id] : []))),
+    q<{ id: number; name: string }>(
+      `select id, name from growth.companies where id = any($1) and outreach_stopped_at is not null`,
+      [companyIds],
+    ),
+  ]);
+  const out = new Map<number, string>();
+  for (const h of notes) {
+    const company = paused.find((c) => c.id === h.company_id);
+    const why =
+      h.contact_id !== null && stopped.has(h.contact_id)
+        ? "they are not to be contacted"
+        : company
+          ? `outreach to ${company.name} is stopped`
+          : settings.outreach.namedContacts
+            ? null
+            : `"Contacting named people" is switched off in Settings`;
+    if (why) out.set(h.id, why);
+  }
+  return out;
+}
+
 /** The one-line summary the inbox agent wrote when it read each reply. */
 async function summaries(emailIds: number[]): Promise<Map<number, string>> {
   if (!emailIds.length) return new Map();
@@ -196,6 +231,10 @@ export interface Todo {
   handoff: HandoffRow;
   /** They asked not to be written to. */
   stopped: boolean;
+  /** For a LinkedIn note: why it must not be sent, or null. */
+  noteProblem: string | null;
+  /** It is about their personal data, and their details are still here to be erased. */
+  erasable: boolean;
   contactStatus: ContactStatus | null;
   /** Someone else at the company has written back. */
   colleagueAnswered: boolean;
@@ -216,6 +255,10 @@ const HANDOFF_FROM = `from growth.handoffs h
 const HANDOFF_SEARCH = `($1::text is null or h.kind = $1)
   and ($2::text is null or h.title ilike $2 or k.full_name ilike $2 or k.email ilike $2 or c.name ilike $2)`;
 
+/** What a request about someone's data says, in the words of the mail reader and of the inbox agent. */
+const ABOUT_DATA =
+  /\b(?:(?:their|personal) (?:data|details)|gdpr|eras(?:e[ds]?|ing|ure)|delet(?:e[ds]?|ing|ion))\b/i;
+
 /** Open handoffs: meetings and replies to write first, LinkedIn notes last, the longest waiting at the top. */
 export async function listTodos(
   view: View<"view" | "kind">,
@@ -223,8 +266,9 @@ export async function listTodos(
   const params = [view.filters.kind ?? null, pattern(view.q)];
   const where = `where h.status = 'open' and ${HANDOFF_SEARCH}`;
   const [rows, total] = await Promise.all([
-    q<HandoffRow & { contact_status: ContactStatus | null }>(
-      `${HANDOFF_ROW}, k.status as contact_status ${HANDOFF_FROM} ${where}
+    q<HandoffRow & { contact_status: ContactStatus | null; on_record: boolean }>(
+      `${HANDOFF_ROW}, k.status as contact_status, k.id is not null and k.purged_at is null as on_record
+       ${HANDOFF_FROM} ${where}
        order by case when h.kind in ('meeting', 'reply_needed') then 0 when h.kind = 'linkedin_touch' then 2 else 1 end,
          h.created_at, h.id
        limit $3 offset $4`,
@@ -234,9 +278,10 @@ export async function listTodos(
   ]);
   const contactIds = [...new Set(rows.flatMap((h) => (h.contact_id ? [h.contact_id] : [])))];
   const companyIds = [...new Set(rows.flatMap((h) => (h.company_id ? [h.company_id] : [])))];
-  const [emails, stopped, answered] = await Promise.all([
+  const [emails, stopped, problems, answered] = await Promise.all([
     emailsOf(contactIds),
     askedToStop(contactIds),
+    noteProblems(rows),
     companyIds.length
       ? q<{ company_id: number; contact_id: number | null }>(
           `select distinct company_id, contact_id from growth.emails
@@ -246,7 +291,7 @@ export async function listTodos(
       : [],
   ]);
 
-  const items = rows.map(({ contact_status, ...handoff }): Todo => {
+  const items = rows.map(({ contact_status, on_record, ...handoff }): Todo => {
     const theirs = emails.filter((e) => e.contact_id === handoff.contact_id);
     const reply = theirs.find((e) => e.id === handoff.email_id && e.direction === "in");
     const newer = reply
@@ -262,6 +307,11 @@ export async function listTodos(
       handoff,
       contactStatus: contact_status,
       stopped: handoff.contact_id !== null && stopped.has(handoff.contact_id),
+      noteProblem: problems.get(handoff.id) ?? null,
+      erasable:
+        on_record &&
+        ["review", "other"].includes(handoff.kind) &&
+        ABOUT_DATA.test(`${handoff.title}\n${handoff.brief}`),
       colleagueAnswered: answered.some(
         (a) => a.company_id === handoff.company_id && a.contact_id !== handoff.contact_id,
       ),
@@ -342,6 +392,11 @@ export interface ReplyDetail {
   contact: Contact | null;
   company: { id: number; name: string; stage: CompanyStage } | null;
   stopped: boolean;
+  /**
+   * For someone who counts as having opted out: whether a person may say that this message was no opt-out, and if not,
+   * why. Null for everybody else.
+   */
+  optOut: { problem: string | null } | null;
   thread: Message[];
   todos: { id: number; kind: Handoff["kind"]; title: string }[];
 }
@@ -375,6 +430,8 @@ export async function getReply(id: number): Promise<ReplyDetail | null> {
     contact,
     company,
     stopped: contact !== null && stopped.has(contact.id),
+    optOut:
+      contact?.status === "unsubscribed" ? { problem: await optOutProblem(email, contact) } : null,
     thread: emails.filter(inThread).map(toMessage),
     todos,
   };
@@ -473,7 +530,22 @@ export interface Closed {
   outcome: string | null;
   note: string | null;
   at: Date | null;
+  /** A person closed it, so a person can open it again. */
+  reopenable: boolean;
 }
+
+/** SQL: the last thing a person did about the to-do `h`: closed it, dismissed it, sent its note or opened it again. */
+const LAST_DECISION = `(select v.type from growth.events v where v.ref_type = 'handoff' and v.ref_id = h.id
+  and v.type in ('handoff.closed', 'handoff.dismissed', 'linkedin.sent', 'handoff.reopened')
+  order by v.id desc limit 1)`;
+
+/**
+ * SQL: whether a person closed the to-do `h`. What the system closed stays closed: someone objected, the notes to
+ * named people were withdrawn, a newer reading of the message replaced it, or the details in it were erased.
+ */
+const CLOSED_BY_PERSON = `(h.status <> 'open' and (h.contact_id is null or not exists (
+    select 1 from growth.contacts gone where gone.id = h.contact_id and gone.purged_at is not null))
+  and coalesce(${LAST_DECISION}, 'handoff.reopened') <> 'handoff.reopened')`;
 
 export async function listDone(
   view: View<"view" | "kind">,
@@ -482,8 +554,8 @@ export async function listDone(
   const where = `where h.status <> 'open' and ${HANDOFF_SEARCH}`;
   const direction = view.desc ? "desc" : "asc";
   const [rows, total] = await Promise.all([
-    q<HandoffRow & { outcome: string | null }>(
-      `${HANDOFF_ROW},
+    q<HandoffRow & { outcome: string | null; reopenable: boolean }>(
+      `${HANDOFF_ROW}, ${CLOSED_BY_PERSON} as reopenable,
          (select v.data->>'outcome' from growth.events v
           where v.ref_type = 'handoff' and v.ref_id = h.id and v.type in ('handoff.closed', 'linkedin.sent')
           order by v.id desc limit 1) as outcome
@@ -513,6 +585,7 @@ export async function listDone(
               : null,
         note: mark < 0 ? null : h.brief.slice(mark + NOTE_MARK.length),
         at: h.closed_at,
+        reopenable: h.reopenable,
       };
     }),
   };
@@ -535,6 +608,17 @@ async function record(
     [type, summary.slice(0, 500), refType, refId, JSON.stringify(data)],
   );
 }
+
+/**
+ * A message that no agent has read is read once the person it was handed to closes the to-do. Left without a class it
+ * would hold back every later answer to the same person (laterAnswer in store/emails.ts).
+ */
+const markRead = (db: PoolClient, { email_id }: Handoff) =>
+  db.query(
+    `update growth.emails set classification = 'other', updated_at = now()
+     where id = $1 and direction = 'in' and kind = 'inbound' and classification is null`,
+    [email_id],
+  );
 
 /** Why a to-do could not be closed: another tab, or the system, got there first. */
 async function alreadyClosed(db: PoolClient, id: number): Promise<Refusal> {
@@ -567,9 +651,11 @@ export function finishHandoff(id: number, outcome: Outcome, note = ""): Promise<
         throw new Refusal("Use Mark as sent for a LinkedIn note, or dismiss it.");
       throw await alreadyClosed(db, id);
     }
+    await markRead(db, handoff);
     await record(db, "handoff.closed", `${OUTCOMES[outcome]}: ${handoff.title}`, "handoff", id, {
       outcome,
     });
+    if (outcome === "not_a_fit") return `Marked done.${await setAside(db, handoff)}`;
     if (outcome !== "meeting") return "Marked done";
 
     if (handoff.contact_id) {
@@ -603,6 +689,82 @@ export function finishHandoff(id: number, outcome: Outcome, note = ""): Promise<
   });
 }
 
+/**
+ * "Not a fit" is a decision about the company: its sequences end and it is set aside, like with the same button on its
+ * page. It is our reading and no opt-out, so nobody goes on the do-not-contact list, and a won company stays won.
+ */
+async function setAside(db: PoolClient, handoff: Handoff): Promise<string> {
+  const company = (
+    await db.query<{ id: number; name: string; stage: CompanyStage }>(
+      `select id, name, stage from growth.companies where id = $1 for update`,
+      [handoff.company_id],
+    )
+  ).rows[0];
+  if (!company) return "";
+  if (company.stage === "won") return ` ${company.name} stays at Won.`;
+  await db.query(
+    `update growth.contacts set status = 'finished', next_step_at = null, updated_at = now()
+     where id = $1 and status in ('replied', 'interested')`,
+    [handoff.contact_id],
+  );
+  const cancelled = await endOutreach(
+    company.id,
+    "The company is not a fit",
+    async (sql, params) => (await db.query(sql, params)).rows,
+  );
+  if (company.stage !== "disqualified" && company.stage !== "lost") {
+    await db.query(
+      `update growth.companies set stage = 'disqualified', updated_at = now() where id = $1`,
+      [company.id],
+    );
+    const reason = "Closed as not a fit in the Inbox";
+    await record(
+      db,
+      "company.disqualified",
+      `${company.name} is not a fit: ${reason}`,
+      "company",
+      company.id,
+      { stage: "disqualified", from: company.stage, reason },
+    );
+  }
+  return ` ${company.name} is set aside and its sequences are ended${
+    cancelled ? `. ${plural(cancelled, "unsent email", "unsent emails")} cancelled` : ""
+  }.`;
+}
+
+/** Opens a to-do again that a person closed by mistake. What closing it did to the company is not undone. */
+export async function reopenHandoff(id: number): Promise<string> {
+  const handoff = await one<Handoff & { reopenable: boolean }>(
+    `select h.*, ${CLOSED_BY_PERSON} as reopenable from growth.handoffs h where h.id = $1`,
+    [id],
+  );
+  if (!handoff) throw new Refusal("This to-do no longer exists.");
+  if (handoff.status === "open") throw new Refusal("This is in To do already.");
+  const problem = (await noteProblems([handoff])).get(id);
+  if (problem) throw new Refusal(`This note stays closed: ${problem}.`);
+  const followUp = handoff.kind === "meeting" || handoff.kind === "reply_needed";
+  if (followUp && handoff.contact_id && (await askedToStop([handoff.contact_id])).size) {
+    throw new Refusal("They are not to be contacted, so there is nothing to follow up on.");
+  }
+  if (!handoff.reopenable) {
+    throw new Refusal(
+      "The system closed this, not a person, because it no longer applied. It stays closed.",
+    );
+  }
+  await tx(async (db) => {
+    const { rows } = await db.query(
+      `update growth.handoffs set status = 'open', closed_at = null
+       where id = $1 and status <> 'open' returning id`,
+      [id],
+    );
+    if (!rows.length) throw new Refusal("This is in To do already.");
+    await record(db, "handoff.reopened", `Opened again: ${handoff.title}`, "handoff", id, {
+      was: handoff.status,
+    });
+  });
+  return "Back in To do. The company stays at the stage it has now";
+}
+
 export function dismissHandoff(id: number): Promise<string> {
   return tx(async (db) => {
     const { rows } = await db.query<Handoff>(
@@ -611,6 +773,7 @@ export function dismissHandoff(id: number): Promise<string> {
       [id],
     );
     if (!rows[0]) throw await alreadyClosed(db, id);
+    await markRead(db, rows[0]);
     await record(db, "handoff.dismissed", `Dismissed: ${rows[0].title}`, "handoff", id, {});
     return "Dismissed";
   });
@@ -625,10 +788,9 @@ export async function markNoteSent(id: number): Promise<string> {
   if (handoff && handoff.kind !== "linkedin_touch") {
     throw new Refusal("This is not a LinkedIn note.");
   }
-  if (handoff?.contact_id && (await askedToStop([handoff.contact_id])).size) {
-    throw new Refusal(
-      "They asked not to be contacted, so this note must not be sent. Dismiss it instead.",
-    );
+  const problem = handoff && (await noteProblems([handoff])).get(id);
+  if (problem) {
+    throw new Refusal(`This note must not be sent: ${problem}. Dismiss it instead.`);
   }
   return tx(async (db) => {
     const { rows } = await db.query<Handoff>(
@@ -752,21 +914,233 @@ export async function comeBackIn(emailId: number, days: number, now = new Date()
   return `Noted: come back on ${shortDate(at, timezone, now)}.${dropped(n)}`;
 }
 
-export async function stopWriting(emailId: number): Promise<string> {
+/** Stops everything to the person who wrote. `why` says whether they asked for it or we decided it. */
+export async function stopWriting(emailId: number, why: StopReason): Promise<string> {
   const { email, contact } = await received(emailId);
   const theirs = email.kind === "bounce" ? null : email.from_addr;
   const address = contact.email ?? theirs;
   if (!address) throw new Refusal("There is no email address on record to put on the list.");
-  if (STOPPED.includes(contact.status)) {
+  // Our own decision gives way to theirs, which nobody here can take back.
+  if (
+    contact.status === "unsubscribed" ||
+    (contact.status === "do_not_contact" && why === "ours")
+  ) {
     throw new Refusal("They are on the do-not-contact list already.");
   }
-  await stopContact(contact.id, address, "manual", "stopped in the admin panel");
   // They may have written from another address than the one we wrote to: neither is to be used.
-  if (theirs && normalizeEmail(theirs) !== normalizeEmail(address)) {
-    await suppress("email", theirs, "manual", "stopped in the admin panel");
+  const alias = theirs && normalizeEmail(theirs) !== normalizeEmail(address) ? theirs : null;
+  if (why === "asked") {
+    await stopContact(contact.id, address, "unsubscribed", TOLD);
+    if (alias) await stopAddress(alias, TOLD);
+    // As with every opt-out: whoever says no at a company says it for the company.
+    await stopCompany(contact.company_id, contact.id, TOLD);
+  } else {
+    await stopContact(contact.id, address, "manual", "stopped in the admin panel");
+    if (alias) await suppress("email", alias, "manual", "stopped in the admin panel");
   }
   const n = await dropFollowUps(email.id, contact.id);
   return `Nothing more will be sent to them.${dropped(n)}`;
+}
+
+/** Whether a message can be read as interest, which it is not yet. Not for someone who counts as having opted out. */
+export const mayBeInterest = (
+  kind: Email["kind"],
+  classification: ReplyClass | null,
+  status: ContactStatus,
+) =>
+  kind !== "bounce" &&
+  !STOPPED.includes(status) &&
+  !(classification === "interested" && ["interested", "bounced"].includes(status));
+
+/**
+ * Puts a message into To do as interest and says so on its record. Nothing is sent: the person who takes the to-do
+ * writes, and what the sequence still held for them is withdrawn, because they have answered.
+ */
+async function takeAsInterest(email: Email, contact: Contact): Promise<void> {
+  // A company that was closed over the wrong reading is open again; advanceCompanyStage leaves closed ones alone.
+  const [reopened] = await q<{ name: string }>(
+    `update growth.companies set stage = 'engaged', updated_at = now()
+     where id = $1 and stage in ('lost', 'disqualified') returning name`,
+    [contact.company_id],
+  );
+  if (reopened) {
+    // As on the company page: a loss that was none does not stay in the figures.
+    await q(
+      `update growth.events set type = 'company.stage.undone'
+       where type = 'company.stage' and ref_type = 'company' and ref_id = $1 and data->>'stage' = 'lost'`,
+      [contact.company_id],
+    );
+    await logEvent(
+      "company.reopened",
+      `${reopened.name} is open again: someone there is interested`,
+      {
+        refType: "company",
+        refId: contact.company_id,
+        data: { stage: "engaged", reason: "A reply was corrected to interested in the Inbox" },
+      },
+    );
+  }
+  await q(
+    `update growth.emails set status = 'cancelled', reject_reason = 'They are interested', updated_at = now()
+     where contact_id = $1 and direction = 'out' and kind = 'sequence'
+       and status in ('draft', 'blocked', 'pending_approval', 'approved')`,
+    [contact.id],
+  );
+  // Read as an automatic note, it did not count as an answer.
+  await q(`update growth.emails set kind = 'inbound' where id = $1 and kind = 'auto'`, [email.id]);
+  await classify(email.id, "interested");
+  await advanceCompanyStage(contact.company_id, "engaged");
+  const open = await one(
+    `select 1 from growth.handoffs
+     where email_id = $1 and status = 'open' and kind in ('reply_needed', 'meeting') limit 1`,
+    [email.id],
+  );
+  if (!open) {
+    const company = await one<{ name: string }>(`select name from growth.companies where id = $1`, [
+      contact.company_id,
+    ]);
+    await createHandoff({
+      kind: "reply_needed",
+      contact_id: contact.id,
+      company_id: contact.company_id,
+      email_id: email.id,
+      title: `${contact.full_name ?? "Someone"} at ${company?.name ?? "a company"} is interested`,
+      brief:
+        "The inbox agent had read this message differently, and a person corrected it. No answer has been drafted: read what they wrote and answer them.",
+    });
+  }
+  await corrected(email, contact, "marked as interested", { classification: "interested" });
+}
+
+export async function markInterested(emailId: number): Promise<string> {
+  const { email, contact } = await received(emailId);
+  if (email.kind === "bounce") throw new Refusal(NOT_A_REPLY);
+  if (STOPPED.includes(contact.status)) {
+    throw new Refusal(
+      "They count as having asked not to be contacted. That is corrected separately, or not at all.",
+    );
+  }
+  if (!mayBeInterest(email.kind, email.classification, contact.status)) {
+    throw new Refusal("They are marked as interested already.");
+  }
+  // An address that does not work stays marked so; the answer goes to the one they wrote from.
+  if (contact.status !== "bounced") await setContactStatus(contact.id, "interested");
+  await takeAsInterest(email, contact);
+  return "Marked as interested. It is in To do for a person to answer; nothing was sent.";
+}
+
+/** What a person types to say that a message was no opt-out. */
+export const NO_OPT_OUT_PHRASE = "this was no opt-out";
+
+/** What stopCompany notes on a company when the opt-out came as a reply. */
+const STOPPED_BY_REPLY = "Someone there asked not to be contacted (reply)";
+
+/**
+ * SQL: whether the entry `s` can come from reading the message $1. One that is older was made for something else, such
+ * as an earlier opt-out from the same address that nobody on record could be found for.
+ */
+const BY_THIS_READING = `(s.reason = 'unsubscribed' and s.note = 'reply'
+  and s.created_at >= (select m.created_at from growth.emails m where m.id = $1))`;
+
+/** The addresses that the reading of this message as an opt-out put on the list. */
+const addressesOf = (email: Email, contact: Contact) => [
+  ...new Set([contact.email, email.from_addr].flatMap((a) => (a ? [normalizeEmail(a)] : []))),
+];
+
+/**
+ * Why an opt-out stands, or null when it rests on nothing but how the inbox agent read this one message. Everything
+ * else is a real one or may be: words that the mail reader itself takes for an opt-out, a click on the link, a second
+ * message, a complaint, a request about their data, or somebody here who was told. In doubt it stands.
+ */
+async function optOutProblem(email: Email, contact: Contact): Promise<string | null> {
+  if (contact.status !== "unsubscribed") return "they have not opted out";
+  if (email.classification !== "unsubscribe") {
+    return "it is not this message that was read as an opt-out";
+  }
+  const raw: RawMail = {
+    messageId: email.message_id,
+    inReplyTo: email.in_reply_to,
+    references: [],
+    from: email.from_addr ?? "",
+    fromName: "",
+    to: email.to_addr ?? "",
+    subject: email.subject,
+    text: email.body_text,
+    headers: {},
+    date: email.received_at ?? email.created_at,
+  };
+  if (optsOut(raw)) return "their own words ask for it";
+  if (needsPerson(raw)) return "their message is about their data or a complaint";
+  const seen = await one<{
+    read: boolean;
+    stops: number;
+    by_reply: number;
+    others: number;
+    listed: number;
+    shared: boolean;
+  }>(
+    `select
+       exists (select 1 from growth.events where type = 'reply.classified' and agent = 'inbox' and ref_type = 'email'
+         and ref_id = $1 and data->>'classification' = 'unsubscribe') as read,
+       (select count(*)::int from growth.events where ref_type = 'contact' and ref_id = $2
+          and type in ('contact.unsubscribed', 'contact.complaint', 'contact.manual', 'contact.do_not_contact')) as stops,
+       (select count(*)::int from growth.events where ref_type = 'contact' and ref_id = $2
+          and type = 'contact.unsubscribed' and summary like '% unsubscribed (reply)') as by_reply,
+       (select count(*)::int from growth.emails where (contact_id = $2 or lower(from_addr) = any($3)) and id <> $1
+          and direction = 'in' and classification = 'unsubscribe') as others,
+       (select count(*)::int from growth.suppressions s, unnest($3::text[]) a(email)
+        where (s.kind = 'email' and s.value = a.email and not ${BY_THIS_READING})
+          or (s.kind = 'domain' and ${domainCovered("s.value", "split_part(a.email, '@', 2)")})) as listed,
+       exists (select 1 from growth.contacts where id <> $2 and lower(email) = any($3)) as shared`,
+    [email.id, contact.id, addressesOf(email, contact)],
+  );
+  if (!seen!.read) return "it was not the inbox agent that read it as one";
+  if (seen!.shared) return "the address they wrote from belongs to somebody else on record";
+  if (seen!.stops !== 1 || seen!.by_reply !== 1 || seen!.others > 0 || seen!.listed > 0) {
+    return "there is more on record than this message";
+  }
+  return null;
+}
+
+/**
+ * Takes back an opt-out that the inbox agent read into a message which was none. Only while nothing else points to
+ * one (optOutProblem). Sequences do not start again; the person who takes the to-do answers.
+ */
+export async function correctOptOut(emailId: number): Promise<string> {
+  const { email, contact } = await received(emailId);
+  const problem = await optOutProblem(email, contact);
+  if (problem) throw new Refusal(`The opt-out stands: ${problem}.`);
+  const lifted = await tx(async (db) => {
+    const { rows } = await db.query(
+      `update growth.contacts set status = 'interested', next_step_at = null, updated_at = now()
+       where id = $1 and status = 'unsubscribed' returning id`,
+      [contact.id],
+    );
+    if (!rows.length) throw new Refusal("Their status changed just now. Reload the page.");
+    await db.query(
+      `delete from growth.suppressions s
+       where s.kind = 'email' and s.value = any($2) and ${BY_THIS_READING}`,
+      [email.id, addressesOf(email, contact)],
+    );
+    // The stop on the company goes with it, unless it is older, has another reason or somebody else there has objected.
+    const { rowCount } = await db.query(
+      `update growth.companies c set outreach_stopped_at = null, outreach_stopped_reason = null, updated_at = now()
+       where c.id = $1 and c.outreach_stopped_reason = $2
+         and c.outreach_stopped_at >= (select m.created_at from growth.emails m where m.id = $5)
+         and not exists (
+           select 1 from growth.contacts k where k.company_id = c.id and k.id <> $3 and k.status = any($4))`,
+      [contact.company_id, STOPPED_BY_REPLY, contact.id, STOPPED, email.id],
+    );
+    const { rows: company } = await db.query<{ stopped: boolean }>(
+      `select outreach_stopped_at is not null as stopped from growth.companies where id = $1`,
+      [contact.company_id],
+    );
+    return rowCount === 1 || !company[0]?.stopped;
+  });
+  await takeAsInterest(email, contact);
+  return `Corrected. Their message is in To do for a person to answer; nothing was sent.${
+    lifted ? "" : " Outreach to their company stays stopped: see its page."
+  }`;
 }
 
 /**

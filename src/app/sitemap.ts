@@ -27,7 +27,11 @@ const PAGES = [
 
 const url = (path: string) => new URL(path, siteMetadata.metadataBase ?? undefined).href;
 
-/** Every public page. /admin, /api and /unsubscribe are left out here and closed to crawlers in robots.ts. */
+/**
+ * Every public page. /admin, /api and /unsubscribe are left out here and closed to crawlers in robots.ts.
+ * While the database fails this is an error and not a shorter list: a crawler then comes back later, and does not take
+ * the published articles for deleted.
+ */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const articles = await listArticles();
   return [

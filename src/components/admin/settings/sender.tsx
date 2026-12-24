@@ -26,7 +26,7 @@ export function Sender({ settings }: { settings: Settings }) {
       </Panel>
       <Panel
         title="How an email looks"
-        description="With the saved details, as somebody in Europe receives it."
+        description="A first email or a follow-up, with the saved details, as somebody in Europe receives it."
       >
         <div className="text-sm/relaxed whitespace-pre-wrap wrap-anywhere">
           {opening && <p className="mb-4">{opening}</p>}

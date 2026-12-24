@@ -75,12 +75,99 @@ const record = (domain: string, over: Record<string, unknown> = {}) => ({
 // ---------------------------------------------------------------------------------------------------------------------
 // The starter list
 
-test("the starter list in the repository is accepted whole", async () => {
+/** The settings as shipped, with the changes given. */
+async function settingsWith(over: Record<string, unknown> = {}) {
+  const { DEFAULT_SETTINGS, mergeSettings } = await import("@/lib/growth/settings");
+  return mergeSettings(DEFAULT_SETTINGS, over);
+}
+
+const starterFile = async () =>
+  (await import("@/data/growth/starter-prospects.json")).default as unknown as {
+    name: string;
+    domain: string;
+    country: string;
+    segment: string;
+    industry: string;
+    summary: string;
+    signals: { type: string; detail: string; url: string }[];
+    source_url: string;
+  }[];
+
+const sum = (counts: Record<string, number>) => Object.values(counts).reduce((a, b) => a + b, 0);
+
+test("of the starter list only companies that can be written to are taken, as the preview says", async () => {
   await wipe();
-  const file = (await import("@/data/growth/starter-prospects.json")).default as unknown[];
-  const result = await (await seed()).importStarterProspects();
+  const { usableChannel } = await import("@/lib/growth/compliance");
+  const { importStarterProspects, starterPreview } = await seed();
+  const crm = await import("@/lib/server/growth/store/crm");
+  const file = await starterFile();
+  const settings = await settingsWith();
+  const closed: Record<string, number> = {};
+  for (const r of file)
+    if (!usableChannel(r.country, settings)) closed[r.country] = (closed[r.country] ?? 0) + 1;
+  assert.ok(sum(closed) > 0 && closed.SA > 0 && closed.DE > 0);
+
+  const preview = await starterPreview(settings);
+  assert.deepEqual(preview, { take: file.length - sum(closed), known: 0, closed });
+  const result = await importStarterProspects(undefined, settings);
   assert.equal(result.skipped, 0, "a record in the file is invalid or listed twice");
-  assert.equal(result.added, file.length);
+  assert.deepEqual(result, { added: preview.take, updated: 0, skipped: 0, closed });
+  for (const c of await crm.companiesToEnrich(100))
+    assert.ok(usableChannel(c.country, settings), `${c.name} in ${c.country}`);
+
+  // Without settings, those in force decide.
+  assert.deepEqual((await importStarterProspects()).closed, closed);
+
+  // With people allowed the others are open for LinkedIn, and a second import takes them. One is on the list by now.
+  const everyone = await settingsWith({ outreach: { namedContacts: true } });
+  const german = file.find((r) => r.country === "DE")!;
+  await crm.suppress("domain", german.domain, "manual");
+  const again = await starterPreview(everyone);
+  assert.deepEqual(again, { take: sum(closed) - 1, known: preview.take, closed: {} });
+  assert.deepEqual(await importStarterProspects(undefined, everyone), {
+    added: again.take,
+    updated: preview.take,
+    skipped: 1,
+    closed: {},
+  });
+  const noUs = await starterPreview(await settingsWith({ regions: { US: false } }));
+  assert.equal(noUs.known, file.length - 1, "what is on record is not counted as closed");
+});
+
+test("the starter list names no person, in its texts or its links", async () => {
+  const { recordCompany } = await import("@/lib/server/growth/agents/scout");
+  await wipe();
+  const everywhere = await settingsWith();
+  for (const r of await starterFile()) {
+    const all = JSON.stringify(r);
+    assert.doesNotMatch(all, /linkedin\.com\/(?:in|pub)\//i, r.name);
+    assert.doesNotMatch(all, /[\w.+-]+@[\w-]+\.\w/, r.name);
+    // The address of a news item about an appointment holds the name of whoever was appointed.
+    assert.doesNotMatch(all, /-(?:appoints|names|hires|welcomes|promotes|nuevo|nombra)-/i, r.name);
+    // So does one about a round led by an investor's own firm.
+    assert.doesNotMatch(all, /-firm\b/i, r.name);
+    // The check every company's record passes, in a country that is open.
+    const signals = r.signals.map((s) => ({
+      type: "other" as const,
+      detail: s.detail,
+      url: s.url || "https://news.example/a",
+      date: null,
+    }));
+    await recordCompany(
+      {
+        ...r,
+        country: "US",
+        city: null,
+        size: "unknown",
+        signals,
+        legal_form: null,
+        legal_form_source: null,
+        fit_score: 80,
+        fit_reason: "Fits",
+      },
+      everywhere,
+    );
+  }
 });
 
 test("import saves unscored companies and skips invalid, repeated and suppressed records", async () => {
@@ -111,7 +198,7 @@ test("import saves unscored companies and skips invalid, repeated and suppressed
     { name: "No domain" },
     "not even an object",
   ]);
-  assert.deepEqual(result, { added: 2, updated: 0, skipped: 11 });
+  assert.deepEqual(result, { added: 2, updated: 0, skipped: 11, closed: {} });
 
   const saved = await crm.companiesToEnrich(20);
   assert.deepEqual(saved.map((c) => c.domain).sort(), ["one.example", "two.example"]);
@@ -135,7 +222,12 @@ test("importing again updates what is still unresearched and leaves researched c
   const crm = await import("@/lib/server/growth/store/crm");
   const { importStarterProspects } = await seed();
   const list = [record("one.example"), record("two.example")];
-  assert.deepEqual(await importStarterProspects(list), { added: 2, updated: 0, skipped: 0 });
+  assert.deepEqual(await importStarterProspects(list), {
+    added: 2,
+    updated: 0,
+    skipped: 0,
+    closed: {},
+  });
 
   // The scout researches one of them.
   await crm.upsertCompany({
@@ -145,7 +237,12 @@ test("importing again updates what is still unresearched and leaves researched c
     fit_score: 77,
   });
 
-  assert.deepEqual(await importStarterProspects(list), { added: 0, updated: 1, skipped: 1 });
+  assert.deepEqual(await importStarterProspects(list), {
+    added: 0,
+    updated: 1,
+    skipped: 1,
+    closed: {},
+  });
   assert.equal(await count("growth.companies"), 2);
   const [researched] = await crm.listCompanies({ search: "two.example" });
   assert.equal(researched.name, "Researched Name");
@@ -179,7 +276,7 @@ test("a demo load fills every screen of the admin panel", async () => {
 
   const n = await counts();
   assert.equal(n.companies, 40);
-  assert.ok(n.contacts >= 60 && n.contacts <= 80, `${n.contacts} contacts`);
+  assert.ok(n.contacts >= 50 && n.contacts <= 80, `${n.contacts} contacts`);
   for (const table of TABLES) if (table !== "jobs") assert.ok(n[table] > 0, `${table} is empty`);
   assert.equal(await count("growth.companies where not is_demo"), 0);
 
@@ -242,7 +339,7 @@ test("a demo load fills every screen of the admin panel", async () => {
   const from = new Date(Date.now() - 40 * 86_400_000);
   const t = await metrics.totals(from, new Date());
   assert.equal(t.companies, 40);
-  assert.ok(t.sent >= 50 && t.sent <= 120, `sent ${t.sent}`);
+  assert.ok(t.sent >= 45 && t.sent <= 120, `sent ${t.sent}`);
   assert.ok(t.bounced >= 2 && t.bounced < 6, `bounced ${t.bounced}`);
   assert.ok(t.replied >= 10 && t.replied < t.contacted, `replied ${t.replied}/${t.contacted}`);
   assert.ok(t.positive >= 5 && t.positive < t.replied, `positive ${t.positive}`);
@@ -284,16 +381,15 @@ test("the demo is plainly fictional, obeys the sending rules and lies in the pas
   assert.deepEqual([...regions].sort(), ["EU", "MENA", "UK", "US"]);
   assert.ok(companies.some((c) => ruleFor(c.country).policy === "block"));
 
-  const contacts = await q<{ email: string | null; linkedin_url: string | null }>(
-    "select email, linkedin_url from growth.contacts",
+  // As shipped, nobody is written to but general mailboxes, and no person is on record.
+  const contacts = await q<{ email: string; email_kind: string; person: string | null }>(
+    "select email, email_kind, coalesce(full_name, title, linkedin_url) as person from growth.contacts",
   );
   for (const k of contacts) {
-    if (k.email) assert.match(k.email, /@[a-z-]+\.example$/);
-    if (k.linkedin_url)
-      assert.match(k.linkedin_url, /^https:\/\/www\.linkedin\.com\/in\/demo-[a-z0-9-]+$/);
+    assert.match(k.email, /@[a-z-]+\.example$/);
+    assert.ok(isRoleAddress(k.email) && k.email_kind === "role", k.email);
+    assert.equal(k.person, null);
   }
-  assert.ok(contacts.some((k) => !k.email && k.linkedin_url));
-  assert.ok(contacts.some((k) => k.email && isRoleAddress(k.email)));
 
   const outbound = await q<{ to_addr: string; country: string }>(
     `select e.to_addr, c.country from growth.emails e join growth.companies c on c.id = e.company_id
@@ -336,6 +432,86 @@ test("the demo is plainly fictional, obeys the sending rules and lies in the pas
   const content = await import("@/lib/server/growth/store/content");
   assert.deepEqual(await content.publishedPosts(), []);
   assert.deepEqual(await content.dueToPublish(100), []);
+});
+
+/** What the checks say about every email of the demo in these states, with the settings given. */
+async function verdicts(
+  statuses: string[],
+  settings: import("@/lib/growth/settings").Settings,
+): Promise<{ about: string; blocks: string[]; stored: string[]; warnings: string[] }[]> {
+  const { q } = await db();
+  const crm = await import("@/lib/server/growth/store/crm");
+  const { checkRecipient, judgeStoredCopy } = await import("@/lib/server/growth/guards");
+  const emails = await q<import("@/lib/growth/types").Email>(
+    "select * from growth.emails where direction = 'out' and status = any($1) order by id",
+    [statuses],
+  );
+  return Promise.all(
+    emails.map(async (e) => {
+      const contact = (await crm.getContact(e.contact_id!))!;
+      const company = (await crm.getCompany(e.company_id!))!;
+      const isReply = e.kind === "reply";
+      const recipient = await checkRecipient({ contact, company }, e.step ?? 0, settings, {
+        isReply,
+      });
+      const copy = await judgeStoredCopy(e, { contact, company }, settings);
+      return {
+        about: `${e.status} ${e.kind} to ${company.name}`,
+        blocks: [...recipient.blocks, ...copy.blocks],
+        stored: e.guard!.blocks,
+        warnings: e.guard!.warnings,
+      };
+    }),
+  );
+}
+
+test("every demo draft that waits can be approved, and the blocked one is blocked by the rules", async () => {
+  const waiting = await verdicts(["draft", "pending_approval", "approved"], await settingsWith());
+  assert.ok(waiting.length >= 10, `${waiting.length} are waiting`);
+  for (const v of waiting) assert.deepEqual([v.blocks, v.stored], [[], []], v.about);
+  const blocked = await verdicts(["blocked"], await settingsWith());
+  assert.equal(blocked.length, 1);
+  assert.match(blocked[0].blocks.join(), /150\+ engineers" is a company figure that/);
+  assert.deepEqual(blocked[0].stored, blocked[0].blocks);
+
+  // Bulk approval has something to take, and there is one with a warning to look at.
+  const pending = await verdicts(["pending_approval"], await settingsWith());
+  assert.ok(pending.filter((v) => !v.warnings.length).length >= 3);
+  assert.ok(pending.some((v) => v.warnings.length));
+
+  assert.equal(await count("growth.companies where outreach_stopped_at is not null"), 1);
+  assert.equal(await count("growth.experiments where status = 'proposed'"), 1);
+  assert.equal(
+    await count("growth.companies where country = 'GB' and legal_form_source is null"),
+    0,
+  );
+});
+
+test("with named people switched on the demo has people, and its drafts still pass", async () => {
+  const { loadDemoData, clearDemoData } = await demo();
+  const { q } = await db();
+  const { saveSettings } = await import("@/lib/server/growth/store/settings");
+  await clearDemoData();
+  await saveSettings({ outreach: { namedContacts: true } });
+  try {
+    await loadDemoData();
+    const people = await q<{ email: string | null; linkedin_url: string }>(
+      "select email, linkedin_url from growth.contacts where full_name is not null",
+    );
+    for (const k of people) {
+      if (k.email) assert.match(k.email, /@[a-z-]+\.example$/);
+      assert.match(k.linkedin_url, /^https:\/\/www\.linkedin\.com\/in\/demo-[a-z0-9-]+$/);
+    }
+    assert.ok(people.some((k) => k.email) && people.some((k) => !k.email));
+    assert.ok((await count("growth.handoffs where kind = 'linkedin_touch'")) > 0);
+    const on = await settingsWith({ outreach: { namedContacts: true } });
+    for (const v of await verdicts(["draft", "pending_approval", "approved"], on))
+      assert.deepEqual([v.blocks, v.stored], [[], []], v.about);
+  } finally {
+    await clearDemoData();
+    await q("truncate growth.settings");
+    await loadDemoData();
+  }
 });
 
 test("loading twice does not duplicate, even when both clicks arrive together", async () => {

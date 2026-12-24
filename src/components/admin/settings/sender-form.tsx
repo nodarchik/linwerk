@@ -106,6 +106,13 @@ export function SenderForm({
           defaultValue={sender.postalAddress}
           hint="The law in the US, the UK and the EU requires an identified sender and a postal address in every such email. Without them sending cannot go live."
         />
+        <TextField
+          name="commercialLine"
+          label="Line that says the email is commercial"
+          maxLength={200}
+          defaultValue={sender.commercialLine}
+          hint="It goes under first emails and follow-ups, not under answers to people who wrote to us. {company} stands for the company's name. Leave it empty to leave it out."
+        />
         <SelectField
           name="aiDisclosure"
           label="Say that an AI wrote the email"

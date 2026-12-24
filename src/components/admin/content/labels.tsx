@@ -6,6 +6,7 @@ import { plural } from "@/lib/admin/format";
 import { links } from "@/lib/admin/links";
 import { splitWarnings } from "@/lib/growth/article-text";
 import type { ContentItem } from "@/lib/growth/types";
+import type { ContentRow, ContentView } from "@/lib/server/growth/admin/content";
 import { cn } from "@/lib/utils";
 
 export const CHANNEL_LABELS: Record<ContentItem["channel"], string> = {
@@ -13,9 +14,20 @@ export const CHANNEL_LABELS: Record<ContentItem["channel"], string> = {
   linkedin: "LinkedIn",
 };
 
+export const VIEW_LABELS: Record<ContentView, string> = {
+  approve: "Needs approval",
+  drafts: "Drafts",
+  ideas: "Ideas",
+  approved: "Approved",
+  published: "Published",
+  rejected: "Rejected",
+  archived: "Archived",
+};
+
 /** Whether the guards left anything for a person, in one or two labels. */
-export function ChecksBadges({ item }: { item: ContentItem }) {
-  const { guard } = item;
+export function ChecksBadges({ item }: { item: ContentRow }) {
+  const { guard, problems } = item;
+  if (problems.length) return <ToneBadge tone="danger">Stopped by a rule</ToneBadge>;
   if (!guard) return <ToneBadge>Not checked</ToneBadge>;
   if (!guard.ok || guard.blocks.length)
     return <ToneBadge tone="danger">Stopped by a rule</ToneBadge>;

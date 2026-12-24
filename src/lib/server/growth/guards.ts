@@ -1,10 +1,12 @@
 import "server-only";
 import { judgeRecipient } from "@/lib/growth/compliance";
 import { mailboxKind } from "@/lib/growth/compliance-rules";
-import { lintEmail } from "@/lib/growth/quality";
+import { isEchoable, lintEmail } from "@/lib/growth/quality";
 import type { Settings } from "@/lib/growth/settings";
-import type { Company, Contact, GuardVerdict } from "@/lib/growth/types";
-import { contactedAtCompany, isSuppressed } from "./store/crm";
+import { signedName } from "@/lib/growth/sign-off";
+import type { Company, Contact, Email, GuardVerdict } from "@/lib/growth/types";
+import { contactedAtCompany, isSuppressed, normalizeEmail } from "./store/crm";
+import { findByMessageId } from "./store/emails";
 
 /**
  * The guards as an agent or an admin screen calls them: the rules live in src/lib/growth (compliance.ts and
@@ -20,7 +22,8 @@ export async function checkRecipient(
 ): Promise<GuardVerdict> {
   const { contact, company } = target;
   const [suppressed, othersContacted] = await Promise.all([
-    contact.email ? isSuppressed(contact.email) : null,
+    // The company's domain too: "never write to acme.com" covers an address that acme.com publishes on another domain.
+    contact.email ? isSuppressed(contact.email, company.domain) : null,
     // Only a first email opens a new conversation at the company, so only that one counts against the limit. Drafts
     // that wait for approval count too, or a run would write to more people there than may be written to.
     step === 0 && !o.isReply ? contactedAtCompany(company.id, contact.id, { drafts: true }) : 0,
@@ -39,6 +42,22 @@ export const isSharedMailbox = (c: Pick<Contact, "email" | "email_kind" | "full_
   c.email !== null && (c.email_kind === "role" || !c.full_name || mailboxKind(c.email) !== "named");
 
 /**
+ * The first names an answer may greet someone with: the one their message is signed with, and the one on record when
+ * the message came from that person's own address. None means a greeting without a name. Whoever answers for info@ is
+ * not on record, and their colleague's name would be the wrong one.
+ */
+export function namesToGreet(
+  contact: Contact,
+  theirs: Pick<Email, "from_addr" | "body_text">,
+): string[] {
+  const own =
+    !theirs.from_addr ||
+    (contact.email !== null && normalizeEmail(theirs.from_addr) === normalizeEmail(contact.email));
+  const onRecord = own && !isSharedMailbox(contact) ? contact.first_name : null;
+  return [signedName(theirs.body_text), onRecord].filter((name) => name !== null);
+}
+
+/**
  * What is known about a company in words, for the claim check: a figure found here is theirs and may be quoted.
  * Dates, links and the size band are left out on purpose. They are full of digits, and each one would let a made-up
  * figure about Linwerk pass as something the research says.
@@ -54,22 +73,76 @@ export function researchContext(
 /**
  * Checks the words of an email against the copy rules and the fact sheet (lintEmail runs claimProblems itself, so
  * one call covers both). Use the same function for an agent's draft and for a person's edit. `step` is null for a
- * reply to a message they sent.
+ * reply to a message they sent; `names` then holds whom it may greet (see namesToGreet).
  */
 export function checkEmailCopy(
   draft: { subject: string; body: string; step: number | null },
   target: { contact: Contact; company: Company },
   settings: Settings,
+  names?: string[],
 ): GuardVerdict {
+  // Whoever reads a shared mailbox is not the person on record, so it is never greeted by a name.
+  const onRecord = isSharedMailbox(target.contact) ? null : target.contact.first_name;
+  const start = draft.body.trimStart().slice(0, 80).toLowerCase();
+  const firstName = names
+    ? (names.find((name) => start.includes(name.toLowerCase())) ?? names[0] ?? null)
+    : onRecord;
   const { blocks, warnings } = lintEmail(
     {
       ...draft,
-      // Whoever reads a shared mailbox is not the person on record, so it is never greeted by a name.
-      firstName: isSharedMailbox(target.contact) ? null : target.contact.first_name,
+      firstName,
       senderName: settings.sender.name,
       context: researchContext(target.company),
+      sites: [settings.sender.website, settings.sending.publicBaseUrl],
+      companyName: target.company.name,
     },
     settings.facts,
   );
   return { ok: blocks.length === 0, blocks, warnings };
+}
+
+/**
+ * Checks the words of an email that is already stored against the rules in force now: a claim may have been withdrawn
+ * or a word forbidden since it was written or approved. `body_text` is the text without the footer, as it is held
+ * until the email is sent. For a person's edit, pass the email with the edited subject and body_text.
+ *
+ * An answer may repeat a figure from the message it answers. The inbox agent lets that through with a warning
+ * (judgeReply in agents/inbox.ts), so neither correcting a word next to it nor approving it may be refused here.
+ */
+export async function judgeStoredCopy(
+  email: Email,
+  target: { contact: Contact; company: Company },
+  settings: Settings,
+): Promise<GuardVerdict> {
+  const draft = {
+    subject: email.subject,
+    body: email.body_text,
+    step: email.kind === "reply" ? null : (email.step ?? 0),
+  };
+  const theirs =
+    draft.step === null && email.in_reply_to ? await findByMessageId(email.in_reply_to) : null;
+  const names = theirs ? namesToGreet(target.contact, theirs) : undefined;
+  const copy = checkEmailCopy(draft, target, settings, names);
+  if (copy.ok || !theirs) return copy;
+  const { company } = target;
+  const summary = `${company.summary ?? ""}\n${theirs.subject}\n${theirs.body_text}`;
+  const known = checkEmailCopy(
+    draft,
+    { ...target, company: { ...company, summary } },
+    settings,
+    names,
+  ).blocks;
+  const echoed = copy.blocks.filter((b) => isEchoable(b) && !known.includes(b));
+  const blocks = copy.blocks.filter((b) => !echoed.includes(b));
+  return {
+    ok: !blocks.length,
+    blocks,
+    warnings: [
+      ...echoed.map(
+        (b) =>
+          `${b}; it repeats a figure from their message, check that it is not a claim about us`,
+      ),
+      ...copy.warnings,
+    ],
+  };
 }

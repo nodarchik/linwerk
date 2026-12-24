@@ -10,10 +10,12 @@ import {
   archiveContentAction,
   markPostedAction,
   rejectContentAction,
+  restoreContentAction,
   unpublishArticleAction,
 } from "@/app/(admin)/admin/(panel)/content/actions";
 import { plural } from "@/lib/admin/format";
-import { EDITABLE, postText, type ContentDetail } from "@/lib/server/growth/admin/content";
+import type { ContentItem } from "@/lib/growth/types";
+import { EDITABLE, isIdea, postText, type ContentDetail } from "@/lib/server/growth/admin/content";
 import { LiveLink } from "./labels";
 
 const noun = (detail: ContentDetail) => (detail.item.channel === "blog" ? "article" : "post");
@@ -56,8 +58,32 @@ export function DecisionPanel({ detail }: { detail: ContentDetail }) {
         {item.status === "archived" && (
           <p>This {noun(detail)} is archived. It will not be published.</p>
         )}
+        {(item.status === "rejected" || item.status === "archived") && <Restore item={item} />}
       </div>
     </Panel>
+  );
+}
+
+/** Brings a rejected or archived piece back to approval, and an archived idea back to the ideas. */
+export function Restore({ item }: { item: ContentItem }) {
+  const idea = isIdea(item);
+  return (
+    <ConfirmAction
+      action={restoreContentAction}
+      hidden={{ id: item.id, version: item.updated_at.toISOString() }}
+      size="default"
+      className="self-start"
+      trigger={idea ? "Bring it back to the ideas" : "Bring it back to approval"}
+      confirm={{
+        title: `Bring back "${item.title}"?`,
+        description: idea
+          ? "It joins the open ideas again. If a piece was written from it already, the agent may write a second one."
+          : item.status === "rejected"
+            ? "It waits under Needs approval again and is not published before you approve it. The reason for the rejection is removed, so the coach no longer learns from it."
+            : "It waits under Needs approval again and is not published before you approve it.",
+        label: "Bring it back",
+      }}
+    />
   );
 }
 
@@ -176,7 +202,7 @@ function Buttons({ detail }: { detail: ContentDetail }) {
           confirm={{
             title: `Reject "${item.title}"?`,
             description:
-              "It will not be published. The coach reads your reason, and the writer learns from it.",
+              "It will not be published. The coach reads your reason, and the writer learns from it. You find it under Rejected and can bring it back there.",
             label: `Reject ${noun(detail)}`,
           }}
         >
@@ -192,7 +218,7 @@ function Buttons({ detail }: { detail: ContentDetail }) {
           confirm={{
             title: `Archive "${item.title}"?`,
             description:
-              "It leaves the lists and is not published. There is no way to bring it back here.",
+              "It is not published, and nobody learns from it. You find it under Archived and can bring it back there.",
             label: `Archive ${noun(detail)}`,
           }}
         />

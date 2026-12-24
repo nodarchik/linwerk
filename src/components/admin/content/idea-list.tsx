@@ -4,6 +4,7 @@ import { ConfirmAction } from "@/components/admin/confirm-action";
 import { TextLink } from "@/components/admin/text-link";
 import { discardIdeaAction, promoteIdeaAction } from "@/app/(admin)/admin/(panel)/content/actions";
 import { links } from "@/lib/admin/links";
+import { viewHref, type View } from "@/lib/admin/view";
 import type { ContentItem } from "@/lib/growth/types";
 import { CHANNEL_LABELS, Written } from "./labels";
 
@@ -26,7 +27,7 @@ export function IdeaButtons({ idea }: { idea: ContentItem }) {
         confirm={{
           title: `Discard "${idea.title}"?`,
           description:
-            "It leaves the list and will not be written. There is no way to bring it back.",
+            "It leaves the list and will not be written. You find it under Archived and can bring it back there.",
           label: "Discard idea",
         }}
       />
@@ -36,9 +37,11 @@ export function IdeaButtons({ idea }: { idea: ContentItem }) {
 
 export function IdeaList({
   ideas,
+  view,
   pillarName,
 }: {
   ideas: ContentItem[];
+  view: View;
   pillarName: (key: string | null) => string | null;
 }) {
   return (
@@ -50,7 +53,11 @@ export function IdeaList({
         >
           <div className="min-w-0 text-sm">
             <h2 className="font-medium wrap-anywhere">
-              <TextLink href={links.contentItem(idea.id)}>{idea.title}</TextLink>
+              <TextLink
+                href={viewHref(links.contentItem(idea.id), view.params, { page: view.page })}
+              >
+                {idea.title}
+              </TextLink>
             </h2>
             {idea.summary && (
               <p className="mt-1 max-w-prose text-muted-foreground wrap-anywhere">{idea.summary}</p>

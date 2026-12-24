@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:net";
 import { DEFAULT_SETTINGS, mergeSettings, type Settings } from "@/lib/growth/settings";
 import type { RawMail } from "@/lib/growth/inbound";
 import type { Contact, Email } from "@/lib/growth/types";
-import { q } from "@/lib/server/growth/db";
+import { kvSet, q } from "@/lib/server/growth/db";
 import type { InboundReport } from "@/lib/server/growth/mail/inbound";
 import type { Mailbox } from "@/lib/server/growth/mail/mailboxes";
 import { sendDue, type Transport } from "@/lib/server/growth/mail/sender";
@@ -28,6 +28,19 @@ export async function clearMailTables() {
   await crm.listSuppressions(); // makes the schema on the first run
   await q(`truncate growth.companies, growth.contacts, growth.emails, growth.suppressions, growth.events,
     growth.jobs, growth.kv, growth.settings restart identity cascade`);
+  await mailboxRead();
+}
+
+/**
+ * Notes that these mailboxes were read to the end at a moment, as a tick does before it sends: a live send from a
+ * mailbox that has not been read lately is held. Every test starts with A and B just read; `null` takes the mark away.
+ */
+export async function mailboxRead(
+  addresses: string[] = [A.address, B.address],
+  at: Date | null = new Date(),
+) {
+  for (const address of addresses)
+    await kvSet(`imap:${address}:read_at`, at?.toISOString() ?? null);
 }
 
 export async function endMailTests() {
@@ -38,6 +51,8 @@ export async function endMailTests() {
 const base: Settings = mergeSettings(DEFAULT_SETTINGS, {
   // The people here are named ones; whether they may be written to is tested with the recipient rules.
   outreach: { namedContacts: true },
+  // A draft made here is approved by its agent; with the agents on review the sender would hand it back to a person.
+  agents: { outreach: { autonomy: "auto" }, inbox: { autonomy: "auto" } },
   sender: { name: "Test Sender", title: "Founder", postalAddress: "1 Test Street, Testville" },
   sending: {
     mode: "live",
@@ -101,13 +116,17 @@ export async function person(o: { domain?: string; country?: string; email_sourc
   return { company, contact };
 }
 
+/** A first email as short as the rules on the words allow: they are checked again right before a send. */
+export const BODY =
+  "Hi Test, a short note. Your careers page lists three open roles in the support team. Would it help if part of the routine questions were answered before they reach anyone?";
+
 export function draft(p: { contact: Contact }, over: Partial<emails.DraftInput> = {}) {
   return emails.createOutbound({
     contact_id: p.contact.id,
     company_id: p.contact.company_id,
     step: 0,
     subject: "Your open roles",
-    body_text: "Hi Test, a short note.",
+    body_text: BODY,
     to_addr: p.contact.email!,
     status: "approved",
     guard: { ok: true, blocks: [], warnings: [] },

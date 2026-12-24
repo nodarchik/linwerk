@@ -5,14 +5,19 @@ import { choice, id, optionalText } from "@/lib/admin/fields";
 import { adminAction } from "@/lib/server/growth/admin/action";
 import {
   comeBackIn,
+  correctOptOut,
   dismissHandoff,
   finishHandoff,
+  markInterested,
   markNoteSent,
   markNotInterested,
+  NO_OPT_OUT_PHRASE,
   OUTCOME_KEYS,
   raiseComeBack,
+  reopenHandoff,
   stopWriting,
 } from "@/lib/server/growth/admin/inbox";
+import { STOP_REASONS } from "@/lib/server/growth/admin/pipeline";
 
 /* None of these sends anything or starts an agent, so they work while the kill switch is on or demo data is loaded. */
 
@@ -32,6 +37,11 @@ export const dismissHandoffAction = adminAction({
   run: ({ id }) => dismissHandoff(id),
 });
 
+export const reopenHandoffAction = adminAction({
+  input: z.object({ id }),
+  run: ({ id }) => reopenHandoff(id),
+});
+
 export const markNoteSentAction = adminAction({
   input: z.object({ id }),
   run: ({ id }) => markNoteSent(id),
@@ -42,14 +52,32 @@ export const notInterestedAction = adminAction({
   run: ({ id }) => markNotInterested(id),
 });
 
+export const interestedAction = adminAction({
+  input: z.object({ id }),
+  run: ({ id }) => markInterested(id),
+});
+
+export const correctOptOutAction = adminAction({
+  input: z.object({
+    id,
+    typed: z
+      .string({ error: `Type "${NO_OPT_OUT_PHRASE}" to confirm` })
+      .refine(
+        (v) => v.trim().replace(/\s+/g, " ").toLowerCase() === NO_OPT_OUT_PHRASE,
+        `Type "${NO_OPT_OUT_PHRASE}" to confirm`,
+      ),
+  }),
+  run: ({ id }) => correctOptOut(id),
+});
+
 export const comeBackAction = adminAction({
   input: z.object({ id, days }),
   run: ({ id, days }) => comeBackIn(id, days),
 });
 
 export const stopWritingAction = adminAction({
-  input: z.object({ id }),
-  run: ({ id }) => stopWriting(id),
+  input: z.object({ id, why: choice(STOP_REASONS) }),
+  run: ({ id, why }) => stopWriting(id, why),
 });
 
 export const raiseComeBackAction = adminAction({

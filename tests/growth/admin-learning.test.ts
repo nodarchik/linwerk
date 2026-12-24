@@ -145,6 +145,37 @@ test("lessons: proposed first, filtered by agent and status, in pages", async ()
   assert.deepEqual(await s.learningCounts(), { lessons: 2, playbooks: 0, experiments: 0 });
 });
 
+test("a proposal to retire a lesson waits at the top until a person answers it", async () => {
+  const s = await server();
+  const strong = await lesson("active", { confidence: 0.9 });
+  const weak = await lesson("active", { confidence: 0.2, text: "Ask one question." });
+  await s.proposeRetire(weak.id, "Replies fell after it.");
+  assert.equal((await s.learningCounts()).lessons, 1);
+  const { rows } = await s.findLessons(parseView({}, { filters: s.LESSON_FILTERS }));
+  assert.deepEqual(
+    rows.map((l) => [l.id, l.retire_proposed]),
+    [
+      [weak.id, "Replies fell after it."],
+      [strong.id, null],
+    ],
+  );
+  assert.equal((await activeTexts("outreach")).length, 2, "in force until then");
+
+  assert.match(await s.answerRetire(weak.id, false), /stays in force/);
+  assert.equal((await stored(weak.id))!.status, "active");
+  await assert.rejects(s.answerRetire(weak.id, true), /decided already/);
+  await s.proposeRetire(weak.id, "Still falling.");
+  await s.answerRetire(weak.id, true);
+  assert.deepEqual(await activeTexts("outreach"), ["Keep the first email short."]);
+  await assert.rejects(s.answerRetire(weak.id, true), /decided already/);
+
+  // Working on the lesson is an answer too.
+  await s.proposeRetire(strong.id, "Old.");
+  await s.rewordLesson(strong.id, "Keep it to five sentences.");
+  assert.equal((await stored(strong.id))!.retire_proposed, null);
+  assert.equal((await s.learningCounts()).lessons, 0);
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Playbooks
 
@@ -186,7 +217,19 @@ test("a proposal can be rejected, and one with an unconfirmed claim cannot be ac
   await assert.rejects(s.activateVersion(claim.id), /80 clients/);
   assert.deepEqual(await statuses("outreach"), { 1: "active", 2: "proposed" });
   await s.rejectVersion(claim.id);
-  assert.deepEqual(await statuses("outreach"), { 1: "active", 2: "retired" });
+  assert.deepEqual(await statuses("outreach"), { 1: "active", 2: "rejected" });
+});
+
+test("a playbook a colleague has rejected cannot be activated from an old tab", async () => {
+  const s = await server();
+  await s.addPlaybook(version("outreach", "Lead with the offer.", true));
+  const next = await s.addPlaybook(version("outreach", "Lead with their news.", false));
+  await s.rejectVersion(next.id);
+  await s.q(`delete from growth.events`);
+  await assert.rejects(s.activateVersion(next.id), /rejected by a colleague/);
+  await assert.rejects(s.rejectVersion(next.id), /decided already/);
+  assert.deepEqual(await statuses("outreach"), { 1: "active", 2: "rejected" });
+  assert.equal((await s.q(`select 1 from growth.events`)).length, 0, "nothing is said to be done");
 });
 
 test("a playbook written by hand becomes the next version and is in force", async () => {
@@ -298,6 +341,62 @@ test("experiment results, the caution on small numbers, and concluding once", as
     "No difference to see yet.\n\nCounts when it ended: news: 3 contacted, 1 replied, 1 positive; offer: 52 contacted, 1 replied, 1 positive.",
   );
   await assert.rejects(s.concludeByHand(e.id, "Again"), /concluded already/);
+});
+
+test("a person starts or rejects what the coach proposes, and answers its conclusion", async () => {
+  const s = await server();
+  const propose = (name: string) =>
+    s.addExperiment({
+      name,
+      hypothesis: "News first.",
+      metric: "reply_rate",
+      variants: [
+        { key: "news", description: "Their news first" },
+        { key: "offer", description: "The offer first" },
+      ],
+      status: "proposed",
+    });
+  const first = await propose("Openings");
+  const second = await propose("Subjects");
+  const third = await propose("Lengths");
+  assert.equal((await s.learningCounts()).experiments, 3);
+  await assert.rejects(s.concludeByHand(first.id, "Nothing"), /has not started/);
+
+  await s.answerExperiment(first.id, true);
+  await assert.rejects(s.answerExperiment(first.id, true), /decided already/);
+  await assert.rejects(s.answerExperiment(second.id, true), /Another experiment is running/);
+  await s.answerExperiment(third.id, false);
+  await assert.rejects(s.answerExperiment(third.id, true), /decided already/);
+  const listed = (await s.findExperiments(parseView({}))).rows.map((r) => r.experiment);
+  assert.deepEqual(
+    listed.map((e) => [e.name, e.status]),
+    [
+      ["Subjects", "proposed"],
+      ["Openings", "running"],
+      ["Lengths", "rejected"],
+    ],
+  );
+  assert.equal((await s.learningCounts()).experiments, 1, "one that runs waits for nobody");
+
+  await assert.rejects(s.answerConclusion(first.id, true), /decided already/);
+  await s.proposeConclusion(first.id, "News wins.");
+  assert.equal((await s.learningCounts()).experiments, 2);
+  assert.match(await s.answerConclusion(first.id, false), /goes on/);
+  await s.proposeConclusion(first.id, "News wins clearly.");
+  await s.answerConclusion(first.id, true);
+  const done = await s.one<{ status: string; result: string; proposed_result: string | null }>(
+    `select status, result, proposed_result from growth.experiments where id = $1`,
+    [first.id],
+  );
+  assert.deepEqual(done, {
+    status: "concluded",
+    result: "News wins clearly.",
+    proposed_result: null,
+  });
+  assert.match(await s.answerExperiment(second.id, true), /Started/);
+  await s.proposeConclusion(second.id, "Too early.");
+  await s.concludeByHand(second.id, "Stopped for the holidays.");
+  assert.equal((await s.learningCounts()).experiments, 0, "no proposal is left behind");
 });
 
 test("enough people but hardly a reply is still too little to compare", async () => {

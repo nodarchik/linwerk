@@ -119,22 +119,31 @@ const classification = (cls: string, over: Record<string, unknown> = {}) =>
 const answer = (body: string, over: Record<string, unknown> = {}) =>
   call("draft_reply", { subject: "Re: Backend hiring", body, left_for_person: null, ...over });
 
+/** What the second reading says about an answer that nobody else would read. */
+const verdict = (v: "pass" | "revise" | "reject", ...issues: string[]) =>
+  blocks({ type: "text", text: JSON.stringify({ verdict: v, issues }) });
+
 const SAFE =
   "Hi Test,\n\nWe are in Tbilisi, Georgia, at UTC+4. Each engineer starts with a risk-free trial.";
 
 /** Runs the agent on one reply with a scripted model and returns what the model was told by each tool. */
 async function triage(
   emailId: number,
-  turns: ModelMessage["content"][],
+  turns: (ModelMessage["content"] | (() => Promise<ModelMessage>))[],
   autonomy: Autonomy = "review",
+  outreach: Record<string, unknown> = { namedContacts: true },
 ) {
   const { triageRun, runLoop, settings } = await modules();
   const inForce = await settings.saveSettings({
     agents: { inbox: { enabled: true, autonomy, model: null, effort: null } } as never,
+    outreach: outreach as never,
   });
   const plan = await triageRun(inForce, emailId);
   assert.ok(plan, "there is a run for this reply");
-  const model = scripted([...turns.map((t) => reply(t as never)), reply("Done.")]);
+  const model = scripted([
+    ...turns.map((t) => (typeof t === "function" ? t : reply(t as never))),
+    reply("Done."),
+  ]);
   const { onDone, ...options } = plan;
   const result = await runLoop({
     ...options,
@@ -145,10 +154,10 @@ async function triage(
   await onDone?.(result);
   const results = model.requests
     .slice(1)
-    .flatMap(
-      (r: ModelRequest) =>
-        r.messages.at(-1)!.content as unknown as { content: string; is_error?: boolean }[],
-    );
+    .map((r: ModelRequest) => r.messages.at(-1)!.content)
+    // The request for a second reading is one text and answers no tool.
+    .filter((content) => Array.isArray(content))
+    .flatMap((content) => content as unknown as { content: string; is_error?: boolean }[]);
   return { result, results, requests: model.requests };
 }
 
@@ -233,7 +242,17 @@ test("a question waits in review mode, with the draft on the handoff", async () 
 
 test("a question in auto mode is approved, and a person keeps only what was left open", async () => {
   const full = await scene("Where are you based?");
-  await triage(full.email, [blocks(classification("question")), blocks(answer(SAFE))], "auto");
+  const { requests } = await triage(
+    full.email,
+    [blocks(classification("question")), blocks(answer(SAFE)), verdict("pass")],
+    "auto",
+  );
+  const reading = `${requests[2].system}\n${requests[2].messages[0].content}`;
+  assert.match(reading, /goes out in Linwerk's name without a person reading it/);
+  assert.match(reading, /What you may state as fact about Linwerk/);
+  assert.match(reading, /Where are you based\?/);
+  assert.match(reading, /We could help with the backend roles/, "the thread");
+  assert.doesNotMatch(reading, /SIGNED/);
   const a = await state(full);
   assert.equal(a.drafts[0].status, "approved");
   assert.equal(a.handoffs[0].status, "done", "nobody is asked to answer it a second time");
@@ -244,6 +263,7 @@ test("a question in auto mode is approved, and a person keeps only what was left
     [
       blocks(classification("question")),
       blocks(answer(SAFE, { left_for_person: "What do you charge?" })),
+      verdict("pass"),
     ],
     "auto",
   );
@@ -293,6 +313,7 @@ test("not now keeps the sequence stopped and records when to come back", async (
       blocks(classification("not_now")),
       blocks(classification("not_now", { days: 90 })),
       blocks(answer("Hi Test,\n\nOf course.")),
+      verdict("pass"),
     ],
     "auto",
   );
@@ -347,7 +368,8 @@ test("a no ends it: no answer, and an earlier draft is withdrawn", async () => {
 });
 
 test("a request to be left alone stops all email, from any address they used", async () => {
-  const s = await scene("Who are you? Please take my name off your list.", {
+  // Worded so that the rules for received mail do not see it, and the agent has to.
+  const s = await scene("Who are you? Please forget about us.", {
     from: "alias@other-domain.example",
   });
   await triage(
@@ -359,7 +381,9 @@ test("a request to be left alone stops all email, from any address they used", a
   const { crm } = await modules();
   assert.equal(now.contact.status, "unsubscribed");
   assert.equal(now.suppressed, "unsubscribed");
-  assert.ok(await crm.isSuppressed("alias@other-domain.example"));
+  // An opt-out like the other one, which nobody can take off the list by mistake.
+  assert.equal(await crm.isSuppressed("alias@other-domain.example"), "unsubscribed");
+  assert.ok(now.company.outreach_stopped_at, "it speaks for the company");
   assert.equal(now.drafts.length, 0);
 });
 
@@ -452,20 +476,344 @@ test("an answer that states an unapproved fact or a price is refused", async () 
   assert.equal(now.handoffs[0].status, "open");
 });
 
-test("in auto mode an answer still waits when it would reach another address or cross a newer message", async () => {
-  const forwarded = await scene("Where are you based?", { from: "colleague@forwarded.example" });
-  const { requests } = await triage(
-    forwarded.email,
-    [blocks(classification("question")), blocks(answer(SAFE))],
+test("an answer goes to the address they wrote from, greets whoever signed, and waits for a person", async () => {
+  const s = await scene(
+    "Interested. Can we talk on Thursday?\n\nBest regards,\nAnna Example\nCTO",
+    {
+      from: "Anna.Example@prospect-direct.example",
+    },
+  );
+  const { crm, db } = await modules();
+  // The usual case: we wrote to a general mailbox, and somebody answers from their own address.
+  await db.q(
+    "update growth.contacts set email = $2, email_kind = 'role', full_name = null, first_name = null where id = $1",
+    [s.contact, `info@${(await crm.getCompany(s.company))!.domain}`],
+  );
+  const { requests, results } = await triage(
+    s.email,
+    [
+      blocks(classification("question")),
+      blocks(answer("Hi Test,\n\nWe are in Tbilisi, Georgia, at UTC+4.")),
+      blocks(answer("Hi Anna,\n\nWe are in Tbilisi, Georgia, at UTC+4.")),
+    ],
     "auto",
   );
   assert.match(requests[0].messages[0].content as string, /another address than the one on record/);
-  assert.equal((await state(forwarded)).drafts[0].status, "pending_approval");
+  assert.match(results[1].content, /Greets \\?"Test/);
+  assert.ok(!results[2].is_error, results[2].content);
+  const now = await state(s);
+  const [draft] = now.drafts;
+  assert.equal(draft.to_addr, "anna.example@prospect-direct.example");
+  assert.equal(draft.status, "pending_approval", "a person decides which address is right");
+  assert.match(
+    draft.guard!.warnings.join(),
+    /goes to anna\.example@prospect-direct\.example, the address they wrote from; the address on record is info@/,
+  );
+  assert.match(now.handoffs[0].brief, /They wrote from anna\.example@prospect-direct\.example/);
 
+  // The check before approval and before sending lets the same greeting pass, and only that one.
+  const { judgeStoredCopy } = await import("@/lib/server/growth/guards");
+  const target = { contact: now.contact, company: now.company };
+  const inForce = await (await modules()).settings.getSettings();
+  assert.deepEqual((await judgeStoredCopy(draft, target, inForce)).blocks, []);
+  const wrong = { ...draft, body_text: draft.body_text.replace("Anna", "Berta") };
+  assert.match((await judgeStoredCopy(wrong, target, inForce)).blocks.join(), /Greets "Berta"/);
+});
+
+test("the name a message is signed with is found where people put it, and nothing else is taken for one", async () => {
+  const { signedName } = await import("@/lib/growth/sign-off");
+  for (const [text, name] of [
+    ["Send me two CVs.\n\nBest regards,\nAnna Example\nCTO, Example\n+44 20 0000", "Anna"],
+    ["Not now.\n\nMit freundlichen Grüßen\n\nDr. Jürgen Example\nGeschäftsführer", "Jürgen"],
+    ["Hi,\n\nsend it over.\n\nJean-Luc", "Jean-Luc"],
+    ["Sure.\n\nThanks, Bob", "Bob"],
+    ["Can we talk on Thursday? Anna", "Anna"],
+    ["Where are you based?", null],
+    ["Interested", null],
+    ["Noted.\n\nThanks\nThe Example Team", null],
+    ["Best way to reach us is email.", null],
+    ["Call me.\n\nSent from my iPhone", null],
+  ] as const) {
+    assert.equal(signedName(text), name, text);
+  }
+});
+
+test("an unsigned message from another address is greeted without a name", async () => {
+  const s = await scene("Where are you based?", { from: "colleague@forwarded.example" });
+  const { results } = await triage(s.email, [
+    blocks(classification("question")),
+    blocks(answer(SAFE)),
+    blocks(answer(SAFE.replace("Hi Test", "Hello"))),
+  ]);
+  assert.match(results[1].content, /Greets/, "the person on record is not who wrote");
+  assert.equal((await state(s)).drafts[0].to_addr, "colleague@forwarded.example");
+});
+
+test("an address that must not be written to gets no answer, whichever contact it belongs to", async () => {
+  const s = await scene("Where are you based?", { from: "stopped@forwarded.example" });
+  const { crm } = await modules();
+  await crm.suppress("email", "stopped@forwarded.example", "unsubscribed");
+  const { results } = await triage(s.email, [
+    blocks(classification("question")),
+    blocks(answer("Hello,\n\nWe are in Tbilisi, Georgia, at UTC+4.")),
+  ]);
+  assert.match(results[1].content, /do-not-contact list/);
+  assert.equal((await state(s)).drafts.length, 0);
+});
+
+test("a message that was followed by another gets no answer of its own, and a later no ends it all", async () => {
+  // Not read yet: its own run answers both.
   const crossed = await scene("Where are you based?");
-  await receive(crossed.contact, crossed.address, "Never mind, found it.");
+  const second = await receive(crossed.contact, crossed.address, "And do you work in Rust?");
+  const { results } = await triage(
+    crossed.email,
+    [blocks(classification("question")), blocks(answer(SAFE))],
+    "auto",
+  );
+  assert.match(results[1].content, /answers both/);
+  assert.equal((await state(crossed)).drafts.length, 0);
+  assert.equal((await state(crossed)).handoffs[0].status, "open");
+
+  // The later one has been read, as a no.
+  const refused = await scene("Where are you based?");
+  const no = await receive(refused.contact, refused.address, "Actually, that is not for us.");
+  await triage(no, [blocks(classification("not_interested"))], "auto");
+  const late = await triage(
+    refused.email,
+    [blocks(classification("question")), blocks(answer(SAFE))],
+    "auto",
+  );
+  assert.match(late.results[1].content, /do not want to go on/);
+  assert.equal((await state(refused)).drafts.length, 0);
+
+  // Read, and no refusal: a person looks at an answer that does not know of it.
+  await triage(second, [blocks(classification("other"))], "auto");
+  const { db } = await modules();
+  await db.q("update growth.emails set classification = null where id = $1", [crossed.email]);
   await triage(crossed.email, [blocks(classification("question")), blocks(answer(SAFE))], "auto");
-  assert.equal((await state(crossed)).drafts[0].status, "pending_approval");
+  const [draft] = (await state(crossed)).drafts;
+  assert.equal(draft.status, "pending_approval");
+  assert.match(draft.guard!.warnings.join(), /written again/);
+});
+
+test("a later opt-out read by the agent withdraws an answer that was approved", async () => {
+  const s = await scene("Where are you based?");
+  await triage(
+    s.email,
+    [blocks(classification("question")), blocks(answer(SAFE)), verdict("pass")],
+    "auto",
+  );
+  assert.equal((await state(s)).drafts[0].status, "approved");
+  const later = await receive(s.contact, s.address, "Please forget about us.");
+  // What filing the message withdrew is put back, so that this shows what the agent itself does.
+  const { db } = await modules();
+  await db.q(
+    "update growth.emails set status = 'approved' where contact_id = $1 and kind = 'reply'",
+    [s.contact],
+  );
+  await triage(later, [blocks(classification("unsubscribe"))], "auto");
+  assert.equal((await state(s)).drafts[0].status, "cancelled");
+});
+
+test("in auto mode an answer that the second reading does not pass, or that it could not read, waits", async () => {
+  for (const [second, reason] of [
+    [verdict("revise", "It implies that we have German clients."), /implies that we have German/],
+    [verdict("reject"), /did not let this answer pass/],
+    [blocks({ type: "text", text: "not json" }), /could not run/],
+  ] as const) {
+    const s = await scene("Where are you based?");
+    await triage(
+      s.email,
+      [blocks(classification("question")), blocks(answer(SAFE)), second],
+      "auto",
+    );
+    const now = await state(s);
+    assert.equal(now.drafts[0].status, "pending_approval");
+    assert.equal(now.drafts[0].approved_by, null);
+    assert.equal(now.drafts[0].guard!.needsReview, true);
+    assert.match(now.drafts[0].guard!.warnings.join(), reason);
+    assert.equal(now.handoffs[0].status, "open");
+    assert.equal(now.handoffs[0].draft, SAFE);
+  }
+});
+
+test("a message that arrives during the second reading stops the answer, or sends it to a person", async () => {
+  const { db } = await modules();
+  for (const [readAs, drafts] of [
+    [null, []],
+    ["not_interested", []],
+    ["other", ["pending_approval"]],
+  ] as const) {
+    const s = await scene("Where are you based?");
+    await triage(
+      s.email,
+      [
+        blocks(classification("question")),
+        blocks(answer(SAFE)),
+        async () => {
+          const later = await receive(s.contact, s.address, "One more thing about the office.");
+          await db.q("update growth.emails set classification = $2 where id = $1", [later, readAs]);
+          return reply(verdict("pass") as never);
+        },
+      ],
+      "auto",
+    );
+    const now = await state(s);
+    assert.deepEqual(
+      now.drafts.map((d) => d.status),
+      drafts,
+      `read as ${readAs}`,
+    );
+    if (now.drafts.length) assert.match(now.drafts[0].guard!.warnings[0], /written again/);
+    assert.equal(now.handoffs[0].status, "open");
+  }
+});
+
+test("a signature or an opt-out line in an answer is refused, because the system adds them", async () => {
+  const { settings } = await modules();
+  await settings.saveSettings({ sender: { name: "Test Sender" } as never });
+  const s = await scene("Where are you based?");
+  const { results } = await triage(s.email, [
+    blocks(classification("question")),
+    blocks(answer(`${SAFE}\n\nTest Sender`)),
+    blocks(answer(`${SAFE}\n\nYou can unsubscribe at any time.`)),
+  ]);
+  assert.match(results[1].content, /ends with a signature/);
+  assert.match(results[2].content, /mentions unsubscribing/);
+  assert.equal((await state(s)).drafts.length, 0);
+});
+
+test("nobody gets more than two answers in a week that no person has read", async () => {
+  const s = await scene("Which product is your question about?");
+  const texts = ["And who runs the project?", "How long is the warranty?"];
+  const turns = [blocks(classification("question")), blocks(answer(SAFE))];
+  await triage(s.email, [...turns, verdict("pass")], "auto");
+  const { db } = await modules();
+  // As if they had gone out: a new message withdraws only what has not.
+  const sendAnswers = () =>
+    db.q(
+      "update growth.emails set status = 'sent', sent_at = now() where contact_id = $1 and kind = 'reply'",
+      [s.contact],
+    );
+  await sendAnswers();
+  await triage(await receive(s.contact, s.address, texts[0]), [...turns, verdict("pass")], "auto");
+  await sendAnswers();
+  await triage(await receive(s.contact, s.address, texts[1]), turns, "auto");
+  const { drafts } = await state(s);
+  assert.deepEqual(
+    drafts.map((d) => d.status),
+    ["sent", "sent", "pending_approval"],
+  );
+  assert.match(drafts[2].guard!.warnings.join(), /2 answers in 7 days/);
+
+  // A week later the count begins again.
+  await db.q(
+    "update growth.emails set created_at = now() - interval '8 days' where contact_id = $1 and status = 'sent'",
+    [s.contact],
+  );
+  await triage(
+    await receive(s.contact, s.address, "Is Saturday a working day?"),
+    [...turns, verdict("pass")],
+    "auto",
+  );
+  assert.equal((await state(s)).drafts[3].status, "approved");
+});
+
+test("the same text a second time is taken for a machine's, and its answer waits for a person", async () => {
+  const s = await scene("Thank you for contacting us (ticket 1001). Which product is it about?");
+  const turns = [blocks(classification("question")), blocks(answer(SAFE))];
+  await triage(s.email, [...turns, verdict("pass")], "auto");
+  const again = await receive(
+    s.contact,
+    s.address,
+    "Thank you for contacting us (ticket 1002).\nWhich product is it about?",
+  );
+  const { requests } = await triage(again, turns, "auto");
+  assert.match(requests[0].messages[0].content as string, /may be an automatic answer/);
+  const { drafts } = await state(s);
+  assert.equal(drafts[1].status, "pending_approval");
+  assert.match(drafts[1].guard!.warnings.join(), /a machine may be answering/);
+});
+
+test("after five runs in a day one person's further messages are left to a person, in one handoff", async () => {
+  const { triageRun, settings, emails, db } = await modules();
+  const s = await scene("Message 0");
+  await triage(s.email, [blocks(classification("other"))]);
+  const words = ["alpha", "beta", "gamma", "delta"];
+  for (const w of words) {
+    await triage(await receive(s.contact, s.address, w), [blocks(classification("other"))]);
+  }
+  const inForce = await settings.getSettings();
+  const before = (await state(s)).handoffs.length;
+  const more = [
+    await receive(s.contact, s.address, "epsilon"),
+    await receive(s.contact, s.address, "zeta"),
+    await receive(s.contact, s.address, "eta"),
+  ];
+  for (const id of more) assert.equal(await triageRun(inForce, id), null);
+  const added = (await state(s)).handoffs.slice(before);
+  assert.deepEqual(
+    added.filter((h) => h.status === "open").map((h) => h.email_id),
+    [more[0]],
+  );
+  assert.match(added[0].brief, /more than 5 times in a day/);
+  // They stay unread, and the tick does not raise a handoff of its own for any of them.
+  for (const id of more) assert.equal((await emails.getEmail(id))!.classification, null);
+  assert.deepEqual(
+    (await emails.unreadReplies(0)).filter((e) => more.includes(e.id)),
+    [],
+  );
+
+  // The next day they are read again, and somebody else was never affected.
+  assert.ok(await triageRun(inForce, (await scene("Another person")).email));
+  await db.q("update growth.runs set started_at = started_at - interval '25 hours'");
+  assert.ok(await triageRun(inForce, await receive(s.contact, s.address, "theta")));
+});
+
+test("a second try at a message does not count as another message of theirs", async () => {
+  const { triageRun, settings } = await modules();
+  const s = await scene("Message 0");
+  // Three messages, and the first run of each ended without a decision, as in an outage.
+  const ids = [s.email];
+  for (const w of ["alpha", "beta"]) ids.push(await receive(s.contact, s.address, w));
+  for (const id of [...ids, ...ids]) await triage(id, []);
+  assert.ok(await triageRun(await settings.getSettings(), ids[2]));
+});
+
+test("with named people off, a colleague they point to is not written down", async () => {
+  const s = await scene("Not me, talk to Second Tester, our COO: second.tester@prospect.example");
+  await triage(
+    s.email,
+    [
+      blocks(
+        classification("referral", {
+          summary: "They point to Second Tester.",
+          brief: "Second Tester (second.tester@prospect.example) decides.",
+          referred_person: "Second Tester, COO, second.tester@prospect.example",
+        }),
+      ),
+      blocks(
+        answer("Hi Test,\n\nThank you for the pointer.", {
+          left_for_person: "Whether to write to Second Tester.",
+        }),
+      ),
+    ],
+    "review",
+    { namedContacts: false },
+  );
+  const now = await state(s);
+  const { db } = await modules();
+  const [event] = await db.q<{ summary: string }>(
+    "select summary from growth.events where type = 'reply.classified' and ref_id = $1",
+    [s.email],
+  );
+  assert.equal(now.handoffs[0].email_id, s.email);
+  assert.match(now.handoffs[0].brief, /named a colleague[\s\S]*stands in their message/);
+  assert.match(now.handoffs[0].brief, /Still to be answered by a person: something they asked/);
+  assert.match(event.summary, /named a colleague; the details are in the message/);
+  for (const text of [now.handoffs[0].brief, now.handoffs[0].title, event.summary]) {
+    assert.doesNotMatch(text, /second/i);
+  }
 });
 
 test("order and repetition are enforced: classify first, once, and one answer", async () => {

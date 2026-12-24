@@ -1,7 +1,13 @@
 import Link from "next/link";
-import { lqip } from "@/data/lqip";
+import { ArticleCard } from "@/components/blog/ArticleCard";
+import { articlesInAnyCase } from "@/lib/server/growth/blog";
 
-export function Blog() {
+/** The section has room for two cards. */
+const SHOWN = 2;
+
+/** The newest articles. The home page has to open whatever happens, so without the database it shows the built-in ones. */
+export async function Blog() {
+  const articles = (await articlesInAnyCase()).slice(0, SHOWN);
   return (
     <section className="block blog" id="blog" aria-labelledby="blog-title">
       <div className="wrap">
@@ -14,63 +20,9 @@ export function Blog() {
           </Link>
         </div>
         <div className="blog-grid">
-          <article className="blog-card">
-            <Link className="bc-link" href="/blog/agency-launch">
-              {" "}
-              <div className="bc-art" aria-hidden="true" style={lqip("agency_launch")}>
-                <img
-                  loading="lazy"
-                  src="/blog/agency-launch.webp"
-                  alt=""
-                  width="1200"
-                  height="600"
-                  fetchPriority="low"
-                  decoding="async"
-                />
-              </div>{" "}
-              <div className="bc-body">
-                <p className="bc-meta">
-                  <span>Company news</span>
-                  <span>4 min read</span>
-                </p>
-                <h3>We’re open: senior engineers, on your terms</h3>
-                <p className="bc-sum">
-                  Why we started the agency, how we work, from one engineer in your team to a whole
-                  product delivered, and what you can expect from the first conversation.
-                </p>
-                <span className="bc-more tlink">Read article</span>
-              </div>{" "}
-            </Link>
-          </article>
-          <article className="blog-card">
-            <Link className="bc-link" href="/blog/why-going-digital-is-hard">
-              {" "}
-              <div className="bc-art" aria-hidden="true" style={lqip("going_digital")}>
-                <img
-                  loading="lazy"
-                  src="/blog/going-digital.webp"
-                  alt=""
-                  width="1200"
-                  height="600"
-                  fetchPriority="low"
-                  decoding="async"
-                />
-              </div>{" "}
-              <div className="bc-body">
-                <p className="bc-meta">
-                  <span>Digital transformation</span>
-                  <span>7 min read</span>
-                </p>
-                <h3>Why going digital is harder for smaller businesses</h3>
-                <p className="bc-sum">
-                  Paper files, legacy tools and no in-house tech team: the obstacles small and
-                  mid-sized companies hit on the way to digital, and how to get past them one step
-                  at a time.
-                </p>
-                <span className="bc-more tlink">Read article</span>
-              </div>{" "}
-            </Link>
-          </article>
+          {articles.map((article) => (
+            <ArticleCard key={article.slug} article={article} />
+          ))}
         </div>
       </div>
     </section>

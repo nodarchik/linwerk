@@ -1,12 +1,14 @@
 import "server-only";
 import { ruleFor } from "@/lib/growth/compliance-rules";
-import { DEFAULT_SETTINGS } from "@/lib/growth/settings";
+import { closedReason, usableChannel } from "@/lib/growth/compliance";
+import { DEFAULT_SETTINGS, type Settings } from "@/lib/growth/settings";
 import type {
   AgentId,
   ArticleBlock,
   CompanyStage,
   ContentStatus,
   EmailStatus,
+  Email,
   GuardVerdict,
   Handoff,
   ReplyClass,
@@ -14,6 +16,8 @@ import type {
   Signal,
 } from "@/lib/growth/types";
 import { kvGet, kvSet, one, q, tx } from "./db";
+import { checkRecipient, judgeStoredCopy } from "./guards";
+import { composeBody, footer } from "./mail/compose";
 import {
   createContent,
   editContent,
@@ -23,20 +27,24 @@ import {
 } from "./store/content";
 import {
   ensureCampaign,
+  getCompany,
+  getContact,
   setCompanyStage,
   setContactStatus,
   setEmailStatus,
+  stopCompanyOutreach,
   suppress,
   upsertCompany,
   upsertContact,
 } from "./store/crm";
 import {
   advanceSequence,
+  approveEmail,
+  approveWithText,
   claimForSending,
   closeHandoff,
   createHandoff,
   createOutbound,
-  editEmail,
   markBounced,
   markCancelled,
   markFailed,
@@ -51,6 +59,7 @@ import {
   addLesson,
   addPlaybook,
   concludeExperiment,
+  proposeConclusion,
 } from "./store/learning";
 import { pending, totals } from "./store/metrics";
 import { addReport, markEmailed } from "./store/reports";
@@ -68,6 +77,9 @@ import { getSettings } from "./store/settings";
 /**
  * A fictional pipeline, so that every screen of the admin panel can be seen working before the system is live.
  *
+ * It follows the settings in force, as the system would: what waits for approval has passed the same checks as a real
+ * draft, so that pressing Approve on it works, and people are in it only while named people are switched on.
+ *
  * Every demo row says in itself that it is one (the marks below, companies.is_demo, or its link to a demo
  * company), written by the same statement that creates it. So a load that is cut off half way can still be removed
  * completely, and removal never has to guess which rows are real.
@@ -82,7 +94,8 @@ const CAMPAIGN = "Demo data:"; // start of campaigns.name
 
 const STATE = "demo";
 const MAILBOX = "rehearsal@linwerk-demo.example";
-const SIGNATURE = "Demo Sender\nLinwerk";
+const SENDER = "Demo Sender";
+const UNSUBSCRIBE = "https://linwerk-demo.example/unsubscribe/demo";
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 
@@ -139,9 +152,9 @@ const COMPANIES: Row[] = [
   ["Mistral Gate Example Atelier", "FR", "Paris", "Product studio", "11-50", "agency-overflow", "qualified", 76],
   ["Cipresso Example Assicura", "SI", "Koper", "Insurance", "1001-5000", "midmarket-modernisation", "qualified", 73],
   ["Kupferberg Example Werke", "DE", "Stuttgart", "Manufacturing", "1001-5000", "midmarket-modernisation", "qualified", 81],
-  ["Solmar Example Logística", "ES", "Valencia", "Logistics", "201-500", "midmarket-modernisation", "qualified", 70],
+  ["Solmar Example Logistics", "US", "San Diego", "Logistics", "201-500", "midmarket-modernisation", "qualified", 70],
   ["Palmcrest Example Pay", "SA", "Riyadh", "Fintech", "201-500", "gulf-digital", "qualified", 86],
-  ["Pearlbay Example Markets", "QA", "Doha", "E-commerce", "51-200", "gulf-digital", "qualified", 72],
+  ["Pearlbay Example Markets", "BH", "Manama", "E-commerce", "51-200", "gulf-digital", "qualified", 72],
   ["Sprocket Example Software", "US", "Miami", "Software", "11-50", "scaleup-hiring", "new", 58],
   ["Eisvogel Example Technik", "DE", "Hamburg", "Industrial software", "201-500", "ai-product", "new", 61],
   ["Wierzba Example Software", "PL", "Wrocław", "Software house", "51-200", "agency-overflow", "new", 55],
@@ -294,7 +307,7 @@ const TROUBLE: Record<string, { status: RunStatus; error: string }> = {
   "marketing:12": { status: "refused", error: "Demo: the model declined the request." },
 };
 
-async function seedRuns(now: Date): Promise<RunIds> {
+async function seedRuns(now: Date, settings: Settings): Promise<RunIds> {
   const ids: RunIds = { scout: [], outreach: [], inbox: [], marketing: [], coach: [], chief: [] };
   const times: { id: number; at: Date; seconds: number }[] = [];
   const agents = Object.keys(WORK) as AgentId[];
@@ -309,7 +322,7 @@ async function seedRuns(now: Date): Promise<RunIds> {
         agent,
         kind: w.kind,
         trigger: RUN_TRIGGER,
-        model: DEFAULT_SETTINGS.model,
+        model: settings.model,
         title: `${w.title} (demo)`,
         input: { demo: true },
       });
@@ -393,11 +406,17 @@ interface Firm {
   people: Person[];
 }
 
-async function seedCompanies(now: Date, runs: RunIds): Promise<Firm[]> {
+/** A person with an address, a person known by a profile alone, or the general mailbox of this name. */
+type How = "named" | "linkedin" | "hello" | "info";
+
+async function seedCompanies(now: Date, runs: RunIds, settings: Settings): Promise<Firm[]> {
   const firms: Firm[] = [];
   let person = 0;
   for (const [i, row] of COMPANIES.entries()) {
-    const [name, country, city, industry, size, segment, stage, fit, first] = row;
+    const [name, country, city, industry, size, segment, planned, fit, first] = row;
+    // Research on a company that nobody may write to ends there: it is set aside with the reason.
+    const channel = usableChannel(country, settings);
+    const stage = !channel && planned === "qualified" ? "disqualified" : planned;
     const short = name.split(" Example ")[0];
     const domain = `${name
       .toLowerCase()
@@ -425,7 +444,15 @@ async function seedCompanies(now: Date, runs: RunIds): Promise<Firm[]> {
         },
       ],
       fit_score: fit,
-      fit_reason: fit === null ? null : `Demo: ${signal}, and the stack is one Linwerk works in.`,
+      fit_reason:
+        fit === null
+          ? null
+          : channel
+            ? `Demo: ${signal}, and the stack is one Linwerk works in.`
+            : `Demo: set aside. ${closedReason(country, settings)}.`,
+      // Without its legal form on record nobody at a British company may be emailed.
+      legal_form: country === "GB" ? "Private limited company (Ltd)" : null,
+      legal_form_source: country === "GB" ? `https://${domain}/legal` : null,
       source: "demo",
       source_url: `https://${domain}/about`,
     });
@@ -455,32 +482,33 @@ async function seedCompanies(now: Date, runs: RunIds): Promise<Firm[]> {
       });
     }
 
-    // Who the scout would have saved, following what may be done with people in that country.
+    // Who the scout would have saved, by the same rules: general mailboxes, and people only where they are allowed.
+    const named = settings.outreach.namedContacts;
     const policy = ruleFor(country).policy;
-    const plan: ("named" | "mailbox" | "linkedin")[] =
-      stage === "new"
-        ? fit === null
-          ? []
-          : [policy === "block" ? "linkedin" : policy === "allow" ? "named" : "mailbox"]
-        : stage === "disqualified"
-          ? ["linkedin"]
-          : policy === "block"
-            ? ["linkedin", "linkedin"]
-            : policy === "role_only"
-              ? ["mailbox", "linkedin"]
-              : ["named", "named"];
+    const two: How[] = !channel
+      ? []
+      : !named
+        ? ["hello", "info"]
+        : policy === "allow"
+          ? ["named", "named"]
+          : policy === "role_only"
+            ? ["hello", "linkedin"]
+            : ["linkedin", "linkedin"];
+    const plan =
+      fit === null ? [] : planned === "new" || planned === "disqualified" ? two.slice(0, 1) : two;
     for (const [k, how] of plan.entries()) {
       const n = person++;
       const given = FIRST_NAMES[n % FIRST_NAMES.length];
-      const full = how === "mailbox" ? null : `${given} ${LAST_NAMES[n % LAST_NAMES.length]}`;
+      const mailbox = how === "hello" || how === "info";
+      const full = mailbox ? null : `${given} ${LAST_NAMES[n % LAST_NAMES.length]}`;
       const slug = full?.toLowerCase().replace(" ", ".");
-      const email = how === "linkedin" ? null : `${how === "mailbox" ? "hello" : slug}@${domain}`;
+      const email = how === "linkedin" ? null : `${mailbox ? how : slug}@${domain}`;
       const { contact } = await upsertContact({
         company_id: company.id,
         full_name: full,
         title: full ? TITLES[(n + k) % TITLES.length] : null,
         email,
-        email_kind: email ? (how === "mailbox" ? "role" : "named") : null,
+        email_kind: email ? (mailbox ? "role" : "named") : null,
         email_source: email ? `https://${domain}/contact` : null,
         email_status: email ? "valid" : "unverified",
         linkedin_url: full
@@ -506,22 +534,27 @@ async function seedCompanies(now: Date, runs: RunIds): Promise<Firm[]> {
 // ---------------------------------------------------------------------------------------------------------------------
 // Email
 
-function guardFor(
-  country: string,
-  o: { blocks?: string[]; warnings?: string[] } = {},
-): GuardVerdict {
-  const rule = ruleFor(country);
-  const blocks = o.blocks ?? [];
+/** What the checks say about an email as it is stored: the same two that a real draft and its approval go through. */
+async function judge(email: Email, settings: Settings): Promise<GuardVerdict> {
+  const contact = (await getContact(email.contact_id!))!;
+  const company = (await getCompany(email.company_id!))!;
+  const [recipient, copy] = await Promise.all([
+    checkRecipient({ contact, company }, email.step ?? 0, settings, {
+      isReply: email.kind === "reply",
+    }),
+    judgeStoredCopy(email, { contact, company }, settings),
+  ]);
   return {
-    ok: blocks.length === 0,
-    blocks,
-    warnings: o.warnings ?? [],
-    policy: `${country}: ${rule.policy.replace("_", " ")} (${rule.law})`,
-    needsReview: rule.review,
+    ...recipient,
+    ok: recipient.ok && copy.ok,
+    blocks: [...recipient.blocks, ...copy.blocks],
+    warnings: [...recipient.warnings, ...copy.warnings],
   };
 }
 
 const VARIANTS = ["signal-first", "offer-first"];
+
+const QUESTION = "Would a 20-minute call next week be useful?";
 
 function copy(firm: Firm, who: Person, step: number, variant: string) {
   const hello = who.first ? `Hi ${who.first},` : "Hello,";
@@ -539,8 +572,7 @@ function copy(firm: Firm, who: Person, step: number, variant: string) {
       : step === 1
         ? `A short follow-up about ${topic}. We can send matched CVs within two business days, so you could compare them with the candidates you already have.`
         : `Last note from me on ${topic}. If the timing is wrong, a short "later" is enough and I will not write again before then.`,
-    step === 2 ? "All the best," : "Would a 20-minute call next week be useful?",
-    SIGNATURE,
+    ...(step === 2 ? [] : [QUESTION]),
   ].join("\n\n");
   return { subject, body };
 }
@@ -557,11 +589,13 @@ interface Draft {
   variant?: string | null;
   kind?: "sequence" | "reply";
   inReplyTo?: string | null;
-  guard?: GuardVerdict;
   sendAfter?: Date | null;
+  settings: Settings;
 }
 
+/** Stores a draft with what the checks say about it. One that is approved was approved by a person. */
 async function draft(d: Draft, at: Date) {
+  const approved = d.status === "approved";
   const email = await createOutbound({
     contact_id: d.who.id,
     company_id: d.firm.id,
@@ -573,23 +607,35 @@ async function draft(d: Draft, at: Date) {
     subject: d.subject,
     body_text: d.body,
     to_addr: d.who.email!,
-    status: d.status,
-    guard: d.guard ?? guardFor(d.firm.country),
+    status: approved ? "pending_approval" : d.status,
+    guard: { ok: true, blocks: [], warnings: [] },
     in_reply_to: d.inReplyTo,
     send_after: d.sendAfter,
   });
-  await q(`update growth.emails set created_at = $2, updated_at = $2 where id = $1`, [
-    email.id,
-    at,
-  ]);
-  return email;
+  const guard = await judge(email, d.settings);
+  if (approved) await approveEmail(email.id, d.sendAfter ?? null);
+  await q(
+    `update growth.emails set guard = $3::jsonb, created_at = $2, updated_at = $2 where id = $1`,
+    [email.id, at, JSON.stringify(guard)],
+  );
+  return { ...email, guard };
 }
 
 /** A draft that was approved and left: the same calls the sender makes, then moved into the past. */
 async function send(d: Draft, at: Date) {
   const email = await draft({ ...d, status: "approved" }, new Date(at.getTime() - 3 * HOUR));
   const messageId = `<demo-${email.id}@linwerk-demo.example>`;
-  await markSent(email.id, { from: MAILBOX, transport: "demo", messageId, body: email.body_text });
+  // What leaves is the approved text with the footer.
+  const sender = { ...d.settings.sender, name: d.settings.sender.name || SENDER };
+  const foot = footer(
+    { ...d.settings, sender },
+    (await getContact(d.who.id))!,
+    d.firm,
+    UNSUBSCRIBE,
+    email.kind,
+  );
+  const body = composeBody(email.body_text, foot);
+  await markSent(email.id, { from: MAILBOX, transport: "demo", messageId, body });
   await q(`update growth.emails set sent_at = $2, updated_at = $2 where id = $1`, [email.id, at]);
   await event(
     at,
@@ -650,7 +696,7 @@ const REPLIES: Record<string, Reply> = {
   Quillstone: {
     class: "not_interested",
     after: 1,
-    text: "We have decided to keep this in house. Please do not follow up.",
+    text: "We have decided to keep this in house. Please do not write to our company again.",
   },
   Lanternfish: {
     class: "question",
@@ -757,6 +803,9 @@ async function answer(
     await suppress("email", who.email!, "unsubscribed", NOTE);
     await q(`update growth.suppressions set created_at = $2 where value = $1`, [who.email, at]);
   }
+  // Whoever speaks for the company like this ends it for everybody there.
+  if (firm.short === "Quillstone")
+    await stopCompanyOutreach(firm.id, "Demo: they asked us not to write to the company again");
   const response: Draft = {
     ...d,
     kind: "reply",
@@ -764,12 +813,15 @@ async function answer(
     variant: null,
     status: r.answer?.status ?? "approved",
     subject,
-    body: `${who.first ? `Hi ${who.first},` : "Hello,"}\n\n${r.answer?.text ?? r.answered}\n\n${SIGNATURE}`,
+    body: `${who.first ? `Hi ${who.first},` : "Hello,"}\n\n${r.answer?.text ?? r.answered}`,
     inReplyTo: inbound.message_id,
   };
   if (r.answered) await send(response, later(now, at, 3));
   else if (r.answer) await draft(response, later(now, at, 1));
 }
+
+/** Companies whose second address is kept for an example in seedQueue. */
+const QUEUED = new Set(["Lumenpath", "Aubepine"]);
 
 /** The sequences already under way, with their replies, bounces and the follow-ups now waiting. */
 async function seedSequences(
@@ -777,14 +829,16 @@ async function seedSequences(
   firms: Firm[],
   campaigns: Map<string, number>,
   run: number,
+  settings: Settings,
 ) {
-  const days = DEFAULT_SETTINGS.outreach.sequenceDays;
+  const days = settings.outreach.sequenceDays;
   let n = 0;
   for (const [i, firm] of firms.entries()) {
     if (firm.first === undefined) continue;
-    // At every third company a second person is written to as well, two days after the first, unless the first
-    // one has already shown interest.
-    const both = i % 3 === 0 && REPLIES[firm.short]?.class !== "interested";
+    // Where nobody has answered, a second address is written to as well, two days after the first: an answer from one
+    // of them would have stopped the other.
+    const both =
+      [undefined, "out_of_office"].includes(REPLIES[firm.short]?.class) && !QUEUED.has(firm.short);
     const people = firm.people.filter((p) => p.email).slice(0, both ? 2 : 1);
     for (const [k, who] of people.entries()) {
       const started = Math.max(1, firm.first - k * 2);
@@ -797,7 +851,7 @@ async function seedSequences(
           ? reply.after
           : days.length - 1;
       const variant = VARIANTS[(i + k) % VARIANTS.length];
-      const base = { firm, who, campaign: campaigns.get(firm.segment)!, run, variant };
+      const base = { firm, who, campaign: campaigns.get(firm.segment)!, run, variant, settings };
       const sent: Awaited<ReturnType<typeof send>>[] = [];
 
       for (let step = 0; step <= stopsAt; step++) {
@@ -806,10 +860,7 @@ async function seedSequences(
         const message: Draft = { ...base, step, subject, body, status: "approved" };
         if (ago < 1) {
           // The next touch is due: it waits for a person, as a new one would.
-          await draft(
-            { ...message, status: "pending_approval", guard: guardFor(firm.country) },
-            moment(now, 0, n++),
-          );
+          await draft({ ...message, status: "pending_approval" }, moment(now, 0, n++));
           break;
         }
         const out = await send(message, moment(now, ago, n++));
@@ -856,58 +907,55 @@ async function seedSequences(
 }
 
 /** One example of every state an unsent email can be in. */
-async function seedQueue(now: Date, firms: Firm[], campaigns: Map<string, number>, run: number) {
+async function seedQueue(
+  now: Date,
+  firms: Firm[],
+  campaigns: Map<string, number>,
+  run: number,
+  settings: Settings,
+) {
   const byShort = new Map(firms.map((f) => [f.short, f]));
   const make = async (
     short: string,
     person: number,
     status: EmailStatus,
-    o: {
-      blocks?: string[];
-      warnings?: string[];
-      extra?: string;
-      sendAfter?: Date;
-      step?: number;
-    } = {},
+    o: { extra?: string; sendAfter?: Date } = {},
   ) => {
     const firm = byShort.get(short)!;
     const who = firm.people.filter((p) => p.email)[person];
-    const step = o.step ?? 0;
-    const { subject, body } = copy(firm, who, step, VARIANTS[person % VARIANTS.length]);
+    const variant = VARIANTS[person % VARIANTS.length];
+    const { subject, body } = copy(firm, who, 0, variant);
     return draft(
       {
         firm,
         who,
         campaign: campaigns.get(firm.segment)!,
         run,
-        step,
+        step: 0,
         status,
         subject,
-        body: o.extra ? body.replace(SIGNATURE, `${o.extra}\n\n${SIGNATURE}`) : body,
-        variant: VARIANTS[person % VARIANTS.length],
-        guard: guardFor(firm.country, o),
+        body: o.extra ? body.replace(QUESTION, `${o.extra}\n\n${QUESTION}`) : body,
+        variant,
         sendAfter: o.sendAfter,
+        settings,
       },
       moment(now, status === "rejected" || status === "failed" ? 2 : 0, person),
     );
   };
   const tomorrow = new Date(now.getTime() + DAY);
 
-  await make("Orchard", 0, "pending_approval", {
-    warnings: ["The subject is long for a phone screen"],
-  });
+  await make("Orchard", 0, "pending_approval");
   await make("Orchard", 1, "draft");
-  await make("Pennywhistle", 0, "pending_approval", {
-    warnings: ["The address could not be verified (risky)"],
-  });
-  await make("Pennywhistle", 1, "blocked", {
-    extra: "We have 150+ engineers ready to start.",
-    blocks: ['"150+ engineers" is a company figure that is not on the approved fact sheet'],
-  });
+  await make("Solmar", 0, "pending_approval");
+  await make("Pearlbay", 0, "pending_approval");
+  // The finder was not sure of this address, which is what the warning on the draft is about.
+  const unsure = byShort.get("Pennywhistle")!.people[0];
+  await setEmailStatus(unsure.id, "risky");
+  await make("Pennywhistle", 0, "pending_approval");
+  await make("Pennywhistle", 1, "blocked", { extra: "We have 150+ engineers ready to start." });
   await make("Mistral Gate", 0, "approved", { sendAfter: tomorrow });
   const refused = await make("Mistral Gate", 1, "pending_approval");
   await rejectEmail(refused.id, "Demo: too generic, say what they announced.");
-  const corrected = await make("Cipresso", 0, "approved", { sendAfter: tomorrow });
 
   const failed = await make("Lumenpath", 1, "approved");
   await claimForSending(failed.id);
@@ -917,22 +965,20 @@ async function seedQueue(now: Date, firms: Firm[], campaigns: Map<string, number
   const cancelled = await make("Cobalt", 1, "approved");
   await markCancelled(cancelled.id, "A colleague replied first");
 
-  // A person's correction, which is what the coach learns from: it shows once the draft is approved.
-  await editEmail(
-    corrected.id,
-    corrected.subject,
-    corrected.body_text.replace(
-      "Would a 20-minute call next week be useful?",
-      "Is it worth 20 minutes next week?",
-    ),
-    corrected.guard!,
+  // A person's correction, which is what the coach learns from.
+  const { id, subject, body_text: body, guard } = await make("Cipresso", 0, "pending_approval");
+  const corrected = body.replace(QUESTION, "Is it worth 20 minutes next week?");
+  await approveWithText(
+    id,
+    { subject, body },
+    { subject, body: corrected, guard, sendAfter: tomorrow },
   );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Handoffs, stages reached
 
-async function seedHandoffs(now: Date, firms: Firm[]) {
+async function seedHandoffs(now: Date, firms: Firm[], settings: Settings) {
   const byShort = new Map(firms.map((f) => [f.short, f]));
   const hand = async (
     short: string,
@@ -985,7 +1031,8 @@ async function seedHandoffs(now: Date, firms: Firm[]) {
       person: 1,
     },
   );
-  for (const short of ["Kupferberg", "Solmar", "Palmcrest", "Pearlbay"]) {
+  // Where email is not allowed a person can still ask to connect, once people may be recorded at all.
+  for (const short of settings.outreach.namedContacts ? ["Kupferberg", "Palmcrest"] : []) {
     const who = byShort.get(short)!.people[0];
     await hand(short, "linkedin_touch", `LinkedIn note to ${who.name}`, 3, {
       draft: `Hi ${who.first}, I saw the news from ${short} and would be glad to connect.`,
@@ -995,8 +1042,7 @@ async function seedHandoffs(now: Date, firms: Firm[]) {
   await hand("Harbourline", "reply_needed", "Harbourline asked about the trial", 20, {
     close: "done",
   });
-  await hand("Kupferberg", "linkedin_touch", "LinkedIn note to a second person at Kupferberg", 6, {
-    person: 1,
+  await hand("Windmolen", "review", "Check the research on Windmolen before the next email", 6, {
     close: "dismissed",
   });
 
@@ -1095,7 +1141,7 @@ async function seedContent(now: Date, run: number) {
         ok: true,
         blocks: [],
         warnings:
-          piece.status === "pending_approval" ? ["Check the figures before publishing"] : [],
+          piece.status === "pending_approval" ? ["Demo: what the checks notice is shown here"] : [],
       },
       // Far ahead, so that a demo piece someone approves while looking around is not due and cannot be posted.
       scheduled_at: unpublished ? new Date(now.getTime() + 90 * DAY) : null,
@@ -1232,6 +1278,26 @@ async function seedLearning(now: Date, run: number, realPlaybook: number | null)
     })),
   });
   await concludeExperiment(concluded.id, "Demo: no clear difference; keeping statements.");
+  const proposed = await addExperiment({
+    name: "Demo: how the first email closes",
+    hypothesis: "Offering to send matched CVs draws more answers than asking for a call.",
+    metric: "reply_rate",
+    variants: ["cvs", "call"].map((key) => ({
+      key,
+      description:
+        key === "cvs" ? "Closes with the offer of CVs" : "Closes with the question about a call",
+      demo: true,
+    })),
+    status: "proposed",
+  });
+  await q(`update growth.experiments set created_at = $2 where id = $1`, [
+    proposed.id,
+    moment(now, 1),
+  ]);
+  await proposeConclusion(
+    running.id,
+    "Demo: no clear difference so far; stop here and keep opening with the announcement.",
+  );
   await q(`update growth.experiments set created_at = $2 where id = $1`, [
     running.id,
     moment(now, 8),
@@ -1244,10 +1310,9 @@ async function seedLearning(now: Date, run: number, realPlaybook: number | null)
 }
 
 /** Written last, so that the figures in them are the ones the other screens show. */
-async function seedReports(now: Date, run: number) {
+async function seedReports(now: Date, run: number, timezone: string) {
   const stamp = (id: number, at: Date) =>
     q(`update growth.reports set created_at = $2 where id = $1`, [id, at]);
-  const { timezone } = await getSettings();
   const waiting = await pending();
   for (let ago = 2; ago >= 0; ago--) {
     // 04:00 UTC is the morning in Tbilisi; today's is written just now if that has not come yet.
@@ -1307,11 +1372,11 @@ async function seedReports(now: Date, run: number) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-async function seed(now: Date, playbook: number | null) {
-  const runs = await seedRuns(now);
-  const firms = await seedCompanies(now, runs);
+async function seed(now: Date, playbook: number | null, settings: Settings) {
+  const runs = await seedRuns(now, settings);
+  const firms = await seedCompanies(now, runs, settings);
   const campaigns = new Map<string, number>();
-  for (const segment of DEFAULT_SETTINGS.segments) {
+  for (const segment of settings.segments) {
     const campaign = await ensureCampaign(
       segment.key,
       segment.offer,
@@ -1319,15 +1384,15 @@ async function seed(now: Date, playbook: number | null) {
     );
     campaigns.set(segment.key, campaign.id);
   }
-  await seedSequences(now, firms, campaigns, latest(runs, "outreach"));
-  await seedQueue(now, firms, campaigns, latest(runs, "outreach"));
-  await seedHandoffs(now, firms);
+  await seedSequences(now, firms, campaigns, latest(runs, "outreach"), settings);
+  await seedQueue(now, firms, campaigns, latest(runs, "outreach"), settings);
+  await seedHandoffs(now, firms, settings);
   await seedContent(now, latest(runs, "marketing"));
   await seedLearning(now, latest(runs, "coach"), playbook);
   await q(
     `update growth.events set created_at = (data->>'at')::timestamptz where data->>'demo' = 'true'`,
   );
-  await seedReports(now, latest(runs, "chief"));
+  await seedReports(now, latest(runs, "chief"), settings.timezone);
   return firms.length;
 }
 
@@ -1406,15 +1471,26 @@ async function remove() {
   });
 }
 
+/**
+ * The settings the demo is built with: those in force, but with the segments and regions its cast comes from. With
+ * one of these switched off, whole screens would be empty.
+ */
+async function demoSettings(): Promise<Settings> {
+  const settings = await getSettings();
+  const { segments, regions } = DEFAULT_SETTINGS;
+  return { ...settings, segments, regions: { ...settings.regions, ...regions } };
+}
+
 /** One load or removal at a time: a double click must not build the demo twice over itself. */
 async function alone<T>(fn: () => Promise<T>): Promise<T> {
-  if (!(await acquireLease(STATE, 300))) {
+  const token = await acquireLease(STATE, 300);
+  if (!token) {
     throw new Error("Demo data is already being loaded or removed. Try again in a minute.");
   }
   try {
     return await fn();
   } finally {
-    await releaseLease(STATE);
+    await releaseLease(STATE, token);
   }
 }
 
@@ -1450,7 +1526,7 @@ export function loadDemoData(): Promise<{ companies: number }> {
     const playbook = (await activePlaybook("outreach"))?.id ?? null;
     await kvSet(STATE, { complete: false, playbook } satisfies State);
     try {
-      const companies = await seed(new Date(), playbook);
+      const companies = await seed(new Date(), playbook, await demoSettings());
       await kvSet(STATE, { complete: true, playbook } satisfies State);
       return { companies };
     } catch (err) {

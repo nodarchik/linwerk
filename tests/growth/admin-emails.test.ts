@@ -35,8 +35,8 @@ after(async () => {
 
 beforeEach(async () => {
   await db.q(
-    `truncate growth.emails, growth.contacts, growth.companies, growth.suppressions, growth.events, growth.settings
-     restart identity cascade`,
+    `truncate growth.emails, growth.contacts, growth.companies, growth.suppressions, growth.events, growth.settings,
+       growth.handoffs, growth.campaigns restart identity cascade`,
   );
 });
 
@@ -320,12 +320,16 @@ test("approving the clean ones leaves warnings, answers and countries that want 
   const stopped = await draft(gone);
   await crm.setContactStatus(gone.contact.id, "unsubscribed");
 
-  const refs = await panel.cleanDrafts(queue(), DEFAULT_SETTINGS);
+  const { drafts: refs, toRead } = await panel.togetherDrafts(queue(), DEFAULT_SETTINGS);
+  assert.equal(toRead, 1, "the one for a country whose rule asks for a person is counted");
   assert.deepEqual(
     refs.map((r) => r.id),
     [clean.id, other.id],
   );
-  assert.deepEqual(await panel.cleanDrafts(queue({ check: "warnings" }), DEFAULT_SETTINGS), []);
+  assert.deepEqual(
+    (await panel.togetherDrafts(queue({ check: "warnings" }), DEFAULT_SETTINGS)).drafts,
+    [],
+  );
 
   // One of them is changed by a colleague after the page was drawn; the others are smuggled in.
   await store.editEmail(other.id, other.subject, `${BODY}!`, CLEAN);
@@ -335,6 +339,7 @@ test("approving the clean ones leaves warnings, answers and countries that want 
   ]);
   assert.match(said, /^1 draft approved\. 5 drafts were left/);
   assert.equal((await reload(clean)).status, "approved");
+  assert.equal((await reload(clean)).approved_by, "bulk", "nobody has read it");
   for (const e of [other, warned, review, answer, stopped])
     assert.equal((await reload(e)).status, "pending_approval");
   await assert.rejects(panel.approveClean(refs), /None was approved/);
@@ -356,8 +361,8 @@ test("a second approval changes nothing, one after the other or at the same mome
 test("a decision counts only for the text that was on the screen", async () => {
   const email = await draft(await prospect());
   await store.editEmail(email.id, email.subject, BODY.replace("Could", "Would"), CLEAN);
-  await assert.rejects(approve(email), /text has changed/);
-  await assert.rejects(edit(email, BODY), /text has changed/);
+  await assert.rejects(approve(email), /text or the address has changed/);
+  await assert.rejects(edit(email, BODY), /text or the address has changed/);
 });
 
 test("a cancelled email is never due again, and one that is being sent cannot be cancelled", async () => {
@@ -393,6 +398,510 @@ test("a failed email goes back for approval, unless it may have arrived", async 
   await store.claimForSending(cut.id);
   await store.markInterrupted(cut.id, "interrupted");
   await assert.rejects(panel.reopenFailed(cut.id), /may have arrived/);
+});
+
+/** Somebody writes to us, and the agent drafts an answer and a task for it. */
+async function conversation(
+  o: Partial<{
+    from: string;
+    kind: "reply_needed" | "meeting";
+    brief: string;
+    read: "question" | "interested" | "referral";
+  }> = {},
+) {
+  const who = await prospect();
+  const from = o.from ?? who.contact.email!;
+  const theirs = (await store.saveInbound({
+    contact_id: who.contact.id,
+    company_id: who.company.id,
+    kind: "inbound",
+    subject: "Re: Platform roles",
+    body_text: "Which languages do your engineers work in?",
+    from_addr: from,
+    to_addr: "a@b.example",
+    message_id: `<in-${who.contact.id}@example>`,
+    in_reply_to: null,
+    classification: o.read ?? "question",
+    received_at: new Date(),
+  }))!;
+  const body = "Hello,\n\nThank you for the question. A colleague will write with the details.";
+  const answer = await store.createOutbound({
+    contact_id: who.contact.id,
+    company_id: who.company.id,
+    kind: "reply",
+    step: null,
+    subject: "Re: Platform roles",
+    body_text: body,
+    to_addr: from,
+    status: "pending_approval",
+    guard: { ...CLEAN, warnings: from === who.contact.email ? [] : [`The answer goes to ${from}`] },
+    in_reply_to: theirs.message_id,
+  });
+  const task = await store.createHandoff({
+    kind: o.kind ?? "reply_needed",
+    contact_id: who.contact.id,
+    company_id: who.company.id,
+    email_id: theirs.id,
+    title: "They asked a question",
+    brief: o.brief ?? "They ask about languages.",
+    draft: body,
+  });
+  const taskIs = async (id = task.id) =>
+    (await db.one<{ status: string }>(`select status from growth.handoffs where id = $1`, [id]))!
+      .status;
+  return { ...who, theirs, answer, task, taskIs };
+}
+
+const withClaim = async (claim: string | null) => {
+  const { getSettings } = await import("@/lib/server/growth/store/settings");
+  const { facts } = await getSettings();
+  const claims = DEFAULT_SETTINGS.facts.approvedClaims;
+  await saveSettings({ facts: { ...facts, approvedClaims: claim ? [...claims, claim] : claims } });
+  return getSettings();
+};
+
+test("a draft with a claim that was withdrawn since cannot be approved, alone, together or edited", async () => {
+  const claimed = BODY.replace("our senior", "our 150+ specialists and our senior");
+  let settings = await withClaim("150+ specialists");
+  const email = await draft(await prospect(), { body: claimed });
+  assert.equal((await panel.togetherDrafts(queue(), settings)).drafts.length, 1, "clean at first");
+
+  settings = await withClaim(null);
+  const [card] = await panel.describeDrafts((await panel.findEmails(queue())).rows, settings);
+  assert.deepEqual(card.stops, [], "the person may be written to");
+  assert.match(card.fixes.join(), /150/, "the screen says what to correct");
+  await assert.rejects(approve(email), /Change this first: .*150/);
+  await assert.rejects(edit(email, claimed.replace("Could", "Would")), /Change this first: .*150/);
+  assert.deepEqual((await panel.togetherDrafts(queue(), settings)).drafts, []);
+  await assert.rejects(panel.approveClean([panel.refOf(email)]), /None was approved/);
+  assert.equal((await reload(email)).status, "pending_approval");
+
+  await edit(email, BODY);
+  assert.equal((await reload(email)).status, "approved");
+});
+
+test("an answer is not approved once they have said no, or written something nobody has read", async () => {
+  for (const [read, why] of [
+    ["not_interested", /said no since/],
+    [null, /written again since/],
+  ] as const) {
+    const c = await conversation();
+    await store.saveInbound({
+      contact_id: c.contact.id,
+      company_id: c.company.id,
+      kind: "inbound",
+      subject: "Re: Platform roles",
+      body_text: "Actually, not for us.",
+      from_addr: c.contact.email!,
+      to_addr: "a@b.example",
+      message_id: `<later-${c.contact.id}@example>`,
+      in_reply_to: null,
+      classification: read,
+      received_at: new Date(Date.now() + 1000),
+    });
+    await assert.rejects(approve(c.answer), why);
+    await assert.rejects(edit(c.answer, "Hello,\n\nThank you for the question."), why);
+    assert.equal(await c.taskIs(), "open");
+  }
+});
+
+test("turning a draft down can stop the person or the company, and the words of the reason stop nobody", async () => {
+  const words = await prospect();
+  const first = await draft(words);
+  assert.equal(
+    await panel.rejectDraft(first.id, "Existing client, never contact them"),
+    "Draft rejected",
+  );
+  assert.equal((await crm.getContact(words.contact.id))!.status, "new");
+
+  const person = await prospect();
+  assert.match(
+    await panel.rejectDraft((await draft(person)).id, "Existing client", "person"),
+    /^Draft rejected\. .*will not be contacted/,
+  );
+  assert.equal((await crm.getContact(person.contact.id))!.status, "do_not_contact");
+  assert.ok(await crm.isSuppressed(person.contact.email!));
+  assert.equal(await crm.isSuppressed(`other@${person.company.domain}`), null);
+
+  const company = await prospect();
+  const kept = await draft(company, { status: "approved" });
+  assert.match(
+    await panel.cancelScheduled(kept.id, "A competitor", "company"),
+    /do-not-contact list/,
+  );
+  assert.equal((await reload(kept)).reject_reason, "A competitor");
+  assert.ok(await crm.isSuppressed(`other@${company.company.domain}`));
+
+  // From an answer, the address they wrote from is stopped as well.
+  const c = await conversation({ from: "anna@elsewhere.example" });
+  await panel.rejectDraft(c.answer.id, "They are a supplier", "person");
+  assert.ok(await crm.isSuppressed("anna@elsewhere.example"));
+  assert.ok(await crm.isSuppressed(c.contact.email!));
+
+  // Also when the answer was pointed at the address on record, and when it is the company that is stopped.
+  for (const stop of ["person", "company"] as const) {
+    const from = `anna-${stop}@elsewhere.example`;
+    const moved = await conversation({ from });
+    await panel.setAnswerAddress(
+      moved.answer.id,
+      panel.textKey(moved.answer),
+      moved.contact.email!,
+    );
+    await panel.rejectDraft(moved.answer.id, "They are a supplier", stop);
+    assert.ok(await crm.isSuppressed(from), stop);
+    assert.ok(await crm.isSuppressed(moved.contact.email!), stop);
+  }
+
+  // Being on the list already is not a failure: the draft is turned down all the same.
+  const listed = await prospect();
+  const last = await draft(listed);
+  await crm.suppress("domain", listed.company.domain, "manual");
+  assert.match(await panel.rejectDraft(last.id, "No", "company"), /^Draft rejected\. .*already/);
+});
+
+test("an answer goes to the address they wrote from or the one on record, as the owner chooses", async () => {
+  const c = await conversation({ from: "anna@example-group.example" });
+  const card = async () =>
+    (await panel.describeDrafts((await panel.findEmails(queue())).rows, DEFAULT_SETTINGS)).find(
+      (d) => d.email.id === c.answer.id,
+    )!;
+  assert.equal(panel.recipientOf(await card()), "anna@example-group.example");
+  assert.deepEqual((await card()).instead, { address: c.contact.email, wrote: false });
+
+  const key = panel.textKey(c.answer);
+  await assert.rejects(
+    panel.setAnswerAddress(c.answer.id, key, "someone@else.example"),
+    /nowhere else/,
+  );
+  await panel.setAnswerAddress(c.answer.id, key, c.contact.email!);
+  const row = await reload(c.answer);
+  assert.equal(row.to_addr, c.contact.email);
+  assert.match(row.guard!.warnings.join(), /address on record; they wrote from anna@/);
+  assert.equal(row.guard!.warnings.length, 1, "the old sentence about the address is gone");
+  await assert.rejects(approve(c.answer), /address has changed/, "it was read with the other one");
+  await assert.rejects(panel.setAnswerAddress(c.answer.id, key, "anna@example-group.example"));
+
+  await crm.suppress("email", "anna@example-group.example", "unsubscribed");
+  await assert.rejects(
+    panel.setAnswerAddress(c.answer.id, panel.textKey(row), "anna@example-group.example"),
+    /do-not-contact list/,
+  );
+  await approve(row);
+  assert.equal((await reload(c.answer)).status, "approved");
+
+  // Suppressed after it was drafted: the address it goes to is the one that counts.
+  const other = await conversation({ from: "ben@example-group.example" });
+  await crm.suppress("email", "ben@example-group.example", "unsubscribed");
+  await assert.rejects(approve(other.answer), /suppression list/);
+  // An address nobody wrote from is not sent to, as the sender would refuse it.
+  const odd = await conversation();
+  await db.q(`update growth.emails set to_addr = 'x@y.example' where id = $1`, [odd.answer.id]);
+  await assert.rejects(approve(await reload(odd.answer)), /neither the one on record/);
+});
+
+test("approving an answer closes its task, unless something is left for a person", async () => {
+  const done = await conversation();
+  const complaint = await store.createHandoff({
+    kind: "reply_needed",
+    contact_id: done.contact.id,
+    company_id: done.company.id,
+    email_id: done.theirs.id,
+    title: "They also complain",
+    brief: "A separate matter.",
+  });
+  assert.match(await approve(done.answer), /Its task in the Inbox is closed\.$/);
+  assert.equal(await done.taskIs(), "done");
+  assert.equal(await done.taskIs(complaint.id), "open", "raised for another reason");
+
+  // The answer is taken back, so they are waiting again.
+  assert.match(await panel.cancelScheduled(done.answer.id, ""), /open again in the Inbox/);
+  assert.equal(await done.taskIs(), "open");
+
+  for (const o of [
+    { brief: "They ask two things.\n\nStill to be answered by a person: the start date" },
+    { kind: "meeting" as const, read: "interested" as const },
+    { read: "referral" as const },
+  ]) {
+    const c = await conversation(o);
+    assert.match(await approve(c.answer), /task in the Inbox stays open: /);
+    assert.equal(await c.taskIs(), "open");
+  }
+
+  const edited = await conversation();
+  await edit(edited.answer, "Hello,\n\nThank you. A colleague will write with the details.");
+  assert.equal(await edited.taskIs(), "done");
+});
+
+test("an approved answer that is turned down after it was blocked or failed opens its task again", async () => {
+  const failed = async () => {
+    const c = await conversation();
+    await approve(c.answer);
+    assert.equal(await c.taskIs(), "done");
+    await store.markFailed(c.answer.id, "refused");
+    return c;
+  };
+  const blocked = await conversation();
+  await approve(blocked.answer);
+  await store.blockApproved(blocked.answer.id, { ok: false, blocks: ["a claim"], warnings: [] });
+  assert.match(await panel.rejectDraft(blocked.answer.id, "Wrong"), /^Draft discarded\. .*Inbox/);
+  assert.equal(await blocked.taskIs(), "open");
+
+  const again = await failed();
+  await panel.reopenFailed(again.answer.id);
+  const said = await panel.rejectSelected([panel.refOf(await reload(again.answer))], "Wrong");
+  assert.match(said, /1 task is open again in the Inbox/);
+  assert.equal(await again.taskIs(), "open");
+
+  const aside = await failed();
+  assert.match(await panel.setAside(aside.answer.id), /open again in the Inbox/);
+  assert.equal(await aside.taskIs(), "open");
+
+  // Nobody is to answer whom a person has just stopped.
+  const stopped = await failed();
+  await panel.reopenFailed(stopped.answer.id);
+  await panel.rejectDraft(stopped.answer.id, "A supplier", "person");
+  assert.equal(await stopped.taskIs(), "done");
+});
+
+test("when an answer cannot be approved, its task stays as it was", async () => {
+  const c = await conversation();
+  await db.q(`create function growth.refuse() returns trigger language plpgsql as
+    $$ begin raise exception 'the database refused'; end $$`);
+  await db.q(`create trigger refuse before update on growth.emails for each row
+    when (new.status = 'approved') execute function growth.refuse()`);
+  try {
+    await assert.rejects(approve(c.answer), /the database refused/);
+  } finally {
+    await db.q(`drop trigger refuse on growth.emails`);
+    await db.q(`drop function growth.refuse()`);
+  }
+  assert.deepEqual(
+    [await c.taskIs(), (await reload(c.answer)).status],
+    ["open", "pending_approval"],
+  );
+});
+
+test("many answers approved at once do not wait for each other's connections", async () => {
+  const all = [];
+  for (let i = 0; i < 12; i++) all.push(await conversation());
+  const done = Promise.all(all.map((c) => approve(c.answer)));
+  const late = new Promise((_, reject) => {
+    setTimeout(() => reject(new Error("the approvals hang")), 10_000).unref();
+  });
+  await Promise.race([done, late]);
+  for (const c of all) assert.equal((await reload(c.answer)).status, "approved");
+});
+
+test("an approval holds only for the address that was read", async () => {
+  const c = await conversation({ from: "anna@example-group.example" });
+  const seen = "anna@example-group.example";
+  await db.q(`update growth.emails set to_addr = $2 where id = $1`, [c.answer.id, c.contact.email]);
+  const { subject, body_text: body } = c.answer;
+  const next = { subject, body, guard: CLEAN, sendAfter: null };
+  assert.equal(await store.approveEmail(c.answer.id, null, "person", { to: seen }), false);
+  assert.equal(
+    await store.approveWithText(c.answer.id, { subject, body }, next, { to: seen }),
+    false,
+  );
+  assert.equal((await reload(c.answer)).status, "pending_approval");
+  assert.equal(
+    await store.approveEmail(c.answer.id, null, "person", { to: c.contact.email }),
+    true,
+  );
+});
+
+test("an edit that comes too late does not replace what a colleague has just approved", async () => {
+  const { getPool } = await import("@/lib/server/db");
+  const email = await draft(await prospect());
+  // Both have read the draft and press at the same moment. The row is held, so that they queue in this order.
+  const hold = await getPool().connect();
+  try {
+    await hold.query("begin");
+    await hold.query(`select 1 from growth.emails where id = $1 for update`, [email.id]);
+    const waiting = async (n: number) => {
+      for (let i = 0; i < 200; i++) {
+        const row = await db.one<{ n: number }>(
+          `select count(*)::int as n from pg_stat_activity
+           where datname = current_database() and wait_event_type = 'Lock'`,
+        );
+        if (row!.n >= n) return;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error("nobody waits for the row");
+    };
+    const first = approve(email);
+    await waiting(1);
+    const second = edit(email, BODY.replace("Could", "Would")).then(
+      () => "approved",
+      (err: Error) => err.message,
+    );
+    await waiting(2);
+    await hold.query("commit");
+    await first;
+    assert.match(await second, /approved already/);
+  } finally {
+    hold.release();
+  }
+  const row = await reload(email);
+  assert.deepEqual([row.status, row.body_text, row.approved_body], ["approved", BODY, BODY]);
+});
+
+test("approving together takes the number of drafts, typed, and adds the line about the assistant", async () => {
+  const { performAction } = await import("@/lib/server/growth/admin/perform");
+  await draft(await prospect());
+  await draft(await prospect());
+  const { drafts } = await panel.togetherDrafts(queue(), DEFAULT_SETTINGS);
+  const send = (typed: string) => {
+    const form = new FormData();
+    form.append("drafts", panel.packRefs(drafts));
+    form.append("typed", typed);
+    return performAction(panel.approveTogetherSpec, form);
+  };
+  assert.deepEqual((await send("")).fields, { typed: "Type 2 to confirm" });
+  assert.deepEqual((await send("3")).fields, { typed: "Type 2 to confirm" });
+  assert.match((await send(" 2 ")).message, /^2 drafts approved\./);
+  const { rows } = await panel.findEmails(queue({ view: "scheduled" }));
+  assert.deepEqual(
+    rows.map((r) => r.email.approved_by),
+    ["bulk", "bulk"],
+  );
+  assert.match(panel.frame(rows[0], DEFAULT_SETTINGS).opening!, /AI assistant/);
+  assert.equal(
+    panel.frame(rows[0], DEFAULT_SETTINGS).opening,
+    panel.lineOnUnread(DEFAULT_SETTINGS),
+    "the dialog shows the line that is added",
+  );
+});
+
+test("the selected drafts are rejected with one reason, each only if it is as it was on the screen", async () => {
+  const { performAction } = await import("@/lib/server/growth/admin/perform");
+  const drafts = [
+    await draft(await prospect()),
+    await draft(await prospect(), { status: "blocked" }),
+    await draft(await prospect()),
+    await draft(await prospect()),
+  ];
+  const refs = drafts.map(panel.refOf);
+  await store.editEmail(drafts[2].id, "Another subject", BODY, CLEAN);
+  await approve(drafts[3]);
+  const send = (reason: string) => {
+    const form = new FormData();
+    form.append("drafts", panel.packRefs(refs));
+    form.append("reason", reason);
+    return performAction(panel.rejectSelectedSpec, form);
+  };
+  assert.deepEqual((await send("")).fields, { reason: "Write a reason" });
+  assert.match((await send("Wrong season")).message, /^2 drafts rejected\. 2 drafts were left/);
+  const now = await Promise.all(drafts.map(reload));
+  assert.deepEqual(
+    now.map((e) => [e.status, e.reject_reason]),
+    [
+      ["rejected", "Wrong season"],
+      ["rejected", "Wrong season"],
+      ["pending_approval", null],
+      ["approved", null],
+    ],
+  );
+  assert.match((await send("Again")).message, /None was rejected/);
+});
+
+test("an approved email that is held by a paused segment or campaign says so", async () => {
+  const [segment, second] = DEFAULT_SETTINGS.segments;
+  const inSegment = async (key: string) => {
+    const who = await prospect();
+    await db.q(`update growth.companies set segment = $2 where id = $1`, [who.company.id, key]);
+    return draft({ ...who, company: (await crm.getCompany(who.company.id))! });
+  };
+  await saveSettings({
+    sending: { ...DEFAULT_SETTINGS.sending, mode: "live" },
+    segments: DEFAULT_SETTINGS.segments.map((s) => ({ ...s, enabled: s.key !== segment.key })),
+  });
+  const { getSettings } = await import("@/lib/server/growth/store/settings");
+  const settings = await getSettings();
+  const off = await inSegment(segment.key);
+  const on = await inSegment(second.key);
+  assert.match(await approve(off), /segment ".*" is switched off, so it waits/);
+  assert.match(await approve(on), /It goes out/);
+  const { rows } = await panel.findEmails(queue({ view: "scheduled" }));
+  const held = await panel.heldEmails(rows, settings);
+  assert.match(held.get(off.id)!, /switched off/);
+  assert.equal(held.has(on.id), false);
+
+  await makeDue();
+  assert.equal((await panel.sendingState(settings)).heldByPlan, null, "one of the two can go");
+  // However many held ones are in front of it: the sender looks past them.
+  await db.q(
+    `insert into growth.emails (contact_id, company_id, direction, kind, step, subject, body_text, status, send_after)
+     select contact_id, company_id, 'out', 'sequence', 0, subject, body_text, 'approved', now() - interval '1 day'
+     from growth.emails cross join generate_series(1, 120) where id = $1`,
+    [off.id],
+  );
+  assert.equal((await panel.sendingState(settings)).heldByPlan, null, "the one behind them can go");
+  await panel.cancelScheduled(on.id, "");
+  assert.match((await panel.sendingState(settings)).heldByPlan!, /switched off/);
+});
+
+test("a failed email is set aside once and stays in the list below the open ones", async () => {
+  const cut = await draft(await prospect(), { status: "approved" });
+  await store.claimForSending(cut.id, { from: "a@out.example", transport: "smtp" });
+  await store.markInterrupted(cut.id, "interrupted");
+  const refused = await draft(await prospect(), { status: "approved" });
+  await store.markFailed(refused.id, "refused");
+  assert.deepEqual(
+    [panel.neverLeft(await reload(cut)), panel.neverLeft(await reload(refused))],
+    [false, true],
+  );
+  assert.equal((await panel.countViews()).failed, 2);
+
+  assert.match(await panel.setAside(cut.id), /^Set aside/);
+  assert.equal((await panel.countViews()).failed, 1);
+  const { pending } = await import("@/lib/server/growth/store/metrics");
+  assert.equal((await pending()).failed, 1, "Overview counts it no longer");
+  const { rows } = await panel.findEmails(queue({ view: "failed" }));
+  assert.deepEqual(
+    rows.map((r) => r.email.id),
+    [refused.id, cut.id],
+  );
+  assert.equal((await reload(cut)).status, "failed", "it still counts as one that may have left");
+  await assert.rejects(panel.setAside(cut.id), /set aside already/);
+  await assert.rejects(panel.reopenFailed(cut.id), /may have arrived/);
+
+  // One that never left can be tried again even after it was set aside, and then waits like any other.
+  await panel.setAside(refused.id);
+  await panel.reopenFailed(refused.id);
+  const again = await reload(refused);
+  assert.deepEqual([again.status, again.settled_at], ["pending_approval", null]);
+});
+
+test("a mailbox that does not work is named with its reason, without a credential", async () => {
+  process.env.OUTREACH_MAILBOXES = JSON.stringify([
+    { address: "a@out.example", pass: "hunter2-secret", smtp: { host: "h", port: 465 } },
+  ]);
+  try {
+    const { kvSet } = await import("@/lib/server/growth/db");
+    await kvSet("mailbox:a@out.example:trouble", {
+      since: "2026-12-20T08:00:00.000Z",
+      reason: "535 sign-in failed for hunter2-secret",
+      nextTry: "2026-12-20T09:00:00.000Z",
+      side: "send",
+    });
+    const [trouble] = (await panel.sendingState(DEFAULT_SETTINGS)).trouble;
+    assert.equal(trouble.address, "a@out.example");
+    assert.equal(trouble.reason, "535 sign-in failed for [hidden]");
+    assert.equal(trouble.nextTry!.toISOString(), "2026-12-20T09:00:00.000Z");
+
+    const failed = await draft(await prospect(), { status: "approved" });
+    // As an older version stored it.
+    await db.q(`update growth.emails set status = 'failed', error = $2 where id = $1`, [
+      failed.id,
+      "refused: hunter2-secret",
+    ]);
+    const { rows } = await panel.findEmails(queue({ view: "failed" }));
+    assert.equal(rows[0].email.error, "refused: [hidden]");
+  } finally {
+    delete process.env.OUTREACH_MAILBOXES;
+    await db.q(`delete from growth.kv where key like 'mailbox:%'`);
+  }
 });
 
 test("the lists: counts, answers first, search, filters and pages", async () => {
@@ -452,7 +961,7 @@ test("the state of sending names what is missing and never a password", async ()
     await draft(await prospect(), { status: "approved" });
     const state = await panel.sendingState(await getSettings());
     assert.deepEqual([state.mailboxes[0].address, state.mailboxes[0].sent], ["a@out.example", 1]);
-    assert.equal(state.cap, DEFAULT_SETTINGS.sending.warmupStartCap);
+    assert.equal(state.mailboxes[0].cap, DEFAULT_SETTINGS.sending.warmupStartCap);
     assert.deepEqual([state.waiting.total, state.waiting.due], [1, 1]);
     assert.ok(!JSON.stringify(state).includes("hunter2"));
   } finally {
@@ -472,4 +981,13 @@ test("sending that paused itself is said until something real was sent again", a
     body: BODY,
   });
   assert.equal((await panel.sendingState(DEFAULT_SETTINGS)).paused, null);
+
+  await logEvent("sending.paused", "Sending paused itself: 5 of 50");
+  assert.match((await panel.sendingState(DEFAULT_SETTINGS)).paused!.why, /5 of 50/);
+  await logEvent("settings.changed", "Sending mode: off");
+  assert.equal(
+    (await panel.sendingState(DEFAULT_SETTINGS)).paused,
+    null,
+    "a person has set the mode since, as the Overview says too",
+  );
 });

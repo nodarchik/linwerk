@@ -18,6 +18,12 @@ export { schedulePreview } from "./planner";
 export { lastTick, type TickReport } from "./tick";
 export type { JobOutcome } from "./runner";
 
+/**
+ * Whether the scheduler can prove itself. A short secret counts as none: the route that it opens is public, spends money
+ * and sends mail, so it must not be opened by guessing.
+ */
+export const hasCronSecret = () => (process.env.CRON_SECRET ?? "").length >= 16;
+
 /** The request cannot be taken now. The message says why, in words for the person who asked. */
 export class NotNow extends Error {}
 

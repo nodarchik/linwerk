@@ -1,30 +1,97 @@
 import { Pencil, Trash2 } from "lucide-react";
 import {
+  aboutAction,
   addClaimAction,
+  bookingAction,
   confirmClaimAction,
+  dismissWithdrawnAction,
   editClaimAction,
+  offerAction,
   removeClaimAction,
+  vocabularyAction,
 } from "@/app/(admin)/admin/(panel)/settings/actions";
 import { ActionForm, SubmitButton } from "@/components/admin/action-form";
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { EmptyState } from "@/components/admin/empty-state";
 import { TextField } from "@/components/admin/form-fields";
 import { Panel } from "@/components/admin/panel";
+import { TextLink } from "@/components/admin/text-link";
 import type { Settings } from "@/lib/growth/settings";
+import {
+  itemVersion,
+  statedElsewhere,
+  stillStated,
+  versionOf,
+  type Place,
+} from "@/lib/server/growth/admin/settings";
+import { SaveForm } from "./save-form";
 
-export function Facts({ settings }: { settings: Settings }) {
+export async function Facts({ settings }: { settings: Settings }) {
+  const withdrawn = await stillStated(settings);
+  return (
+    <>
+      <StillStated withdrawn={withdrawn} />
+      <Claims settings={settings} />
+      <CompanyTexts settings={settings} />
+    </>
+  );
+}
+
+/** The places a claim is said, as links to their forms. */
+function Places({ places }: { places: Place[] }) {
+  return places.map((p, i) => (
+    <span key={p.label}>
+      {i > 0 && ", "}
+      <TextLink href={p.href}>{p.label}</TextLink>
+    </span>
+  ));
+}
+
+function StillStated({ withdrawn }: { withdrawn: Awaited<ReturnType<typeof stillStated>> }) {
+  if (!withdrawn.length) return null;
+  return (
+    <Panel
+      title="Removed, but still said elsewhere"
+      description="The agents read these texts too. Until they are changed, the agents may go on saying what you took off the list."
+      flush
+    >
+      <ul>
+        {withdrawn.map(({ claim, places }) => (
+          <li
+            key={claim}
+            className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b px-4 py-3 text-sm last:border-0"
+          >
+            <div className="min-w-0 flex-1 basis-60 wrap-anywhere">
+              <p className="font-medium">{claim}</p>
+              <p className="mt-0.5 text-muted-foreground">
+                Still said in: <Places places={places} />
+              </p>
+            </div>
+            <ActionForm action={dismissWithdrawnAction} hidden={{ claim }}>
+              <SubmitButton variant="ghost" size="sm" aria-label={`Leave as it is: ${claim}`}>
+                Leave as it is
+              </SubmitButton>
+            </ActionForm>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
+function Claims({ settings }: { settings: Settings }) {
   const { approvedClaims, unverifiedClaims } = settings.facts;
   return (
-    <div className="grid items-start gap-3 lg:grid-cols-2">
+    <div id="claims" className="grid scroll-mt-16 items-start gap-3 lg:grid-cols-2">
       <Panel
         title="Approved claims"
-        description="What the agents may say about Linwerk in emails, posts and articles. Anything else about the company is blocked."
+        description="What the agents may say about Linwerk in emails, posts and articles, together with what the offers below say. Anything else about the company is blocked."
         flush
       >
         {approvedClaims.length ? (
           <ul>
             {approvedClaims.map((claim) => (
-              <ApprovedClaim key={claim} claim={claim} />
+              <ApprovedClaim key={claim} claim={claim} places={statedElsewhere(settings, claim)} />
             ))}
           </ul>
         ) : (
@@ -105,7 +172,13 @@ export function Facts({ settings }: { settings: Settings }) {
   );
 }
 
-function ApprovedClaim({ claim }: { claim: string }) {
+function ApprovedClaim({ claim, places }: { claim: string; places: Place[] }) {
+  const elsewhere = places.length > 0 && (
+    <p className="mt-2 text-warning">
+      It is also said in {places.map((p) => p.label).join(", ")}. Until you change it there, the
+      agents may go on saying it.
+    </p>
+  );
   return (
     <li className="flex items-start justify-between gap-4 border-b px-4 py-3 text-sm last:border-0">
       <span className="min-w-0 flex-1 pt-1 wrap-anywhere">{claim}</span>
@@ -119,7 +192,15 @@ function ApprovedClaim({ claim }: { claim: string }) {
           trigger={<Pencil aria-hidden />}
           confirm={{
             title: "Edit this claim",
-            description: "The agents will state the new wording to prospects.",
+            description: (
+              <>
+                <p>
+                  The agents will state the new wording to prospects. Emails that wait are checked
+                  again, and those that no longer pass are blocked.
+                </p>
+                {elsewhere}
+              </>
+            ),
             label: "Save claim",
           }}
         >
@@ -139,9 +220,14 @@ function ApprovedClaim({ claim }: { claim: string }) {
               <>
                 <p className="font-medium text-foreground wrap-anywhere">{claim}</p>
                 <p className="mt-2">
-                  The agents no longer state it, and drafts with a figure or a name from it are
-                  blocked.
+                  It is taken off the approved list. Emails that wait for approval or are approved
+                  are checked again, and those that no longer pass are blocked.
                 </p>
+                <p className="mt-2">
+                  The checks recognise figures about the company, prices, client names, certificates
+                  and awards, not every promise. Read what waits if it may still say this.
+                </p>
+                {elsewhere}
               </>
             ),
             label: "Remove claim",
@@ -149,5 +235,113 @@ function ApprovedClaim({ claim }: { claim: string }) {
         />
       </span>
     </li>
+  );
+}
+
+/** The other parts of the fact sheet: what the agents are told besides the claims. */
+function CompanyTexts({ settings }: { settings: Settings }) {
+  const { oneLiner, location, offers, forbiddenTerms, stack, calendarUrl } = settings.facts;
+  return (
+    <div className="grid items-start gap-3 lg:grid-cols-2">
+      <div className="flex min-w-0 flex-col gap-3">
+        <div id="about" className="scroll-mt-16">
+          <Panel title="The company in short" description="Every agent reads this.">
+            <SaveForm
+              action={aboutAction}
+              version={versionOf("about", settings)}
+              label="Save description"
+            >
+              <TextField
+                name="oneLiner"
+                label="What Linwerk is"
+                rows={3}
+                maxLength={300}
+                required
+                defaultValue={oneLiner}
+              />
+              <TextField
+                name="location"
+                label="Where it is"
+                maxLength={100}
+                required
+                defaultValue={location}
+              />
+            </SaveForm>
+          </Panel>
+        </div>
+        <Panel title="Words and stack">
+          <SaveForm action={vocabularyAction} version={versionOf("words", settings)}>
+            <TextField
+              name="forbiddenTerms"
+              label="Words the agents never use, one per line"
+              rows={6}
+              defaultValue={forbiddenTerms.join("\n")}
+              hint="An email, post or article with one of them is blocked."
+            />
+            <TextField
+              name="stack"
+              label="Technologies Linwerk works in, one line per group"
+              rows={6}
+              required
+              defaultValue={stack.join("\n")}
+            />
+          </SaveForm>
+        </Panel>
+        <Panel title="Booking link">
+          <SaveForm
+            action={bookingAction}
+            version={versionOf("booking", settings)}
+            label="Save link"
+          >
+            <TextField
+              name="calendarUrl"
+              label="Where a prospect can book a call"
+              type="url"
+              maxLength={300}
+              defaultValue={calendarUrl}
+              hint="The agents offer it in their emails. Leave it empty when there is none."
+            />
+          </SaveForm>
+        </Panel>
+      </div>
+      <Panel
+        title="Offers"
+        description="What is sold. The agents state these texts as fact, as they do the approved claims."
+        flush
+      >
+        <ul>
+          {offers.map((o) => (
+            <li
+              key={o.key}
+              id={`offer-${o.key}`}
+              className="scroll-mt-16 border-b p-4 last:border-0"
+            >
+              <SaveForm
+                action={offerAction}
+                version={itemVersion(o)}
+                hidden={{ key: o.key }}
+                label="Save offer"
+                confirm={{
+                  title: "Change this offer?",
+                  description:
+                    "The agents state it to prospects and in public content as a fact about Linwerk. It has to be true, and you have to be able to prove it.",
+                  label: "Save offer",
+                }}
+              >
+                <TextField name="name" label="Name" maxLength={80} required defaultValue={o.name} />
+                <TextField
+                  name="pitch"
+                  label={`What is offered: ${o.name}`}
+                  rows={5}
+                  maxLength={600}
+                  required
+                  defaultValue={o.pitch}
+                />
+              </SaveForm>
+            </li>
+          ))}
+        </ul>
+      </Panel>
+    </div>
   );
 }

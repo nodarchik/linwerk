@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { CopyButton } from "@/components/admin/copy-button";
 import { SelectField, TextField } from "@/components/admin/form-fields";
+import { EraseButton } from "@/components/admin/pipeline/erase";
 import { StatusBadge } from "@/components/admin/status-badge";
 import { ExternalLink, Linkified, TextLink } from "@/components/admin/text-link";
 import { Time } from "@/components/admin/time";
@@ -13,6 +14,7 @@ import {
   finishHandoffAction,
   markNoteSentAction,
 } from "@/app/(admin)/admin/(panel)/inbox/actions";
+import { cn } from "@/lib/utils";
 import { Answer, ConversationToggle, MessageText } from "./messages";
 import { PersonLine } from "./person-line";
 
@@ -59,14 +61,11 @@ export function TodoCard({ todo }: { todo: Todo }) {
         />
       </div>
 
-      {todo.stopped && (
-        <Notice>
-          {note
-            ? "Do not send this note: they asked not to be contacted. Dismiss it."
-            : "They asked not to be contacted. Write only to answer what they asked."}
-        </Notice>
+      {todo.noteProblem && <Notice>Do not send this note: {todo.noteProblem}. Dismiss it.</Notice>}
+      {!note && todo.stopped && (
+        <Notice>They asked not to be contacted. Write only to answer what they asked.</Notice>
       )}
-      {note && !todo.stopped && todo.colleagueAnswered && (
+      {note && !todo.noteProblem && todo.colleagueAnswered && (
         <Notice>
           Someone else at {h.company_name} has already written back. Check the company before
           sending.
@@ -79,8 +78,14 @@ export function TodoCard({ todo }: { todo: Todo }) {
         </Notice>
       )}
 
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <div className="flex min-w-0 flex-col gap-4">
+      {/* A note that must not be sent has nothing for the first column. */}
+      <div
+        className={cn(
+          "grid min-w-0 gap-4",
+          !todo.noteProblem && "lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]",
+        )}
+      >
+        <div className="flex min-w-0 flex-col gap-4 empty:hidden">
           {reply && (
             <section className="flex flex-col gap-1.5">
               <div className="flex flex-wrap items-baseline gap-x-2">
@@ -95,14 +100,15 @@ export function TodoCard({ todo }: { todo: Todo }) {
               />
             </section>
           )}
-          {note && (
+          {/* What must not be sent is not shown to be copied either. */}
+          {note && !todo.noteProblem && (
             <section className="flex flex-col items-start gap-1.5">
               <Heading>Note to send</Heading>
               {h.draft ? (
                 <>
                   <MessageText text={h.draft} className="border-l-2 border-foreground pl-3" />
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                    {!todo.stopped && <CopyButton text={h.draft} label="Copy note" />}
+                    <CopyButton text={h.draft} label="Copy note" />
                     {h.linkedin_url ? (
                       <ExternalLink href={h.linkedin_url} className="text-sm">
                         Open their LinkedIn profile
@@ -161,7 +167,9 @@ export function TodoCard({ todo }: { todo: Todo }) {
                 <>
                   <p>
                     If you booked a meeting, {h.company_name ?? "the company"} moves to the Meeting
-                    stage. The other outcomes are only recorded.
+                    stage. Not a fit sets {h.company_name ?? "the company"} aside: sequences to
+                    everyone there end and unsent emails are cancelled. The other outcomes are only
+                    recorded.
                   </p>
                   {waiting && (
                     <p className="mt-2 text-warning">
@@ -183,7 +191,7 @@ export function TodoCard({ todo }: { todo: Todo }) {
             <TextField name="note" label="Note (optional)" rows={2} maxLength={300} />
           </ConfirmAction>
         )}
-        {note && !todo.stopped && (
+        {note && !todo.noteProblem && (
           <ConfirmAction
             action={markNoteSentAction}
             hidden={{ id: h.id }}
@@ -206,10 +214,13 @@ export function TodoCard({ todo }: { todo: Todo }) {
           confirm={{
             title: `Dismiss the to-do about ${who}?`,
             description:
-              "It moves to Done without an outcome. Nothing is sent and nothing else changes.",
+              "It moves to Done without an outcome. Nothing is sent and nothing else changes. You can open it again there.",
             label: "Dismiss",
           }}
         />
+        {todo.erasable && h.contact_id !== null && (
+          <EraseButton contactId={h.contact_id} name={who} />
+        )}
         {reply && (
           <TextLink href={`${links.inbox}/${reply.id}`} className="ml-1 text-sm">
             Open the reply

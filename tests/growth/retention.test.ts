@@ -68,10 +68,14 @@ async function person(o: { age: number; status?: ContactStatus; demo?: boolean }
 /** An outgoing email to someone, sent so many days ago when `sent` is given. */
 async function email(to: Contact, o: { sent?: number; status?: string; transport?: string } = {}) {
   const { db, emails } = await load();
+  const [{ step }] = await db.q<{ step: number }>(
+    "select count(*)::int as step from growth.emails where contact_id = $1 and direction = 'out'",
+    [to.id],
+  );
   const mail = await emails.createOutbound({
     contact_id: to.id,
     company_id: to.company_id,
-    step: 0,
+    step,
     subject: "Backend hiring",
     body_text: "Hello Robin,\n\nA synthetic message.",
     to_addr: to.email!,
@@ -114,8 +118,15 @@ async function received(
   }))!;
 }
 
-const purge = async (retention = DEFAULT_SETTINGS.retention) =>
-  (await load()).purgeContacts({ ...DEFAULT_SETTINGS, retention }, NOW);
+const purge = async (
+  retention: Partial<typeof DEFAULT_SETTINGS.retention> = {},
+  limitMs?: number,
+) =>
+  (await load()).purgeContacts(
+    { ...DEFAULT_SETTINGS, retention: { ...DEFAULT_SETTINGS.retention, ...retention } },
+    NOW,
+    limitMs,
+  );
 const contactOf = async (p: Contact) => (await (await load()).crm.getContact(p.id))!;
 const isErased = async (p: Contact) => (await contactOf(p)).purged_at !== null;
 const handoffsOf = async (p: Contact) =>
@@ -154,7 +165,7 @@ test("someone never written to is erased after 30 days, and the row stays out of
   assert.deepEqual(queued, [recent.id]);
 });
 
-test("someone who never answered is erased a year after the last email, which loses the address", async () => {
+test("someone who never answered is erased a year after the last email, and the texts go with them", async () => {
   const { emails, db } = await load();
   const silent = await person({ age: 500, status: "in_sequence" });
   await email(silent, { sent: 400 });
@@ -171,7 +182,7 @@ test("someone who never answered is erased a year after the last email, which lo
   const kept = (await emails.getEmail(last.id))!;
   assert.deepEqual(
     [kept.status, kept.to_addr, kept.subject, kept.body_text, kept.sent_at],
-    ["sent", null, last.subject, last.body_text, last.sent_at],
+    ["sent", null, "", "", last.sent_at],
   );
   const left = await db.q("select 1 from growth.emails where to_addr = $1", [silent.email]);
   assert.equal(left.length, 0);
@@ -186,7 +197,15 @@ test("drafts nobody sent are withdrawn, and a rehearsal does not count as writin
   assert.deepEqual(await purge(), { neverContacted: 1, noResponse: 0 });
   const mail = (await emails.getEmail(draft.id))!;
   assert.deepEqual([mail.status, mail.to_addr], ["cancelled", null]);
-  assert.equal((await emails.getEmail(rehearsed.id))!.status, "sent");
+  const row = (await emails.getEmail(rehearsed.id))!;
+  assert.equal(row.status, "sent");
+  for (const m of [mail, row]) {
+    assert.deepEqual(
+      [m.subject, m.original_subject, m.body_text, m.original_body, m.approved_body, m.guard],
+      ["", null, "", null, null, null],
+      "a text that never left has no reason to stay",
+    );
+  }
 });
 
 test("a message that is going out, or was cut off and may have arrived, counts as written", async () => {
@@ -224,10 +243,10 @@ test("a company's shared mailbox is no person's detail and stays", async () => {
 test("people who answered, are in a conversation or have an open handoff are kept", async () => {
   const { emails } = await load();
   const answered = await person({ age: 900, status: "not_interested" });
-  await email(answered, { sent: 800 });
-  await received(answered, "inbound", 790);
-  const replied = await person({ age: 900, status: "replied" });
-  const interested = await person({ age: 900, status: "interested" });
+  await email(answered, { sent: 720 });
+  await received(answered, "inbound", 710);
+  const replied = await person({ age: 700, status: "replied" });
+  const interested = await person({ age: 700, status: "interested" });
   const open = await person({ age: 900 });
   const handoff = await emails.createHandoff({
     kind: "review",
@@ -349,14 +368,17 @@ test("the periods come from the settings, within limits that protect against a s
   const p = await person({ age: 8 });
   const silent = await person({ age: 100 });
   await email(silent, { sent: 59 });
+  const due = await person({ age: 31 });
   for (const wrong of [0, Number.NaN]) {
-    await assert.rejects(purge({ neverContactedDays: wrong, noResponseDays: 365 }), /at least 1/);
-    await assert.rejects(purge({ neverContactedDays: 30, noResponseDays: wrong }), /at least 1/);
+    for (const name of ["neverContactedDays", "noResponseDays", "answeredDays", "traceDays"]) {
+      await assert.rejects(purge({ [name]: wrong }), /at least 1/);
+      assert.ok(!(await isErased(due)), `nobody is erased with ${name} at ${wrong}`);
+    }
   }
   assert.ok(!(await isErased(p)));
 
   assert.deepEqual(await purge({ neverContactedDays: 7, noResponseDays: 10 }), {
-    neverContacted: 1,
+    neverContacted: 2,
     noResponse: 0,
   });
   assert.ok(!(await isErased(silent)), "the opt-out link in the email still has to work");
@@ -378,6 +400,531 @@ test("a reply that is being filed at the same moment wins over the purge", async
     other.release();
   }
   assert.equal((await db.one<Contact>("select * from growth.contacts"))!.email, p.email);
+});
+
+test("someone who answered is erased two years after the last message, unless there is a reason to keep them", async () => {
+  const { db, emails } = await load();
+  /** Someone whose last message is older than the period. */
+  const quiet = async (status: ContactStatus = "not_interested") => {
+    const p = await person({ age: 900, status });
+    await email(p, { sent: 800 });
+    await received(p, "inbound", 731, "My number is 555 0100");
+    return p;
+  };
+  const gone = await quiet();
+  const interested = await quiet("interested");
+  const recent = await quiet();
+  await received(recent, "inbound", 729);
+  const byHand = await quiet("replied");
+  const note = await emails.createHandoff({
+    kind: "reply_needed",
+    contact_id: byHand.id,
+    title: "Answer them",
+    brief: "Synthetic",
+  });
+  await db.q("update growth.handoffs set status = 'done', closed_at = $2 where id = $1", [
+    note.id,
+    ago(100),
+  ]);
+  const client = await quiet();
+  await db.q("update growth.companies set stage = 'won' where id = $1", [client.company_id]);
+  const returning = await quiet("replied");
+  await db.q("update growth.contacts set next_step_at = $2 where id = $1", [
+    returning.id,
+    ago(-20),
+  ]);
+  const asking = await quiet();
+  await emails.createHandoff({
+    kind: "review",
+    contact_id: asking.id,
+    title: "They ask what we hold",
+    brief: "Synthetic",
+  });
+
+  assert.deepEqual(await purge(), { neverContacted: 0, noResponse: 0, answered: 2 });
+  for (const p of [gone, interested]) {
+    assert.ok(await isErased(p));
+    assert.equal((await contactOf(p)).email, null);
+  }
+  for (const p of [recent, byHand, client, returning, asking]) assert.ok(!(await isErased(p)));
+  const left = await db.q("select 1 from growth.emails where contact_id = $1 and body_text <> ''", [
+    gone.id,
+  ]);
+  assert.equal(left.length, 0, "their own words go as well as ours");
+});
+
+test("whoever objected by reply is erased like someone who used the link, and stays on the list", async () => {
+  const { crm } = await load();
+  const byReply = await person({ age: 500, status: "unsubscribed" });
+  await email(byReply, { sent: 370 });
+  await received(byReply, "inbound", 366, "Unsubscribe");
+  const lately = await person({ age: 500, status: "unsubscribed" });
+  await email(lately, { sent: 370 });
+  await received(lately, "inbound", 364, "Unsubscribe");
+
+  assert.equal(await crm.isSuppressed(byReply.email!), null);
+  assert.deepEqual(await purge(), { neverContacted: 0, noResponse: 1 });
+  assert.ok((await isErased(byReply)) && !(await isErased(lately)));
+  assert.equal((await contactOf(byReply)).status, "unsubscribed");
+  assert.equal(
+    await crm.isSuppressed(byReply.email!),
+    "unsubscribed",
+    "listed before it is erased",
+  );
+});
+
+test("a LinkedIn note that nobody sent does not keep a person for ever", async () => {
+  const { emails } = await load();
+  const p = await person({ age: 31 });
+  await emails.createHandoff({
+    kind: "linkedin_touch",
+    contact_id: p.id,
+    title: `LinkedIn note to ${p.full_name} at Sample`,
+    brief: "Synthetic",
+    draft: "Hi Robin, a synthetic note.",
+  });
+  assert.deepEqual(await purge(), { neverContacted: 1, noResponse: 0 });
+  const [note] = await handoffsOf(p);
+  assert.deepEqual([note.status, note.draft], ["dismissed", null]);
+});
+
+/** Leaves a person in every place where the agents' work names people. */
+async function traced(p: Contact) {
+  const { db, runs, emails } = await load();
+  const run = async (kind: string, input: object, title: string) => {
+    const { id } = await runs.createRun({
+      agent: "inbox",
+      kind,
+      trigger: "manual",
+      model: "synthetic",
+      title,
+    });
+    await db.q(
+      `update growth.runs set status = 'ok', cost_usd = 0.25, turns = 3, input = $2::jsonb, title = $3,
+         summary = $4, error = $5 where id = $1`,
+      [id, JSON.stringify(input), title, `Read what ${p.full_name} wrote`, `550 <${p.email}>`],
+    );
+    return id;
+  };
+  const step = (run_id: number, input: unknown, output: unknown) =>
+    db.q(
+      `insert into growth.steps (run_id, seq, type, name, input, output)
+       values ($1, 1, 'tool', 'synthetic', $2::jsonb, $3::jsonb)`,
+      [run_id, JSON.stringify(input), JSON.stringify(output)],
+    );
+  const mail = await email(p, { sent: 10 });
+  const own = await run(
+    "triage",
+    { email_id: mail.id, contact_id: p.id },
+    `Reply from ${p.full_name}`,
+  );
+  await step(own, { email_id: mail.id }, "They take over as head of platform and Robin is away");
+  const scout = await run("find", { segment: "x" }, "Find companies");
+  await step(
+    scout,
+    { company_id: p.company_id, first_name: "Robin", last_name: p.full_name!.split(" ")[1] },
+    { found: [{ name: p.full_name, email: p.email, profile: p.linkedin_url }], count: 2 },
+  );
+  await db.q(
+    `insert into growth.reports (kind, title, question, body_md, metrics)
+     values ('question', $1, $1, $2, $3::jsonb)`,
+    [
+      `What did ${p.full_name} say?`,
+      `They wrote on Monday.\n\n${p.full_name!.replace(" ", "\n")} is the CTO (${p.email}).`,
+      JSON.stringify({ sent: 4, names: [p.full_name] }),
+    ],
+  );
+  await runs.logEvent("email.drafted", `Draft for ${p.full_name}`, {
+    refType: "email",
+    refId: mail.id,
+    data: { why: "Robin took over as CTO in May", step: 0, variant: "fact-first" },
+  });
+  await runs.logEvent("companies.imported", `Two rows, one of them ${p.email}`, {
+    data: { sample: p.full_name },
+  });
+  await emails.createHandoff({
+    kind: "linkedin_touch",
+    contact_id: p.id,
+    title: `LinkedIn note to ${p.full_name}`,
+    brief: `See ${p.linkedin_url}`,
+    draft: "Hi Robin, a synthetic note.",
+  });
+  await db.q(
+    `insert into growth.suppressions (kind, value, reason, note) values ('domain', $1, 'manual', $2)`,
+    [`listed${p.id}.example`, `${p.full_name} asked for it on the phone`],
+  );
+  await db.q(
+    `update growth.companies set summary = $2, fit_reason = $3, notes = $4, signals = $5::jsonb, source_url = $6
+     where id = $1`,
+    [
+      p.company_id,
+      `Sells route planning software. ${p.full_name} joined in May.`,
+      `The team under Ms ${p.full_name!.split(" ")[1]} is growing.`,
+      `Ask ${p.email}`,
+      JSON.stringify([
+        {
+          type: "news",
+          detail: `${p.full_name!.toUpperCase()} joins`,
+          url: null,
+          date: "2026-05-01",
+        },
+      ]),
+      `https://news.example/${p.full_name!.replace(" ", "-").toLowerCase()}-joins`,
+    ],
+  );
+  return { own, scout, mail };
+}
+
+const everything = async () => {
+  const { db } = await load();
+  const tables = await db.q<{ name: string }>(
+    `select tablename as name from pg_tables where schemaname = 'growth' and tablename not in ('migrations', 'suppressions')`,
+  );
+  const rows: { table: string; t: string }[] = [];
+  for (const { name } of tables) {
+    // The company's own address stays: it is not the person's.
+    const found = await db.q<{ t: string }>(`select t::text as t from growth.${name} t`);
+    rows.push(...found.map(({ t }) => ({ table: name, t })));
+  }
+  return rows;
+};
+
+test("a request to be forgotten clears a person out of everything the agents stored", async () => {
+  const { erasePerson, crm, db, runs } = await load();
+  const p = await person({ age: 3, status: "in_sequence" });
+  const { own, scout } = await traced(p);
+  const answer = await received(p, "inbound", 1, "I am Robin, please delete my data");
+  const waiting = await email(p, { status: "approved" });
+  const other = await person({ age: 3 });
+
+  assert.deepEqual(await erasePerson(p.id, { suppress: true }), { erased: true });
+
+  for (const { table, t } of await everything()) {
+    assert.doesNotMatch(t, new RegExp(`testname${n - 2}\\b|testname${n - 2}@`, "i"), table);
+  }
+  const text = (await everything()).filter((r) => !r.t.includes(other.email!));
+  for (const { table, t } of text) {
+    if (table === "contacts" || table === "companies") continue;
+    assert.doesNotMatch(t, /\bRobin\b/, `${table} keeps the first name`);
+  }
+  assert.equal(await crm.isSuppressed(p.email!), "unsubscribed");
+  const listed = await crm.listSuppressions();
+  assert.equal(
+    listed.find((s) => s.kind === "domain")!.note,
+    "[erased] asked for it on the phone",
+    "the entry stays, without the name",
+  );
+  const row = await contactOf(p);
+  assert.deepEqual([row.full_name, row.email, row.status], [null, null, "unsubscribed"]);
+  const mails = await db.q<Email>("select * from growth.emails where contact_id = $1", [p.id]);
+  assert.equal(mails.find((m) => m.id === waiting.id)!.status, "cancelled");
+  assert.ok(mails.every((m) => m.body_text === "" && m.subject === ""));
+  assert.equal(
+    mails.find((m) => m.id === answer.id)!.classification,
+    "other",
+    "nobody has to read it",
+  );
+
+  // What is left is what the figures and the rest of the work need.
+  const kept = await db.q<{ id: number; cost: number; turns: number; status: string }>(
+    "select id, cost_usd::float8 as cost, turns, status from growth.runs where id = any($1) order by id",
+    [[own, scout]],
+  );
+  assert.deepEqual(
+    kept.map((r) => [r.cost, r.turns, r.status]),
+    [
+      [0.25, 3, "ok"],
+      [0.25, 3, "ok"],
+    ],
+  );
+  const company = (await crm.getCompany(p.company_id))!;
+  assert.equal(company.summary, "Sells route planning software. [erased] joined in May.");
+  assert.equal(company.fit_reason, "The team under Ms [erased] is growing.");
+  const [step] = await db.q<{ output: { count: number } }>(
+    "select output from growth.steps where run_id = $1",
+    [scout],
+  );
+  assert.equal(step.output.count, 2);
+  const [report] = await db.q<{ body_md: string; metrics: { sent: number } }>(
+    "select body_md, metrics from growth.reports",
+  );
+  assert.match(report.body_md, /They wrote on Monday\./);
+  assert.equal(report.metrics.sent, 4);
+  const [drafted] = await runs.listEvents({ types: ["email.drafted"] });
+  assert.deepEqual(drafted.data, { step: 0, variant: "fact-first" });
+
+  assert.equal((await contactOf(other)).full_name, other.full_name, "somebody else is left alone");
+  assert.deepEqual(await erasePerson(p.id, { suppress: false }), {
+    erased: false,
+    why: "The details of this person were erased already.",
+  });
+  assert.equal((await erasePerson(9999, { suppress: true })).erased, false);
+});
+
+test("the daily erasure clears the same traces as a request", async () => {
+  const { db } = await load();
+  const p = await person({ age: 500, status: "finished" });
+  const { mail } = await traced(p);
+  await db.q("update growth.emails set sent_at = $2 where id = $1", [mail.id, ago(400)]);
+  await db.q("update growth.handoffs set status = 'dismissed'");
+  assert.deepEqual(await purge(), { neverContacted: 0, noResponse: 1 });
+  for (const { table, t } of await everything()) {
+    assert.doesNotMatch(t, new RegExp(`testname${n}\\b|testname${n}@`, "i"), table);
+  }
+});
+
+test("nobody is erased while an email to them is on its way, but the objection counts at once", async () => {
+  const { erasePerson, crm } = await load();
+  const p = await person({ age: 3 });
+  await email(p, { status: "sending" });
+  const answer = await erasePerson(p.id, { suppress: true });
+  assert.equal(answer.erased, false);
+  assert.match(answer.why!, /being sent/);
+  assert.equal((await contactOf(p)).email, p.email);
+  assert.equal(await crm.isSuppressed(p.email!), "unsubscribed");
+});
+
+test("an email to somebody else that names an erased person does not go out with a hole in it", async () => {
+  const { erasePerson, db, emails } = await load();
+  const p = await person({ age: 3 });
+  const colleague = await person({ age: 3 });
+  const naming = await email(colleague, { status: "approved" });
+  await db.q("update growth.emails set body_text = $2, approved_by = 'person' where id = $1", [
+    naming.id,
+    `Hello,\n\n${p.full_name} joined you as CTO in May.`,
+  ]);
+  const other = await email(colleague, { status: "approved" });
+
+  assert.deepEqual(await erasePerson(p.id, { suppress: false }), { erased: true });
+  const held = (await emails.getEmail(naming.id))!;
+  assert.equal(held.body_text, "Hello,\n\n[erased] joined you as CTO in May.");
+  assert.deepEqual([held.status, held.approved_by, held.guard!.ok], ["blocked", null, false]);
+  assert.match(held.guard!.blocks[0], /erased/);
+  assert.equal((await emails.getEmail(other.id))!.status, "approved");
+});
+
+test("a failed email to an erased person waits for nobody any more", async () => {
+  const { erasePerson, emails } = await load();
+  const p = await person({ age: 3 });
+  const failed = await email(p, { status: "failed" });
+  await erasePerson(p.id, { suppress: false });
+  const row = (await emails.getEmail(failed.id))!;
+  assert.equal(row.status, "failed");
+  assert.ok(row.settled_at);
+});
+
+test("a request without an objection leaves the do-not-contact list as it is", async () => {
+  const { erasePerson, crm } = await load();
+  const p = await person({ age: 3 });
+  assert.deepEqual(await erasePerson(p.id, { suppress: false }), { erased: true });
+  assert.deepEqual(await crm.listSuppressions(), []);
+  assert.equal((await contactOf(p)).status, "finished");
+});
+
+test("a short or ordinary name takes no other text with it", async () => {
+  const { erasePerson, db, crm } = await load();
+  const text =
+    "In May the ailing plant was sold. Al dente, Li-ion cells, and May Lissom's team also do it. Ali Do signed.";
+  const erase = async (full_name: string, email: string | null = null) => {
+    const { company } = await crm.upsertCompany({
+      name: "Baker Tools",
+      domain: `short${++n}.example`,
+      country: "GB",
+      summary: text,
+    });
+    const { contact } = await crm.upsertContact({ company_id: company.id, full_name, email });
+    assert.deepEqual(await erasePerson(contact.id, { suppress: false }), { erased: true });
+    return (await crm.getCompany(company.id))!.summary;
+  };
+  for (const name of ["Al Do", "May Li", "Li", "A. B.", "Tools Baker"]) {
+    assert.equal(await erase(name), text, name);
+  }
+  assert.equal(await erase("May Lissom"), text.replace("May Lissom", "[erased]"));
+
+  // Written another way: accents left out, the last name first, or as part of an address.
+  await db.q(
+    `insert into growth.reports (kind, title, body_md)
+     values ('question', 'x', $1), ('question', 'x', $2)`,
+    [
+      "Chloe Mueller; Müller, Chloë; https://people.example/chloe-mueller/cv; CHLOË MÜLLER. Chloë came in May",
+      "Chloe Muellerin; Marchloe Mueller; Chloë; Müller",
+    ],
+  );
+  await erase("Chloë Müller");
+  const reports = await db.q<{ body_md: string }>("select body_md from growth.reports order by id");
+  assert.deepEqual(
+    reports.map((r) => r.body_md),
+    [
+      "[erased]; [erased]; https://people.example/[erased]/cv; [erased]. [erased] came in May",
+      // Nothing in it says that this is her.
+      "Chloe Muellerin; Marchloe Mueller; Chloë; Müller",
+    ],
+  );
+});
+
+test("work records go after 90 days, and what is counted from them stays", async () => {
+  const { db, runs } = await load();
+  const make = async (age: number) => {
+    const at = ago(age);
+    const { id } = await runs.createRun({
+      agent: "scout",
+      kind: "enrich",
+      trigger: "manual",
+      model: "synthetic",
+      title: "Research",
+    });
+    await db.q(
+      `update growth.runs set status = 'ok', started_at = $2, finished_at = $2, cost_usd = 0.5,
+         summary = 'Done', input = '{"companies": ["a.example"], "note": "x"}' where id = $1`,
+      [id, at],
+    );
+    await db.q(
+      `insert into growth.steps (run_id, seq, type, input, created_at) values ($1, 1, 'tool', '{"a": 1}', $2)`,
+      [id, at],
+    );
+    for (const status of ["done", "queued"]) {
+      await db.q(
+        `insert into growth.jobs (agent, kind, status, created_at, finished_at) values ('chief', 'daily', $1, $2, $3)`,
+        [status, at, status === "done" ? at : null],
+      );
+    }
+    for (const type of ["mailbox.error", "company.stage", "company.disqualified"]) {
+      await db.q(`insert into growth.events (type, summary, created_at) values ($1, 'x', $2)`, [
+        type,
+        at,
+      ]);
+    }
+    return id;
+  };
+  const old = await make(91);
+  const recent = await make(89);
+
+  await purge();
+  const steps = await db.q<{ run_id: number }>("select run_id from growth.steps");
+  assert.deepEqual(steps, [{ run_id: recent }]);
+  const [run] = await db.q("select * from growth.runs where id = $1", [old]);
+  assert.deepEqual(
+    [run.title, run.summary, run.input, Number(run.cost_usd), run.status],
+    [null, null, { companies: ["a.example"] }, 0.5, "ok"],
+  );
+  assert.equal(
+    (await db.one("select title from growth.runs where id = $1", [recent]))!.title,
+    "Research",
+  );
+  const jobs = await db.q<{ status: string }>("select status from growth.jobs order by id");
+  assert.deepEqual(
+    jobs.map((j) => j.status),
+    ["queued", "done", "queued"],
+  );
+  const events = await db.q<{ type: string }>(
+    "select type from growth.events where type <> 'contacts.purged' order by id",
+  );
+  assert.deepEqual(
+    events.map((e) => e.type),
+    [
+      "company.stage",
+      "company.disqualified",
+      "mailbox.error",
+      "company.stage",
+      "company.disqualified",
+    ],
+  );
+});
+
+test("a stop of sending that a person has dealt with does not come back when the feed is cleared", async () => {
+  const { runs, db } = await load();
+  const { overview } = await import("@/lib/server/growth/admin/overview");
+  const why = async () =>
+    JSON.stringify((await overview(DEFAULT_SETTINGS, 7)).needs).includes("Too many bounces");
+  await runs.logEvent("sending.paused", "Too many bounces");
+  assert.ok(await why());
+  await runs.logEvent("settings.changed", "Sending mode: off");
+  assert.ok(!(await why()));
+  await db.q("update growth.events set created_at = $1", [ago(100)]);
+  await purge();
+  assert.ok(!(await why()));
+});
+
+test("an answer from somebody who is not on record goes with those who answered", async () => {
+  const { db } = await load();
+  const p = await person({ age: 3 });
+  const [old, recent] = [await received(p, "inbound", 731), await received(p, "inbound", 729)];
+  await db.q("update growth.emails set contact_id = null");
+  await purge();
+  const rows = await db.q<Email>("select * from growth.emails order by id");
+  assert.deepEqual(
+    rows.map((r) => [r.id, r.body_text === "", r.from_addr]),
+    [
+      [old.id, true, null],
+      [recent.id, false, p.email],
+    ],
+  );
+});
+
+test("what came in at a shared mailbox, and what was noted about it, does not stay for ever", async () => {
+  const { crm, db, emails } = await load();
+  const { company_id } = await person({ age: 3 });
+  const { contact } = await crm.upsertContact({
+    company_id,
+    email: "info@shared.example",
+    email_kind: "role",
+  });
+  const note = async (days: number) => {
+    const mail = await received(
+      contact,
+      "inbound",
+      days,
+      "Talk to Jo Colleague, jo@shared.example",
+    );
+    const { id } = await emails.createHandoff({
+      kind: "review",
+      contact_id: contact.id,
+      title: "They refer us to a colleague",
+      brief: "Referred to: Jo Colleague",
+      draft: "Hello Jo",
+    });
+    await db.q("update growth.handoffs set status = 'done', closed_at = $2 where id = $1", [
+      id,
+      ago(days),
+    ]);
+    return mail.id;
+  };
+  const old = await note(731);
+  const recent = await note(729);
+  await purge();
+  assert.equal((await contactOf(contact)).email, "info@shared.example");
+  assert.equal((await emails.getEmail(old))!.body_text, "");
+  assert.match((await emails.getEmail(recent))!.body_text, /Jo Colleague/);
+  const notes = await handoffsOf(contact);
+  assert.deepEqual(
+    notes.map((h) => [h.brief, h.draft]),
+    [
+      ["", null],
+      ["Referred to: Jo Colleague", "Hello Jo"],
+    ],
+  );
+});
+
+test("the clean-up works in portions, stops when its time is up, and goes on with the next tick", async () => {
+  const { purgeDaily, db } = await load();
+  for (let i = 0; i < 45; i++) await person({ age: 31 });
+  const first = await purge({}, 0);
+  assert.deepEqual(first, { neverContacted: 20, noResponse: 0, unfinished: true });
+  // Not noted as done, so the next tick finishes it.
+  const second = await purgeDaily(DEFAULT_SETTINGS, NOW);
+  assert.deepEqual(second, { neverContacted: 25, noResponse: 0 });
+  assert.match((await purgeDaily(DEFAULT_SETTINGS, NOW)).skipped!, /today/);
+  const left = await db.q("select 1 from growth.contacts where purged_at is null");
+  assert.equal(left.length, 0);
+});
+
+test("a clean-up that ran out of time does not count as done today", async () => {
+  const { purgeDaily, db } = await load();
+  await person({ age: 31 });
+  const report = await purgeDaily(DEFAULT_SETTINGS, NOW, -1);
+  assert.equal(report.unfinished, true);
+  assert.equal(await db.kvGet("daily:purge"), null);
+  assert.equal((await purgeDaily(DEFAULT_SETTINGS, NOW)).skipped, undefined);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -560,9 +1107,43 @@ test("the notice for prospects states the periods in force and is in the sitemap
   const { PROSPECT_NOTICE } = await import("@/app/(site)/privacy/prospects/notice");
   const { default: sitemap } = await import("@/app/sitemap");
   const text = JSON.stringify(PROSPECT_NOTICE.body);
-  const { neverContactedDays, noResponseDays } = DEFAULT_SETTINGS.retention;
-  assert.ok(text.includes(`erase your details ${neverContactedDays} days after`));
-  assert.ok(text.includes(`erase them ${Math.round(noResponseDays / 30.4)} months after`));
+  assert.deepEqual(DEFAULT_SETTINGS.retention, {
+    neverContactedDays: 30,
+    noResponseDays: 365,
+    answeredDays: 730,
+    traceDays: 90,
+  });
+  for (const said of [
+    "erase your details 30 days after we recorded them",
+    "erase them 12 months after our last message",
+    "erase them 2 years after the last message between us",
+    "erase your details 12 months after the last message between us, or sooner",
+    "work records of our AI system are deleted after 90 days",
+  ]) {
+    assert.ok(text.includes(said), said);
+  }
   const urls = (await sitemap()).map((entry) => entry.url);
   assert.ok(urls.includes("https://linwerk.com/privacy/prospects"));
+});
+
+test("the notice names the exceptions, the address finder, colleagues and the list that stays", async () => {
+  const { PROSPECT_NOTICE } = await import("@/app/(site)/privacy/prospects/notice");
+  const text = JSON.stringify(PROSPECT_NOTICE.body);
+  for (const said of [
+    /still waiting for one of us/,
+    /your company is our client/,
+    /come back to you later/,
+    /address stays on a list of people we must not contact, also after/,
+    /address finder, it receives your name/,
+    /A colleague of yours may have given us your name/,
+    /shared address of a company, such as info@, is not erased/,
+    /copies of messages in our own mailboxes/,
+  ]) {
+    assert.match(text, said);
+  }
+  assert.doesNotMatch(
+    text,
+    /we keep the text of the emails we sent/,
+    "their text is erased as well",
+  );
 });

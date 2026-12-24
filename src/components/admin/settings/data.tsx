@@ -31,7 +31,7 @@ export function Data({ settings }: { settings: Settings }) {
 }
 
 function Retention({ settings }: { settings: Settings }) {
-  const { neverContactedDays, noResponseDays } = settings.retention;
+  const { neverContactedDays, noResponseDays, answeredDays, traceDays } = settings.retention;
   const told = DEFAULT_SETTINGS.retention;
   const notice = (
     <ExternalLink href={`${settings.sender.website}/privacy/prospects`}>
@@ -42,15 +42,18 @@ function Retention({ settings }: { settings: Settings }) {
     <Panel title="How long people's details are kept">
       <div className="flex flex-col gap-4">
         {(neverContactedDays !== told.neverContactedDays ||
-          noResponseDays !== told.noResponseDays) && (
+          noResponseDays !== told.noResponseDays ||
+          answeredDays !== told.answeredDays) && (
           <p className="text-sm text-warning">
-            The {notice} on the website was written for {told.neverContactedDays} and{" "}
-            {told.noResponseDays} days. Have it changed to match these periods.
+            The {notice} on the website was written for {told.neverContactedDays},{" "}
+            {told.noResponseDays} and {told.answeredDays} days. Have it changed to match these
+            periods.
           </p>
         )}
         <p className="text-sm text-muted-foreground">
-          The daily clean-up erases the name, address, job title and profile link. It keeps the text
-          of what was sent, the counts, and the list of people who must not be contacted.
+          The daily clean-up erases the name, address, job title and profile link, the messages in
+          both directions and the notes about the person. It keeps the counts and the list of people
+          who must not be contacted.
         </p>
         <SaveForm
           action={retentionAction}
@@ -76,11 +79,29 @@ function Retention({ settings }: { settings: Settings }) {
             <TextField
               {...number}
               name="noResponseDays"
-              label="Never answered, days"
+              label="Never answered or objected, days"
               min={60}
               max={1095}
               defaultValue={noResponseDays}
-              hint="Counted from the last email. At least 60, so that unsubscribe links keep working."
+              hint="Counted from the last message. At least 60, so that unsubscribe links keep working."
+            />
+            <TextField
+              {...number}
+              name="answeredDays"
+              label="Answered, days"
+              min={90}
+              max={1825}
+              defaultValue={answeredDays}
+              hint="Counted from the last message either way. Never while something about them is open."
+            />
+            <TextField
+              {...number}
+              name="traceDays"
+              label="Agents' work records, days"
+              min={7}
+              max={365}
+              defaultValue={traceDays}
+              hint="After this, what each step read and wrote is emptied. Counts and costs stay."
             />
           </div>
         </SaveForm>

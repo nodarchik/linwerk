@@ -4,6 +4,8 @@ import { links } from "@/lib/admin/links";
 import type { Settings } from "@/lib/growth/settings";
 import { AGENT_IDS, type AgentId, type Report, type Run } from "@/lib/growth/types";
 import { one } from "../db";
+import { mailboxTrouble } from "../mail/sender";
+import { clip } from "../redact";
 import { lastTick, schedulePreview } from "../orchestrator/api";
 import { standstill } from "../orchestrator/runner";
 import {
@@ -17,9 +19,9 @@ import {
   type Totals,
 } from "../store/metrics";
 import { lastDailyReport } from "../store/reports";
-import { lastRuns, spendToday } from "../store/runs";
+import { lastRuns } from "../store/runs";
 import { recentActivity, type Activity } from "./activity";
-import { tickIsLate } from "./scheduler";
+import { budgetState, pausedItself, tickIsLate, type BudgetState } from "./scheduler";
 import { panelPending } from "./shell";
 import { countUnread } from "./messages";
 
@@ -32,11 +34,69 @@ export interface Need {
   href: string;
   /** A failure, as against ordinary work. */
   problem?: boolean;
+  /** Something stands still: there is nothing to count, so the page shows a warning sign instead of a number. */
+  state?: boolean;
 }
 
-/** What waits for a person, the most urgent first. Only what is really there. */
-export function needsFrom(p: Pending & { failedRuns: number; messages: number }): Need[] {
+/** How long the scheduler may be silent before the list at the top names it: six calls missed. */
+const SILENT_MS = 30 * 60_000;
+
+/** What stands still, as against work that waits. */
+export interface Stoppages {
+  /** Why sending switched itself off, while nobody has set the mode since. */
+  paused?: string | null;
+  /** Mailboxes that cannot send or cannot be read. */
+  mailboxes?: { address: string; reason: string }[];
+  /** "never": the scheduler has not called yet. "silent": not for half an hour. */
+  scheduler?: "never" | "silent" | null;
+  /** Agent jobs that used up their attempts in the last 24 hours. */
+  failedJobs?: number;
+}
+
+/** What stands still and then what waits for a person, the most urgent first. Only what is really there. */
+export function needsFrom(
+  p: Pending & { failedRuns: number; messages: number } & Stoppages,
+): Need[] {
   const all: Need[] = [
+    {
+      key: "paused",
+      count: p.paused ? 1 : 0,
+      label: "Sending switched itself off",
+      hint: p.paused ?? "",
+      href: links.settings,
+      problem: true,
+      state: true,
+    },
+    {
+      key: "mailboxes",
+      count: p.mailboxes?.length ?? 0,
+      label: "Mailboxes with trouble",
+      hint: p.mailboxes?.length
+        ? clip(`${p.mailboxes[0].address}: ${p.mailboxes[0].reason}`, 160)
+        : "",
+      href: links.settingsSection("health"),
+      problem: true,
+    },
+    {
+      key: "scheduler",
+      count: p.scheduler ? 1 : 0,
+      label:
+        p.scheduler === "never"
+          ? "The scheduler has never called"
+          : "The scheduler has stopped calling",
+      hint: "No agent runs on its own, and no mail is read or sent",
+      href: links.settingsSection("health"),
+      problem: true,
+      state: true,
+    },
+    {
+      key: "jobs",
+      count: p.failedJobs ?? 0,
+      label: "Agent jobs that gave up",
+      hint: "Tried as often as allowed, in the last 24 hours",
+      href: links.agents,
+      problem: true,
+    },
     {
       key: "handoffs",
       count: p.handoffs,
@@ -115,7 +175,8 @@ export interface Overview {
   rehearsed: number;
   daily: DailyPoint[];
   stages: Record<string, number>;
-  spentToday: number;
+  /** Today's model spend, and whether it holds the agents back. */
+  budget: BudgetState;
   agents: AgentLine[];
   /** Why no agent runs at the moment, or null. */
   standstill: string | null;
@@ -156,12 +217,15 @@ export async function overview(settings: Settings, days: number): Promise<Overvi
     rehearsed,
     points,
     stages,
-    spentToday,
+    budget,
     runs,
     stopped,
     tick,
     report,
     activity,
+    paused,
+    failedJobs,
+    mailboxes,
   ] = await Promise.all([
     panelPending(),
     countUnread(),
@@ -174,22 +238,36 @@ export async function overview(settings: Settings, days: number): Promise<Overvi
     dryRunSent(p.from, p.to),
     daily(days, settings.timezone),
     funnel(),
-    spendToday(),
+    budgetState(),
     lastRuns(),
     standstill(settings),
     lastTick(),
     lastDailyReport(),
     recentActivity(8),
+    pausedItself(settings),
+    one<{ n: number }>(
+      `select count(*)::int as n from growth.jobs
+       where status = 'failed' and finished_at > now() - interval '24 hours'`,
+    ),
+    mailboxTrouble(),
   ]);
   const next = schedulePreview(settings);
   return {
-    needs: needsFrom({ ...waiting, messages, failedRuns: failedRuns?.n ?? 0 }),
+    needs: needsFrom({
+      ...waiting,
+      messages,
+      failedRuns: failedRuns?.n ?? 0,
+      failedJobs: failedJobs?.n ?? 0,
+      paused: paused?.why ?? null,
+      mailboxes,
+      scheduler: tickIsLate(tick, new Date(), SILENT_MS) ? (tick ? "silent" : "never") : null,
+    }),
     now,
     before,
     rehearsed,
     daily: points,
     stages: Object.fromEntries(stages.map((s) => [s.stage, s.n])),
-    spentToday,
+    budget,
     agents: AGENT_IDS.map((agent) => ({
       agent,
       enabled: settings.agents[agent].enabled,

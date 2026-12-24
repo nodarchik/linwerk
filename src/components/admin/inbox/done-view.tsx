@@ -11,6 +11,8 @@ import { links } from "@/lib/admin/links";
 import { statusOf } from "@/lib/admin/status";
 import { parseView, type SearchParams } from "@/lib/admin/view";
 import { HANDOFF_KINDS, listDone, type Closed } from "@/lib/server/growth/admin/inbox";
+import { reopenHandoffAction } from "@/app/(admin)/admin/(panel)/inbox/actions";
+import { RowButton } from "./row-action";
 
 function Result({ row }: { row: Closed }) {
   if (row.outcome) {
@@ -105,6 +107,21 @@ export async function DoneView({ params }: { params: SearchParams }) {
               sort: "closed",
               from: "sm",
               cell: (r) => <Time at={r.at} />,
+            },
+            {
+              key: "reopen",
+              header: "Action",
+              align: "right",
+              cell: (r) =>
+                r.reopenable && (
+                  <RowButton
+                    action={reopenHandoffAction}
+                    hidden={{ id: r.id }}
+                    label={`Open again: ${r.title}`}
+                  >
+                    Open again
+                  </RowButton>
+                ),
             },
           ]}
           empty={

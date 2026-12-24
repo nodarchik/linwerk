@@ -1,7 +1,8 @@
 import { Fragment, type ReactNode } from "react";
+import { linkTarget } from "@/lib/admin/link-target";
 import { parseMarkdown, type Block, type Inline } from "@/lib/growth/markdown";
 import { cn } from "@/lib/utils";
-import { ExternalLink, isWebAddress, TextLink } from "./text-link";
+import { ExternalLink, TextLink } from "./text-link";
 
 function inline(parts: Inline[]): ReactNode {
   return parts.map((p, i) => {
@@ -22,25 +23,22 @@ function inline(parts: Inline[]): ReactNode {
             {p.v}
           </code>
         );
-      case "a":
-        if (/^\/admin(?:$|[/?#])/.test(p.href))
+      case "a": {
+        const to = linkTarget(p.href, p.v);
+        if (!to) return <Fragment key={i}>{inline(p.v)}</Fragment>;
+        if (to.kind === "panel")
           return (
-            <TextLink key={i} href={p.href}>
+            <TextLink key={i} href={to.href}>
               {inline(p.v)}
             </TextLink>
           );
-        if (isWebAddress(p.href))
-          return (
-            <ExternalLink key={i} href={p.href}>
-              {inline(p.v)}
-            </ExternalLink>
-          );
-        // mailto: and pages of the public site
         return (
-          <a key={i} href={p.href} className="underline underline-offset-4">
-            {inline(p.v)}
-          </a>
+          <Fragment key={i}>
+            <ExternalLink href={to.href}>{inline(p.v)}</ExternalLink>
+            {to.host && ` (${to.host})`}
+          </Fragment>
         );
+      }
     }
   });
 }

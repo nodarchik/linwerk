@@ -1,8 +1,9 @@
 import "server-only";
 import { createHash, createHmac, scryptSync, timingSafeEqual } from "node:crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { links, safeReturnPath } from "@/lib/admin/links";
+import { admitAttempt, forgetAttempts, noteWrongPassword } from "./sign-in-limit";
 
 /*
  * Sign-in for the admin panel: one password, shared by the owners, in ADMIN_PASSWORD. Without it the panel is closed
@@ -14,8 +15,17 @@ const COOKIE = "lw_admin";
 const DAYS = 7;
 const WRONG_PASSWORD_MS = 800;
 
+/** One password protects everything here, so a short one does not count as a password at all. */
+export const MIN_PASSWORD_LENGTH = 10;
+
 const password = () => process.env.ADMIN_PASSWORD ?? "";
-export const hasPassword = () => password().length > 0;
+
+/** Why nobody can sign in at the moment, or null. */
+export function passwordProblem(): "missing" | "short" | null {
+  if (!password()) return "missing";
+  return password().length < MIN_PASSWORD_LENGTH ? "short" : null;
+}
+export const hasPassword = () => passwordProblem() === null;
 
 // Hashed first, so that both sides have the same length and the comparison takes the same time whatever was given.
 const same = (a: string, b: string) =>
@@ -37,12 +47,54 @@ export function passwordMatches(given: string) {
   return hasPassword() && same(given, password());
 }
 
-/** Signs in when the password is right. A wrong one is answered late, which slows guessing down. */
-export async function trySignIn(given: string): Promise<boolean> {
-  if (!passwordMatches(given)) {
-    await new Promise((r) => setTimeout(r, WRONG_PASSWORD_MS));
-    return false;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** What stands for an address in the count of attempts: enough to know it again, not enough to read it. */
+export function addressId(address: string): string {
+  let from = address.trim().toLowerCase();
+  // An IPv4 address in IPv6 dress is the same address.
+  if (from.includes(".")) from = from.slice(from.lastIndexOf(":") + 1);
+  else if (from.includes(":")) {
+    // One IPv6 connection has 2^64 addresses to choose from: the first half names the connection.
+    const [head, tail = ""] = from.split("::");
+    const parts = head.split(":").filter(Boolean);
+    const rest = tail.split(":").filter(Boolean);
+    const zeros = from.includes("::") ? Math.max(0, 8 - parts.length - rest.length) : 0;
+    from = [...parts, ...Array<string>(zeros).fill("0"), ...rest]
+      .slice(0, 4)
+      .map((p) => p.replace(/^0+(?=.)/, ""))
+      .join(":");
   }
+  return createHmac("sha256", key()).update(`lw-admin.address.${from}`).digest("hex").slice(0, 24);
+}
+
+/** The address of the visitor. The hosting platform sets both headers itself; the last entry is the nearest hop. */
+async function visitor(): Promise<string> {
+  const h = await headers();
+  return h.get("x-real-ip") || h.get("x-forwarded-for")?.split(",").at(-1) || "unknown";
+}
+
+export type SignIn = { ok: true } | { ok: false; /** 0 for a wrong password. */ waitMs: number };
+
+/**
+ * Signs in when the password is right. A wrong one is answered late, and after several from one address the next is
+ * refused for a while without being looked at, so that the answer tells a guesser nothing.
+ */
+export async function trySignIn(given: string): Promise<SignIn> {
+  const wrong = { ok: false, waitMs: 0 } as const;
+  if (!hasPassword()) {
+    await pause(WRONG_PASSWORD_MS);
+    return wrong;
+  }
+  const from = addressId(await visitor());
+  const { waitMs, delayMs } = await admitAttempt(from);
+  if (waitMs) return { ok: false, waitMs };
+  if (delayMs) await pause(delayMs);
+  if (!passwordMatches(given)) {
+    await Promise.all([pause(WRONG_PASSWORD_MS), noteWrongPassword()]);
+    return wrong;
+  }
+  await forgetAttempts(from);
   const exp = String(Date.now() + DAYS * 86_400_000);
   (await cookies()).set(COOKIE, `${exp}.${sign(exp)}`, {
     httpOnly: true,
@@ -52,7 +104,7 @@ export async function trySignIn(given: string): Promise<boolean> {
     path: "/admin",
     maxAge: DAYS * 86_400,
   });
-  return true;
+  return { ok: true };
 }
 
 export async function signOut() {

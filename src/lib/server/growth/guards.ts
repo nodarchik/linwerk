@@ -104,7 +104,7 @@ export function checkEmailCopy(
   const firstName = names
     ? (names.find((name) => start.includes(name.toLowerCase())) ?? names[0] ?? null)
     : onRecord;
-  const { blocks, warnings } = lintEmail(
+  const { blocks, warnings, needsReview } = lintEmail(
     {
       ...draft,
       firstName,
@@ -116,7 +116,7 @@ export function checkEmailCopy(
     },
     settings.facts,
   );
-  return { ok: blocks.length === 0, blocks, warnings };
+  return { ok: blocks.length === 0, blocks, warnings, ...(needsReview ? { needsReview } : {}) };
 }
 
 /**
@@ -170,5 +170,6 @@ export async function judgeStoredCopy(
       ),
       ...copy.warnings,
     ],
+    needsReview: copy.needsReview,
   };
 }

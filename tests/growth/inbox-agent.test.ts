@@ -739,6 +739,24 @@ test("in auto mode an answer that the second reading does not pass, or that it c
   }
 });
 
+test("in auto mode an answer that speaks of a certificate of theirs waits for a person", async () => {
+  const { db } = await modules();
+  const s = await scene("Are you SOC 2 certified?");
+  await db.q("update growth.companies set summary = 'A SOC 2 certified maker of test software'");
+  const body = SAFE.replace(
+    "We are in",
+    "You are SOC 2 certified, so I see why you ask.\n\nWe are in",
+  );
+  await triage(
+    s.email,
+    [blocks(classification("question")), blocks(answer(body)), verdict("pass")],
+    "auto",
+  );
+  const [draft] = (await state(s)).drafts;
+  assert.deepEqual([draft.status, draft.approved_by], ["pending_approval", null]);
+  assert.match(draft.guard!.warnings.join(), /You are SOC 2 certified.*of them and not of us/);
+});
+
 test("a message that arrives during the second reading stops the answer, or sends it to a person", async () => {
   const { db } = await modules();
   for (const [readAs, drafts] of [

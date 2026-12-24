@@ -114,6 +114,26 @@ test("a job for one company researches that one, unless nobody there may be writ
   assert.match(String(await researched({ companyId: known.id })), /has been stopped/);
 });
 
+test("a job queued before a related company was stopped researches nothing", async () => {
+  const { crm, db } = await load();
+  const company = await imported({ fit_score: 80, qualify: true });
+  const above = await crm.upsertCompany({ name: "Europe", domain: `eu.${company.domain}` });
+  assert.deepEqual(await researched({ companyId: company.id }), [company.domain]);
+
+  await crm.stopCompanyOutreach(above.company.id, "asked");
+  assert.equal(
+    await researched({ companyId: company.id }),
+    `Outreach to Europe has been stopped, and by its web address ${company.name} is the same company, so there is nothing to research it for`,
+  );
+  await crm.clearCompanyStop(above.company.id);
+  assert.deepEqual(await researched({ companyId: company.id }), [company.domain]);
+
+  // An objection from a domain below it that nobody has a record of is only on the do-not-contact list.
+  await db.q("delete from growth.companies where id = $1", [above.company.id]);
+  await crm.suppress("domain", `shop.${company.domain}`, "unsubscribed");
+  assert.match(String(await researched({ companyId: company.id })), /is the same company/);
+});
+
 test("the morning report is on the day before its slot, also when the job is late", async () => {
   const { planFor, settings } = await load();
   const inForce = await settings.saveSettings({ report: { hour: 23 } as never });

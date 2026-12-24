@@ -147,10 +147,25 @@ export function parseMarkdown(md: string): Block[] {
   return blocks;
 }
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-
-const plainText = (xs: Inline[]): string =>
+/** The text of a line without its marks. */
+export const plainText = (xs: Inline[]): string =>
   xs.map((x) => (x.t === "text" || x.t === "code" ? x.v : plainText(x.v))).join("");
+
+/** The name a heading is linked to by, as GitHub makes it: the documents are read there as well. */
+export const headingId = (v: Inline[]): string =>
+  plainText(v)
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+    .trim()
+    .replace(/\s/g, "-");
+
+/** The headings of a text in their order, for a list of contents. */
+export const headings = (md: string) =>
+  parseMarkdown(md).flatMap((b) =>
+    b.t === "h" ? [{ level: b.level, id: headingId(b.v), text: plainText(b.v) }] : [],
+  );
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** The host a web address leads to, or null for any other kind of address. */
 function hostOf(href: string): string | null {

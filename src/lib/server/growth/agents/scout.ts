@@ -143,10 +143,10 @@ const NOBODY = new Set(
 );
 /**
  * An advert in front of "Head of Data, Sample Heights": what follows the role there is where it is. Not when somebody
- * speaks or acts in the same sentence.
+ * speaks or acts in the same sentence, nor when it tells of a role that is filled: "Four open roles since the new CTO,".
  */
 const OPEN_ROLE =
-  /\b(?:open (?:roles?|positions?|posts?|jobs?)|vacanc(?:y|ies)|careers page lists|job (?:ads?|adverts?|postings?|openings?))\b(?:(?!\b(?:says?|said|by|led|under|to|told|from|with|contact|asks?)\b)[^.!?\n])*$/i;
+  /(?<!\bno )\b(?:open (?:roles?|positions?|posts?|jobs?)|vacanc(?:y|ies)|careers page lists|job (?:ads?|adverts?|postings?|openings?))\b(?:(?!\b(?:says?|said|by|led|under|to|told|from|with|contact|asks?|the(?! (?:careers?|company|jobs?|web|site|page|us|uk)\b)|new|since|after|is|was|are|hired|hires|names?|filled|closed)\b)[^.!?\n])*$/i;
 const ENDS_THERE = /^(?:$|[.;]|,?\s(?:and|or|posted|since|open)\b|,\s[\p{Lu}\d])/u;
 
 /**
@@ -176,7 +176,7 @@ function personIn(text: string, company: string, city: string | null): string | 
 }
 
 /** Refuses a company's record that says something about a person. */
-function noPersonalData(input: CompanyEntry, settings: Settings) {
+function noPersonalData(input: CompanyEntry) {
   const texts = [
     input.summary,
     input.fit_reason,
@@ -201,12 +201,11 @@ function noPersonalData(input: CompanyEntry, settings: Settings) {
       );
     }
   }
-  if (settings.outreach.namedContacts) return;
   for (const text of texts) {
     const person = personIn(text, input.name, input.city);
     if (!person) continue;
     throw new ToolError(
-      `"${person}" reads like a person's name, and people are not recorded while "Contacting named people" is switched off. Write the role and the event instead, such as "a new CTO started in March". If it is no person, word the sentence so that it does not stand next to a job title.`,
+      `"${person}" reads like a person's name, and a company's record names nobody: it is kept when the person's own record is erased. Write the role and the event instead, such as "a new CTO started in March". If it is no person, word the sentence so that it does not stand next to a job title.`,
     );
   }
 }
@@ -342,7 +341,7 @@ export async function recordCompany(
       `Unknown segment "${input.segment ?? ""}". Use one of: ${segments.map((s) => s.key).join(", ")}.`,
     );
   }
-  noPersonalData(input, settings);
+  noPersonalData(input);
 
   const byPerson = o.run === undefined;
   // Of two countries the record keeps the stricter one, unless a person changes it.
@@ -819,7 +818,7 @@ Size matters in both directions: under about 20 people there is rarely a budget,
 - Record only what a public page says, with that page's URL. Your signal will be quoted back to the prospect in an email; a detail that is invented, out of date or about a different company with a similar name ends the conversation and costs Linwerk its name. If two sources disagree, record the more cautious reading.
 ${
   named
-    ? `- People: business details only. That means name, job title, a company email address when the company or the person has published it for business contact, and a LinkedIn profile URL when a search result shows it. Do not open LinkedIn or any page that needs a login, do not build an address from a pattern such as first.last@, and do not record private addresses, phone numbers, or anything about a person's life outside work. Privacy law lets a business be approached about its business from sources we can name; it does not cover guessing or scraping. People belong in contacts and not in a company's summary, signals or fit reason: no email address and no link to a person's profile there.`
+    ? `- People: business details only. That means name, job title, a company email address when the company or the person has published it for business contact, and a LinkedIn profile URL when a search result shows it. Do not open LinkedIn or any page that needs a login, do not build an address from a pattern such as first.last@, and do not record private addresses, phone numbers, or anything about a person's life outside work. Privacy law lets a business be approached about its business from sources we can name; it does not cover guessing or scraping. People belong in contacts and not in a company's summary, signals or fit reason: no name, no email address and no link to a person's profile there. Write the role and the event instead.`
     : `- People: none. Record no one's name, job title, email address or profile, in a contact, a summary or a signal; where a page is about a person, such as a new CTO, record the role and the event. Georgia's data protection law may require a person's consent before their details are used for marketing, even when they are public and wherever the person lives, so until a lawyer has answered that, Linwerk writes to companies and not to people. The decision-makers listed above tell you which department a need belongs to; do not look them up.
 - Contacts: the general mailbox the company publishes for enquiries, such as info@, hello@, contact@ or sales@, with the page it stands on. An address for another purpose (jobs, press, support, billing, privacy) was not published for business offers and is refused, and so is any address that could be a person's. Do not assume that info@ exists: an address nobody published may reach no one, or the wrong person. A company without a published general mailbox is saved without a contact.`
 }

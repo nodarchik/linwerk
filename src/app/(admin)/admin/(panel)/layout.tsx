@@ -30,7 +30,7 @@ export default async function PanelLayout({ children }: { children: ReactNode })
     <ClockProvider timezone={state.timezone} renderedAt={state.readAt}>
       <SidebarProvider defaultOpen={jar.get("sidebar_state")?.value !== "false"}>
         <a
-          href="#content"
+          href="#main-content"
           className="sr-only z-50 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
         >
           Skip to content
@@ -47,7 +47,7 @@ export default async function PanelLayout({ children }: { children: ReactNode })
               </div>
             </header>
             <main
-              id="content"
+              id="main-content"
               tabIndex={-1}
               className="mx-auto flex w-full max-w-7xl min-w-0 flex-1 flex-col gap-6 px-4 py-6 outline-none md:px-6"
             >

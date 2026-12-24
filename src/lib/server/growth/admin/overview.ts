@@ -10,6 +10,7 @@ import { clip } from "../redact";
 import { lastTick, schedulePreview } from "../orchestrator/api";
 import { standstill } from "../orchestrator/runner";
 import { publishedStating, type StatedClaims } from "../publish/claims";
+import { countUnread, enquiries, enquiryCount } from "../store/enquiries";
 import {
   daily,
   dryRunSent,
@@ -26,7 +27,6 @@ import { recentActivity, type Activity } from "./activity";
 import { unreadHold } from "./emails";
 import { budgetState, pausedItself, tickIsLate, type BudgetState } from "./scheduler";
 import { panelPending, TROUBLE_SIDE } from "./shell";
-import { countUnread } from "./messages";
 
 /** One thing on the "Needs you today" list. */
 export interface Need {
@@ -60,11 +60,24 @@ export interface Stoppages {
   failedJobs?: number;
 }
 
+/** The first mailbox with trouble, with everything that is wrong with it: sending, reading or both. */
+function troubleHint(mailboxes: NonNullable<Stoppages["mailboxes"]>): string {
+  const [first] = mailboxes;
+  if (!first) return "";
+  const its = mailboxes.filter((m) => m.address === first.address);
+  // Each reason has its own share of the line, so that a long one does not push the other off it.
+  const share = its.length > 1 ? 100 : 130;
+  const said = its.map(({ side, reason }) => {
+    const why = mailFailure(reason).replace(/[.\s]+$/, "");
+    return `${TROUBLE_SIDE[side]}: ${why.length > share ? `${clip(why, share)}…` : why}`;
+  });
+  return `${first.address} ${said.join("; ")}`;
+}
+
 /** What stands still and then what waits for a person, the most urgent first. Only what is really there. */
 export function needsFrom(
   p: Pending & { failedRuns: number; messages: number } & Stoppages,
 ): Need[] {
-  const trouble = p.mailboxes?.[0];
   const stated = p.claims?.[0];
   const all: Need[] = [
     {
@@ -80,13 +93,9 @@ export function needsFrom(
       key: "mailboxes",
       count: new Set(p.mailboxes?.map((m) => m.address)).size,
       label: "Mailboxes with trouble",
-      hint: trouble
-        ? clip(
-            `${trouble.address} ${TROUBLE_SIDE[trouble.side]}: ${mailFailure(trouble.reason)}`,
-            160,
-          )
-        : "",
-      href: links.settingsSection("health"),
+      hint: troubleHint(p.mailboxes ?? []),
+      // The banners there name each failure and when the next try is. Health only says that the setup is complete.
+      href: links.outreach,
       problem: true,
     },
     {
@@ -203,6 +212,8 @@ export interface Overview {
   needs: Need[];
   now: Totals;
   before: Totals;
+  /** Enquiries through the website's forms, without job applications, in both periods. */
+  enquiries: { now: number; before: number };
   /** How many of the emails counted as sent were a rehearsal. */
   rehearsed: number;
   daily: DailyPoint[];
@@ -259,6 +270,8 @@ export async function overview(settings: Settings, days: number): Promise<Overvi
     failedJobs,
     mailboxes,
     claims,
+    web,
+    webBefore,
   ] = await Promise.all([
     panelPending(),
     countUnread(),
@@ -284,6 +297,8 @@ export async function overview(settings: Settings, days: number): Promise<Overvi
     ),
     mailboxTrouble(),
     publishedStating(settings.facts),
+    enquiries(p.from, p.to, settings.timezone),
+    enquiries(p.beforeFrom, p.beforeTo, settings.timezone),
   ]);
   const next = schedulePreview(settings);
   return {
@@ -300,6 +315,7 @@ export async function overview(settings: Settings, days: number): Promise<Overvi
     }),
     now,
     before,
+    enquiries: { now: enquiryCount(web), before: enquiryCount(webBefore) },
     rehearsed,
     daily: points,
     stages: Object.fromEntries(stages.map((s) => [s.stage, s.n])),

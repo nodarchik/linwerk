@@ -402,7 +402,7 @@ async function judgeReply(
     blocks: [],
     warnings: [...recipient.warnings, ...review, ...copy.warnings],
     policy: recipient.policy,
-    needsReview: recipient.needsReview || review.length > 0,
+    needsReview: recipient.needsReview || copy.needsReview || review.length > 0,
   };
   return {
     recipientBlocks,

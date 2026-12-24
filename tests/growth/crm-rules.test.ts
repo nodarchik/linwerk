@@ -135,13 +135,14 @@ test("a company's no covers its other records on the same or a covering domain, 
   assert.deepEqual(await notes(), ["acme.example", "us.acme.example"]);
 });
 
-test("the stopped company is found by its domains in both directions, never through a mail provider", async () => {
+test("the stopped company is found by its domains in both directions, never through a mail provider or a hosting service", async () => {
   const store = await crm();
   const eu = await company("eu.acme.example", { name: "Acme Europe" });
   const parent = await company("acme.example");
   const provider = await company("gmail.com");
   const demo = await company("demo.example", { is_demo: true });
-  for (const c of [eu, provider, demo]) await store.stopCompanyOutreach(c.id, "asked");
+  const host = await company("github.io");
+  for (const c of [eu, provider, host, demo]) await store.stopCompanyOutreach(c.id, "asked");
   const found = async (d: (string | null | undefined)[], except?: number) =>
     (await store.stoppedCompanyFor(d, except))?.domain;
 
@@ -163,6 +164,7 @@ test("the stopped company is found by its domains in both directions, never thro
     "notacme.example",
     "gmail.com",
     "x.gmail.com",
+    "acme.github.io",
     "demo.example",
   ])
     assert.equal(await found([d]), undefined, d);

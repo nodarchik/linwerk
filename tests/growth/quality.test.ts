@@ -483,7 +483,8 @@ test("an article may give advice with small numbers in words, but no such figure
 
 const THEIR_RECORD = `SOC 2 Type II report published in 2026. SOC 2 certified, ISO 13485 certified. AWS Advanced Partner,
 Google Cloud partner since 2019. Award-winning agency, trusted by 2,000 schools. Sold at Sephora. Listed on Clutch.
-Chain of urgent care clinics with free delivery.`;
+Chain of urgent care clinics with free delivery. Its app is free for patients, with a free trial and a free audit.
+Cash handling in 22 branches.`;
 
 test("their own certificate, partnership or award may be told to them, with a warning", () => {
   for (const sentence of [
@@ -498,12 +499,20 @@ test("their own certificate, partnership or award may be told to them, with a wa
     "I read that your serum is now sold at Sephora.",
     "Your reviews on Clutch praise the speed of your team.",
   ]) {
-    const { blocks: refused, warnings } = lintEmail(
-      draft({ body: body(sentence), context: THEIR_RECORD }),
-      sheet,
-    );
+    const {
+      blocks: refused,
+      warnings,
+      needsReview,
+    } = lintEmail(draft({ body: body(sentence), context: THEIR_RECORD }), sheet);
     assert.deepEqual(refused, [], sentence);
-    assert.match(warnings.join(), /of the recipient, as their record does/, sentence);
+    assert.ok(
+      warnings.some(
+        (w) =>
+          w.includes(sentence) && /check there that they hold it, .*of them and not of us/.test(w),
+      ),
+      `a person is shown the sentence: ${warnings.join("; ")}`,
+    );
+    assert.equal(needsReview, true, "no agent sends it unread");
     assert.notEqual(blocks({ body: body(sentence) }), "", `not on their record: ${sentence}`);
   }
   for (const sentence of [
@@ -527,13 +536,39 @@ test("their own certificate, partnership or award may be told to them, with a wa
     "You will find the team on Clutch.",
     "Your competitors work with a team trusted by 2,000 schools.",
     "You are SOC 2 certified. We are SOC 2 certified.",
+    // The same said of us in the next breath, without a word that names us.
+    "You are SOC 2 certified. So are we.",
+    "You are SOC 2 certified. The engineers are as well.",
+    "You are SOC 2 certified. That makes two of us.",
+    "You are an AWS Advanced Partner. Same here.",
+    "You are an award-winning agency, and the engineers have won the same prize.",
+    "You are SOC 2 certified and the engineers from Tbilisi are too.",
+    "Your SOC 2 report has a twin in Tbilisi.",
+    "The engineers joining you are SOC 2 certified.",
+    "The team can send you a SOC 2 report.",
+    "Your new supplier is listed on Clutch.",
+    "The team holds it too. You are SOC 2 certified.",
   ])
     assert.notEqual(blocks({ body: body(sentence), context: THEIR_RECORD }), "", sentence);
+  for (const context of [
+    "The company is not SOC 2 certified yet.",
+    "No SOC 2 yet; working towards SOC 2 in 2027.",
+  ])
+    assert.notEqual(
+      blocks({ body: body("You are SOC 2 certified."), context }),
+      "",
+      "the record says the opposite",
+    );
+  assert.equal(lintEmail(draft({}), sheet).needsReview, undefined, "the ordinary email");
 });
 
 test("a word of advertising in the subject is theirs only as their record has it", () => {
   const context = THEIR_RECORD;
-  for (const subject of ["Booking at your urgent care clinics", "Free delivery and your cut-off"]) {
+  for (const subject of [
+    "Booking at your urgent care clinics",
+    "Free delivery and your cut-off",
+    "Cash handling in 22 branches",
+  ]) {
     assert.equal(blocks({ subject, context }), "", subject);
     assert.match(blocks({ subject }), /read as spam/, subject);
   }
@@ -541,6 +576,10 @@ test("a word of advertising in the subject is theirs only as their record has it
     "Urgent: your open roles",
     "Free engineers for your clinics",
     "Urgent care is free this week",
+    // Next to a small word, or in front of what we would have to give, it is an offer whatever the record says.
+    "Free for your clinics",
+    "Free trial for your clinics",
+    "Free audit of the booking system",
     "Two weeks for free",
   ])
     assert.match(blocks({ subject, context }), /read as spam/, subject);

@@ -97,7 +97,12 @@ test("a mailbox that no server answers for is said in words, with the server", (
     "No mail server was found under this name (imap.out.example)",
   );
   assert.equal(mailFailure("read ECONNRESET"), "The mail server broke off the connection");
-  assert.equal(mailFailure("535 sign-in failed"), "535 sign-in failed", "its own words stay");
+  for (const own of [
+    "535 sign-in failed",
+    "451 4.4.1 upstream mx.firm.example: ECONNREFUSED, try again later",
+    "550 lookup of firm.example failed (ENOTFOUND)",
+  ])
+    assert.equal(mailFailure(own), own, "a server's own words stay");
 });
 
 test("a list's state is read from the URL, checked, and written back without defaults", () => {
@@ -152,11 +157,11 @@ test("a run belongs to Agents in the menu and the breadcrumbs", () => {
 });
 
 test("every page behind the sign-in checks it before anything else", () => {
-  const dir = "src/app/(admin)/admin/(panel)";
-  const pages = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) =>
-    f.endsWith("page.tsx"),
+  const dir = "src/app/(admin)/admin";
+  const pages = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter(
+    (f) => /^\((panel|missing)\)\//.test(f) && f.endsWith("page.tsx"),
   );
-  assert.ok(pages.length >= 10);
+  assert.ok(pages.length >= 10 && pages.some((p) => p.startsWith("(missing)/")));
   for (const page of pages) {
     const body = readFileSync(`${dir}/${page}`, "utf8").split(/export default async function/)[1];
     const first = body?.match(/\bawait\s+(\w+)/)?.[1];
@@ -212,6 +217,32 @@ test("the frame, the sign-in page and every title ask the sign-in check first", 
   }
   const helper = readFileSync("src/lib/server/growth/admin/title.ts", "utf8");
   assert.equal(firstAwait(helper), "isSignedIn");
+});
+
+test("no loading.tsx stands above the catch-all, so that an unknown address can answer 404", () => {
+  const admin = "src/app/(admin)/admin";
+  const catchAll = readdirSync(admin, { recursive: true, encoding: "utf8" }).filter((f) =>
+    f.endsWith("[...missing]/page.tsx"),
+  );
+  assert.deepEqual(catchAll, ["(missing)/[...missing]/page.tsx"]);
+  // A loading.tsx anywhere from there up would start the answer, with status 200, before notFound() is reached.
+  for (const dir of ["(missing)/[...missing]", "(missing)", ".", ".."])
+    assert.ok(!readdirSync(`${admin}/${dir}`).includes("loading.tsx"), dir);
+  // It wears the panel's own frame and its own "not found".
+  for (const file of ["layout", "not-found"])
+    assert.match(
+      readFileSync(`${admin}/(missing)/${file}.tsx`, "utf8"),
+      new RegExp(`export \\{ default \\} from "\\.\\./\\(panel\\)/${file}";`),
+    );
+});
+
+test("a refused field is not left under the bar that stays at the top of the panel", () => {
+  const css = readFileSync("src/app/(admin)/admin.css", "utf8");
+  const bar = readFileSync("src/app/(admin)/admin/(panel)/layout.tsx", "utf8");
+  assert.match(bar, /<header className="sticky top-0 [^"]*\bh-14\b/);
+  // The bar is h-14, 3.5rem: the margin has to be more, with room for the label above the field.
+  const margin = css.match(/\[aria-invalid="true"\] \{\s*scroll-margin-top: ([\d.]+)rem;/);
+  assert.ok(margin && Number(margin[1]) >= 5);
 });
 
 test("whatever reads the query in the browser has a Suspense boundary above it", () => {
@@ -469,6 +500,32 @@ test("website messages: none before the table exists, then listed, filtered, rea
   await markMessage(a, false);
   assert.equal(await countUnread(), 2);
 
+  // What the agents and the overview are told: numbers by day and topic, without the job applications.
+  const { enquiries } = await import("@/lib/server/growth/store/enquiries");
+  const { q } = await import("@/lib/server/growth/db");
+  const c = await addMessage({
+    name: "C",
+    email: "c@c.example",
+    topic: "request",
+    message: "engineers",
+  });
+  await q("update contact_messages set created_at = '2026-03-09T21:00:00Z' where id = $1", [a]);
+  assert.deepEqual(
+    (await enquiries(new Date("2026-03-01"), new Date(Date.now() + 1000), "Asia/Tbilisi")).map(
+      (e) => [e.topic, e.n],
+    ),
+    [
+      ["project", 1],
+      ["request", 1],
+    ],
+  );
+  assert.deepEqual(
+    await enquiries(new Date("2026-03-09"), new Date("2026-03-10"), "Asia/Tbilisi"),
+    [{ day: "2026-03-10", topic: "project", n: 1 }],
+    "the day is the owners' own",
+  );
+  await removeMessage(c);
+
   await removeMessage(b);
   assert.equal(await getCv(b), null);
   await assert.rejects(removeMessage(b), /deleted already/);
@@ -526,20 +583,35 @@ test("a proposed experiment waits on Overview and in the menu like a lesson", as
   }
 });
 
-test("a mailbox in trouble on both sides is counted once, and the hint says which side", async () => {
+test("a mailbox in trouble on both sides is counted once, and the hint names both", async () => {
   const { needsFrom } = await import("@/lib/server/growth/admin/overview");
   const { pending } = await import("@/lib/server/growth/store/metrics");
-  const need = needsFrom({
-    ...(await pending()),
-    failedRuns: 0,
-    messages: 0,
-    mailboxes: [
-      { address: "a@out.example", side: "send", reason: "535 sign-in failed" },
-      { address: "a@out.example", side: "read", reason: "The connection timed out" },
-    ],
-  }).find((n) => n.key === "mailboxes")!;
-  assert.equal(need.count, 1);
-  assert.equal(need.hint, "a@out.example cannot send: 535 sign-in failed");
+  const waiting = await pending();
+  type Trouble = NonNullable<Parameters<typeof needsFrom>[0]["mailboxes"]>;
+  const need = (mailboxes: Trouble) =>
+    needsFrom({ ...waiting, failedRuns: 0, messages: 0, mailboxes }).find(
+      (n) => n.key === "mailboxes",
+    )!;
+  const send = { address: "a@out.example", side: "send", reason: "535 sign-in failed." } as const;
+  const read = {
+    address: "a@out.example",
+    side: "read",
+    reason: "The connection timed out",
+  } as const;
+  const other = { address: "b@out.example", side: "read", reason: "No such folder" } as const;
+
+  assert.equal(need([send, read, other]).count, 2);
+  // It leads to the page whose banners name them.
+  assert.equal(need([send, read, other]).href, "/admin/outreach");
+  assert.equal(
+    need([send, read, other]).hint,
+    "a@out.example cannot send: 535 sign-in failed; cannot be read: The connection timed out",
+  );
+  assert.equal(need([other]).hint, "b@out.example cannot be read: No such folder");
+  // A long reason is cut, and the second is still there.
+  const long = need([{ ...send, reason: "x".repeat(400) }, read]).hint;
+  assert.ok(long.length < 220, long);
+  assert.ok(long.endsWith("…; cannot be read: The connection timed out"), long);
 });
 
 test("the period before ends at the same time of day", async () => {

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  BookOpen,
   Bot,
   Building2,
   FileText,
@@ -44,6 +45,7 @@ const ICONS: Record<SectionKey, LucideIcon> = {
   learning: GraduationCap,
   messages: MessageSquare,
   settings: Settings,
+  guide: BookOpen,
 };
 
 /** The panel's menu: a rail that folds to icons on a desktop, a sheet on a phone. */

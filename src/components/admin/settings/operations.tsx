@@ -282,6 +282,10 @@ function WhatStarts({ plan }: { plan: GoLivePlan }) {
             ? `On auto, so they act without a person: ${auto.map((a) => AGENT_LABELS[a].name).join(", ")}.`
             : "No agent is on auto: every email waits for a person's approval."}
         </li>
+        <li className="font-medium">
+          This panel cannot check the law. Go on only if a lawyer has answered in writing whether
+          you may write to the general mailboxes of companies from Georgia.
+        </li>
       </ul>
       {also.length > 0 && (
         <div className="text-warning">

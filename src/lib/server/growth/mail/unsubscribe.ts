@@ -153,7 +153,7 @@ export async function stopCompany(companyId: number, exceptContactId: number | n
   const company = await getCompany(companyId);
   await logEvent(
     "company.sequences_stopped",
-    `Someone at ${company?.name ?? "a company"} asked not to be contacted, so the system writes to nobody else there${ended ? `: ${plural(stopped.contacts.length, "sequence", "sequences")} stopped, ${plural(stopped.emails, "unsent email", "unsent emails")} withdrawn` : ""}`,
+    `Someone at ${company?.name ?? "a company"} asked not to be contacted, so nobody else there gets a first email or a follow-up any more${ended ? `: ${plural(stopped.contacts.length, "sequence", "sequences")} stopped, ${plural(stopped.emails, "unsent email", "unsent emails")} withdrawn` : ""}`,
     {
       agent: "system",
       refType: "company",

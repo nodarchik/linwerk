@@ -825,6 +825,17 @@ function withItem<T extends { key: string }>(items: T[], key: string, change: (i
 const nameOf = (items: { key: string; name: string }[], key: string) =>
   items.find((i) => i.key === key)?.name ?? key;
 
+/** Two of a kind with one name cannot be told apart in a list. `own` is the key of the one being edited. */
+function mustHaveOwnName(
+  kind: "segment" | "pillar",
+  items: { key: string; name: string }[],
+  name: string,
+  own?: string,
+) {
+  const others = items.filter((i) => i.key !== own).map((i) => i.name);
+  if (has(others, name)) throw new Refusal(`There is a ${kind} with this name already.`, "name");
+}
+
 export const segmentSwitch = spec({
   input: z.object({ key, enabled: flag }),
   run: async ({ key, enabled }) => {
@@ -860,6 +871,7 @@ export const segment = spec({
     await save(`Segment "${name}" was edited`, (s) => ({
       segments: withItem(s.segments, key, (i) => {
         mustMatch(seen, itemVersion(i));
+        mustHaveOwnName("segment", s.segments, name, key);
         return { ...i, ...next };
       }),
     }));
@@ -1269,6 +1281,7 @@ export const pillar = spec({
       marketing: {
         pillars: withItem(s.marketing.pillars, key, (i) => {
           mustMatch(seen, itemVersion(i));
+          mustHaveOwnName("pillar", s.marketing.pillars, next.name, key);
           return { ...i, ...next };
         }),
       },
@@ -1284,13 +1297,7 @@ export const addPillar = spec({
       const { pillars } = s.marketing;
       if (pillars.length >= MAX_PILLARS)
         throw new Refusal(`At most ${MAX_PILLARS} pillars. Remove one first.`);
-      if (
-        has(
-          pillars.map((p) => p.name),
-          next.name,
-        )
-      )
-        throw new Refusal("There is a pillar with this name already.");
+      mustHaveOwnName("pillar", pillars, next.name);
       // Articles keep the key of their pillar, so a new one never takes a key that is in use.
       const base =
         next.name

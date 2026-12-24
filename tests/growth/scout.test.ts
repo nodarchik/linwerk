@@ -735,6 +735,11 @@ test("a company's record holds no person's address, profile or, while people are
     { signals: signals("Open role: CTO, Jane Sample leaves in May") },
     { signals: signals("Open role: Head of Data (Jane Sample left)") },
     { signals: signals("Open roles: 5. CTO Jane Sample wants them filled") },
+    { signals: signals("Four open roles since the new CTO, Jane Sample") },
+    { signals: signals("Open positions after the CTO, Jane Sample") },
+    { signals: signals("The vacancy was filled: Head of Data, Jane Sample") },
+    { signals: signals("No open roles; Head of Data, Jane Sample") },
+    { signals: signals("Job ad names the CTO, Jane Sample") },
     { city: "Leeds", signals: signals("Jane Sample, CTO") },
   ];
   const fine: Record<string, unknown>[] = [
@@ -747,6 +752,7 @@ test("a company's record holds no person's address, profile or, while people are
     { signals: signals("Open role: VP Engineering, San Francisco") },
     { signals: signals("Open role: VP Engineering, Fort Worth, posted in November") },
     { signals: signals("Open role: Head of Data, Sample Heights.") },
+    { signals: signals("Open roles on the careers page: Head of Data, Sample Heights") },
     { signals: signals("Open roles: Head of Digital, Milton Keynes; Data Engineer, Leeds") },
     { signals: signals("Hiring a CTO (Las Vegas) and a Head of IT (Virginia Beach)") },
     { city: "Sample Springs", fit_reason: "Head of Technology, Sample Springs, since October" },
@@ -781,13 +787,13 @@ test("a company's record holds no person's address, profile or, while people are
     assert.ok(!r.is_error, `${JSON.stringify(o)}: ${r.content}`);
   });
 
-  // Switched on, a name may stand in the record; an address or a profile still may not.
+  // Switched on, people are recorded as contacts, which can be erased; the company's record names nobody either way.
   const on = await run(await settingsWith(true), [
     [...refused.map(([o]) => o), named[0]].map((o) => company("two.example", "US", o)),
   ]);
   assert.deepEqual(
     on.results[0].map((r) => Boolean(r.is_error)),
-    [...refused.map(() => true), false],
+    [...refused.map(() => true), true],
   );
 });
 

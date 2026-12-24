@@ -433,6 +433,15 @@ test("a segment is edited without touching what the form does not show, or the o
   ]);
   onlyChanged(now, "segments");
   await refused(/changed after you opened/, forms.segment, fields);
+  // Another segment's name is refused under the field; its own name can be kept, also in other capitals.
+  const again = { ...fields, seen: forms.itemVersion(now.segments[0]) };
+  const clash = await refused(/with this name/, forms.segment, {
+    ...again,
+    name: rest[0].name.toUpperCase(),
+  });
+  assert.deepEqual(clash.fields, { name: "There is a segment with this name already." });
+  const recased = await accepted(forms.segment, { ...again, name: "SCALE-UPS" });
+  await accepted(forms.segment, { ...again, seen: forms.itemVersion(recased.segments[0]) });
 
   const off = await accepted(forms.segmentSwitch, { key: first.key, enabled: 0 });
   assert.deepEqual(off.segments, [{ ...now.segments[0], enabled: false }, ...rest]);
@@ -549,6 +558,26 @@ test("content pillars are added, edited and removed, and one always stays", asyn
   const added = await accepted(forms.addPillar, fields);
   assert.equal(added.marketing.pillars.at(-1)!.key, "delivery-craft-2", "a used key is not taken");
   await refused(/with this name/, forms.addPillar, fields);
+  // Another pillar's name is refused under the field, however it is typed; its own name can be kept.
+  const taken = "There is a pillar with this name already.";
+  for (const state of [
+    await refused(/with this name/, forms.addPillar, fields),
+    await refused(/with this name/, forms.pillar, {
+      seen: forms.itemVersion(pillars[0]),
+      key: pillars[0].key,
+      name: `  ${pillars[1].name.toUpperCase()}. `,
+      description: "New text",
+    }),
+  ]) {
+    assert.equal(state.message, taken);
+    assert.deepEqual(state.fields, { name: taken });
+  }
+  await accepted(forms.pillar, {
+    seen: forms.itemVersion(pillars[1]),
+    key: pillars[1].key,
+    name: pillars[1].name,
+    description: pillars[1].description,
+  });
 
   const edited = await accepted(forms.pillar, {
     seen: forms.itemVersion(pillars[0]),
@@ -1108,7 +1137,10 @@ test("the overview names what stands still, and says nothing is waiting only whe
     ],
   );
   assert.equal(needs[0].hint, why);
-  assert.equal(needs[1].hint, "nika@outreach.example cannot send: 535 authentication failed");
+  assert.equal(
+    needs[1].hint,
+    "nika@outreach.example cannot send: 535 authentication failed; cannot be read: The connection timed out",
+  );
 
   // A person setting the mode has seen it, whichever mode they chose.
   await accepted(forms.sendingMode, { mode: "off" });

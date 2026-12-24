@@ -878,6 +878,7 @@ test("a name that is also a word leaves texts about other things alone", async (
       "Head of Sales",
     ],
     ["Penny Stock", ["No penny stock firms."], "Lists penny stock offers.", "Head of Sales"],
+    ["Jack Lang", ["Fit the jack lang strap."], "Sells a jack lang strap.", "Head of Sales"],
     ["Sandy Beach", ["Hotels at a sandy beach."], "Runs a sandy beach hotel.", "Head of Sales"],
   ];
   for (const [name, texts, summary, colleague] of untouched) {
@@ -885,6 +886,32 @@ test("a name that is also a word leaves texts about other things alone", async (
       await eraseNamed(name, texts, { summary, colleague }),
       { left: texts, summary, colleague },
       name,
+    );
+  }
+});
+
+test("two colleagues who name each other can be erased at the same moment", async () => {
+  const { erasePerson, crm, db } = await load();
+  for (let turn = 0; turn < 8; turn += 1) {
+    const a = await person({ age: 1 });
+    const { contact: b } = await crm.upsertContact({
+      company_id: a.company_id,
+      full_name: `Bea Colleague${turn}`,
+      email: `bea${turn}@listed${a.id}.example`,
+      email_kind: "named",
+      email_source: "https://listed.example/team",
+    });
+    await db.q("update growth.contacts set notes = $2 where id = $1", [
+      a.id,
+      `With ${b.full_name}`,
+    ]);
+    await db.q("update growth.contacts set notes = $2 where id = $1", [
+      b.id,
+      `With ${a.full_name}`,
+    ]);
+    assert.deepEqual(
+      await Promise.all([a.id, b.id].map((id) => erasePerson(id, { suppress: false }))),
+      [{ erased: true }, { erased: true }],
     );
   }
 });
@@ -906,8 +933,15 @@ test("a name is found in the spellings that lists, capitals and signatures give 
         "Jan v.d. Berg",
         "Jan v. d. Berg",
         "jan-van-der-berg",
+        "Jan Van Der Berg",
+        "J. Van der Berg",
       ],
     ],
+    ["Jan Van Der Berg", ["Jan van der Berg", "Jan Van der Berg"]],
+    // Letters that are typed in another way where the keyboard has none of them.
+    ["Łukasz Wiśniewski", ["Lukasz Wisniewski", "LUKASZ WISNIEWSKI", "lukasz.wisniewski"]],
+    ["Søren Kjær", ["Soren Kjaer", "Soeren Kjaer", "SØREN KJÆR"]],
+    ["Đorđe Åsberg", ["Dorde Asberg", "Dorde Aasberg"]],
   ] as const) {
     const { left } = await eraseNamed(
       name,
@@ -1450,6 +1484,21 @@ test("our answers to a person behind a shared mailbox are erased with what they 
   };
   const client = (await sharedMailbox()).contact;
   await db.q("update growth.companies set stage = 'won' where id = $1", [client.company_id]);
+  const own = [await answer(contact.email!, 731), await answer(contact.email!, 729)];
+  const first = await emails.createOutbound({
+    contact_id: contact.id,
+    company_id: contact.company_id,
+    step: 0,
+    subject: "Hiring",
+    body_text: "Hello",
+    to_addr: contact.email!,
+    status: "pending_approval",
+    guard: { ok: true, blocks: [], warnings: [] },
+  });
+  await db.q(
+    "update growth.emails set status = 'sent', transport = 'smtp', sent_at = $2, created_at = $2 where id = $1",
+    [first.id, ago(731)],
+  );
   const cases: [id: number, gone: boolean, status: string][] = [
     [await answer("jane@a.example", 731), true, "sent"],
     [await answer("jane@a.example", 729), false, "sent"],
@@ -1457,8 +1506,6 @@ test("our answers to a person behind a shared mailbox are erased with what they 
     [await answer("jane@a.example", 731, "sending"), false, "sending"],
     [await answer("jane@b.example", 366), true, "sent"],
     [await answer("jane@b.example", 364), false, "sent"],
-    // The company's own address, which stays as it is.
-    [await answer(contact.email!, 731), false, "sent"],
     [await answer("jane@a.example", 731, "sent", client), false, "sent"],
   ];
   await crm.suppress("email", "jane@b.example", "unsubscribed", "reply");
@@ -1473,6 +1520,16 @@ test("our answers to a person behind a shared mailbox are erased with what they 
       `${id}`,
     );
   }
+  // An answer to the company's own address can greet somebody by name too. The address is the company's and stays, as
+  // does what we wrote to it before anybody answered.
+  const [old, recent, unasked] = await Promise.all(
+    [...own, first.id].map(async (id) => (await emails.getEmail(id))!),
+  );
+  assert.deepEqual(
+    [old.subject, old.body_text, old.original_body, old.guard, old.to_addr],
+    ["", "", null, null, contact.email],
+  );
+  assert.deepEqual([recent.body_text, unasked.body_text], ["Hello Jane", "Hello"]);
 });
 
 test("the address somebody asked to be answered at goes with their message", async () => {
@@ -1541,17 +1598,22 @@ test("the text of a report goes after two years, and its figures stay", async ()
       [ago(days)],
     );
   }
+  await db.q(
+    `insert into growth.reports (kind, title, body_md, created_at) values ('daily', '1 May 2024', 'x', $1)`,
+    [ago(731)],
+  );
   await purge();
   const rows = await db.q(
     "select title, question, body_md, metrics from growth.reports order by id",
   );
   assert.deepEqual(rows[0], {
-    title: "A question",
+    title: "Answered question",
     question: null,
     body_md: "The text of this report was deleted because of its age.",
     metrics: { sent: 4 },
   });
-  assert.equal(rows[1].body_md, "Jo Colleague was named");
+  assert.deepEqual([rows[1].title, rows[1].body_md], ["A question", "Jo Colleague was named"]);
+  assert.equal(rows[2].title, "1 May 2024", "the date of a morning report names nobody");
   assert.deepEqual(await abandonedQuestions(5), [], "it is not taken for one without an answer");
 });
 
@@ -1802,7 +1864,11 @@ test("the notice for prospects states the periods in force and is in the sitemap
     "erase them 2 years after the last message between us",
     "erase your details 12 months after the last message between us, or sooner",
     "work records of our AI system are deleted after 90 days",
-    "reports our AI system writes for us can also mention people. We keep their text for 2 years",
+    "even with “not interested”: we erase them 2 years after",
+    "erase your other details 12 months after the last message between us",
+    "reports our AI system writes for us can also mention people. We keep their text for 2 years, and the date and figures",
+    "so we erase their text 2 years after we sent them, or 12 months after that if somebody there asked",
+    "we erase both 2 years after the message, or 12 months after it if it asked us to stop",
   ]) {
     assert.ok(text.includes(said), said);
   }
@@ -1816,13 +1882,22 @@ test("the notice names the exceptions, the address finder, colleagues and the li
   for (const said of [
     /still waiting for one of us/,
     /your company is our client/,
-    /come back to you later/,
+    /come back to you later\. We can then keep your details until 30 days after that date/,
+    /an unusual automatic reply, we count it as one/,
+    /we count from the day we mark that as done/,
+    /What stays is an entry without them: your company, your country, the dates/,
+    /What stays are its figures, the web addresses of the companies it looked at/,
+    /and the date and figures for longer/,
+    /or from an address we have no record of/,
+    /Our answers to messages that came from there can greet somebody by name, so we erase/,
+    /draft messages and read the answers/,
     /address stays on a list of people we must not contact, also after/,
     /address finder, it receives your name/,
     /A colleague of yours may have given us your name/,
-    /shared address of a company, such as info@, is not erased/,
-    /copies of messages in our own mailboxes/,
-    /could not be delivered: your address stays on the same list/,
+    /shared address of a company, such as info@, is not erased unless we recorded it with a person’s name/,
+    /any backups of our database, or the copies of messages and reports in our own mailboxes/,
+    /your address does not work: we stop writing to it, and it can go on the same list\. One of us can take it off/,
+    /If we decide ourselves not to write to you any more: your address/,
   ]) {
     assert.match(text, said);
   }
@@ -1831,4 +1906,64 @@ test("the notice names the exceptions, the address finder, colleagues and the li
     /we keep the text of the emails we sent/,
     "their text is erased as well",
   );
+});
+
+test("what the notice says about the periods is what the clean-up does", async () => {
+  const { db, crm, emails } = await load();
+  const { stopPerson } = await import("@/lib/server/growth/admin/pipeline");
+  const written = async (days: number, status: ContactStatus = "in_sequence") => {
+    const p = await person({ age: 900, status });
+    await email(p, { sent: days });
+    return p;
+  };
+  const cases: [what: string, p: Contact, erased: boolean][] = [];
+
+  // An unusual automatic reply marks its sender as somebody who replied, and is stored as no answer.
+  for (const days of [729, 731]) {
+    const p = await written(days, "replied");
+    await received(p, "auto", days);
+    cases.push([`counted as an answer, ${days} days`, p, days > 730]);
+  }
+
+  // A conversation that a person took over counts from the day it was marked as done.
+  for (const days of [729, 731]) {
+    const p = await written(900, "replied");
+    await received(p, "inbound", 890);
+    const { id } = await emails.createHandoff({
+      kind: "reply_needed",
+      contact_id: p.id,
+      title: "Answer them",
+      brief: "",
+    });
+    await emails.closeHandoff(id, "done");
+    await db.q("update growth.handoffs set closed_at = $2 where id = $1", [id, ago(days)]);
+    cases.push([`taken over, done ${days} days ago`, p, days > 730]);
+  }
+
+  // Our own decision, about somebody who had answered.
+  for (const days of [364, 366]) {
+    const p = await written(days, "replied");
+    await received(p, "inbound", days);
+    await stopPerson(p.id, "ours");
+    cases.push([`our own decision, ${days} days`, p, days > 365]);
+  }
+
+  // The date to come back to them has passed.
+  for (const days of [29, 31]) {
+    const p = await written(800, "replied");
+    await received(p, "inbound", 800);
+    await db.q("update growth.contacts set next_step_at = $2 where id = $1", [p.id, ago(days)]);
+    cases.push([`to come back to ${days} days ago`, p, days > 30]);
+  }
+
+  await purge();
+  for (const [what, p, erased] of cases) assert.equal(await isErased(p), erased, what);
+  for (const [what, p, erased] of cases.filter(([what]) => what.startsWith("our own"))) {
+    assert.equal(await crm.isSuppressed(p.email!), "manual", what);
+    const [left] = await db.q<Contact>("select * from growth.contacts where id = $1", [p.id]);
+    assert.deepEqual(
+      [left.company_id, left.country, left.status, left.email],
+      [p.company_id, "GB", "do_not_contact", erased ? null : p.email],
+    );
+  }
 });

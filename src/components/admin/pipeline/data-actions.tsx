@@ -6,7 +6,7 @@ import {
 } from "@/app/(admin)/admin/(panel)/pipeline/actions";
 import { ActionForm, SubmitButton } from "@/components/admin/action-form";
 import { plural } from "@/lib/admin/format";
-import { closedCount, closedList } from "@/lib/server/growth/admin/pipeline";
+import { closedList, segmentList, tallyCount } from "@/lib/server/growth/admin/pipeline";
 import type { starterPreview } from "@/lib/server/growth/seed";
 import { Progress, Result } from "./progress";
 
@@ -15,13 +15,14 @@ import { Progress, Result } from "./progress";
 const FORM = "max-w-72 gap-1.5";
 
 export function ImportButton({
-  preview: { take, known, closed },
+  preview: { take, known, closed, segmentsOff },
   primary = false,
 }: {
   preview: Awaited<ReturnType<typeof starterPreview>>;
   primary?: boolean;
 }) {
-  const out = closedCount(closed);
+  const out = tallyCount(closed);
+  const off = tallyCount(segmentsOff);
   return (
     <ActionForm action={importStarterAction} className={FORM}>
       <SubmitButton
@@ -48,6 +49,13 @@ export function ImportButton({
                 <p>
                   {plural(out, "company is", "companies are")} left out because nobody in their
                   country may be emailed under the present settings: {closedList(closed)}.
+                </p>
+              )}
+              {off > 0 && (
+                <p>
+                  {plural(off, "company is", "companies are")} left out because their segment is
+                  switched off: {segmentList(segmentsOff)}. Import again after switching a segment
+                  on in Settings, Targeting.
                 </p>
               )}
             </div>

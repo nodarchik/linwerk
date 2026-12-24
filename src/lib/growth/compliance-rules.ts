@@ -395,6 +395,35 @@ export const FREE_MAIL = new Set(
 
 const words = (list: string) => new Set(list.split(/\s+/).filter(Boolean));
 
+/**
+ * Domains under which unrelated companies have their own: endings that a registry or a reseller gives out, and the
+ * names at which hosting services put their customers' sites. Only well-known ones, since no full list can be kept.
+ */
+const SHARED_PARENTS = words(`
+  ltd.uk plc.uk me.uk nhs.uk sch.uk police.uk or.jp ne.jp go.jp ad.jp gr.jp lg.jp ed.jp or.kr re.kr pe.kr go.kr
+  or.at gv.at priv.at gouv.fr asso.fr tm.fr gob.mx gob.es gob.ar gob.cl nom.es asn.au id.au govt.nz gen.nz school.nz
+  geek.nz maori.nz iwi.nz kiwi.nz web.za law.za nom.za in.th or.th go.th web.tr gen.tr bel.tr av.tr dr.tr k12.tr
+  muni.il k12.il gen.in firm.in ind.in waw.pl info.pl biz.pl art.br blog.br eng.br adv.br ind.br
+  uk.com eu.com de.com us.com gb.com jpn.com cn.com br.com za.com ru.com sa.com co.com
+  uk.net gb.net se.net jp.net in.net ae.org eu.org us.org com.de com.se
+  github.io gitlab.io pages.dev workers.dev vercel.app netlify.app herokuapp.com azurewebsites.net cloudfront.net
+  amazonaws.com web.app firebaseapp.com appspot.com run.app onrender.com fly.dev surge.sh railway.app replit.app
+  glitch.me blogspot.com wordpress.com wixsite.com weebly.com webflow.io myshopify.com business.site
+  godaddysites.com jimdosite.com jimdofree.com mystrikingly.com carrd.co notion.site substack.com framer.website
+  framer.app ghost.io bubbleapps.io
+`);
+
+/** "co.uk", "com.au", "k12.ca.us": endings that follow a pattern. */
+const SHARED_ENDING =
+  /^(?:(?:ac|co|com|edu|gov|net|org)\.[a-z]{2}|(?:k12|cc|state|lib)\.[a-z]{2}\.us)$/;
+
+/** Domains that the ones below them say nothing about: a mail provider's, a hosting service's, a registry's ending. */
+export const SHARED_DOMAINS: ReadonlySet<string> = new Set([...FREE_MAIL, ...SHARED_PARENTS]);
+
+/** Whether a domain is shared by people and companies that have nothing to do with each other. */
+export const isSharedDomain = (domain: string) =>
+  SHARED_DOMAINS.has(domain) || SHARED_ENDING.test(domain);
+
 /** Mailboxes a company publishes for anyone who wants to reach it, in the languages of the countries above. */
 const GENERAL = words(`
   info infos information contact contactus hello hi hey welcome sayhello getintouch general mail email post office

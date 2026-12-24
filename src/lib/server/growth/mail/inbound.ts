@@ -2,10 +2,12 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { mailFailure } from "@/lib/admin/failure";
 import { plural } from "@/lib/admin/format";
-import { FREE_MAIL } from "@/lib/growth/compliance-rules";
+import { FREE_MAIL, isSharedDomain } from "@/lib/growth/compliance-rules";
 import {
+  asksInPassing,
   awayUntil,
   bounceDetails,
+  copiedTo,
   fromMailSystem,
   isBulk,
   isDoubtfulAuto,
@@ -16,7 +18,6 @@ import {
   onlyOptsOut,
   optsOut,
   rawKind,
-  refusesFor,
   returnedIds,
   speaksForNamed,
   stripQuoted,
@@ -26,9 +27,12 @@ import {
 import type { RefusalCause } from "@/lib/growth/refusals";
 import type { Contact, ContactStatus, Email, Handoff } from "@/lib/growth/types";
 import { kvGet, kvSet, one, q } from "../db";
-import { clip, redact } from "../redact";
+import { clip, messageOf, redact } from "../redact";
 import {
   advanceCompanyStage,
+  ASKS_TO_STOP,
+  AUTO_TO_READ,
+  domainCovered,
   emailDomain,
   getCompany,
   getContact,
@@ -38,6 +42,7 @@ import {
   setContactStatus,
   setEmailStatus,
   stopColleagues,
+  stoppedCompanyFor,
   suppress,
 } from "../store/crm";
 import {
@@ -145,8 +150,13 @@ interface Match {
   companyId: number;
   /** The sender only writes from a domain at which we wrote to this company, and which is not its own. */
   unsure?: boolean;
-  /** The address in the words of the message that names the contact. */
-  address?: string;
+  /** What the words of the message name them by. */
+  name?: { address?: string; domain: string };
+  /**
+   * The message does not name them, but may be about them. near: they are on record under a domain above or below the
+   * named one. mailed: we wrote to them at an address with the named domain. copy: it holds an email of ours to them.
+   */
+  related?: "near" | "mailed" | "copy";
 }
 
 /** SQL: whether the email `e` left a mailbox. A rehearsal and the demo data did not. */
@@ -208,6 +218,36 @@ async function matchDomain(domain: string, optOut: boolean, named = false): Prom
   return { contact: contact ?? null, companyId, unsure };
 }
 
+/** The companies on record under a domain above or below this one to which we have written. */
+const RELATIVES = `select c.domain from growth.companies c
+  where not c.is_demo and c.domain <> $1
+    and (${domainCovered("c.domain", "$1::text")} or ${domainCovered("$1::text", "c.domain")})
+    and exists (select 1 from growth.emails e where e.company_id = c.id and ${LEFT})
+  order by c.id limit 5`;
+
+/** The companies to which an email left at an address with this domain, which need not be the one on record. */
+const MAILED = `select e.company_id as id from growth.emails e join growth.companies c on c.id = e.company_id
+  where not c.is_demo and ${LEFT} and lower(split_part(e.to_addr, '@', 2)) = $1
+  group by e.company_id order by max(e.sent_at) desc nulls last, e.company_id limit 5`;
+
+/**
+ * Those of the names in a message that fit somebody on record or an email that left. One query for all of them, so that
+ * a message full of names takes no longer than another.
+ */
+async function onFile(addresses: string[], domains: string[]): Promise<Set<string>> {
+  if (!addresses.length && !domains.length) return new Set();
+  const rows = await q<{ name: string }>(
+    `select k.email as name from growth.contacts k where k.email = any($1::text[])
+     union select lower(e.to_addr) from growth.emails e where lower(e.to_addr) = any($1::text[]) and ${LEFT}
+     union select lower(split_part(e.to_addr, '@', 2)) from growth.emails e
+       where lower(split_part(e.to_addr, '@', 2)) = any($2::text[]) and ${LEFT}
+     union select d from unnest($2::text[]) d join growth.companies c
+       on ${domainCovered("c.domain", "d")} or ${domainCovered("d", "c.domain")}`,
+    [addresses, domains],
+  );
+  return new Set(rows.map((r) => r.name));
+}
+
 /**
  * Whom the words of a message name: the person or the company behind an address or a domain in them. Somebody who asks
  * us to stop from another mailbox than the one we wrote to says so ("please remove info@example.com"). It counts only
@@ -219,9 +259,13 @@ async function matchNamed(m: RawMail, optOut: boolean): Promise<Match[]> {
   );
   const known = new Set([...ours].map(emailDomain));
   const { addresses, domains } = namedIn(m);
+  const copied = copiedTo(m, known).filter((a) => !addresses.includes(a));
+  const others = domains.filter((d) => !known.has(d) && !isSharedDomain(d));
+  const filed = await onFile([...addresses, ...copied], others);
   const found: Match[] = [];
-  for (const address of addresses) {
-    if (ours.has(address) || address === m.from) continue;
+  const relatives: Match[] = [];
+  for (const address of [...addresses, ...copied]) {
+    if (!filed.has(address) || ours.has(address) || address === m.from) continue;
     const contact =
       (await getContactByEmail(address)) ??
       (await one<Contact>(
@@ -229,19 +273,33 @@ async function matchNamed(m: RawMail, optOut: boolean): Promise<Match[]> {
          where lower(e.to_addr) = $1 and ${LEFT} order by e.sent_at desc nulls last limit 1`,
         [address],
       ));
-    if (contact) found.push({ contact, companyId: contact.company_id, address });
+    if (!contact) continue;
+    const at = {
+      contact,
+      companyId: contact.company_id,
+      name: { address, domain: emailDomain(address) },
+    };
+    if (copied.includes(address)) relatives.push({ ...at, related: "copy" });
+    else found.push(at);
   }
-  const others = domains.filter((d) => !known.has(d) && !FREE_MAIL.has(d));
-  const companies = others.length
-    ? await q<{ domain: string }>(`select domain from growth.companies where domain = any($1)`, [
-        others,
-      ])
-    : [];
-  for (const { domain } of companies) {
+  for (const domain of others) {
+    if (!filed.has(domain)) continue;
+    // An address there that we never wrote to names the company more plainly than its domain alone.
+    const address = addresses.find((a) => emailDomain(a) === domain && a !== m.from);
+    const name = { address, domain };
     const at = await matchDomain(domain, optOut, true);
-    if (at) found.push(at);
+    if (at) found.push({ ...at, name });
+    for (const other of await q<{ domain: string }>(RELATIVES, [domain])) {
+      if (isSharedDomain(other.domain)) continue;
+      const near = await matchDomain(other.domain, optOut, true);
+      if (near) relatives.push({ ...near, name, related: "near" });
+    }
+    // Only held and never stopped: the domain may be a mail provider that is missing in FREE_MAIL.
+    for (const { id } of await q<{ id: number }>(MAILED, [domain]))
+      relatives.push({ contact: null, companyId: id, name, related: "mailed" });
   }
-  // A person before the domain they are at.
+  found.push(...relatives);
+  // A person before the domain they are at, and whom a name fits before those it only comes near to.
   return found.filter((at, i) => found.findIndex((f) => f.companyId === at.companyId) === i);
 }
 
@@ -271,26 +329,59 @@ const decides = (m: RawMail, optOut: boolean) =>
   optOut ? speaksForNamed(m) : needsPerson(m) === "data" && !isBulk(m);
 
 /**
- * Whom a message may ask us to stop writing to, when it comes from somebody we cannot place and names people we wrote
- * to without a wording that a rule can obey: "Your emails to info@example.com are unwanted", but also an advertisement
- * that begins with "Stop" and has them for a customer. Whoever is stopped already is left out.
+ * Whom a message may be about, when it comes from somebody we cannot place and names people we wrote to. No list of
+ * words could tell which of these ask us to stop: "X has retired", "leave example.com alone", "no, thank you" above a
+ * signature with their site. So the name is enough, whatever is said, and a person reads it. Now and then it is only a
+ * customer or a former employer. The automatic answer of a ticket system that repeats where we wrote to is about nobody.
  */
-async function maybeMeant(m: RawMail, optOut: boolean, named: Match[]): Promise<Match[]> {
-  if (isBulk(m) || !named.length) return [];
-  const anybody = optOut || mayOptOut(m);
+function maybeMeant(m: RawMail, named: Match[]): Match[] {
+  // Some people's mail goes out through a mailing tool. Only an address counts there, and only next to a request.
+  if (isBulk(m)) return asksInPassing(m) ? named.filter((n) => n.name?.address) : [];
+  if (!named.length) return [];
+  const plain = rawKind(m) === "auto" && !isDoubtfulAuto(m);
+  return plain && !mayOptOut(m) ? [] : named;
+}
+
+/** Those of them to whom something still goes by itself. Whoever is stopped already is left out. */
+async function stillWrittenTo(meant: Match[]): Promise<Match[]> {
   const out: Match[] = [];
-  for (const at of named) {
-    if (!anybody && !(at.address && refusesFor(m, [at.address]))) continue;
-    const row = await one<{ running: boolean }>(
-      `select c.outreach_stopped_at is null and not c.is_demo and exists (
+  for (const at of meant) {
+    // Where the name itself fits a record that is written to, holding that one holds those near it.
+    if (at.related === "near" && out.some((o) => !o.related && o.name?.domain === at.name?.domain))
+      continue;
+    const row = await one<{ domain: string; running: boolean }>(
+      `select c.domain, c.outreach_stopped_at is null and not c.is_demo and exists (
          select 1 from growth.emails e where e.company_id = c.id and ${LEFT}) as running
        from growth.companies c where c.id = $1`,
       [at.companyId],
     );
-    const stopped = ["unsubscribed", "do_not_contact"].includes(at.contact?.status ?? "");
-    if (row?.running && !stopped) out.push(at);
+    if (!row?.running || ["unsubscribed", "do_not_contact"].includes(at.contact?.status ?? ""))
+      continue;
+    if (!(await stoppedCompanyFor([row.domain], at.companyId))) out.push(at);
   }
   return out;
+}
+
+/** Whom the words of a message name, beside whom it is about. */
+interface Named {
+  named: Match[];
+  /** Those it may be about as well, about whom a person has to decide. */
+  meant: Match[];
+  /** Whether a link, the thread or the sender's address tells who writes, and not only whom they name. */
+  placed: boolean;
+}
+
+async function whomFor(
+  m: RawMail,
+  owner: TokenOwner | null,
+  optOut: boolean,
+): Promise<Named & { at: Match | null }> {
+  const named = optOut || !isBulk(m) || asksInPassing(m) ? await matchNamed(m, optOut) : [];
+  const fits = decides(m, optOut) ? named.filter((n) => !n.related) : [];
+  const at = await match(m, owner, optOut, fits);
+  const placed = owner !== null || (at !== null && !at.unsure && !fits.includes(at));
+  const others = named.filter((n) => n.companyId !== at?.companyId);
+  return { at, named, placed, meant: placed ? [] : maybeMeant(m, others) };
 }
 
 async function ownerIn(m: RawMail): Promise<TokenOwner | null> {
@@ -425,8 +516,8 @@ const store = (m: Mail, at: Match, as: Filed) =>
   });
 
 /**
- * One person at a company has answered: nobody else there is written to by the system any more. An automated email to
- * a colleague of someone who has just answered shows that nobody read the answer.
+ * One person at a company has answered: nobody else on record there gets a first email or a follow-up any more. An
+ * automated email to a colleague of someone who has just answered shows that nobody read the answer.
  */
 async function pauseColleagues(
   at: Match,
@@ -441,7 +532,7 @@ async function pauseColleagues(
   const company = (await getCompany(at.companyId))?.name ?? "a company";
   await logEvent(
     "company.sequences_stopped",
-    `${why}, so the system writes to nobody else at ${company}: ${plural(stopped.contacts.length, "sequence", "sequences")} stopped, ${plural(stopped.emails, "unsent email", "unsent emails")} withdrawn. A person decides what happens next`,
+    `${why}, so first emails and follow-ups end for everybody on record at ${company}: ${plural(stopped.contacts.length, "sequence", "sequences")} stopped, ${plural(stopped.emails, "unsent email", "unsent emails")} withdrawn. A person decides what happens next`,
     {
       agent: "inbox",
       refType: "company",
@@ -455,10 +546,14 @@ async function pauseColleagues(
   );
 }
 
+/** What a to-do says about the hold (UNDECIDED in store/crm.ts) on a company where an unknown address has answered. */
+const HELD =
+  "Until this to-do is closed, nobody at the company gets a first email or a follow-up. Closing it does not start again what was stopped";
+
 /** What a person has already said, or asked for. A new message is no reason to forget it. */
 const KEPT: ContactStatus[] = ["unsubscribed", "do_not_contact", "interested", "not_interested"];
 
-/** Nothing more goes to someone by itself until a person has decided. */
+/** Nothing more goes by itself to someone who has written, until a person has decided. */
 async function holdContact(contact: Contact, why: string) {
   await cancelUnsent(contact.id, why);
   // By what is stored now: they may have opted out, or been erased, since they were read.
@@ -469,13 +564,23 @@ async function holdContact(contact: Contact, why: string) {
   );
 }
 
+/** How a message from an address we do not know leads to a company. */
+const LEADS_BY = {
+  near: "names a web address close to theirs",
+  mailed: "names the domain of an address at which we wrote to them",
+  copy: "holds a copy of an email we sent them",
+};
+
 /**
  * Stops what runs by itself to people whom a message from somebody else may be about, and puts it before a person.
- * Nothing is stored or listed for them: the words are not theirs. Whoever is in a conversation with us keeps it.
+ * Nothing is stored or listed for them: the words are not theirs. Whoever is in a conversation with us keeps it. While
+ * the to-do is open nobody at the company is written to, colleagues who are added later included (UNDECIDED in
+ * store/crm.ts). `done` says what the same message has already led to.
  */
-async function holdNamed(m: Mail, meant: Match[], optOut: boolean) {
+async function holdNamed(m: Mail, maybe: Match[], done = ""): Promise<number> {
+  const meant = await stillWrittenTo(maybe);
   for (const at of meant) {
-    const { contact, companyId } = at;
+    const { companyId } = at;
     await holdMeant(at);
     const who = await whoIs(at);
     await ask(
@@ -483,24 +588,24 @@ async function holdNamed(m: Mail, meant: Match[], optOut: boolean) {
       {
         contact_id: onRecord(at),
         company_id: companyId,
-        title: `Does this ask us to stop writing to ${who}?`,
-        brief: `A message from ${masked(m.from)}, an address we do not know, names them and may ask us to stop. ${received(m)}, and it is only in that mailbox. ${optOut ? "Its sender gets nothing more. " : ""}Until you decide, nobody there gets a first email or a follow-up${contact && IN_CONVERSATION.includes(contact.status) ? "; an answer to somebody who wrote to us still leaves" : ""}. If it asks us to stop, stop writing to them on their page. If it does not, note there when to come back.`,
+        title: `${ASKS_TO_STOP}${who}?`,
+        brief: `A message from ${masked(m.from)}, an address we do not know, ${at.related ? LEADS_BY[at.related] : "names them"}. It may ask us to stop, say that somebody has left, or be an answer. ${received(m)}: read it in that mailbox. ${done}Until this to-do is closed, nobody there gets a first email or a follow-up${(await waitingAnswers(companyId)) ? "; an answer to somebody who wrote to us still leaves" : ""}. If it asks us to stop, stop writing to them on their company's page first. Then mark this done. That ends this hold, but what was stopped does not start again by itself: nobody who was on record there when this to-do was opened gets a first email or a follow-up any more. People added to the company later can be written to, unless you have stopped it or somebody there has replied to us before.`,
       },
       `names-${companyId}`,
     );
   }
+  return meant.length;
 }
 
-const MAY_BE_MEANT = "A message that names them may be an opt-out";
-
-async function holdMeant(at: Match) {
-  if (at.contact?.email && !IN_CONVERSATION.includes(at.contact.status))
-    await holdContact(at.contact, MAY_BE_MEANT);
-  await pauseColleagues(at, {
-    why: "A message from an address we do not know names them and may be an opt-out",
-    reason: MAY_BE_MEANT,
-  });
-}
+/** Everybody at the company alike: whoever is named has not written to us, and must not look as if they had answered. */
+const holdMeant = ({ companyId }: Match) =>
+  pauseColleagues(
+    { contact: null, companyId },
+    {
+      why: "A message from an address we do not know names them and may be an opt-out",
+      reason: "A message that names them may be an opt-out",
+    },
+  );
 
 /** Whether an address had been stopped before this message came, by an earlier one. */
 const askedEarlier = async (m: Mail) =>
@@ -510,16 +615,21 @@ const askedEarlier = async (m: Mail) =>
     [normalizeEmail(m.from), m.date],
   )) !== null;
 
-/** What an opt-out leaves running at a company where everybody we wrote to is in a conversation with us. */
-async function stillRunning(companyId: number): Promise<string> {
+/** How many answers to people at a company are written and have not left. */
+async function waitingAnswers(companyId: number): Promise<number> {
   const row = await one<{ answers: number }>(
     `select count(*)::int as answers from growth.emails where company_id = $1 and direction = 'out' and kind = 'reply'
        and status in ('draft', 'blocked', 'pending_approval', 'approved')`,
     [companyId],
   );
-  return row?.answers
+  return row?.answers ?? 0;
+}
+
+/** What an opt-out leaves running at a company where everybody we wrote to is in a conversation with us. */
+async function stillRunning(companyId: number): Promise<string> {
+  return (await waitingAnswers(companyId))
     ? `An answer to somebody else there, who wrote to us, is waiting and still leaves once it is approved. If it should not, reject or withdraw it in Outreach.`
-    : `Somebody else there is in a conversation with us, which this does not end: decide whether you still answer them.`;
+    : `If somebody else there is in a conversation with us, this does not end it: decide whether you still answer them.`;
 }
 
 /**
@@ -530,8 +640,7 @@ async function fileOptOut(
   m: Mail,
   owner: TokenOwner | null,
   at: Match | null,
-  named: Match[],
-  meant: Match[],
+  { named, meant, placed }: Named,
   r: InboundReport,
 ) {
   // The addresses first: they are certain, and whatever fails after them is made good by the next read.
@@ -550,7 +659,7 @@ async function fileOptOut(
     }
     r.unmatched += 1;
     const earlier = await askedEarlier(m);
-    await holdNamed(m, meant, true);
+    const held = await holdNamed(m, meant, "Its sender gets nothing more. ");
     // A newsletter that goes on coming asks for nothing new. A plain no that comes a second time does, whatever its
     // headers say: some firms' mail systems mark everything they send.
     const newsletter = isBulk(m) && !(earlier && onlyOptsOut(m));
@@ -562,8 +671,7 @@ async function fileOptOut(
     );
     if (why === "data")
       await askAboutData(m, who, why, true, {}, earlier ? ` ${ASKED_EARLIER}.` : "");
-    else if (!newsletter && !meant.length)
-      await askWhom(m, STRANGER_STOPPED, earlier ? ASKED_EARLIER : "");
+    else if (!newsletter && !held) await askWhom(m, STRANGER_STOPPED, earlier ? ASKED_EARLIER : "");
     return;
   }
 
@@ -592,7 +700,11 @@ async function fileOptOut(
       `We stopped ${company?.name ?? "a company"}, because we wrote to it at an address with the same ending, but they may belong to another company`,
     );
   }
-  for (const other of named.filter((n) => n.companyId !== at.companyId)) {
+  // Whoever only named the first company has named these in the same way, and is no better known there.
+  await holdNamed(m, meant, `The same message asked us to stop writing to ${who}, which is done. `);
+  for (const other of placed
+    ? named.filter((n) => n.companyId !== at.companyId && !n.related)
+    : []) {
     const company = (await getCompany(other.companyId))?.name ?? "a company";
     await ask(
       m,
@@ -667,11 +779,12 @@ async function askWhom(m: Mail, list: StrangerList, note = "") {
 /** A message nobody was found for. It is not stored, but one that asks for something is put before a person. */
 async function fileUnplaced(m: Mail, meant: Match[], r: InboundReport) {
   r.unmatched += 1;
+  const held = await holdNamed(m, meant);
   if (isBulk(m)) return;
-  if (meant.length) return holdNamed(m, meant, false);
+  // The month the law gives runs whoever is held, and only this to-do names its last day.
   if (needsPerson(m) === "data")
     await askAboutData(m, `Someone at ${masked(m.from)}`, "data", false, {});
-  else if (mayOptOut(m)) await askWhom(m, STRANGER_MAYBE);
+  else if (!held && mayOptOut(m)) await askWhom(m, STRANGER_MAYBE);
 }
 
 /** How long the next email waits when a server refused one for a reason that is not the address. */
@@ -864,8 +977,8 @@ async function fileAuto(m: Mail, at: Match | null, meant: Match[], r: InboundRep
     }
     await ask(m, {
       company_id: at.companyId,
-      title: `Read the automatic answer from ${who}`,
-      brief: `It came from ${masked(m.from)} and is marked as automatic, but it is no plain absence note: it may be a no, an opt-out or news that someone has left. ${received(m)}, and it is only in that mailbox. Nobody at the company gets another email from the system until you decide.`,
+      title: `${AUTO_TO_READ}${who}`,
+      brief: `It came from ${masked(m.from)} and is marked as automatic, but it is no plain absence note: it may be a no, an opt-out or news that someone has left. ${received(m)}, and it is only in that mailbox. ${HELD}: only people added to the company later can be written to, unless somebody there has replied to us before.`,
     });
     return;
   }
@@ -879,8 +992,8 @@ async function fileAuto(m: Mail, at: Match | null, meant: Match[], r: InboundRep
         ? await askAboutData(m, who, why, false, target)
         : await ask(m, {
             ...target,
-            title: `Read the automatic answer from ${who}`,
-            brief: `It is marked as automatic, but it is no plain absence note: it may be a no, an opt-out or news that someone has left. ${received(m)}. Their sequence is stopped until you decide: stop writing to them, or note when to come back.`,
+            title: `${AUTO_TO_READ}${who}`,
+            brief: `It is marked as automatic, but it is no plain absence note: it may be a no, an opt-out or news that someone has left. ${received(m)}. Their sequence is stopped, and marking this done does not start it again. If they want no more emails, stop writing to them; if it makes sense to ask again later, note when to come back.`,
           });
     const saved = await store(m, at, { kind: "auto", classification: "other" });
     if (saved) {
@@ -940,7 +1053,7 @@ async function fileReply(m: Mail, at: Match | null, meant: Match[], r: InboundRe
     company_id: at.companyId,
     email_id: saved.id,
     title: `${who} wrote to us from an address we do not know`,
-    brief: `From ${m.from}. ${received(m)}. We have written to this company at other addresses, so the message may be an answer. Nobody there gets another email from the system until you decide.\n\nSubject: ${m.subject.slice(0, 200)}\n\n${(stripQuoted(m.text) || m.text).slice(0, 1500)}`,
+    brief: `From ${m.from}. ${received(m)}. We have written to this company at other addresses, so the message may be an answer. ${HELD}, and the system writes no first email to anybody else there either.\n\nSubject: ${m.subject.slice(0, 200)}\n\n${(stripQuoted(m.text) || m.text).slice(0, 1500)}`,
   });
   await classify(saved.id, "other");
 }
@@ -974,11 +1087,13 @@ export async function ingest(raw: RawMail, report: InboundReport, place?: string
   const owner = await ownerIn(m);
   if (kind === "bounce") return fileBounce(m, owner, report);
   const optOut = kind === "unsubscribe";
-  const named = optOut || !isBulk(m) ? await matchNamed(m, optOut) : [];
-  const at = await match(m, owner, optOut, decides(m, optOut) ? named : []);
-  const meant = at || owner ? [] : await maybeMeant(m, optOut, named);
-  if (optOut) return fileOptOut(m, owner, at, named, meant, report);
-  return kind === "auto" ? fileAuto(m, at, meant, report) : fileReply(m, at, meant, report);
+  const { at, ...names } = await whomFor(m, owner, optOut);
+  if (optOut) return fileOptOut(m, owner, at, names, report);
+  // Before the message is filed, as everything that follows from it: whoever else it names.
+  if (at) await holdNamed(m, names.meant);
+  return kind === "auto"
+    ? fileAuto(m, at, names.meant, report)
+    : fileReply(m, at, names.meant, report);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1031,8 +1146,7 @@ export async function mailboxReadAt(address: string): Promise<Date | null> {
   return at ? new Date(at) : null;
 }
 
-const reasonOf = (err: unknown) =>
-  clip(redact(err instanceof Error ? err.message : String(err)), 300);
+const reasonOf = (err: unknown) => clip(redact(messageOf(err)), 300);
 
 /** A message by where it lies. The numbers start again when the server gives the mailbox a new uidValidity. */
 const placeOf = (box: Mailbox, cursor: Cursor, uid: number | string) =>
@@ -1077,22 +1191,19 @@ async function settleUnfiled(m: RawMail): Promise<{ stopped: boolean; at: Match 
       if (address) await stopAddress(address, "reply");
     }
   }
-  const named = await matchNamed(safe, stopped).catch(() => []);
-  const at = await match(safe, owner, stopped, decides(safe, stopped) ? named : []).catch(
-    () => null,
-  );
-  if (!at && !owner) {
-    const meant = await maybeMeant(safe, stopped, named);
-    for (const maybe of meant) await holdMeant(maybe);
-    if (meant.length) return { stopped, at: meant[0] };
-  }
+  const { at, meant } = await whomFor(safe, owner, stopped).catch(async () => ({
+    at: await match(safe, owner, stopped, []).catch(() => null),
+    meant: [],
+  }));
   if (stopped) {
     if (at?.contact) await companyOptOut(at.contact, "reply");
     else if (at) await stopCompany(at.companyId, null, "reply");
   } else if (at?.contact?.email) {
     await holdContact(at.contact, "A message from them could not be read");
   }
-  return { stopped, at };
+  const held = await stillWrittenTo(meant);
+  for (const maybe of held) await holdMeant(maybe);
+  return { stopped, at: at ?? held[0] ?? null };
 }
 
 /**
@@ -1134,7 +1245,7 @@ async function fileAll(box: Mailbox, found: Fetched, report: InboundReport): Pro
           message_id: clip(mail.messageId ?? "", MAX_ID) || null,
           error: reasonOf(err),
         },
-        brief: `It is from ${masked(mail.from)} (UID ${mail.uid ?? "unknown"}), was found on ${longDate(new Date())} and could not be filed. ${stopped ? "It is an opt-out, and that is done: nothing more is sent to them. Read whether it says more" : `Read it in the mailbox: it may be an answer or an opt-out.${held ? " Until you decide, the person gets nothing more from the system" : ""}`}.`,
+        brief: `It is from ${masked(mail.from)} (UID ${mail.uid ?? "unknown"}), was found on ${longDate(new Date())} and could not be filed. ${stopped ? "It is an opt-out, and that is done: nothing more is sent to them. Read whether it says more" : `Read it in the mailbox: it may be an answer or an opt-out.${held ? " The person gets no first email or follow-up any more, and closing this to-do does not change that" : ""}`}.`,
         at,
       });
     }

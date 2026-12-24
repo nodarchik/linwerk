@@ -10,8 +10,18 @@ import { getSettings } from "../store/settings";
 // What an action does once the person is known to be signed in. Apart from action.ts because that one needs Next's
 // request, which a test does not have: modules that a test loads import Refusal from here.
 
-/** Something the person asked for cannot be done. The message is shown to them as it is, so write it in plain words. */
-export class Refusal extends Error {}
+/**
+ * Something the person asked for cannot be done. The message is shown to them as it is, so write it in plain words.
+ * `field` names the field of the form it is about; the message then stands under that field.
+ */
+export class Refusal extends Error {
+  constructor(
+    message: string,
+    readonly field?: string,
+  ) {
+    super(message);
+  }
+}
 
 export interface ActionSpec<S extends z.ZodType> {
   /** What the form may send. Build it from src/lib/admin/fields.ts; unknown fields are dropped. */
@@ -100,7 +110,9 @@ export async function performAction<S extends z.ZodType>(
     letThrough(err);
     if (!(err instanceof Refusal || err instanceof NotNow))
       console.error("[admin] action failed", err);
-    return { status: "error", message: explain(err) };
+    const message = explain(err);
+    const field = err instanceof Refusal ? err.field : undefined;
+    return { status: "error", message, ...(field && { fields: { [field]: message } }) };
   }
 }
 

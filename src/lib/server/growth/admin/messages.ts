@@ -2,30 +2,12 @@ import "server-only";
 import type { View } from "@/lib/admin/view";
 import { deleteMessage, setRead, type Message } from "../../messages";
 import { one, q } from "../db";
+import { orNone } from "../store/enquiries";
 import { Refusal } from "./perform";
 
-/* The messages from the website's forms, for the panel. The table belongs to src/lib/server/messages.ts, which makes it
-   when the first message arrives: until then it does not exist, and that means "none". */
+/* The messages from the website's forms, for the panel. */
 
-const noTable = (err: unknown) =>
-  typeof err === "object" && err !== null && "code" in err && err.code === "42P01";
-
-async function orNone<T>(query: Promise<T>, none: T): Promise<T> {
-  try {
-    return await query;
-  } catch (err) {
-    if (noTable(err)) return none;
-    throw err;
-  }
-}
-
-export async function countUnread(): Promise<number> {
-  const row = await orNone(
-    one<{ n: number }>("select count(*)::int as n from contact_messages where not read"),
-    null,
-  );
-  return row?.n ?? 0;
-}
+export { countUnread } from "../store/enquiries";
 
 export const MESSAGE_FILTERS = { view: ["unread"], topic: null } as const;
 

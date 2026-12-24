@@ -25,7 +25,8 @@ const commercialLine = (settings: Settings) =>
  * The text that goes under every outreach email: who is writing, a postal address and how to stop the emails (all
  * three are legal requirements in the US, the UK and the EU). Recipients in Europe are also told where their
  * address came from, as the GDPR asks on first contact. An email of a sequence says that it is commercial; an answer
- * to someone who wrote to us (`kind` "reply") does not.
+ * to someone who wrote to us (`kind` "reply") does not. With `theyWrote` it goes to the address they wrote from, which
+ * is not the one on record: we found it nowhere.
  *
  * Two paragraphs, always: the signature, then the rest. withoutFooter relies on that.
  */
@@ -35,6 +36,7 @@ export function footer(
   company: Pick<Company, "country">,
   unsubscribeUrl: string,
   kind: Email["kind"] = "sequence",
+  theyWrote = false,
 ): string {
   const s = settings.sender;
   const region = regionOf(contact.country ?? company.country);
@@ -47,9 +49,11 @@ export function footer(
   ];
   const at = contact.email_source;
   const host = at?.startsWith("http") && URL.canParse(at) ? new URL(at).hostname : null;
-  const source = host
-    ? `I found this address on ${host.replace(/^www\./, "")}.`
-    : "I found this address in public business sources.";
+  const source = theyWrote
+    ? "You wrote to us from this address."
+    : host
+      ? `I found this address on ${host.replace(/^www\./, "")}.`
+      : "I found this address in public business sources.";
   const out = [
     lines.filter(Boolean).join("\n"),
     "",

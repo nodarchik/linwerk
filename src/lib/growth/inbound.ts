@@ -98,7 +98,9 @@ function quoteHeader(lines: string[], i: number): number {
 }
 
 /** Cuts the quoted earlier message and the signature off a reply, leaving what the person wrote. */
-export function stripQuoted(text: string): string {
+export const stripQuoted = (text: string): string => withoutQuoted(text, false);
+
+function withoutQuoted(text: string, keepSignature: boolean): string {
   const lines = capText(text).replace(/\r\n/g, "\n").split("\n");
   const out: string[] = [];
   // Before the person has written anything, a ">" quote is skipped, not the end: some answer below it.
@@ -118,7 +120,7 @@ export function stripQuoted(text: string): string {
       i = after - 1;
       continue;
     }
-    if (/^-- ?$/.test(line)) break;
+    if (!keepSignature && /^-- ?$/.test(line)) break;
     out.push(line);
     wrote ||= Boolean(line.trim());
   }
@@ -145,8 +147,8 @@ const WRAPPED =
   /(?:(?<=[^\n]{60})|(?<=[ \n](?:from|off|of|your|our|my|the|address|aus|von|dem|der|die|ihrem|ihrer|de|votre|la|su|dalla|vostra|van|uit|uw)))[ \t]?\n(?=[\p{Ll}"'<([])(?!(?:please|pls|kindly|remove|unsubscribe|delete|erase|take|stop|opt|do not|don['’]?t|never|no|bitte|ne|non|geen|keine|thanks|thank|regards|best|kind|cheers|yours|viele|gru(?:ss|ß)|mit freund|mfg|lg|vg|merci|cordialement|bien|gracias|saludos|atentamente|cordiali|distinti|saluti|grazie|met vriend|groet)\b)/gu;
 
 /** What the person wrote, in the form the patterns below expect. */
-const ownWords = (m: Said) =>
-  stripQuoted(m.text.replace(ZERO_WIDTH, ""))
+const ownWords = (m: Said, o: { signature?: boolean } = {}) =>
+  withoutQuoted(m.text.replace(ZERO_WIDTH, ""), o.signature ?? false)
     .normalize("NFC")
     .replace(OUR_FOOTER, "")
     .replace(WRAPPED, " ")
@@ -386,6 +388,9 @@ const wordsIn = (text: string) => text.split(/\s+/).filter((w) => /[\p{L}\d]/u.t
 const GOES_ON =
   /^\w{0,12}\s*(?:$|(?:e-?mail|mail|contact|send|messag|writ|spam)|(?:from|off|out|of|in|on|at|to|with|about|again|an?|another|any|all|further|cold|unsolicited|unwanted|automated|marketing|sales|promotional|such|immediately|now|please|and|or|me|us|my|our|it|this|these|your|the|aus|von|vom|ab|an|per|zu|und|oder|dieser|mehr|weiter\w*|nicht|bitte|ihre[mnrs]?|eure[mr]?|alle[nr]?|sofort|umgehend|mich|uns|de|des|du|par|plus|s'il|svp|por|del|est[eo]s?|sus?|m[áa]s|pi[ùu]|dalla?|vostr[aeio]|votre|vos|van|naar|uit|uw|jullie|meer|a\.?u\.?b)\b)/i;
 
+/** How many of the addresses in a message are looked up, and how many of its domains. */
+const MAX_NAMES = 200;
+
 /** An address or a site, as the words of a message name it. */
 const NAME = `(?:${MAILBOX}|${SITE})`;
 
@@ -420,6 +425,10 @@ const LIMITED = new RegExp(
     `${WEEKDAY}|(?:in|on|by|from|after|before|until|this|next|im|vor|bis|ab|en|avant|hasta|a|prima di|fino a|voor|tot) ${MONTH_NAME}`,
     "before|until|till|during|while|for now|at the moment|tomorrow|(?:this|next) (?:week|month|quarter|year|spring|summer|autumn|fall|winter)",
     "vor (?!allem)|bis|w[äa]hrend|solange|vorerst|zurzeit|momentan|n[äa]chste[nrs]? (?:woche|monat|jahr)|avant|jusqu\\S{0,3}|pendant|pour l['’]instant|antes de|hasta|por ahora|prima d\\S{1,4}|fino a\\S{0,3}|per ora|voorlopig|tot",
+    // For how long. Written out, because "take us off your list for good" is no limit.
+    "for (?:an? |the |at least |about |some |\\w{1,12} |\\d{1,3} ){0,3}(?:days?|weeks?|months?|quarters?|years?|while|moment|time being|season|holidays?)",
+    "(?:in|within|over) the (?:next|coming)|(?:over|during|at) (?:christmas|easter|the (?:holidays?|summer|winter|break))|in q[1-4]|yet",
+    "f[üu]r (?:\\w{1,12} ){1,3}(?:tage|wochen|monate|zeit)|im (?:urlaub|sommer|winter)|noch nicht|pour (?:\\w{1,12} ){1,2}(?:jours|semaines|mois)|por (?:\\w{1,12} ){1,2}(?:d[íi]as|semanas|meses)|per (?:\\w{1,12} ){1,2}(?:giorni|settimane|mesi)",
     // By which way, or in which language
     "(?:by|via|per|over|through|on|par|por|al|mit|[üu]ber|auf) (?:(?:the|my|our|mein|unser)\\w{0,2} )?(?:tele)?(?:phone|mobile|cell|linkedin|whatsapp|sms|text|fax|post|xing|teams|slack|skype|telegram|(?:(?:web|contact|online)[ -]?)?form|(?:kontakt)?formular\\w{0,2}|formulaire|telefon|handy|t[ée]l[ée]phone|tel[ée]fono|cellulare|telefoon)|telefonisch|call(?:s|ing)?",
     // Of which kind
@@ -462,6 +471,58 @@ const REFUSES =
   /n['’]t(?!\p{L})|(?<!\p{L})(?:not|never|no|stop|nicht|kein\w*|pas|plus|non|niet|geen)(?!\p{L})/iu;
 const asksElse = (said: string) => ASKS_ELSE.test(said) && !REFUSES.test(said);
 
+const bareWord = (word: string) =>
+  word
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[’`]/g, "'")
+    .toLowerCase();
+
+/**
+ * The words that a plain "do not write to us" is made of: the refusal itself, how one writes, what is sent to many, whom
+ * and from now on. What else such a sentence holds may limit it ("for two weeks", "about this role", "so often"), and
+ * no list of limits would ever be complete.
+ */
+const PLAIN_NO = new Set(
+  `do not don't dont never no nor neither stop cease please pls plz kindly just and or but i we you your yours want
+  would like to can could contact contacting contacted e-mail e email emailing mail mailing write writing send sending
+  message messaging messages spam spamming me us my our ours it that this these those them the a an any all of from
+  with by via on in at for further more longer anymore again another ever future way ways means reason kind kinds sort
+  sorts type whatsoever whatever circumstances under else anybody anyone everybody e-mails emails mails mailings
+  newsletter newsletters offer offers ad ads advert adverts advertising advertisement advertisements proposal proposals
+  pitch pitches promotion promotions marketing sales follow-up follow-ups followup followups information solicitation
+  solicitations junk stuff anything nothing cold unsolicited unwanted automated promotional commercial such now
+  immediately asap thanks thank very much address addresses company team colleagues staff office domain mailbox list
+  lists database general shared old work business phone telephone mobile text sms post fax linkedin whatsapp
+  bitte keine kein keinen weiteren weitere weiterhin weiter werbung werbemails e-mail-adresse mailadresse nachrichten
+  nachricht mehr danke vielen dank von ihnen ihrer euch an per zu und oder diese dieser dieses diesem unsere unser unserer
+  meine mein meiner adresse adressen firma mich mir uns sie nicht nie niemals wieder nochmals nochmal künftig zukunft der
+  den dem die das dass schicken senden zuschicken zusenden schreiben schreibt anschreiben kontaktieren kontaktiert
+  erwünscht gewünscht angebote anfragen art jegliche sofort umgehend telefon telefonisch hiermit ab
+  abmelden abmeldung abbestellen austragen
+  merci de d' veuillez prière ne pas plus nous moi contacter contactez contacte contactent recontacter écrire écrivez écris
+  sollicite solliciter sollicitez jamais vos votre courriel courriels envoyer envoyez envoi envois publicité s'il vous
+  plaît svp par et ou ni aucun aucune des les le la l' ces ce cette mon mes notre nos adresse désormais avenir l'avenir
+  por favor contacte contacten escriba escriban envíe envíen más nada correo correos mensaje mensajes publicidad propaganda
+  ofertas propuestas información este esta estos tipo ningún ninguna y o mi mis nuestro nuestra dirección gracias nunca
+  su sus se
+  favore non ci contattate contattare scrivete scrivere scriveteci inviate inviateci più mai posta messaggi messaggio
+  pubblicità vostre vostri vostra grazie né di questo nostro nostra indirizzo
+  geen meer aub alstublieft graag bedankt u uw jullie deze ons mij niet en of berichten reclame naar
+  uitschrijven afmelden désinscription désabonnement désinscrire désabonner`
+    .split(/\s+/)
+    .map(bareWord),
+);
+
+/** Whether a text says something that is no part of a plain no. */
+const goesBeyondNo = (text: string) =>
+  (
+    text
+      .replace(ADDRESS, " ")
+      .replace(DOMAIN, " ")
+      .match(/[\p{L}\d][\p{L}\p{M}\d'’-]*/gu) ?? []
+  ).some((word) => !PLAIN_NO.has(bareWord(word)));
+
 /** What leads into an opt-out: the "but" of "thanks, but please do not write again" is no exception. */
 const LEADS_IN = /^\W*(?:(?:so|and|but|und|aber|et|mais|y|pero|ma|en|maar)\s)?/i;
 
@@ -475,7 +536,7 @@ function sentenceSaysMore(what: string, rest: string): boolean {
   const limit = LIMITED.exec(own)?.[0];
   if (limit && !(CHANNEL.test(limit) && EVERY_WAY.test(rest))) return true;
   const verb = TAKE_OFF.exec(own);
-  if (!verb) return false;
+  if (!verb) return goesBeyondNo(own);
   const [clause, ...others] = own
     .slice(verb.index)
     .split(/\s(?:and|or|as|so|because|since|und|oder|et|y|en|e)\s/i);
@@ -558,10 +619,14 @@ export function speaksForNamed(m: RawMail): boolean {
   if (around === null) return false;
   const names = (text: string) => NAMES.test(text);
   if (names(around.what)) return true;
-  // "Remove our address info@example.com from your list", "no more mail to info@example.com". Not "opt out of paper
-  // invoices like example.com", nor "no more messages from angry customers, says example.com".
+  // "Remove our address info@example.com from your list", "no more mail to info@example.com": the name has to be what the
+  // no is about. Not "opt out of paper invoices like example.com", "no more emails to answer by hand, ask example.com"
+  // nor "stop sending invoices to example.com by hand".
   const asTheyDo = (text: string) => names(text) && AS_THEY_DO.test(text.split(NAMES)[0]);
-  if (names(around.rest)) return goesOn(around.rest) && !asTheyDo(around.rest);
+  if (names(around.rest))
+    return (
+      goesOn(around.rest) && !asTheyDo(around.rest) && !goesBeyondNo(around.rest.split(NAMES)[0])
+    );
   if ([around.before, around.after].some((text) => text.split(/[.!?\n]\s/).some(asTheyDo)))
     return false;
   // Of the other sentences, those that only say who writes, or whom to take off, are part of the no.
@@ -579,17 +644,73 @@ export function speaksForNamed(m: RawMail): boolean {
   );
 }
 
-/** The addresses and the domains a person names, without those they quote: whom they mean, when they write from another. */
+/** "info[at]example.com", "info (at) example (dot) com": an address as people write it to hide it from machines. */
+const plainForm = (text: string) =>
+  text
+    .replace(/(?<=[\w-]) ?[[({](?:at|@|[äa]t)[\])}] ?(?=[\w-])/gi, "@")
+    .replace(/(?<=[\w-]) ?[[({](?:dot|punkt|point|punto|\.)[\])}] ?(?=[\w-])/gi, ".");
+
+/**
+ * The addresses and the domains a person names, without those they quote: whom they mean, when they write from another.
+ * Those in their signature count, since that is where many say who they are.
+ */
 export function namedIn(m: Said): { addresses: string[]; domains: string[] } {
-  const text = `${subjectOf(m)}\n${ownWords(m)}`.toLowerCase();
+  const words = ownWords(m, { signature: true });
+  const text = plainForm(`${subjectOf(m)}\n${words}`).toLowerCase();
   const addresses = Array.from(text.matchAll(ADDRESS), ([a]) => a);
   // "All addresses ending in @example.com" names the domain.
   const rest = text.replace(ADDRESS, " ").replace(/(?<![\w.+-])@/g, " ");
   const sites = Array.from(rest.matchAll(DOMAIN), ([d]) => d.replace(/^www\./, ""));
   return {
-    addresses: [...new Set(addresses)].slice(0, 5),
-    domains: [...new Set([...addresses.map((a) => a.split("@")[1]), ...sites])].slice(0, 20),
+    addresses: [...new Set(addresses)].slice(0, MAX_NAMES),
+    domains: [...new Set([...addresses.map((a) => a.split("@")[1]), ...sites])].slice(0, MAX_NAMES),
   };
+}
+
+const TO_LINE = /^\*?(?:To|An|À|A|Para|Aan)\s*:/i;
+/** How many lines below "From:" the "To:" of a copied email may stand. */
+const HEADER_LINES = 6;
+
+/**
+ * Whom a copied email of ours went to, by the header lines above it ("From: ... To: ..."). Somebody who was passed our
+ * email shows that way whom it was sent to, also when our link at its end was cut off. `ours` tells our domains: the
+ * copy of an email between other people is about nobody.
+ */
+export function copiedTo(
+  m: Pick<RawMail, "text" | "returned">,
+  ours: ReadonlySet<string>,
+): string[] {
+  const lines = `${capText(m.text)}\n\n${m.returned ?? ""}`.split("\n").map((line) =>
+    start(line)
+      .replace(/^[>\s]+/, "")
+      .normalize("NFC"),
+  );
+  const found = new Set<string>();
+  for (const [i, line] of lines.entries()) {
+    if (!FROM_LINE.test(line)) continue;
+    const from = line.toLowerCase().match(ADDRESS) ?? [];
+    if (from.length && !from.some((a) => ours.has(a.split("@")[1]))) continue;
+    for (const below of lines.slice(i + 1, i + 1 + HEADER_LINES))
+      if (TO_LINE.test(below))
+        for (const a of below.toLowerCase().match(ADDRESS) ?? []) found.add(a);
+  }
+  return [...found].slice(0, MAX_NAMES);
+}
+
+/** Whom an opt-out is for, when it does not name them. "Unsubscribe" alone is what every newsletter ends in. */
+const FOR_THEMSELVES =
+  /(?<!\p{L})(?:me|us|my|our|mich|uns|meine|unsere|moi|nous|mon|mes|notre|nos|mij|ons)(?!\p{L})/iu;
+
+/**
+ * Whether the first sentences of a message ask, after some polite words, to take off the writer or somebody they name.
+ * It is for what comes through a mailing tool, where only an opt-out in the very first words is obeyed.
+ */
+export function asksInPassing(m: Said): boolean {
+  const said = ownWords(m).replace(SALUTATION, "");
+  const hit = laterStop(said);
+  if (!hit) return false;
+  const words = said.slice(hit.at, hit.at + hit.length);
+  return NAMES.test(words) || FOR_THEMSELVES.test(words);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -598,6 +719,39 @@ export function namedIn(m: Said): { addresses: string[]; domains: string[] } {
 // A request to see, correct or delete data, or an objection, in words that leave little doubt.
 const DATA_REQUEST =
   /\b(?:art(?:icle|ikel|icolo|[ií]culo)?s?\.? ?(?:1[5-8]|2[01])\b(?=[^\n]{0,60}(?:gdpr|dsgvo|ds-gvo|rgpd|avg|regulation|verordnung))|subject access|(?:right|request) (?:of|to|for) (?:access|erasure|be forgotten|object)|copy of (?:all |any |the |my |our )?(?:personal )?(?:data|information)|(?:delete|erase|remove|destroy) (?:all |any |of |the |my |our |everything|personal ){1,5}(?:data|details|information|records?|you (?:hold|have|store))|(?:what|which) (?:personal )?(?:data|information|details) (?:do )?you (?:hold|have|store|keep)|where (?:did|do) you (?:get|got|find|found|obtain) (?:my|our|this)|how (?:did|do) you (?:get|got|find|found|obtain) (?:my|our|this) (?:e-?mail|address|data|details|contact)|(?:meine|unsere|personenbezogenen?) daten|auskunft (?:nach|gem|[üu]ber)|datenauskunft|(?:mes|nos) donn[ée]es|donn[ée]es personnelles|(?:mis|nuestros) datos|datos personales|(?:miei|nostri) dati|dati personali|(?:mijn|onze) gegevens|persoonsgegevens)/i;
+
+// The same as people ask it who know no article of a law. What a customer asks about a project ("what information do
+// you need from me?", "what do you know about our industry?") has other verbs, or is not about the person.
+const FEW = "(?:[^\\s.!?]{1,15} ){0,2}?";
+const DATA_QUESTION = new RegExp(
+  `(?<!\\p{L})(?:${[
+    `what (?:else |all )?(?:do|did|have|has) (?:you|your (?:company|system|crm)) (?:(?:hold|have|store|stored|keep|kept|saved?|collect|collected) ${FEW}(?:about|on) (?:me|us|my|our)|(?:know|got) ${FEW}(?:about|on) (?:me|my))`,
+    `what (?:you|your company) (?:hold|have|store|stored|keep|kept|know|got) ${FEW}(?:about|on) (?:me|us|my)`,
+    "(?:who gave you|how come you (?:have|got)) (?:my|our) (?:e-?mail|address|name|data|details|contact|number)",
+    "restriction of (?:the )?processing|einschr[äa]nkung der verarbeitung|limitation du traitement|limitaci[óo]n del tratamiento|limitazione del trattamento|beperking van de verwerking",
+    `(?:everything|anything|all|whatever)(?: that| which)? you(?:['’]ve| have)? (?:hold|have|stored?|keep|kept|saved|collected|know|got) ${FEW}(?:about|on|of) (?:me|us|my|our)`,
+    "where you (?:have |had )?(?:got|get|found|obtained|took|have) (?:my|our) (?:e-?mail|address|name|data|details|contact|number)",
+    "(?:restrict|correct|rectify|stop using|stop processing) (?:[^\\s.!?]{1,15} ){0,4}?my (?:personal )?(?:data|details|information)",
+    "my personal (?:data|details|information)",
+    `was (?:haben|speichern|wissen) sie ${FEW}(?:(?:[üu]ber|von|zu) (?:mich|mir)|(?:[üu]ber|von|zu) uns (?:gespeichert|erfasst))`,
+    `welche (?:\\p{L}{1,25} )?(?:daten|informationen|angaben) (?:(?:haben|speichern|besitzen|verarbeiten|f[üu]hren) )?sie ${FEW}(?:[üu]ber|von|zu) (?:mich|mir|uns|meiner)`,
+    "was sie (?:alles )?[üu]ber mich (?:wissen|haben|speichern|gespeichert)",
+    "woher (?:haben|kennen) sie (?:meine|unsere|diese) (?:\\p{L}{1,20}-?)?(?:adresse|mail|daten|nummer|kontakt\\p{L}{0,8})",
+    `quelles? (?:donn[ée]es|informations?) (?:avez|poss[ée]dez|d[ée]tenez|conservez|stockez|gardez)[ -]vous ${FEW}(?:sur|[àa] propos de) (?:moi|nous)`,
+    "(?:que savez[ -]vous|ce que vous (?:savez|avez)) (?:sur|de) moi",
+    `d['’]o[ùu] (?:tenez|avez|sort\\p{L}{0,4}|provien\\p{L}{0,4}|vien\\p{L}{0,4})(?:[ -]vous)? ${FEW}(?:mon|mes|notre|nos) (?:adresse|e-?mail|mail|courriel|coordonn[ée]es|contact|num[ée]ro|donn[ée]es|nom)`,
+    "comment avez[ -]vous (?:eu|obtenu|trouv[ée]|r[ée]cup[ée]r[ée]) (?:mon|mes|notre|nos) (?:adresse|e-?mail|mail|courriel|coordonn[ée]es|contact|num[ée]ro)",
+    `qu[ée] (?:datos|informaci[óo]n) (?:tienen?|guardan?|almacenan?|poseen?|conservan?) ${FEW}(?:sobre|de) (?:m[íi]|nosotros)`,
+    "(?:de d[óo]nde|c[óo]mo) (?:han? )?(?:sac|obt|consig|consegu|tien|encontr)\\p{L}{1,8} (?:mi|mis|nuestr[oa]s?) (?:correo|e-?mail|direcci[óo]n|datos|contacto|n[úu]mero)",
+    `(?:quali|che) (?:dati|informazioni) (?:avete|ha|possedete|conservate|detenete) ${FEW}(?:su|di) (?:di )?(?:me|noi)`,
+    "(?:dove|come) avete (?:preso|trovato|ottenuto|avuto) (?:il |la |i |le )?(?:mi[oae]i?|nostr[oaie]) (?:e-?mail|mail|indirizzo|dati|contatt[oi]|numero)",
+    `welke (?:gegevens|informatie|data) (?:heeft|hebben|hebt|bewaart|bewaren) ${FEW}(?:van|over) (?:mij|me|ons)`,
+    `(?:waar|hoe) (?:heeft|hebben|hebt|haalt|halen|komt|komen) (?:u|jullie|je) ${FEW}(?:mijn|ons|onze) (?:e-?mail(?:adres)?|mailadres|adres|gegevens|nummer)`,
+  ].join("|")})(?!\\p{L})`,
+  "iu",
+);
+
+const asksAboutData = (text: string) => DATA_REQUEST.test(text) || DATA_QUESTION.test(text);
 
 // With an opt-out these words are reason enough for a person to look; alone they may be a customer's question.
 const COMPLAINT =
@@ -612,7 +766,7 @@ const COMPLAINT =
  */
 export function needsPerson(m: RawMail): "data" | "more" | null {
   const words = ownWords(m).slice(0, MAX_TEXT);
-  if (DATA_REQUEST.test(words) || DATA_REQUEST.test(subjectOf(m))) return "data";
+  if (asksAboutData(words) || asksAboutData(subjectOf(m))) return "data";
   const around = aroundOptOut(m);
   if (around === null) return null;
   if ([around.before, around.rest, around.after].some((said) => COMPLAINT.test(said)))
@@ -656,33 +810,6 @@ const unnamed = (text: string) => text.replace(ADDRESS, "their@address").replace
 const sentences = (text: string): string[] => text.match(/[^.!?\n]+[.!?]*/g) ?? [];
 
 const explains = (said: string) => CONDITION.test(said) || EXPLAINS.test(said);
-
-// Next to the address we wrote to, a single word of refusal is enough for a person to look. The first are about being
-// written to or listed; the others only refuse something, and count in the sentence of the address alone.
-const REMOVAL = String.raw`unsubscri|remov|delet|eras(?:e|ing)|opt(?:ed|ing)?[ -]?out|take (?:it|this|that|them|me|us) off|stop|cease|desist|refrain|exclud|unwanted|unsolicited|no (?:more|longer|further)|not (?:interested|wanted)|block|spam|abmeld|abbestell|austrag|l[öo]sch|entfern|streich|nicht (?:mehr|weiter|l[äa]nger)|widerspr|unterlass|verbiet|untersag|aufh[öo]r|verteiler|retir(?:e[rz]|é|en|ar)|supprim|efface|enl[eè]ve|d[ée]sinscri|d[ée]sabonn|ne (?:plus|pas)|ne \w{1,12} (?:plus|pas)|n['’][ée]crivez|n['’]envoyez|arr[êe]te|elimin|borr[ae]|quit(?:en|ar)|baja|no (?:escrib|env[ií]|contact|mand|quier|dese)|dej(?:en|ad?) de|rimuov|cancell|disiscri|non (?:scriv|invi|mand|contatt|vuol|vogl|desider)|smett|verwijder|uitschrijv|afmeld|niet meer|haal(?!\p{L})|halen(?!\p{L})|schrap`;
-const REMOVES = new RegExp(String.raw`(?<!\p{L})(?:${REMOVAL})`, "iu");
-const REFUSAL = new RegExp(
-  String.raw`(?<!\p{L})(?:${REMOVAL}|do not|don['’]?t|never|kein|geen|quite (?:a )?that@address)`,
-  "iu",
-);
-
-/**
- * Whether a message may refuse email to one of these addresses, given in lower case: in the sentence that holds it, or
- * right before or after it. "This is my old address. Please remove it."
- */
-export function refusesFor(m: RawMail, addresses: string[]): boolean {
-  if (isBulk(m) || !addresses.length) return false;
-  let words = `${subjectOf(m)}\n${ownWords(m)}`.toLowerCase();
-  for (const address of addresses) words = words.replaceAll(address, "that@address");
-  // A line that goes on in small letters is the same sentence, broken by a mail program.
-  const said = sentences(unnamed(words).replace(/\n(?=[\p{Ll}"'<([])/gu, " "));
-  const named = said.map((one) => one.includes("that@address"));
-  return said.some(
-    (one, i) =>
-      !explains(one) &&
-      (named[i] ? REFUSAL.test(one) : (named[i - 1] || named[i + 1]) && REMOVES.test(one)),
-  );
-}
 
 // What automatic answers are for: to say that someone is away, or that a message has arrived.
 const PLAIN_AUTO =
@@ -753,7 +880,7 @@ const SERVER_SAID = /^(?:status|diagnostic-code):.{0,500}(?:\n[ \t]{1,20}\S.{0,5
 const DIAGNOSTIC = /^diagnostic-code:/im;
 /** Where a notice in plain words goes on with a copy of our own email. */
 const COPY_BELOW =
-  /^\W{0,10}(?:below this line is a copy|(?:this is )?(?:a |the )?(?:copy|original message|returned message)\b)/im;
+  /^\W{0,10}(?:below this line is a copy|(?:this is )?(?:a |the )?(?:copy|original message(?! (?:was received|details))|returned message)\b)/im;
 
 /**
  * The addresses a bounce says could not be reached, whether the failure is permanent, and what it is about. Only a
@@ -778,7 +905,9 @@ export function bounceDetails(m: RawMail): {
   found.delete(m.from.toLowerCase());
   const status =
     text.match(/\bStatus:\s{0,20}([245])\.\d{1,3}\.\d{1,3}/i)?.[1] ??
-    text.match(/\b([45])\d\d[ -]\d\.\d{1,3}\.\d{1,3}/)?.[1];
+    text.match(/\b([45])\d\d[ -]\d\.\d{1,3}\.\d{1,3}/)?.[1] ??
+    // "Sorry, no mailbox here by that name. (#5.1.1)"
+    text.match(/\(#([245])\.\d{1,3}\.\d{1,3}\)/)?.[1];
   const permanent = status
     ? status === "5"
     : /does not exist|user unknown|no such user|address not found|unknown recipient|invalid recipient|account (?:is )?disabled|\b55\d\b/i.test(
@@ -792,7 +921,27 @@ export function bounceDetails(m: RawMail): {
   const cause = causeOfRefusal(
     DIAGNOSTIC.test(said) ? said : `${said}\n${notice.slice(0, COPY_BELOW.exec(notice)?.index)}`,
   );
-  return { addresses: [...found], permanent, cause };
+  // As in the sender (faultOf): what does not exist by an answer that names our own address may be that one. A notice in
+  // plain words has our address in other places too, so there it has to be the only one in the server's answer.
+  const us = m.to.toLowerCase();
+  const ours = DIAGNOSTIC.test(said)
+    ? said.toLowerCase().includes(us)
+    : notice.split("\n").some((line) => {
+        const answer = line.slice(Math.max(line.search(/\b5\d\d[ -]/), 0)).toLowerCase();
+        const named: string[] = answer.match(ADDRESS) ?? [];
+        return (
+          named.includes(us) && named.every((a) => a === us) && causeOfRefusal(answer) === "address"
+        );
+      });
+  // A server that only ever said "try again later" has not said that the address is wrong, whoever gave up in the end.
+  const later =
+    /^diagnostic-code:\s{0,10}(?:[^;\n]{0,40};\s{0,10})?4\d\d\b/im.test(said) &&
+    !/^diagnostic-code:\s{0,10}(?:[^;\n]{0,40};\s{0,10})?5\d\d\b/im.test(said);
+  return {
+    addresses: [...found],
+    permanent,
+    cause: cause === "address" && (ours || later) ? "other" : cause,
+  };
 }
 
 /** The Message-IDs of the message a failure notice is about, from its own headers and from the copy it returns. */

@@ -118,11 +118,18 @@ export default async function CompanyPage({ params }: PageProps<"/admin/pipeline
         <Banner
           tone="warning"
           title={`Outreach to ${company.name} is stopped`}
-          actions={<ResumeButton company={company} objectors={objectors} />}
+          actions={
+            <ResumeButton
+              company={company}
+              objectors={objectors}
+              listed={domainBlock?.value ?? null}
+            />
+          }
         >
           Since <Time at={company.outreach_stopped_at} />
-          {company.outreach_stopped_reason && `: ${company.outreach_stopped_reason}`}. Nobody there
-          is written to first; an answer to someone who wrote to us still goes out.
+          {company.outreach_stopped_reason && `: ${company.outreach_stopped_reason}`}.
+          {!domainBlock &&
+            " Nobody there is written to first; an answer to someone who wrote to us still goes out."}
         </Banner>
       )}
       {relatedStop && (
@@ -148,7 +155,9 @@ export default async function CompanyPage({ params }: PageProps<"/admin/pipeline
           {relatedStop.id === null
             ? `It asked not to be contacted and shares its website address with ${company.name}, so nobody here is written to either`
             : `It shares its website address with ${company.name}, so nobody here is written to either, until that stop is lifted there`}
-          {relatedStop.reason && `. Why it was stopped: ${relatedStop.reason}`}.
+          {relatedStop.reason &&
+            `. ${relatedStop.id === null ? "Note on the entry" : "Why it was stopped"}: ${relatedStop.reason}`}
+          .
         </Banner>
       )}
       {stageChange && stageChange.stage === company.stage && (

@@ -2,10 +2,11 @@ import "server-only";
 import type { PoolClient } from "pg";
 import { legalFormProblem, usableChannel } from "@/lib/growth/compliance";
 import {
-  FREE_MAIL,
   isCorporateBody,
+  isSharedDomain,
   recipientRule,
   regionOf,
+  SHARED_DOMAINS,
   type CountryRule,
 } from "@/lib/growth/compliance-rules";
 import type { Settings } from "@/lib/growth/settings";
@@ -327,13 +328,14 @@ export const domainCovered = (value: string, domain: string) =>
 /**
  * SQL: whether `s`, a row of growth.companies, is a company whose stop holds for `domain` too, because one of the two
  * domains covers the other. A company may be on record twice, as example.com and as eu.example.com, and its no counts
- * for both. That us.example.com belongs to eu.example.com is not guessed, and a mail provider's domain ties nobody
- * together. A null or an empty domain is related to nobody.
+ * for both. That us.example.com belongs to eu.example.com is not guessed, and the domain of a mail provider or a
+ * hosting service ties nobody together. A null or an empty domain is related to nobody.
  */
-const FREE_MAIL_SQL = `array[${[...FREE_MAIL].map((d) => `'${d}'`).join(", ")}]`;
-const stopHolds = (domain: string) => `(s.outreach_stopped_at is not null and not s.is_demo
-  and s.domain <> all(${FREE_MAIL_SQL})
+const SHARED_SQL = `array[${[...SHARED_DOMAINS].map((d) => `'${d}'`).join(", ")}]`;
+const sameCompany = (domain: string) => `(not s.is_demo and s.domain <> all(${SHARED_SQL})
   and (${domainCovered("s.domain", domain)} or ${domainCovered(domain, "s.domain")}))`;
+const stopHolds = (domain: string) =>
+  `(s.outreach_stopped_at is not null and ${sameCompany(domain)})`;
 
 /**
  * SQL: whether `l`, a row of growth.suppressions, is the objection of a company under a domain below this one, of which
@@ -343,7 +345,7 @@ const stopHolds = (domain: string) => `(s.outreach_stopped_at is not null and no
 const listedBelow = (
   domain: string,
 ) => `(l.kind = 'domain' and l.reason in ('unsubscribed', 'complaint')
-  and ${domain} <> '' and ${domain} <> all(${FREE_MAIL_SQL}) and right(l.value, length(${domain}) + 1) = '.' || ${domain}
+  and ${domain} <> '' and ${domain} <> all(${SHARED_SQL}) and right(l.value, length(${domain}) + 1) = '.' || ${domain}
   and not exists (
     select 1 from growth.companies r where not r.is_demo and ${domainCovered("l.value", "r.domain")}))`;
 
@@ -357,6 +359,21 @@ const RELATIVE_STOPPED = stoppedFor("c.domain");
 
 /** SQL: the same for the domain of the address of the contact `k`, who may be filed under `c`. */
 const ADDRESS_STOPPED = stoppedFor("split_part(k.email, '@', 2)");
+
+/** How the to-dos begin that ask a person what a message means for a whole company. mail/inbound.ts writes them. */
+export const ASKS_TO_STOP = "Does this ask us to stop writing to ";
+export const AUTO_TO_READ = "Read the automatic answer from ";
+
+/**
+ * SQL: whether an open to-do says that nobody at the company `c` is written to until a person has decided: a message
+ * from somebody we cannot place names them, or somebody there whom we do not know has answered. It holds for the
+ * company's other records as a stop does, and ends when the to-do is closed. Answers are not held by it.
+ */
+export const UNDECIDED = `exists (
+  select 1 from growth.handoffs h join growth.companies s on s.id = h.company_id
+  where h.status = 'open' and (s.id = c.id or ${sameCompany("c.domain")})
+    and (h.kind = 'review' and h.title like '${ASKS_TO_STOP}%'
+      or h.contact_id is null and (h.kind = 'reply_needed' or h.title like '${AUTO_TO_READ}%')))`;
 
 export interface StoppedCompany {
   /** Null when there is no record of it: its domain is on the do-not-contact list because it asked for that. */
@@ -379,7 +396,7 @@ export async function stoppedCompanyFor(
   exceptCompanyId?: number,
 ): Promise<StoppedCompany | null> {
   const list = [...new Set(domains.map((d) => normalizeDomain(d ?? "")))].filter(
-    (d) => d && !FREE_MAIL.has(d),
+    (d) => d && !isSharedDomain(d),
   );
   if (!list.length) return null;
   return (
@@ -400,7 +417,7 @@ export async function stoppedCompanyFor(
 
 /** Which of these domains belong to a company that is on record, and stopped, under a domain above or below them. */
 export async function relatedToStopped(domains: string[]): Promise<string[]> {
-  const list = [...new Set(domains.map(normalizeDomain))].filter((d) => d && !FREE_MAIL.has(d));
+  const list = [...new Set(domains.map(normalizeDomain))].filter((d) => d && !isSharedDomain(d));
   if (!list.length) return [];
   const rows = await q<{ domain: string }>(
     `select d as domain from unnest($1::text[]) d where exists (
@@ -923,6 +940,7 @@ export async function contactsForFirstTouch(minFit: number, limit: number): Prom
        where k.status = 'new' and k.email is not null and k.email_status not in ('invalid', 'bounced')
          and c.stage in ('qualified', 'contacted') and coalesce(c.fit_score, 0) >= $1
          and c.outreach_stopped_at is null and not ${RELATIVE_STOPPED} and not ${ADDRESS_STOPPED}
+         and not ${UNDECIDED}
          and not exists (select 1 from growth.emails e where e.contact_id = k.id and e.direction = 'out'
                            and e.status not in ('rejected', 'cancelled'))
        order by c.fit_score desc nulls last, k.id limit $2`,
@@ -940,7 +958,7 @@ export async function contactsForFollowUp(limit: number): Promise<Target[]> {
     await q<Contact>(
       `select k.* from growth.contacts k join growth.companies c on c.id = k.company_id
        where k.status = 'in_sequence' and c.outreach_stopped_at is null
-         and not ${RELATIVE_STOPPED} and not ${ADDRESS_STOPPED}
+         and not ${RELATIVE_STOPPED} and not ${ADDRESS_STOPPED} and not ${UNDECIDED}
          and k.next_step_at is not null and k.next_step_at <= now()
          and not exists (select 1 from growth.emails e where e.contact_id = k.id and e.direction = 'out'
                            and (e.status in ('draft', 'blocked', 'pending_approval', 'approved', 'sending')
@@ -960,6 +978,7 @@ export async function contactsForLinkedIn(minFit: number, limit: number): Promis
        where k.status = 'new' and k.email is null and k.linkedin_url is not null
          and c.stage in ('qualified', 'contacted') and coalesce(c.fit_score, 0) >= $1
          and c.outreach_stopped_at is null and not ${RELATIVE_STOPPED} and not ${ADDRESS_STOPPED}
+         and not ${UNDECIDED}
          and not exists (select 1 from growth.handoffs h where h.contact_id = k.id)
        order by c.fit_score desc nulls last, k.id limit $2`,
       [minFit, limit],

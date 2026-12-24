@@ -66,10 +66,18 @@ async function textOfHtml(html: string): Promise<string> {
   return mail.text ?? "";
 }
 
-/** What the message says. Some programs send an empty text part next to the HTML one that holds the words. */
+/**
+ * What the message says. Some programs send an empty text part next to the HTML one that holds the words. Where the
+ * text was made from the HTML it is made again with a space between the cells of a table, which the parser joins: in a
+ * signature "Test Person" and "example.com" would become one word.
+ */
 async function textOf(mail: ParsedMail): Promise<string> {
   const text = mail.text ?? "";
-  return isBlank(text) && mail.html ? capText(await textOfHtml(mail.html)) : capText(text);
+  if (!mail.html) return capText(text);
+  const cells = mail.html.replace(/<\/t[dh]>/gi, " $&");
+  const madeOfHtml =
+    isBlank(text) || (cells !== mail.html && text.trim() === (await textOfHtml(mail.html)).trim());
+  return capText(madeOfHtml ? await textOfHtml(cells) : text);
 }
 
 /** The headers of the messages that came back inside this one: a failure notice returns the email it is about. */

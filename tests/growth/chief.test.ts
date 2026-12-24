@@ -1002,3 +1002,71 @@ test("a question sees the last three questions and answers of the day before it,
   assert.match(talk[0].asked, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
   assert.doesNotMatch(task, /evil\.example|two days ago|Not answered yet|Asked later|fourth/);
 });
+
+test("the chief knows how many enquiries the website brought, and nothing of who wrote or what", async () => {
+  const { dailyReportRun, askRun, storePlainReport } = await chief();
+  const { addReport } = await reports();
+  const { addMessage } = await import("@/lib/server/messages");
+  const { q } = await import("@/lib/server/growth/db");
+  const enquiry = async (topic: string, at: string, read = false) => {
+    const id = await addMessage({
+      name: "Ilse Visitor",
+      email: "ilse@visitor.example",
+      topic,
+      message: "Our secret project",
+    });
+    await q("update contact_messages set created_at = $2, read = $3 where id = $1", [id, at, read]);
+  };
+  await enquiry("project", "2026-03-09T08:00:00Z");
+  await enquiry("request", "2026-03-09T09:00:00Z", true);
+  await enquiry("application", "2026-03-09T10:00:00Z");
+  await enquiry("project", "2026-03-05T10:00:00Z", true);
+
+  const waits = { count: 2, page: "/admin/messages" };
+  const box = outbox();
+  const settings = await settingsNow();
+  const plain = await storePlainReport(settings, NOW, "It is a test.");
+  assert.match(plain.body_md, /Unread website messages: 2 \(\[open\]\(\/admin\/messages\)\)/);
+  assert.match(plain.body_md, /Enquiries through the website: 2/);
+
+  const plan = await dailyReportRun(settings, NOW, box.send);
+  assert.ok(plan);
+  const model = scripted([
+    reply([call("read_metrics", { from_day: "2026-03-05", to_day: "2026-03-09", by: null })]),
+    reply([call("submit_report", REPORT)]),
+    reply("Done."),
+  ]);
+  await carryOut(plan, model.client);
+  const d = dataOf(taskOf(model.requests[0])) as unknown as {
+    waiting_for_a_person_now: Record<string, unknown>;
+    yesterday: Record<string, number>;
+    seven_days_before_yesterday: Record<string, number>;
+    website_enquiries_yesterday_by_topic: unknown;
+  };
+  assert.deepEqual(d.waiting_for_a_person_now.unread_website_messages, waits);
+  assert.equal(d.yesterday.website_enquiries, 2, "a job application is no enquiry");
+  assert.equal(d.seven_days_before_yesterday.website_enquiries, 1);
+  assert.deepEqual(d.website_enquiries_yesterday_by_topic, {
+    "A project": 1,
+    "Engineer request": 1,
+  });
+
+  const report = await addReport({
+    kind: "ask",
+    title: "Q",
+    question: "How many enquiries came through the website?",
+    body_md: "",
+    metrics: {},
+  });
+  const ask = await askRun(settings, report.id);
+  assert.ok(ask);
+  assert.deepEqual(
+    (dataOf(ask.task) as unknown as { waiting_for_a_person: Record<string, unknown> })
+      .waiting_for_a_person.unread_website_messages,
+    waits,
+  );
+  const everything = JSON.stringify(model.requests) + ask.task;
+  assert.match(everything, /website_enquiries_by_topic/);
+  assert.doesNotMatch(everything, /visitor\.example|Ilse|secret project/);
+  await q("delete from contact_messages");
+});

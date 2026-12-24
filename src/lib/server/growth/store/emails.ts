@@ -616,7 +616,11 @@ export function resetRehearsal(sequenceDays: number[]): Promise<RehearsalReset |
        where c.stage = 'contacted' and c.id in (select company_id from growth.emails where id = any($1))
          and not exists (
            select 1 from growth.emails e where e.company_id = c.id and e.direction = 'out'
-             and e.sent_at is not null and coalesce(e.transport, 'smtp') <> 'dry_run')`,
+             and e.sent_at is not null and coalesce(e.transport, 'smtp') <> 'dry_run')
+         -- A LinkedIn note that a person marked as sent has reached them whatever the emails did.
+         and not exists (
+           select 1 from growth.handoffs h where h.company_id = c.id and h.kind = 'linkedin_touch'
+             and h.status = 'done')`,
       [rehearsed.map((e) => e.id)],
     );
     const { rowCount: followUps } = await client.query(

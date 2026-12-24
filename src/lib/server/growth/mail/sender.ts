@@ -7,9 +7,9 @@ import { UTC_OFFSET } from "@/lib/growth/compliance-rules";
 import { causeOfRefusal } from "@/lib/growth/refusals";
 import type { Settings } from "@/lib/growth/settings";
 import type { Company, Contact, Email, GuardVerdict } from "@/lib/growth/types";
-import { kvGet, kvSet, q } from "../db";
+import { kvGet, kvSet, one, q } from "../db";
 import { judgeStoredCopy } from "../guards";
-import { clip, redact } from "../redact";
+import { clip, messageOf, redact } from "../redact";
 import {
   contactedAtCompany,
   emailDomain,
@@ -339,11 +339,15 @@ async function rest(
   return nextTry;
 }
 
-/** The mailbox has sent or signed in again: the trouble is over. */
-async function recovered(address: string) {
+/**
+ * The trouble is over: with an email that was sent, or, as long as only the sign-in had failed, with a server that
+ * answered. One that refuses our emails for their content still knows which addresses do not exist.
+ */
+async function recovered(address: string, how: "sent" | "answered") {
   const gone = await q<{ value: Trouble }>(
-    `delete from growth.kv where key = $1 and value->>'side' = 'send' returning value`,
-    [troubleKey(address)],
+    `delete from growth.kv where key = $1 and value->>'side' = 'send'
+       and ($2 or value->>'kind' = 'sign-in') returning value`,
+    [troubleKey(address), how === "sent"],
   );
   if (!gone.length) return;
   await logEvent("mailbox.recovered", `${address} sends again`, {
@@ -373,7 +377,7 @@ async function probe(
         await rest(box.address, sayable(err), now, "sign-in");
         return;
       }
-      await recovered(box.address);
+      await recovered(box.address, "answered");
     }),
   );
 }
@@ -449,7 +453,7 @@ function faultOf(e: SendError, from: string): "recipient" | "message" | "mailbox
 
 /** What a server or the client said, without credentials and without the recipient's address. */
 function sayable(err: unknown, to?: string) {
-  const said = redact(err instanceof Error ? err.message : String(err));
+  const said = redact(messageOf(err));
   return clip(to ? said.replaceAll(to, masked(to)) : said, 300);
 }
 
@@ -459,6 +463,8 @@ interface Doings {
   sends: number;
   /** The different emails that were refused since the last one it sent, for a reason nobody knows. */
   refused: number[];
+  /** When it last gave up an email that was refused for such a reason. */
+  gaveUp?: string;
 }
 const recordKey = (address: string) => `mailbox:${address}:record`;
 const recordOf = async (address: string) =>
@@ -500,6 +506,36 @@ interface Blame {
   attempts: number;
   /** Whether the emails after it should be tried first when the mailbox has rested. */
   behind: boolean;
+}
+
+/**
+ * Whether an email that its mailbox keeps refusing, in words nobody knows, may be given up. Not more than one a day:
+ * should it be the mailbox after all, that is what the mistake costs.
+ *
+ * The only one that is refused has nothing it could be compared with. Several that nothing else is due beside would
+ * wait for ever, with an alert every day, so after a week they go as well, unless the mailbox has sent something since
+ * yesterday: a provider that lets a few out a day does, and there each of them still gets its turn.
+ */
+async function mayGiveUp(
+  email: Email,
+  box: Mailbox,
+  record: Doings,
+  first: string,
+  now: Date,
+): Promise<boolean> {
+  const yesterday = new Date(now.getTime() - DAY);
+  if (record.gaveUp && new Date(record.gaveUp) > yesterday) return false;
+  // Those that were given up, withdrawn or turned down since are no company.
+  const others = await one(
+    `select 1 from growth.emails where id = any($1) and id <> $2 and status in ('approved', 'sending') limit 1`,
+    [record.refused, email.id],
+  );
+  if (!others) return true;
+  if (now.getTime() - new Date(first).getTime() < 7 * DAY) return false;
+  return !(await one(
+    `select 1 from growth.emails where direction = 'out' and status = 'sent' and from_addr = $1 and sent_at > $2 limit 1`,
+    [box.address, yesterday],
+  ));
 }
 
 /**
@@ -548,20 +584,22 @@ async function blame(
     stored && stored.mailbox !== box.address
       ? (await recordOf(stored.mailbox)).sends > stored.sends
       : false;
-  const again = (tries.charged !== null || elsewhere) && (e.signedIn || refused(e));
+  // A suspension in known words, a line that is cut and a server in passing trouble say nothing new about it.
+  const again = (tries.charged !== null || elsewhere) && unknown && e.responseCode !== 421;
   const itself = (record.sends > tries.sends || again) && trouble?.side !== "send" && !inARow;
   let verdict: Blame["verdict"];
   if (!itself && (fault === "mailbox" || inARow)) {
-    // The only one that is refused, for a day: there is nothing to compare it with, and one email is all it can cost.
-    const alone = unknown && record.refused.length === 1;
-    verdict = alone && tries.tries > MAX_ATTEMPTS && longAgo(tries.first) ? "fail" : "rest";
+    const enough = unknown && tries.tries > MAX_ATTEMPTS && longAgo(tries.first);
+    verdict = enough && (await mayGiveUp(email, box, record, tries.first, now)) ? "fail" : "rest";
   } else {
     tries.charged ??= now.toISOString();
     const spent = email.attempts + 1 > MAX_ATTEMPTS && longAgo(tries.charged);
     verdict = fault === "message" || spent ? "fail" : "retry";
   }
-  if (verdict === "fail") await forgetTries(email.id);
-  else {
+  if (verdict === "fail") {
+    await forgetTries(email.id);
+    if (unknown) await kvSet(recordKey(box.address), { ...record, gaveUp: now.toISOString() });
+  } else {
     // With those of the emails that a person has turned down since.
     await q(`delete from growth.kv k where k.key like 'email:%:tries' and not exists (
       select 1 from growth.emails e where k.key = 'email:' || e.id || ':tries' and e.status in ('approved', 'sending'))`);
@@ -885,8 +923,10 @@ export async function sendDue(settings: Settings, o: SendOptions = {}): Promise<
       if ("broken" in outcome && outcome.broken) {
         resting.add(outcome.broken);
         inTrouble.add(outcome.broken);
-      } else if ("reached" in outcome && outcome.reached && inTrouble.delete(outcome.reached)) {
-        await recovered(outcome.reached);
+      } else if ("reached" in outcome && outcome.reached && inTrouble.has(outcome.reached)) {
+        const sent = outcome.result === "sent";
+        if (sent) inTrouble.delete(outcome.reached);
+        await recovered(outcome.reached, sent ? "sent" : "answered");
       }
       if (outcome.result === "sent" && live && !warmupStarted) {
         await saveSettings((current) =>
@@ -1067,18 +1107,18 @@ async function sendOne(item: Sendable, x: SendContext): Promise<Outcome> {
   const warnings = (more: string[]) => [
     ...new Set([...more, ...verdict.warnings, ...(email.guard?.warnings ?? [])]),
   ];
-  const person = needsPerson(email, verdict, settings);
-  if (person) {
-    const guard: GuardVerdict = { ...verdict, warnings: warnings([person]) };
+  const handBack = async (why: string, guard: GuardVerdict): Promise<Outcome> => {
     if (await returnForApproval(email.id, guard)) {
       await logEvent(
         "email.returned",
-        `${nameOf(email)} to ${contact.full_name ?? masked(to)} at ${company.name} is back under Needs approval. ${person}`,
+        `${nameOf(email)} to ${contact.full_name ?? masked(to)} at ${company.name} is back under Needs approval. ${why}`,
         { agent: "system", refType: "email", refId: email.id },
       );
     }
     return { result: "cancelled" };
-  }
+  };
+  const person = needsPerson(email, verdict, settings);
+  if (person) return handBack(person, { ...verdict, warnings: warnings([person]) });
 
   // Looked at with the others when the list was made; a person may have paused the work since.
   if (await planHold(target, await pausedWork(settings))) return { result: "postponed" };
@@ -1087,6 +1127,16 @@ async function sendOne(item: Sendable, x: SendContext): Promise<Outcome> {
   const copy = await judgeStoredCopy(email, { contact, company }, settings);
   if (!copy.ok) {
     return block({ ...verdict, ok: false, blocks: copy.blocks, warnings: warnings(copy.warnings) });
+  }
+  // The claim that let it through unread may be gone from the fact sheet, and only their own record speaks for it now.
+  if (copy.needsReview && email.approved_by !== "person") {
+    const why =
+      "It speaks of a certificate, a partnership or an award that Linwerk may not claim, so a person has to read it";
+    return handBack(why, {
+      ...verdict,
+      needsReview: true,
+      warnings: warnings([why, ...copy.warnings]),
+    });
   }
 
   if (!isReply) {
@@ -1142,7 +1192,7 @@ async function sendOne(item: Sendable, x: SendContext): Promise<Outcome> {
     );
     text = composeBody(
       email.body_text,
-      footer(settings, contact, company, link, email.kind),
+      footer(settings, contact, company, link, email.kind, to !== normalizeEmail(contact.email)),
       disclosure(settings, email.approved_by),
     );
     const threadRoot = isReply ? email.in_reply_to : (first?.message_id ?? null);

@@ -50,8 +50,13 @@ const NO_MAIL_SERVER: [RegExp, string][] = [
   [/\b(?:ECONNRESET|EPIPE)\b/, "The mail server broke off the connection"],
 ];
 
+/** The forms the system writes them in. A server may name the same code in a sentence of its own, about its own trouble. */
+const SYSTEM_ERROR =
+  /^(?:It did not confirm an email: )?(?:(?:connect|read|write|getaddrinfo|query[a-z]*) )?E[A-Z_]+(?: [\w.:[\]-]+)?(?: - Local \(.*\))?$/i;
+
 /** Why a mailbox does not work, in words, with the server that was asked: "connect ECONNREFUSED 10.0.0.1:993". */
 export function mailFailure(reason: string): string {
+  if (!SYSTEM_ERROR.test(reason)) return reason;
   const plain = NO_MAIL_SERVER.find(([error]) => error.test(reason))?.[1];
   if (!plain) return reason;
   const server = /(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|UNREACH) (\S+)/.exec(reason)?.[1];

@@ -11,7 +11,7 @@ import {
   legalFormProblem,
   usableChannel,
 } from "@/lib/growth/compliance";
-import { recipientRule } from "@/lib/growth/compliance-rules";
+import { isSharedDomain, recipientRule } from "@/lib/growth/compliance-rules";
 import type { Settings } from "@/lib/growth/settings";
 import {
   COMPANY_STAGES,
@@ -702,6 +702,11 @@ async function blockDomain(domain: string, note: string, why: StopReason): Promi
 export async function blockCompany(id: number, why: StopReason): Promise<string> {
   const company = await getCompany(id);
   if (!company) throw new Refusal("This company is not on record any more.");
+  if (isSharedDomain(company.domain)) {
+    throw new Refusal(
+      `${company.domain} is shared by many companies or people, so it cannot go on the list. Stop the people here, or the outreach to the company.`,
+    );
+  }
   if (final(await coveringDomain(company.domain), why)) {
     throw new Refusal(`${company.domain} is on the do-not-contact list already.`);
   }
@@ -761,7 +766,10 @@ export async function resumeOutreach(id: number, seen: string): Promise<string> 
     refId: id,
     data: { reason: company.outreach_stopped_reason },
   });
-  return `${company.name} may be written to again. Anyone who objected is still left alone`;
+  const listed = await coveringDomain(company.domain);
+  return listed
+    ? `The stop on ${company.name} is lifted. ${listed.value} is still on the do-not-contact list, so nothing is sent there`
+    : `${company.name} may be written to again. Anyone who objected is still left alone`;
 }
 
 /** What a person types before someone's details are erased. */
@@ -794,9 +802,6 @@ const coveringDomain = (domain: string) =>
      where s.kind = 'domain' and ${domainCovered("s.value", "$1::text")} order by s.id limit 1`,
     [domain],
   );
-
-/** "co.uk", "com.au": an ending under which unrelated companies register, not one company's domain. */
-const SHARED_ENDING = /^(?:ac|co|com|edu|gov|net|org)\.[a-z]{2}$/;
 
 const address = z.email();
 
@@ -846,9 +851,10 @@ export async function addSuppression(
   }
   const domain = normalizeDomain(value.replace(/^@/, ""));
   if (!domain) throw new Refusal(`"${typed}" is not an email address or a domain.`);
-  if (SHARED_ENDING.test(domain)) {
+  // Every entry covers what is below it. Of one like this, that is people who have nothing to do with each other.
+  if (isSharedDomain(domain)) {
     throw new Refusal(
-      `${domain} is an ending shared by many companies. Enter one company's domain.`,
+      `${domain} is shared by many companies or people. Enter one address, or one company's own domain.`,
     );
   }
   const covered = await coveringDomain(domain);
@@ -938,15 +944,22 @@ export async function findSuppressions(
 // ---------------------------------------------------------------------------------------------------------------------
 // Where the data comes from
 
-/** "Germany 12, France 3": the companies a closed country keeps out, the most first. */
-export const closedList = (closed: Record<string, number>): string =>
-  Object.entries(closed)
-    .sort(([a, n], [b, m]) => m - n || countryName(a).localeCompare(countryName(b)))
-    .map(([code, n]) => `${countryName(code)} ${count(n)}`)
+/** "Germany 12, France 3": what keeps companies out, by name, the most first. */
+const tallyList = (tally: Record<string, number>, named: (key: string) => string): string =>
+  Object.entries(tally)
+    .sort(([a, n], [b, m]) => m - n || named(a).localeCompare(named(b)))
+    .map(([key, n]) => `${named(key)} ${count(n)}`)
     .join(", ");
 
-export const closedCount = (closed: Record<string, number>) =>
-  Object.values(closed).reduce((sum, n) => sum + n, 0);
+/** The companies a closed country keeps out, by country code. */
+export const closedList = (closed: Record<string, number>) => tallyList(closed, countryName);
+
+/** The companies a switched-off segment keeps out, by the segment's name. */
+export const segmentList = (segmentsOff: Record<string, number>) =>
+  tallyList(segmentsOff, (name) => name);
+
+export const tallyCount = (tally: Record<string, number>) =>
+  Object.values(tally).reduce((sum, n) => sum + n, 0);
 
 async function refuseDuringDemo(): Promise<void> {
   if (await hasDemoData()) {
@@ -957,10 +970,13 @@ async function refuseDuringDemo(): Promise<void> {
 export async function importStarter(): Promise<string> {
   await refuseDuringDemo();
   const r = await importStarterProspects();
-  const out = closedCount(r.closed);
+  const out = tallyCount(r.closed);
+  const off = tallyCount(r.segmentsOff);
   return [
     `Starter list: ${count(r.added)} added, ${count(r.updated)} updated, ${count(r.skipped)} skipped`,
     out && `${count(out)} left out because their country is closed (${closedList(r.closed)})`,
+    off &&
+      `${count(off)} left out because their segment is switched off (${segmentList(r.segmentsOff)})`,
   ]
     .filter(Boolean)
     .join("; ");

@@ -138,4 +138,8 @@
   body {
     @apply bg-background text-foreground font-sans antialiased;
   }
+  /* A refused field gets the focus. Without this it can come to rest under the bar that stays at the top. */
+  [aria-invalid="true"] {
+    scroll-margin-top: 6rem;
+  }
 }

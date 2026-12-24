@@ -3,7 +3,9 @@ import { test } from "node:test";
 import {
   awayUntil,
   bounceDetails,
+  asksInPassing,
   capText,
+  copiedTo,
   isDoubtfulAuto,
   mayOptOut,
   namedIn,
@@ -11,7 +13,6 @@ import {
   onlyOptsOut,
   optsOut,
   rawKind,
-  refusesFor,
   returnedIds,
   speaksForNamed,
   stripQuoted,
@@ -214,6 +215,16 @@ test("a notice says whether the address failed, our own mailbox or something els
     ),
     "address",
     "our own words below it do not count",
+  );
+  // The next server asked ours about the sender, in a notice that has no fields. Our address elsewhere says nothing.
+  for (const said of [
+    "host mx.acme.example said:\n550 Callout to <nika@outreach.example> failed: User unknown",
+    "host mx.acme.example said: 550 5.1.1 <nika@outreach.example>: unknown user (in reply to RCPT TO)",
+  ])
+    assert.equal(cause(`<gone@acme.example>: ${said}`), "other", said);
+  assert.equal(
+    cause("From nika@outreach.example\n<gone@acme.example>: 550 5.1.1 User unknown"),
+    "address",
   );
 });
 
@@ -533,6 +544,9 @@ test("no message can hold the process: every pattern's work grows with the lengt
       "no me envie a ",
       "a, ",
       "ab.",
+      "From: a\n",
+      "From: a\nTo: a@a.aa\n",
+      "(#5.1.",
       "do not send any more ",
     ].map((s) => ({ text: long(s, 390_000) })),
     { headers: { "x-failed-recipients": long("a", 390_000), "content-type": long("a.", 390_000) } },
@@ -550,6 +564,8 @@ test("no message can hold the process: every pattern's work grows with the lengt
     onlyOptsOut(m);
     mayOptOut(m);
     namedIn(m);
+    copiedTo(m, new Set());
+    asksInPassing(m);
     isDoubtfulAuto(m);
     awayUntil(m);
     const ms = performance.now() - from;
@@ -563,6 +579,54 @@ test("a long mail is cut in the middle, so an opt-out at either end is still rea
   assert.equal(rawKind(mail({ text: `Unsubscribe\n\n${filler}` })), "unsubscribe");
   assert.equal(rawKind(mail({ text: `${filler}\nPlease remove me.` })), "unsubscribe");
   assert.equal(capText("short"), "short");
+});
+
+test("a failure notice that quotes our own address does not say that the recipient's is wrong", () => {
+  const cause = (said: string) =>
+    bounceDetails(
+      mail({
+        from: "mailer-daemon@mx.example",
+        to: "nika@outreach.example",
+        text: `Final-Recipient: rfc822; info@acme.example\nAction: failed\nStatus: 5.1.1\nDiagnostic-Code: smtp; ${said}`,
+      }),
+    ).cause;
+  assert.equal(cause("550 5.1.1 <nika@outreach.example>: User unknown"), "other");
+  assert.equal(cause("550 5.1.1 <info@acme.example>: User unknown"), "address");
+});
+
+test("a dead address is read in the usual words of older mail servers, and a passing refusal is none", () => {
+  const read = (text: string) => {
+    const { permanent, cause } = bounceDetails(mail({ from: "mailer-daemon@mx.example", text }));
+    return `${permanent ? "failed" : "delayed"}: ${cause}`;
+  };
+  const qmail = (code: string) =>
+    `Hi. This is the qmail-send program at mx.acme.example.\n\n<gone@acme.example>:\nSorry, no mailbox here by that name. (#${code})\n\n--- Below this line is a copy of the message.\n\nHi`;
+  assert.equal(read(qmail("5.1.1")), "failed: address");
+  assert.equal(read(qmail("4.3.0")), "delayed: other");
+  assert.equal(
+    read(
+      "The original message was received at Wed, 23 Dec 2026 10:00:00\nfrom mx.example [192.0.2.7]\n\n   ----- The following addresses had permanent fatal errors -----\n<gone@acme.example>\n    (reason: 550 5.1.1 User unknown)\n",
+    ),
+    "failed: address",
+  );
+  assert.equal(
+    read(
+      "Original Message Details\nSender Address: nika@outreach.example\nRecipient Address: gone@acme.example\nError: 550 5.4.1 Recipient address rejected: Access denied.",
+    ),
+    "failed: address",
+  );
+  // The other server only ever put it off. Ours gave up and calls that final.
+  const report = (said: string) =>
+    `Final-Recipient: rfc822; info@acme.example\nAction: failed\nStatus: 5.0.0\nDiagnostic-Code: smtp; ${said}`;
+  assert.equal(
+    read(report("450 Requested action not taken: mailbox unavailable")),
+    "failed: other",
+  );
+  assert.equal(
+    read(report("550 Requested action not taken: mailbox unavailable")),
+    "failed: address",
+  );
+  assert.equal(read(report("The address does not exist (5.1.1)")), "failed: address");
 });
 
 test("a failure notice is tied to our message by what it returns", () => {
@@ -635,6 +699,53 @@ test("a short no after a few other words is an opt-out, and needs no person", ()
     assert.equal(rawKind(mail({ text })), "reply", text);
 });
 
+test("a question about stored data is told apart from what a customer asks", () => {
+  for (const text of [
+    "Welche Daten haben Sie über mich gespeichert?",
+    "Was haben Sie über mich gespeichert?",
+    "Bitte teilen Sie mir mit, welche Daten Sie über mich speichern.",
+    "What do you know about me?",
+    "What do you hold about me? Please send me my personal data (GDPR)",
+    "Under the GDPR, tell me where you got my details.",
+    "Send me everything you have stored about me.",
+    "Please delete everything you hold on me.",
+    "Please restrict the use of my data.",
+    "Quelles informations avez-vous sur moi ?",
+    "D'où tenez-vous mon adresse ?",
+    "¿Qué datos tienen sobre mí?",
+    "¿De dónde sacaron mi correo?",
+    "Quali informazioni avete su di me?",
+    "Che dati avete su di me?",
+    "Welke gegevens hebben jullie van mij?",
+    "Can I see what you have on file about me?",
+    "Who gave you my address?",
+    "Ich möchte wissen, was Sie über mich gespeichert haben.",
+    "Je voudrais savoir ce que vous avez sur moi.",
+    "Hiermit verlange ich die Einschränkung der Verarbeitung.",
+  ]) {
+    assert.equal(needsPerson(mail({ text })), "data", text);
+    // The law's month runs whatever a ticket system writes above it.
+    const auto = mail({
+      subject: "Automatic reply: Question",
+      text,
+      headers: { "auto-submitted": "auto-replied" },
+    });
+    assert.equal(isDoubtfulAuto(auto), true, text);
+  }
+  for (const text of [
+    "What information do you need from me?",
+    "What do you know about our industry?",
+    "Everything you have about the project, please.",
+    "Welche Daten brauchen Sie von uns?",
+    "Was haben Sie für uns gefunden?",
+    "Bitte schreiben Sie mir, was Sie von mir brauchen.",
+    "Tell me what you have for us.",
+    "Quelles informations souhaitez-vous de nous ?",
+    "I am out of office until 4 January.",
+  ])
+    assert.equal(needsPerson(mail({ text })), null, text);
+});
+
 test("an opt-out that is limited, or is about something else, is read by a person and can be corrected", () => {
   for (const text of [
     "Please do not contact me before Monday.",
@@ -663,6 +774,17 @@ test("an opt-out that is limited, or is about something else, is read by a perso
     "Bitte schreiben Sie mir nicht vor Montag.",
     "Kontaktieren Sie mich bitte nicht telefonisch.",
     "Ne me contactez pas avant lundi.",
+    // Whatever a plain no is not made of may limit it.
+    "Do not contact me for the next three months.",
+    "Do not contact me about this role.",
+    "Do not contact me yet.",
+    "Do not contact us in Q1.",
+    "Don't contact me so often.",
+    "Do not send me any more profiles of juniors.",
+    "Take us off your list for two weeks.",
+    "Bitte kontaktieren Sie mich nicht im Urlaub.",
+    "No me escriban en verano.",
+    "Ne me contactez plus à ce sujet.",
   ]) {
     const m = mail({ text });
     assert.equal(rawKind(m), "unsubscribe", text);
@@ -672,6 +794,9 @@ test("an opt-out that is limited, or is about something else, is read by a perso
   for (const text of [
     "Please remove us from all your lists now.",
     "Please do not contact us by phone or email again.",
+    "Do not contact us again in any way.",
+    "Never contact me by phone or email again.",
+    "Remove me from your list immediately.",
     "Take me off this email chain.",
     "Remove me from future mailings.",
     "Delete my contact details from your records please",
@@ -712,6 +837,8 @@ test("an opt-out speaks for whom it names when it is about them, not when it onl
     assert.ok(namedIn(mail({ text })).domains.includes("acme.example"), text);
   }
   for (const text of [
+    "No more emails to answer by hand - ask acme.example how.",
+    "Stop sending invoices to acme.example by hand.",
     "Stop spam in your inbox! Our filter is trusted by acme.example.",
     "Stop emailing leads by hand. Teams like acme.example use our tool. Book a demo.",
     "Unsubscribe rates down 40% at acme.example. Want to know how?",
@@ -720,31 +847,15 @@ test("an opt-out speaks for whom it names when it is about them, not when it onl
     "No more messages from angry customers, says acme.example.",
   ])
     assert.equal(speaksForNamed(mail({ text })), false, text);
+});
 
-  const about = (text: string) => refusesFor(mail({ text }), ["info@acme.example"]);
-  for (const text of [
-    "Do not use info@acme.example any more.",
-    "Your emails to info@acme.example are unwanted.",
-    "Merci de supprimer l'adresse suivante de votre liste : info@acme.example",
-    // The request stands in the sentence beside the address.
-    "info@acme.example is my old address. Please remove it.",
-    "Hi, you have info@acme.example on your list. Please take it off.",
-    "Wir bekommen an info@acme.example ständig Ihre Mails. Bitte aufhören.",
-    "N'envoyez plus rien à info@acme.example",
-    "Je souhaite que info@acme.example soit retiré de votre liste.",
-    "info@acme.example no quiere recibir más correos",
-    "info@acme.example non vuole più ricevere email",
-    "Wilt u info@acme.example van de mailinglijst halen?",
-  ])
-    assert.equal(about(text), true, text);
-  for (const text of [
-    "Do you know info@acme.example? We never got an answer.",
-    "Write to info@acme.example.",
-    "If you want no more mail at info@acme.example, reply to me.",
-    "I retired from the board. My address is info@acme.example, it is quite new.",
-    "I met info@acme.example at a fair. Are you hiring? I had to stop my last contract in May.",
-  ])
-    assert.equal(about(text), false, text);
+test("an address counts as named in a signature and in the form that hides it, not in a quote", () => {
+  const text =
+    "Please stop.\n\nWrite to desk[at]other.example\n-- \nTest Person\ninfo (at) acme (dot) example\n\nOn Wed, 23 Dec 2026, Sender <a@b.example> wrote:\n> you@quoted.example";
+  assert.deepEqual(namedIn(mail({ subject: "", text })).addresses, [
+    "desk@other.example",
+    "info@acme.example",
+  ]);
 });
 
 test("the words strangers use to refuse are for a person", () => {

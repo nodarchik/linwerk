@@ -43,8 +43,8 @@ const ORDINARY = new Set(
 
 /** Names that are words as well, but say who is meant when they have a capital: "the bill price", "miles long". */
 const EVERYDAY = new Set(
-  `art beach bill chase cherry chip cliff crisp dusty fair frank miles pat peg penny rob rusty sandy skip sky
-   stock`.split(/\s+/),
+  `art beach bill chase cherry chip cliff crisp dusty ernst fair frank jack lang miles pat peg penny rob rusty sandy
+   skip sky stock winter winters`.split(/\s+/),
 );
 
 /** A word of a name that cannot be told from another word in a text about more than this person: "Li", "May", "Price". */
@@ -61,6 +61,30 @@ const wordsOf = (name: string | null) =>
   (name?.match(/[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N}'’‘ʼ`´.\u2010\u2011-]*/gu) ?? [])
     .map((w) => w.replace(/[.'’‘ʼ`´\u2010\u2011-]+$/, ""))
     .filter((w) => w && !HONORIFIC.test(w));
+
+/** Letters that are no letter with an accent, so that taking the accents off leaves them, and how they are typed. */
+const OTHER_LETTERS: Record<string, string[]> = {
+  ł: ["l"],
+  ø: ["o", "oe"],
+  æ: ["ae"],
+  œ: ["oe"],
+  å: ["a", "aa"],
+  đ: ["d"],
+  ð: ["d"],
+  þ: ["th"],
+  ı: ["i"],
+};
+
+/** A word of a name with such letters typed in the way that has the number `i` for each of them. */
+const typed = (word: string, i: number) =>
+  word.replace(/[łøæœåđðþı]/gi, (c) => {
+    const to = OTHER_LETTERS[c.toLowerCase()] ?? [c];
+    const two = to[Math.min(i, to.length - 1)];
+    return c === c.toLowerCase() ? two : two[0].toUpperCase() + two.slice(1);
+  });
+
+/** The small words of last names, which are written "van der Berg" and "Van Der Berg" for the same person. */
+const PARTICLE = /^(?:v[ao]n|de[lnmrs]?|di|da|dos|du|la|le|te[nr]?|zu[mr]?|el|al|bin|ben|af|av)$/i;
 
 /** A word of a name in all its spellings: as it is, without accents, and with the German letters written out. */
 function ways(word: string): string[] {
@@ -80,6 +104,8 @@ function ways(word: string): string[] {
       sharp.normalize("NFD"),
       plain(nfc),
       plain(spelled),
+      plain(typed(spelled, 0)),
+      plain(typed(spelled, 1)),
     ]),
   ];
 }
@@ -192,7 +218,12 @@ function tracesOf(p: Person): Traces {
     // count only as they are written, or in capitals, and in separate words.
     const ordinary = full.every(isAmbiguous);
     const strict = ordinary || letters([first, last]) < 8;
-    const exact = (w: string) => wordPattern([...new Set([...ways(w), ...ways(w.toUpperCase())])]);
+    const exact = (w: string) => {
+      const small = PARTICLE.test(w)
+        ? [w.toLowerCase(), w[0].toUpperCase() + w.slice(1).toLowerCase()]
+        : [];
+      return wordPattern([...new Set([...ways(w), ...ways(w.toUpperCase()), ...small])]);
+    };
     // Two words that both stand in ordinary texts, though not in this order with capitals.
     const everyday = full.every((w) => isAmbiguous(w) || EVERYDAY.has(w.toLowerCase()));
     const seen = new Set<string>();

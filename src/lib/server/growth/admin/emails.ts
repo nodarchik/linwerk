@@ -268,6 +268,9 @@ export function frame(item: EmailItem, settings: Settings) {
       item.company ?? { country: null },
       `${base}/unsubscribe?t=…`,
       item.email.kind,
+      item.email.kind === "reply" &&
+        !!item.email.to_addr &&
+        normalizeEmail(item.email.to_addr) !== normalizeEmail(item.contact?.email ?? ""),
     ),
   };
 }

@@ -375,10 +375,25 @@ test("an address or a domain can be added by hand, and a manual entry removed", 
     admin.addSuppression("shop.rival.com", "", "ours"),
     refusal(/covered by .*rival/),
   );
-  await assert.rejects(
-    admin.addSuppression("co.uk", "", "ours"),
-    refusal(/shared by many companies/),
-  );
+  // One entry would silence everybody at a mail provider, a hosting service or under a registry's ending.
+  for (const shared of [
+    "co.uk",
+    "ltd.uk",
+    "or.jp",
+    "k12.ca.us",
+    "uk.com",
+    "gmail.com",
+    "github.io",
+  ])
+    await assert.rejects(
+      admin.addSuppression(shared, "", "asked"),
+      refusal(/shared by many companies/),
+      shared,
+    );
+  const hosted = await company("Hosted", { domain: "myshopify.com" });
+  await assert.rejects(admin.blockCompany(hosted.id, "asked"), refusal(/shared by many companies/));
+  for (const own of ["somebody.github.io", "alpha.co.uk"])
+    assert.match(await admin.addSuppression(own, "", "ours"), /added to the list/);
   await assert.rejects(
     admin.addSuppression("not a domain", "", "ours"),
     refusal(/not an email address/),
@@ -671,6 +686,17 @@ test("outreach to a company is stopped by hand and lifted by whoever has seen wh
   assert.equal((await crm.getCompany(c.id))!.outreach_stopped_at, null);
   assert.equal(await crm.isSuppressed("bob@acme.com"), "unsubscribed", "his no still counts");
   await assert.rejects(admin.resumeOutreach(c.id, seen), refusal(/not stopped any more/));
+});
+
+test("lifting the stop on a company whose domain is listed does not say it may be written to", async () => {
+  const c = await company("Acme", { country: "US", fit_score: 80, stage: "contacted" });
+  await admin.blockCompany(c.id, "asked");
+  const { company: now, objectors } = (await admin.companyDetail(c.id))!;
+  assert.ok(now.outreach_stopped_at, "a no of theirs stops the record as well as listing it");
+  assert.equal(
+    await admin.resumeOutreach(c.id, admin.stopKey(now, objectors)),
+    "The stop on Acme is lifted. acme.com is still on the do-not-contact list, so nothing is sent there",
+  );
 });
 
 test("a person's details are erased on request, and nothing about it names them", async () => {
@@ -1002,8 +1028,44 @@ test("the import says what it leaves out, as its question did", async () => {
   assert.ok(said.startsWith(`Starter list: ${take} added, 0 updated`), said);
   assert.match(
     said,
-    new RegExp(`${admin.closedCount(closed)} left out .*United States ${closed.US}`),
+    new RegExp(`${admin.tallyCount(closed)} left out .*United States ${closed.US}`),
   );
+});
+
+test("the import leaves out a switched-off segment and says so by its name", async () => {
+  const { starterPreview } = await import("@/lib/server/growth/seed");
+  const { segments } = await settings.getSettings();
+  const switched = (enabled: boolean) =>
+    settings.saveSettings({
+      segments: segments.map((s) => ({
+        ...s,
+        enabled: s.key === "midmarket-modernisation" || s.key === "ai-product" ? enabled : true,
+      })),
+    });
+  await switched(false);
+  const { take, segmentsOff } = await starterPreview(await settings.getSettings());
+  const [mid, ai] = ["midmarket-modernisation", "ai-product"].map(
+    (key) => segments.find((s) => s.key === key)!.name,
+  );
+  assert.ok(segmentsOff[mid] > 0 && segmentsOff[ai] > 0);
+  const out = segmentsOff[mid] + segmentsOff[ai];
+  assert.equal(admin.tallyCount(segmentsOff), out);
+  const said = await admin.importStarter();
+  assert.ok(said.startsWith(`Starter list: ${take} added, 0 updated`), said);
+  assert.ok(
+    said.endsWith(
+      `; ${out} left out because their segment is switched off (${admin.segmentList(segmentsOff)})`,
+    ),
+    said,
+  );
+  assert.ok(
+    said.includes(`${mid} ${segmentsOff[mid]}`) && said.includes(`${ai} ${segmentsOff[ai]}`),
+  );
+
+  await switched(true);
+  const again = await admin.importStarter();
+  assert.ok(again.startsWith(`Starter list: ${out} added, ${take} updated`), again);
+  assert.doesNotMatch(again, /segment/);
 });
 
 test("the starter list and demo data refuse to mix", async () => {

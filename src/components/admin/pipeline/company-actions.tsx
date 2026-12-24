@@ -201,7 +201,16 @@ export function NotAFitButton({ company }: { company: StageCompany }) {
 }
 
 /** Lifts a stop on outreach. It names whoever objected, because lifting it is what lets us write to their colleagues. */
-export function ResumeButton({ company, objectors }: { company: Company; objectors: Objector[] }) {
+export function ResumeButton({
+  company,
+  objectors,
+  listed,
+}: {
+  company: Company;
+  objectors: Objector[];
+  /** The do-not-contact entry that covers the company's domain, which lifting the stop leaves in place. */
+  listed: string | null;
+}) {
   const names = (asked: boolean) =>
     objectors
       .filter((o) => o.asked === asked)
@@ -220,10 +229,16 @@ export function ResumeButton({ company, objectors }: { company: Company; objecto
         </>
       }
       confirm={{
-        title: `Write to ${company.name} again?`,
+        title: listed ? `Lift the stop on ${company.name}?` : `Write to ${company.name} again?`,
         description: (
           <div className="flex flex-col gap-2 wrap-anywhere">
-            {asked && (
+            {listed && (
+              <p className="font-medium text-warning">
+                {listed} is on the do-not-contact list, so nothing is sent there, with or without
+                this stop.
+              </p>
+            )}
+            {asked && !listed && (
               <p className="font-medium text-warning">
                 {asked} asked not to be contacted. Lifting the stop lets the system write to their
                 colleagues, who may see that as ignoring a no.

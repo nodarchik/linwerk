@@ -126,6 +126,95 @@ test("a provider that lets a few out a day, in words nobody knows, does not use 
   assert.equal(approved, 12 - failed);
 });
 
+test("an email that failed once for a reason of its own does not pay for a suspended mailbox", async () => {
+  for (const [words, command, last] of [
+    ["554 5.7.1 Outgoing mail from this account is suspended", "DATA", 72],
+    ["550 5.4.5 Daily sending limit exceeded", "RCPT TO", 72],
+    // Words that say nothing: the only one that is refused is given up after a day, but the mailbox rests first.
+    ["421 4.3.2 Service not available", "RCPT TO", 20],
+  ] as const) {
+    await clearMailTables();
+    const e = await draft(await person());
+    const start = Date.now();
+    const run = async (hours: number, transport: Transport) => {
+      await allDue();
+      await sendDue(settings(), {
+        transport,
+        mailboxes: [A],
+        now: new Date(start + hours * 60 * MINUTE),
+      });
+    };
+    await run(0, fake(() => refusal("450 4.7.1 Greylisted, try later", "RCPT TO")).transport);
+    assert.deepEqual(await mailboxTrouble(), [], "greylisting is about this email");
+    for (let hours = 1; hours <= last; hours += 3)
+      await run(hours, fake(() => refusal(words, command)).transport);
+    assert.equal((await email(e)).status, "approved", words);
+    assert.equal((await mailboxTrouble()).length, 1, "the owners hear of it");
+    await run(80, fake().transport);
+    assert.equal((await email(e)).status, "sent", words);
+  }
+});
+
+test("emails that are refused every time are given up in the end, one a day", async () => {
+  const start = Date.now();
+  const tries = async (from: number, to: number) => {
+    const t = fake(() => refusal("451 4.3.0 Temporary lookup failure"));
+    for (let hours = from; hours < to; hours += 2) {
+      await allDue();
+      await sendDue(settings(), {
+        transport: t.transport,
+        mailboxes: [A],
+        now: new Date(start + hours * 60 * MINUTE),
+      });
+    }
+  };
+  // Two of them, and a person withdraws one: the other has nobody left to be compared with.
+  const [first, second] = [await draft(await person()), await draft(await person())];
+  await tries(0, 48);
+  assert.deepEqual(await statuses(), { approved: 2 }, "it may be the mailbox");
+  await emails.rejectEmail(first.id, "not this one");
+  await tries(48, 72);
+  assert.equal((await email(second)).status, "failed");
+
+  // Three that nobody touches: after a week one a day, because the mailbox has sent nothing.
+  await clearMailTables();
+  for (let i = 0; i < 3; i += 1) await draft(await person());
+  await tries(0, 7 * 24);
+  assert.deepEqual(await statuses(), { approved: 3 });
+  await tries(7 * 24, 7 * 24 + 20);
+  assert.deepEqual(await statuses(), { approved: 2, failed: 1 });
+  await tries(7 * 24 + 20, 11 * 24);
+  assert.deepEqual(await statuses(), { failed: 3 });
+});
+
+test("a mailbox whose emails are refused is not well because it knows an address that does not exist", async () => {
+  await draft(await person());
+  const start = Date.now();
+  const run = async (hours: number, transport: Transport) => {
+    await allDue();
+    await sendDue(settings(), {
+      transport,
+      mailboxes: [A],
+      now: new Date(start + hours * 60 * MINUTE),
+    });
+  };
+  const nobody = fake(() => refusal("550 5.1.1 No such user", "RCPT TO")).transport;
+  await run(0, fake(() => refusal("554 5.7.1 Your account is suspended")).transport);
+  assert.equal((await mailboxTrouble())[0].kind, "sending");
+  await run(1, nobody);
+  assert.deepEqual(await statuses(), { bounced: 1 });
+  assert.equal((await mailboxTrouble()).length, 1);
+  // After a failed sign-in the same answer shows that it works again.
+  await clearMailTables();
+  await draft(await person());
+  await run(0, async () => {
+    throw Object.assign(new Error("connect ETIMEDOUT"), { code: "ECONNECTION", command: "CONN" });
+  });
+  assert.equal((await mailboxTrouble())[0].kind, "sign-in");
+  await run(1, nobody);
+  assert.deepEqual(await mailboxTrouble(), []);
+});
+
 test("an email that is refused at two mailboxes in turn does not make both of them rest", async () => {
   const stuck = await draft(await person());
   const t = fake((mail) => (mail.to === stuck.to_addr ? refusal("451 4.3.0 try later") : null));

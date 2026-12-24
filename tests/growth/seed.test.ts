@@ -108,10 +108,21 @@ test("of the starter list only companies that can be written to are taken, as th
   assert.ok(sum(closed) > 0 && closed.SA > 0 && closed.DE > 0);
 
   const preview = await starterPreview(settings);
-  assert.deepEqual(preview, { take: file.length - sum(closed), known: 0, closed });
+  assert.deepEqual(preview, {
+    take: file.length - sum(closed),
+    known: 0,
+    closed,
+    segmentsOff: {},
+  });
   const result = await importStarterProspects(undefined, settings);
   assert.equal(result.skipped, 0, "a record in the file is invalid or listed twice");
-  assert.deepEqual(result, { added: preview.take, updated: 0, skipped: 0, closed });
+  assert.deepEqual(result, {
+    added: preview.take,
+    updated: 0,
+    skipped: 0,
+    closed,
+    segmentsOff: {},
+  });
   for (const c of await crm.companiesToEnrich(100))
     assert.ok(usableChannel(c.country, settings), `${c.name} in ${c.country}`);
 
@@ -123,15 +134,123 @@ test("of the starter list only companies that can be written to are taken, as th
   const german = file.find((r) => r.country === "DE")!;
   await crm.suppress("domain", german.domain, "manual");
   const again = await starterPreview(everyone);
-  assert.deepEqual(again, { take: sum(closed) - 1, known: preview.take, closed: {} });
+  assert.deepEqual(again, {
+    take: sum(closed) - 1,
+    known: preview.take,
+    closed: {},
+    segmentsOff: {},
+  });
   assert.deepEqual(await importStarterProspects(undefined, everyone), {
     added: again.take,
     updated: preview.take,
     skipped: 1,
     closed: {},
+    segmentsOff: {},
   });
   const noUs = await starterPreview(await settingsWith({ regions: { US: false } }));
   assert.equal(noUs.known, file.length - 1, "what is on record is not counted as closed");
+});
+
+/** The shipped segments, with those named switched off. */
+async function segmentsWithout(...off: string[]) {
+  const { DEFAULT_SEGMENTS } = await import("@/lib/growth/settings");
+  return DEFAULT_SEGMENTS.map((s) => ({ ...s, enabled: !off.includes(s.key) }));
+}
+
+const nameOfSegment = async (key: string) =>
+  (await import("@/lib/growth/settings")).DEFAULT_SEGMENTS.find((s) => s.key === key)!.name;
+
+/** How many of the records fall to each value of `of`. */
+function tally<T>(records: T[], of: (record: T) => string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of records) out[of(r)] = (out[of(r)] ?? 0) + 1;
+  return out;
+}
+
+test("a segment that is switched off keeps its companies out until it is switched on", async () => {
+  await wipe();
+  const { usableChannel } = await import("@/lib/growth/compliance");
+  const { importStarterProspects, starterPreview } = await seed();
+  const { q } = await db();
+  const file = await starterFile();
+  // The plan's first import: the two segments that are live, and only the US.
+  const off = ["midmarket-modernisation", "ai-product", "gulf-digital"];
+  const usOnly = { regions: { EU: false, UK: false, MENA: false } };
+  const before = await settingsWith({ ...usOnly, segments: await segmentsWithout(...off) });
+  const open = file.filter((r) => usableChannel(r.country, before));
+  const taken = open.filter((r) => !off.includes(r.segment));
+  const held = open.filter((r) => off.includes(r.segment));
+  assert.ok(taken.length > 0 && held.length > 0);
+  const names = new Map(
+    await Promise.all(off.map(async (k) => [k, await nameOfSegment(k)] as const)),
+  );
+  const segmentsOff = tally(held, (r) => names.get(r.segment)!);
+  // A closed country is counted as closed whatever the segment: switching the segment on would not bring it.
+  const closed = tally(
+    file.filter((r) => !usableChannel(r.country, before)),
+    (r) => r.country,
+  );
+
+  assert.deepEqual(await starterPreview(before), {
+    take: taken.length,
+    known: 0,
+    closed,
+    segmentsOff,
+  });
+  assert.deepEqual(await importStarterProspects(undefined, before), {
+    added: taken.length,
+    updated: 0,
+    skipped: 0,
+    closed,
+    segmentsOff,
+  });
+  const onRecord = async () =>
+    (await q<{ domain: string }>("select domain from growth.companies order by domain")).map(
+      (c) => c.domain,
+    );
+  assert.deepEqual(await onRecord(), taken.map((r) => r.domain).sort());
+
+  // Switched on, a second run takes what was held back, and leaves the rest as it was.
+  const after = await settingsWith({ ...usOnly, segments: await segmentsWithout() });
+  assert.deepEqual(await starterPreview(after), {
+    take: held.length,
+    known: taken.length,
+    closed,
+    segmentsOff: {},
+  });
+  assert.deepEqual(await importStarterProspects(undefined, after), {
+    added: held.length,
+    updated: taken.length,
+    skipped: 0,
+    closed,
+    segmentsOff: {},
+  });
+  assert.deepEqual(await onRecord(), open.map((r) => r.domain).sort());
+
+  // What is on record already stays there, and is not counted, when its segment is switched off later.
+  const later = await starterPreview(before);
+  assert.deepEqual([later.take, later.known, later.segmentsOff], [0, open.length, {}]);
+});
+
+test("for the import a segment counts by its switch, as for a first email, not by its regions", async () => {
+  await wipe();
+  const { importStarterProspects } = await seed();
+  // The agencies' segment lists no Gulf region: that says where the scout searches. An agency in the UAE that is on
+  // record is written to as long as the segment is on, so the import takes it.
+  const list = [record("agency.example", { country: "AE", segment: "agency-overflow" })];
+  const on = await settingsWith({ regions: { EU: false, UK: false, US: false } });
+  assert.equal((await importStarterProspects(list, on)).added, 1);
+
+  await wipe();
+  const off = await settingsWith({ segments: await segmentsWithout("agency-overflow") });
+  assert.deepEqual(await importStarterProspects(list, off), {
+    added: 0,
+    updated: 0,
+    skipped: 0,
+    closed: {},
+    segmentsOff: { [await nameOfSegment("agency-overflow")]: 1 },
+  });
+  assert.equal(await count("growth.companies"), 0);
 });
 
 test("the starter list names no person, in its texts or its links", async () => {
@@ -198,7 +317,7 @@ test("import saves unscored companies and skips invalid, repeated and suppressed
     { name: "No domain" },
     "not even an object",
   ]);
-  assert.deepEqual(result, { added: 2, updated: 0, skipped: 11, closed: {} });
+  assert.deepEqual(result, { added: 2, updated: 0, skipped: 11, closed: {}, segmentsOff: {} });
 
   const saved = await crm.companiesToEnrich(20);
   assert.deepEqual(saved.map((c) => c.domain).sort(), ["one.example", "two.example"]);
@@ -227,6 +346,7 @@ test("importing again updates what is still unresearched and leaves researched c
     updated: 0,
     skipped: 0,
     closed: {},
+    segmentsOff: {},
   });
 
   // The scout researches one of them.
@@ -242,6 +362,7 @@ test("importing again updates what is still unresearched and leaves researched c
     updated: 1,
     skipped: 1,
     closed: {},
+    segmentsOff: {},
   });
   assert.equal(await count("growth.companies"), 2);
   const [researched] = await crm.listCompanies({ search: "two.example" });
@@ -263,6 +384,7 @@ test("the starter list brings no other record of a company that was stopped", as
     updated: 0,
     skipped: 3,
     closed: {},
+    segmentsOff: {},
   });
   assert.equal(await count("growth.companies where domain = 'us.acme.example'"), 1);
   await crm.clearCompanyStop(company.id);

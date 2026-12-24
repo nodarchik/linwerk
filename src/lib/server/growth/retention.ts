@@ -149,6 +149,28 @@ const lockEmails = (db: PoolClient, contactIds: number[]) =>
   ]);
 
 /**
+ * A transaction that erases somebody. It first locks the person and then the rows that name them, among which are their
+ * colleagues': two people of one company erased at the same moment would each wait for the other, and Postgres would
+ * end one of them. So one erasure goes after the other. Another kind of work can still meet it the same way, such as
+ * the stop of a whole company; nothing has been changed then, and it is tried again.
+ */
+async function erasing<T>(work: (db: PoolClient) => Promise<T>): Promise<T> {
+  for (let left = 3; ; left -= 1) {
+    try {
+      return await tx(
+        async (db) => {
+          await db.query("select pg_advisory_xact_lock(hashtext('linwerk.growth.erase'))");
+          return work(db);
+        },
+        { timeoutMs: LONG_TIMEOUT_MS },
+      );
+    } catch (err) {
+      if (!left || (err as { code?: string }).code !== "40P01") throw err;
+    }
+  }
+}
+
+/**
  * Erases the personal details of people whose retention period is over, and says whether it got through all of them.
  * The row stays, marked and in a status no queue reads, so counts and history hold.
  */
@@ -156,21 +178,18 @@ async function eraseDue(limits: CutOffs, now: Date, until: number) {
   const params = [limits.neverContacted, limits.noResponse, limits.answered, now];
   const counts = { neverContacted: 0, noResponse: 0, answered: 0 };
   for (let after = 0; ;) {
-    const { seen, due } = await tx(
-      async (db) => {
-        const { rows: seen } = await db.query<Due>(
-          `${DUE} and k.id > $5 order by k.id limit ${PEOPLE_AT_ONCE} for update of k skip locked`,
-          [...params, after],
-        );
-        const ids = seen.filter((k) => !isSharedMailbox(k)).map((k) => k.id);
-        if (!ids.length) return { seen, due: [] };
-        await lockEmails(db, ids);
-        const { rows: due } = await db.query<Due>(`${DUE} and k.id = any($5)`, [...params, ids]);
-        await erasePeople(db, due, now);
-        return { seen, due };
-      },
-      { timeoutMs: LONG_TIMEOUT_MS },
-    );
+    const { seen, due } = await erasing(async (db) => {
+      const { rows: seen } = await db.query<Due>(
+        `${DUE} and k.id > $5 order by k.id limit ${PEOPLE_AT_ONCE} for update of k skip locked`,
+        [...params, after],
+      );
+      const ids = seen.filter((k) => !isSharedMailbox(k)).map((k) => k.id);
+      if (!ids.length) return { seen, due: [] };
+      await lockEmails(db, ids);
+      const { rows: due } = await db.query<Due>(`${DUE} and k.id = any($5)`, [...params, ids]);
+      await erasePeople(db, due, now);
+      return { seen, due };
+    });
     for (const { why } of due) counts[why] += 1;
     if (seen.length < PEOPLE_AT_ONCE) return { counts, finished: true };
     if (Date.now() >= until) return { counts, finished: false };
@@ -274,6 +293,24 @@ async function clearRecords(limits: CutOffs, until: number): Promise<boolean> {
       [limits.answered, limits.noResponse],
     ],
     [
+      // One that went to the shared address itself can greet whoever wrote from there by name. The address is the
+      // company's and stays.
+      `update growth.emails set subject = '', original_subject = null, body_text = '', original_body = null,
+         approved_body = null, guard = null,
+         settled_at = case when status = 'failed' then coalesce(settled_at, now()) else settled_at end
+       where id in ${pick(
+         "emails",
+         `direction = 'out' and kind = 'reply'
+            and status in ('sent', 'bounced', 'failed', 'cancelled', 'rejected', 'blocked')
+            and coalesce(sent_at, created_at) < case
+              when ${objected("to_addr")} then $2::timestamptz else $1::timestamptz end
+            and ${AT_SHARED_MAILBOX}
+            and (body_text <> '' or subject <> '' or guard is not null
+              or coalesce(original_subject, original_body, approved_body) is not null)`,
+       )}`,
+      [limits.answered, limits.noResponse],
+    ],
+    [
       // An agent can be writing to a person while they are erased, and stores its text afterwards.
       `update growth.emails set ${EMPTY_EMAIL}
        where status <> 'sending' and id in ${pick(
@@ -340,8 +377,10 @@ async function clearRecords(limits: CutOffs, until: number): Promise<boolean> {
       [old],
     ],
     [
-      // The reports may name people who have no record of their own, whom no erasure reaches. The figures stay.
-      `update growth.reports set body_md = $2, question = null
+      // The reports may name people who have no record of their own, whom no erasure reaches. The figures stay. The
+      // title of an answer is the beginning of the question, that of a morning report is its date.
+      `update growth.reports set body_md = $2, question = null,
+         title = case when kind = 'ask' then 'Answered question' else title end
        where id in ${pick("reports", "created_at < $1 and (body_md <> $2 or question is not null)")}`,
       [limits.answered, REPORT_GONE],
     ],
@@ -401,32 +440,29 @@ export async function erasePerson(
   }
   if (o.suppress) await companyOptOut(contact, "asked to be erased");
 
-  const outcome = await tx(
-    async (db): Promise<{ erased: boolean; why?: string }> => {
-      const { rows } = await db.query<Person>(
-        `select ${PERSON} from growth.contacts k join growth.companies c on c.id = k.company_id
+  const outcome = await erasing(async (db): Promise<{ erased: boolean; why?: string }> => {
+    const { rows } = await db.query<Person>(
+      `select ${PERSON} from growth.contacts k join growth.companies c on c.id = k.company_id
          where k.id = $1 and k.purged_at is null for update of k`,
-        [contactId],
-      );
-      if (!rows.length) {
-        return { erased: false, why: "The details of this person were erased already." };
-      }
-      await lockEmails(db, [contactId]);
-      const { rows: going } = await db.query(
-        `select 1 from growth.emails where contact_id = $1 and status = 'sending' limit 1`,
-        [contactId],
-      );
-      if (going.length) {
-        return {
-          erased: false,
-          why: "An email to this person is being sent right now. Try again in a few minutes.",
-        };
-      }
-      await erasePeople(db, rows, new Date());
-      return { erased: true };
-    },
-    { timeoutMs: LONG_TIMEOUT_MS },
-  );
+      [contactId],
+    );
+    if (!rows.length) {
+      return { erased: false, why: "The details of this person were erased already." };
+    }
+    await lockEmails(db, [contactId]);
+    const { rows: going } = await db.query(
+      `select 1 from growth.emails where contact_id = $1 and status = 'sending' limit 1`,
+      [contactId],
+    );
+    if (going.length) {
+      return {
+        erased: false,
+        why: "An email to this person is being sent right now. Try again in a few minutes.",
+      };
+    }
+    await erasePeople(db, rows, new Date());
+    return { erased: true };
+  });
   if (outcome.erased) {
     await logEvent("contacts.purged", "Erased the details of one person, as a person asked for", {
       refType: "contact",

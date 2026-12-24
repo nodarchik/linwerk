@@ -9,7 +9,7 @@ import type { PanelAction } from "@/lib/admin/action-state";
 
 const SUGGESTIONS = [
   "What needs me today?",
-  "How many replies did we get from Germany this month?",
+  "How did our emails to the United States do this month?",
   "Which segment answers best?",
   "What did the agents cost this week?",
 ];

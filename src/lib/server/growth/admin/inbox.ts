@@ -3,7 +3,7 @@ import type { PoolClient } from "pg";
 import { mailFailure } from "@/lib/admin/failure";
 import { plural, shortDate } from "@/lib/admin/format";
 import type { View } from "@/lib/admin/view";
-import { needsPerson, onlyOptsOut, type RawMail } from "@/lib/growth/inbound";
+import { namedIn, needsPerson, onlyOptsOut, type RawMail } from "@/lib/growth/inbound";
 import type {
   CompanyStage,
   Contact,
@@ -20,6 +20,7 @@ import { stopAddress, stopCompany, stopContact } from "../mail/unsubscribe";
 import {
   advanceCompanyStage,
   domainCovered,
+  emailDomain,
   getCompany,
   getContact,
   isSuppressed,
@@ -1144,6 +1145,18 @@ const addressesOf = (email: Email, contact: Contact) => [
 ];
 
 /**
+ * Whether an opt-out came from somebody we cannot place, who answered none of our emails and named this person or the
+ * company in their words (matchNamed in mail/inbound.ts).
+ */
+function namedByAnother(email: Email, contact: Contact, raw: RawMail): boolean {
+  const [address, from] = [contact.email, email.from_addr].map((a) => normalizeEmail(a ?? ""));
+  if (email.in_reply_to || !address || from === address) return false;
+  const domain = emailDomain(address);
+  const { addresses, domains } = namedIn(raw);
+  return emailDomain(from) !== domain && (addresses.includes(address) || domains.includes(domain));
+}
+
+/**
  * Why an opt-out stands, or null when it rests on nothing but how this one message was read, by the inbox agent or by
  * the rule that looks for the words of an opt-out. The rule obeys in doubt, so "Don't send me a deck, call me" stops
  * somebody who is interested. Everything else is a real one or may be: a message that says nothing but that, a click
@@ -1166,7 +1179,8 @@ async function optOutProblem(email: Email, contact: Contact): Promise<string | n
     headers: {},
     date: email.received_at ?? email.created_at,
   };
-  if (onlyOptsOut(raw)) return "their own words ask for it";
+  // The words of somebody else, who only named them, can be an advertisement whatever they say.
+  if (onlyOptsOut(raw) && !namedByAnother(email, contact, raw)) return "their own words ask for it";
   if (needsPerson(raw) === "data") return "their message is about their data or a complaint";
   const seen = await one<{
     stops: number;

@@ -18,6 +18,8 @@ export async function resetDatabase() {
   const pool = new Pool({ connectionString: TEST_DB, max: 1 });
   try {
     await pool.query("drop schema if exists growth cascade");
+    // The website's own table: the messages another file left in it wait for a person too.
+    await pool.query("drop table if exists contact_messages");
   } finally {
     await pool.end();
   }

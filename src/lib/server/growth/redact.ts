@@ -58,6 +58,17 @@ const clean = (text: string, secrets: string[]) =>
  */
 export const redact = (text: string): string => clean(text, secretValues());
 
+/**
+ * What an error says. The one for a host with several addresses, none of which answered, has no words of its own: it
+ * holds the errors of the single tries.
+ */
+export function messageOf(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  if (err.message) return err.message;
+  const [first] = err instanceof AggregateError ? err.errors : [];
+  return (first && messageOf(first)) || (err as { code?: string }).code || err.name;
+}
+
 /** What Postgres refuses in text and jsonb: a NUL, and half of a character that takes two units. */
 const storable = (text: string) => text.replaceAll("\0", "").toWellFormed();
 

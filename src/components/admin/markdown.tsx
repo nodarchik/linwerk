@@ -1,6 +1,12 @@
 import { Fragment, type ReactNode } from "react";
 import { linkTarget } from "@/lib/admin/link-target";
-import { parseMarkdown, type Block, type Inline } from "@/lib/growth/markdown";
+import {
+  headingId,
+  parseMarkdown,
+  plainText,
+  type Block,
+  type Inline,
+} from "@/lib/growth/markdown";
 import { cn } from "@/lib/utils";
 import { ExternalLink, TextLink } from "./text-link";
 
@@ -44,13 +50,22 @@ function inline(parts: Inline[]): ReactNode {
 }
 
 /** `levels`: the heading levels the text uses, highest first. A model may start with any of them. */
-function block(b: Block, key: number, levels: number[]): ReactNode {
+function block(b: Block, key: number, levels: number[], anchors: boolean): ReactNode {
   switch (b.t) {
     case "h": {
       // The page has its h1 and the box its h2, so the highest level used here is an h3, and none is skipped.
       const Tag = (["h3", "h4", "h5"] as const)[levels.indexOf(b.level)];
       return (
-        <Tag key={key} className={cn("font-semibold", b.level === 1 ? "text-base" : "text-sm")}>
+        <Tag
+          key={key}
+          // The header of the panel stays in place and would cover a heading that was jumped to.
+          {...(anchors && { id: headingId(b.v) })}
+          className={cn(
+            "font-semibold",
+            b.level === 1 ? "text-base" : "text-sm",
+            anchors && "scroll-mt-20",
+          )}
+        >
           {inline(b.v)}
         </Tag>
       );
@@ -73,8 +88,15 @@ function block(b: Block, key: number, levels: number[]): ReactNode {
     }
     case "table":
       return (
-        <div key={key} className="overflow-x-auto" tabIndex={0} role="region" aria-label="Table">
-          <table className="w-full text-left">
+        <div
+          key={key}
+          className="overflow-x-auto"
+          tabIndex={0}
+          role="region"
+          aria-label={`Table: ${b.head.map(plainText).join(", ")}`}
+        >
+          {/* On a phone the table scrolls to the side; it does not break its words to fit. */}
+          <table className="w-full text-left wrap-break-word">
             <thead>
               <tr className="border-b">
                 {b.head.map((c, i) => (
@@ -115,21 +137,26 @@ function block(b: Block, key: number, levels: number[]): ReactNode {
   }
 }
 
-/** Markdown written by a model, as React elements. Nothing in it can become HTML. `limit` shows only the first blocks. */
+/**
+ * Markdown written by a model, as React elements. Nothing in it can become HTML. `limit` shows only the first blocks.
+ * `anchors` gives the headings names to link to; only for a text of ours that is alone on its page.
+ */
 export function Markdown({
   source,
   limit,
+  anchors = false,
   className,
 }: {
   source: string;
   limit?: number;
+  anchors?: boolean;
   className?: string;
 }) {
   const blocks = parseMarkdown(source);
   const levels = [...new Set(blocks.flatMap((b) => (b.t === "h" ? [b.level] : [])))].sort();
   return (
     <div className={cn("flex max-w-prose flex-col gap-3 text-sm/relaxed wrap-anywhere", className)}>
-      {(limit ? blocks.slice(0, limit) : blocks).map((b, i) => block(b, i, levels))}
+      {(limit ? blocks.slice(0, limit) : blocks).map((b, i) => block(b, i, levels, anchors))}
     </div>
   );
 }

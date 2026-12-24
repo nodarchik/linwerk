@@ -23,6 +23,7 @@ import {
 } from "@/lib/server/growth/mail/unsubscribe";
 import * as crm from "@/lib/server/growth/store/crm";
 import * as emails from "@/lib/server/growth/store/emails";
+import { finishHandoff } from "@/lib/server/growth/admin/inbox";
 import { erasePerson } from "@/lib/server/growth/retention";
 import { releaseLease } from "@/lib/server/growth/store/runs";
 import { getSettings, saveSettings } from "@/lib/server/growth/store/settings";
@@ -980,6 +981,9 @@ test("an automatic answer that is no plain absence note stops the sequence and g
   const [asked] = await emails.listHandoffs({ status: "open" });
   assert.match(asked.title, /^Read the automatic answer from Test Person/);
   assert.equal(asked.email_id, (await inbound())[0].id);
+  assert.match(asked.brief, /marking this done does not start it again/);
+  await finishHandoff(asked.id, "other");
+  assert.equal((await contactOf(p)).status, "replied", "as the to-do says");
 });
 
 test("a doubtful automatic answer from a company where several were written to stops them all until a person reads it", async () => {
@@ -1101,11 +1105,24 @@ test("a no that names the address we wrote to stops that person, whoever sends i
   assert.equal((await emails.listHandoffs()).length, 0, "an ordinary opt-out is no to-do");
 });
 
-test("an address in a message decides nothing when the message is no request, is ours or is quoted", async () => {
+test("an address in a message decides nothing when the message is bulk or automatic, or the address is ours or quoted", async () => {
   const p = await inSequence();
   const r = report();
   const stranger = "test.private@gmail.com";
-  await ingest(incoming(stranger, { text: `Do you know ${p.contact.email}? Buy our things.` }), r);
+  await ingest(
+    incoming(stranger, {
+      text: `Speakers: ${p.contact.email} and others from ${p.company.domain}.`,
+      headers: { "list-unsubscribe": "<mailto:u@events.example>" },
+    }),
+    r,
+  );
+  // The automatic answer of a ticket system, or of somebody who is away, repeats an address and refuses nothing.
+  for (const text of [
+    `Thank you for contacting us. Your message to ${p.contact.email} has been received. Ticket #4711.`,
+    `I am out of office until 4 January. In urgent cases write to ${p.contact.email}.`,
+    `Thank you for contacting us. We will get back to you. See ${p.company.domain} for our opening hours.`,
+  ])
+    await ingest(incoming(stranger, { text, headers: { "auto-submitted": "auto-replied" } }), r);
   await ingest(
     incoming(stranger, {
       text: `Please unsubscribe me.\n\nOn Wed, 23 Dec 2026, Test Sender <a@outreach.example> wrote:\n> To: ${p.contact.email}`,
@@ -1113,9 +1130,11 @@ test("an address in a message decides nothing when the message is no request, is
     r,
   );
   await ingest(incoming(stranger, { text: `Please remove ${stranger} from ${A.address}.` }), r);
-  assert.equal(r.unmatched, 3);
+  assert.equal(r.unmatched, 6);
   assert.equal((await contactOf(p)).status, "in_sequence");
   assert.equal((await inbound()).length, 0);
+  const asked = (await emails.listHandoffs()).map((h) => h.title);
+  assert.deepEqual(asked, ["Someone we cannot place asked not to be contacted"]);
 });
 
 test("a stranger's message that may be a no from somebody we write to holds the next email and asks a person", async () => {
@@ -1128,15 +1147,30 @@ test("a stranger's message that may be a no from somebody we write to holds the 
     // An advertisement that begins like an opt-out must not stop its customer for good.
     "Stop emailing leads by hand. Teams like D use our tool. Book a demo.",
     "No more emails lost: our CRM works for D and others.",
+    // Whatever is said about an address we wrote to: no list of words could hold all of these.
+    "X has retired.",
+    "Please let X be.",
+    "Who gave you X?",
+    "Bitte verschonen Sie X mit solchen Nachrichten.",
+    "X m'a transmis votre message. Pouvez-vous m'appeler ?",
+    "Hi, I met X at a fair, can you introduce me?",
+    "Nothing for us, thank you.\n-- \nTest Person\nX",
+    // The same for their site alone, which is all that many a signature names.
+    "No one at D wishes to be emailed.",
+    "We at www.D do not want this.",
+    "Kindly leave D alone.",
+    "No, thank you. We have our own people.\n\nTest Person\nTest Company\nwww.D | 555 0100",
+    "Interesting, please call me.\n-- \nTest Person\nhttps://www.D ",
+    "I used to work at D . Are you hiring?",
   ]) {
     await clearMailTables();
     const p = await inSequence();
     const [, domain] = p.contact.email!.split("@");
     const r = report();
-    const words = text.replace("X", p.contact.email!).replace("D ", `${domain} `);
+    const words = text.replace("X", p.contact.email!).replace(/\bD(?= )/, domain);
     await ingest(incoming(stranger, { subject: "Your email", text: words }), r);
     assert.equal((await email(p.next)).status, "cancelled", text);
-    assert.equal((await contactOf(p)).status, "replied", text);
+    assert.equal((await contactOf(p)).status, "finished", "they have not answered");
     assert.equal(await crm.isSuppressed(p.contact.email!), null, text);
     assert.equal((await crm.getCompany(p.company.id))!.outreach_stopped_at, null, text);
     assert.equal((await inbound()).length, 0, "the words are not theirs, so nothing is stored");
@@ -1149,18 +1183,298 @@ test("a stranger's message that may be a no from somebody we write to holds the 
   }
 });
 
-test("a stranger's message that only mentions somebody we write to stops and holds nobody", async () => {
-  const p = await inSequence();
-  const [, domain] = p.contact.email!.split("@");
+const offered = async () => (await crm.contactsForFirstTouch(0, 50)).map((t) => t.contact.id);
+
+test("closing a to-do about a whole company starts nothing again, and says rightly who can still be written to", async () => {
+  const cases: Record<string, [(domain: string) => RawMail, RegExp]> = {
+    "a stranger names them": [
+      (domain) =>
+        incoming("test.private@gmail.com", { text: `Teams like ${domain} use our tool.` }),
+      /does not start again by itself: nobody who was on record there when this to-do was opened gets a first email or a follow-up any more\. People added to the company later can be written to/,
+    ],
+    "an automatic answer from an unknown address": [
+      (domain) =>
+        incoming(`desk@${domain}`, {
+          text: "She has left the company. We need nothing.",
+          headers: { "auto-submitted": "auto-replied" },
+        }),
+      /does not start again what was stopped: only people added to the company later can be written to/,
+    ],
+    "an answer from an unknown address": [
+      (domain) => incoming(`desk@${domain}`, { subject: "Hello", text: "Who are you?" }),
+      /does not start again what was stopped, and the system writes no first email to anybody else there either/,
+    ],
+  };
+  for (const [name, [message, promise]] of Object.entries(cases)) {
+    await clearMailTables();
+    const p = await inSequence();
+    // A second person who has had an email, so that an unknown address there could be anybody's.
+    const written = await colleague(p, "written");
+    await draft(written);
+    await q(
+      `update growth.emails set status = 'sent', sent_at = now(), transport = 'smtp' where contact_id = $1`,
+      [written.contact.id],
+    );
+    const before = await colleague(p, "before");
+    assert.ok((await offered()).includes(before.contact.id), name);
+
+    await ingest(message(p.company.domain), report());
+    const [todo, ...more] = await emails.listHandoffs({ status: "open" });
+    assert.equal(more.length, 0, name);
+    assert.match(todo.brief, promise, name);
+    await finishHandoff(todo.id, "other");
+
+    const later = await colleague(p, "later");
+    // An answer moves the company to "engaged", where the system writes no first emails.
+    const { stage } = (await crm.getCompany(p.company.id))!;
+    assert.equal(stage, name.startsWith("an answer") ? "engaged" : "contacted", name);
+    assert.deepEqual(await offered(), stage === "contacted" ? [later.contact.id] : [], name);
+    assert.equal((await contactOf(before)).status, "finished", name);
+    assert.equal((await contactOf(later)).status, "new", name);
+    await q(`update growth.contacts set next_step_at = now() - interval '1 day'`);
+    assert.deepEqual(await crm.contactsForFollowUp(50), [], name);
+    assert.deepEqual(await followUpsSent(), [], name);
+  }
+});
+
+/** Somebody else at the same company, who has had no email. */
+async function colleague({ company }: { company: { id: number; domain: string } }, name: string) {
+  const { contact } = await crm.upsertContact({
+    company_id: company.id,
+    full_name: "Test Colleague",
+    email: `${name}@${company.domain}`,
+    email_kind: "named",
+    email_source: `https://www.${company.domain}/team`,
+  });
+  return { contact };
+}
+
+test("a request that names two companies stops the first and holds the other for a person", async () => {
+  const [one, two] = [await inSequence("alpha-one.example"), await inSequence("beta-two.example")];
+  await ingest(
+    incoming("test.private@gmail.com", {
+      text: `Please remove ${one.contact.email} and ${two.contact.email} from your list.`,
+    }),
+    report(),
+  );
+  assert.equal((await contactOf(one)).status, "unsubscribed");
+  assert.equal((await contactOf(two)).status, "finished");
+  assert.equal((await email(two.next)).status, "cancelled");
+  const [asked, ...rest] = await emails.listHandoffs({ status: "open" });
+  assert.equal(rest.length, 0);
+  assert.equal(
+    asked.title,
+    `Does this ask us to stop writing to Test Person at ${two.company.name}?`,
+  );
+  assert.ok(
+    asked.brief.includes(`stop writing to Test Person at ${one.company.name}, which is done`),
+  );
+});
+
+test("a request that names the domain above or below the one on record holds that company", async () => {
+  for (const [record, named] of [
+    ["eu.family.example", "family.example"],
+    ["family.example", "info@mail.family.example"],
+  ]) {
+    await clearMailTables();
+    const p = await inSequence(record);
+    const text = `Please remove ${named} from your list.`;
+    await ingest(incoming("test.private@gmail.com", { text }), report());
+    assert.equal((await email(p.next)).status, "cancelled", named);
+    assert.equal((await crm.getCompany(p.company.id))!.outreach_stopped_at, null, named);
+    const titles = (await emails.listHandoffs({ status: "open" })).map((h) => h.title);
+    assert.deepEqual(titles, [
+      `Does this ask us to stop writing to Test Person at ${p.company.name}?`,
+    ]);
+  }
+  // A sister, a name that only ends in the same letters, and the neighbours at a hosting service are nobody's relatives.
+  await clearMailTables();
+  const free = [
+    await inSequence("us.family.example"),
+    await inSequence("notfamily.example"),
+    await inSequence("one.github.io"),
+  ];
+  for (const named of ["eu.family.example", "github.io", "two.github.io"]) {
+    const text = `Please remove ${named} from your list.`;
+    await ingest(incoming("test.private@gmail.com", { text }), report());
+  }
+  for (const p of free) assert.equal((await contactOf(p)).status, "in_sequence");
+});
+
+/** Somebody on record under brand.example whose address is at mail-brand.example, with a follow-up waiting. */
+async function atAnotherDomain(name = "brand", at = "mail-brand.example") {
+  const { company } = await crm.upsertCompany({
+    name: `Test ${name}`,
+    domain: `${name}.example`,
+    country: "US",
+    fit_score: 90,
+    qualify: true,
+  });
+  const { contact } = await crm.upsertContact({
+    company_id: company.id,
+    full_name: "Test Person",
+    email: `${name}@${at}`,
+    email_kind: "named",
+    email_source: `https://${name}.example/team`,
+  });
+  const p = { company, contact };
+  const first = await draft(p);
+  await q(
+    `update growth.emails set status = 'sent', sent_at = now(), transport = 'smtp', from_addr = $2 where id = $1`,
+    [first.id, A.address],
+  );
+  await q(`update growth.contacts set status = 'in_sequence', sequence_step = 1 where id = $1`, [
+    contact.id,
+  ]);
+  return { ...p, next: await draft(p, { step: 1, send_after: new Date(Date.now() + DAY) }) };
+}
+
+test("a request that names the domain we wrote to, and not the one on record, holds that company", async () => {
   for (const text of [
-    `Hello, my name is Ann, I used to work at ${domain}. Please send me your open positions.`,
-    `Remove friction from your sales. ${domain} did.`,
-    `Hi, I met ${p.contact.email} at a fair, can you introduce me?`,
-    `Your invoice for ${domain} is attached. If you no longer want invoices by mail, unsubscribe here.`,
-  ])
-    await ingest(incoming("test.private@gmail.com", { subject: "Your email", text }), report());
+    "Please remove mail-brand.example from your mailing list.",
+    "Kindly leave mail-brand.example alone.",
+    "boss@mail-brand.example wants nothing from you.",
+    "No, thank you.\n\nTest Person\nwww.mail-brand.example",
+  ]) {
+    await clearMailTables();
+    const [p, other] = [await atAnotherDomain(), await inSequence()];
+    await ingest(incoming("test.private@gmail.com", { subject: "Hello", text }), report());
+    assert.equal((await contactOf(p)).status, "finished", text);
+    assert.equal((await crm.getCompany(p.company.id))!.outreach_stopped_at, null, text);
+    const asked = await emails.listHandoffs({ status: "open" });
+    assert.deepEqual(
+      asked.map((h) => h.title),
+      ["Does this ask us to stop writing to Someone at Test brand?"],
+      text,
+    );
+    assert.match(asked[0].brief, /names the domain of an address at which we wrote to them\./);
+    assert.deepEqual(await followUpsSent(), [other.contact.email], text);
+  }
+  // A provider of mailboxes ties nobody together.
+  await clearMailTables();
+  const p = await atAnotherDomain("small", "gmail.com");
+  const text = "Please remove gmail.com from your list.";
+  await ingest(incoming("test.private@icloud.com", { text }), report());
   assert.equal((await contactOf(p)).status, "in_sequence");
-  assert.equal((await emails.listHandoffs()).length, 0);
+});
+
+test("somebody who was passed our email and says no holds whom it was sent to, also without our link", async () => {
+  const blocks: Record<string, (to: string) => string> = {
+    Gmail: (to) =>
+      `---------- Forwarded message ---------\nFrom: Test Sender <a@outreach.example>\nDate: Wed, 23 Dec 2026\nSubject: Your open roles\nTo: <${to}>\n\nHi Test, a short note.`,
+    Outlook: (to) =>
+      `Von: Test Sender\nGesendet: Mittwoch, 23. Dezember 2026\nAn: ${to}\nBetreff: Your open roles\n\nHi Test, a short note.`,
+    Apple: (to) =>
+      `Begin forwarded message:\n\n> From: Test Sender <a@outreach.example>\n> Subject: Your open roles\n> To: ${to}\n>\n> Hi Test, a short note.`,
+  };
+  for (const [name, copy] of Object.entries(blocks))
+    for (const said of ["Please stop writing to us.", "No thanks, not for us."]) {
+      await clearMailTables();
+      const p = await inSequence();
+      const text = `${said}\n\n${copy(p.contact.email!)}`;
+      await ingest(incoming("owner.private@gmail.com", { text }), report());
+      assert.equal((await contactOf(p)).status, "finished", `${name}: ${said}`);
+      const asked = await emails.listHandoffs({ status: "open" });
+      assert.deepEqual(
+        asked.map((h) => h.title),
+        [`Does this ask us to stop writing to Test Person at ${p.company.name}?`],
+      );
+      assert.match(asked[0].brief, /holds a copy of an email we sent them\./);
+      assert.deepEqual(await followUpsSent(), [], name);
+    }
+  // An email between other people is about nobody, and the law's month is told whoever is held.
+  await clearMailTables();
+  const p = await inSequence();
+  const copy = blocks.Gmail(p.contact.email!);
+  const foreign = `No thanks.\n\n${copy.replace("a@outreach.example", "ann@other.example")}`;
+  await ingest(incoming("owner.private@gmail.com", { text: foreign }), report());
+  assert.equal((await contactOf(p)).status, "in_sequence");
+  const text = `What data do you hold about me?\n\n${copy}`;
+  await ingest(incoming("owner.private@gmail.com", { text }), report());
+  const titles = (await emails.listHandoffs({ status: "open" })).map((h) => h.title).join("\n");
+  assert.match(titles, /Does this ask us to stop/);
+  assert.match(titles, /request about their data or a complaint, answer by/);
+});
+
+test("a request through a mailing tool that names an address holds that person, and a newsletter nobody", async () => {
+  const headers = { "list-unsubscribe": "<mailto:u@tool.example>", precedence: "bulk" };
+  const footer = "\n\nUnsubscribe";
+  for (const [text, held] of [
+    ["Thanks for your email, but please remove X from your list.", true],
+    ["Thanks for your email, but please take us off your list.\n\nTest Person\nX", true],
+    ["Speakers this year: X and others.", false],
+    ["Speakers this year: X. Unsubscribe.", false],
+    ["If you do not want this, tell us to remove X from the list.", false],
+  ] as const) {
+    await clearMailTables();
+    const p = await inSequence();
+    const words = text.replace("X", p.contact.email!) + footer;
+    await ingest(
+      incoming("someone@tool.example", { subject: "Hello", text: words, headers }),
+      report(),
+    );
+    assert.equal((await contactOf(p)).status, held ? "finished" : "in_sequence", text);
+    assert.equal((await emails.listHandoffs({ status: "open" })).length, held ? 1 : 0, text);
+    assert.equal((await followUpsSent()).length, held ? 0 : 1, text);
+  }
+});
+
+test("a request that names many addresses is heard for every one of them", async () => {
+  const all = [];
+  for (let i = 0; i < 25; i += 1) all.push(await atAnotherDomain(`firm${i}`, `firm${i}.example`));
+  const text = `Please remove ${all.map((p) => p.contact.email).join(", ")} from your list.`;
+  await ingest(incoming("test.private@gmail.com", { text }), report());
+  for (const p of all) assert.equal((await email(p.next)).status, "cancelled", p.company.domain);
+  const asked = await emails.listHandoffs({ status: "open" });
+  assert.equal(asked.filter((h) => h.title.startsWith("Does this ask us to stop")).length, 24);
+  assert.equal((await contactOf(all[0])).status, "unsubscribed");
+  assert.deepEqual(await followUpsSent(), []);
+});
+
+test("while a person has to decide about a company, a colleague who is added later is not written to either", async () => {
+  const cases = {
+    "a stranger names them": async () => {
+      const p = await inSequence();
+      const text = `Why are you writing to ${p.contact.email}?`;
+      await ingest(incoming("test.private@gmail.com", { text }), report());
+      return p;
+    },
+    "an automatic answer from an unknown address": async () => {
+      const p = await inSequence();
+      await draft(await colleague(p, "second"));
+      await backdate(2);
+      await sendDue(settings(), { transport: fake().transport, mailboxes: [A] });
+      await ingest(
+        incoming(`desk@${p.company.domain}`, {
+          text: "She has left the company. We need nothing.",
+          headers: { "auto-submitted": "auto-replied" },
+        }),
+        report(),
+      );
+      return p;
+    },
+  };
+  for (const [name, make] of Object.entries(cases)) {
+    await clearMailTables();
+    const p = await make();
+    const later = await colleague(p, "later");
+    const offered = async () =>
+      (await crm.contactsForFirstTouch(0, 50)).map((t) => t.contact.id).includes(later.contact.id);
+    assert.equal(await offered(), false, name);
+    const first = await draft(later);
+    const send = async () => {
+      const f = fake();
+      const now = mergeSettings(settings(), { outreach: { maxContactsPerCompany: 3 } });
+      await sendDue(now, { transport: f.transport, mailboxes: [A] });
+      return f.calls.map((c) => c.mail.to);
+    };
+    assert.deepEqual(await send(), [], name);
+    assert.equal((await email(first)).status, "approved", "it waits and is not withdrawn");
+    const [todo] = await emails.listHandoffs({ status: "open" });
+    await emails.closeHandoff(todo.id, "done");
+    await backdate(2);
+    assert.deepEqual(await send(), [later.contact.email], "and leaves once a person has decided");
+  }
 });
 
 test("a stranger's doubtful no leaves an answer to somebody who wrote to us alone", async () => {
@@ -1176,6 +1490,25 @@ test("a stranger's doubtful no leaves an answer to somebody who wrote to us alon
   assert.equal((await contactOf(p)).status, "interested");
   assert.equal((await email(answer)).status, "pending_approval");
   assert.equal((await emails.listHandoffs({ status: "open" })).length >= 1, true);
+});
+
+test("a hold says that an answer still leaves whenever one waits at the company, and only then", async () => {
+  for (const waits of [true, false]) {
+    await clearMailTables();
+    const p = await inSequence();
+    // Two people were written to, so the domain alone says of neither that it is them.
+    const second = await colleague(p, "second");
+    await draft(second);
+    await q(
+      `update growth.emails set status = 'sent', sent_at = now(), transport = 'smtp' where contact_id = $1`,
+      [second.contact.id],
+    );
+    if (waits) await draft(second, { kind: "reply", step: null });
+    const text = `Kindly leave ${p.company.domain} alone.`;
+    await ingest(incoming("test.private@gmail.com", { text }), report());
+    const [asked] = await emails.listHandoffs({ status: "open" });
+    assert.equal(/an answer to somebody who wrote to us still leaves/.test(asked.brief), waits);
+  }
 });
 
 test("a failure notice that comes after an opt-out does not take its place", async () => {

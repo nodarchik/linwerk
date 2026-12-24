@@ -10,6 +10,7 @@ import {
   companiesToResearchAgain,
   getCompany,
   knownDomains,
+  stoppedCompanyFor,
 } from "../store/crm";
 import { addFirstPlaybook, agentsWithPlaybook } from "../store/learning";
 import * as chief from "./chief";
@@ -82,6 +83,11 @@ async function companyToResearch(id: number, settings: Settings): Promise<Compan
   const { suppressed } = await knownDomains([company.domain]);
   if (company.outreach_stopped_at || suppressed.length) {
     return `Outreach to ${company.name} has been stopped, so there is nothing to research it for`;
+  }
+  // The stop may have come after the job was queued, on another record of the same company.
+  const related = await stoppedCompanyFor([company.domain], company.id);
+  if (related) {
+    return `Outreach to ${related.name} has been stopped, and by its web address ${company.name} is the same company, so there is nothing to research it for`;
   }
   if (company.country && !usableChannel(company.country, settings)) {
     return closedReason(company.country, settings);

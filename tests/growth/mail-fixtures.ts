@@ -205,8 +205,8 @@ export const incoming = (from: string, over: Partial<RawMail> = {}): RawMail => 
 });
 
 /** A person who has had the first email and has a follow-up waiting. */
-export async function inSequence() {
-  const p = await person();
+export async function inSequence(domain?: string) {
+  const p = await person({ domain });
   await draft(p);
   await sendDue(settings(), { transport: fake().transport, mailboxes: [A] });
   const first = (await emails.firstSent(p.contact.id))!;

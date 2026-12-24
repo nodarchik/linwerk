@@ -556,6 +556,18 @@ test("going live undoes a rehearsal, so nobody gets a follow-up to an email that
     await sendDue(rehearse, { mailboxes: [] });
   }
   assert.equal((await contactOf(done)).status, "finished");
+  // A LinkedIn note that a person sent has reached somebody at the company, rehearsal or not.
+  const noted = await person();
+  await draft(noted);
+  await sendDue(rehearse, { mailboxes: [] });
+  const note = await emails.createHandoff({
+    kind: "linkedin_touch",
+    contact_id: noted.contact.id,
+    company_id: noted.company.id,
+    title: "LinkedIn note",
+    brief: "",
+  });
+  await emails.closeHandoff(note.id, "done");
   // Someone who opted out during the rehearsal stays out.
   const out = await person();
   await draft(out);
@@ -580,7 +592,7 @@ test("going live undoes a rehearsal, so nobody gets a follow-up to an email that
   }
   for (const e of [followUp, unread]) assert.equal((await email(e)).status, "cancelled");
   const offered = (await crm.contactsForFirstTouch(0, 10)).map((x) => x.contact.id);
-  assert.deepEqual(offered.sort(), [p.contact.id, done.contact.id].sort());
+  assert.deepEqual(offered.sort(), [p.contact.id, done.contact.id, noted.contact.id].sort());
 
   const back = await contactOf(mixed);
   assert.deepEqual([back.status, back.sequence_step], ["in_sequence", 1]);
@@ -592,9 +604,10 @@ test("going live undoes a rehearsal, so nobody gets a follow-up to an email that
   // A company is "contacted" once an email has really left.
   const stage = async (x: { company: { id: number } }) =>
     (await crm.getCompany(x.company.id))!.stage;
-  assert.deepEqual(await Promise.all([p, done, mixed].map(stage)), [
+  assert.deepEqual(await Promise.all([p, done, mixed, noted].map(stage)), [
     "qualified",
     "qualified",
+    "contacted",
     "contacted",
   ]);
 
@@ -602,9 +615,9 @@ test("going live undoes a rehearsal, so nobody gets a follow-up to an email that
   assert.equal(more.length, 0);
   assert.match(
     event.summary,
-    /6 rehearsed emails no longer count as sent, and 3 contacts went back/,
+    /7 rehearsed emails no longer count as sent, and 4 contacts went back/,
   );
-  assert.deepEqual(event.data, { emails: 6, answers: 0, contacts: 3, followUps: 2 });
+  assert.deepEqual(event.data, { emails: 7, answers: 0, contacts: 4, followUps: 2 });
 
   // The first real email is a first email, and the reset is not repeated.
   const real = await draft(p);

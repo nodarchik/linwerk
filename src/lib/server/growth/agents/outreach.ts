@@ -4,7 +4,7 @@ import { z } from "zod";
 import { regionOf } from "@/lib/growth/compliance-rules";
 import { stripQuoted } from "@/lib/growth/inbound";
 import { CONNECTION_NOTE_LIMIT, connectionNoteProblems } from "@/lib/growth/quality";
-import type { Segment, Settings } from "@/lib/growth/settings";
+import type { FactSheet, Segment, Settings } from "@/lib/growth/settings";
 import type {
   Company,
   Contact,
@@ -366,17 +366,32 @@ const sentencesOf = (body: string) =>
     .map((s) => s.match(/[\p{L}\p{N}]+/gu) ?? [])
     .filter((words) => words.length > 0);
 
+/** Every three words that stand next to each other in a sentence. A word changed here and there leaves most of them. */
+const runsOf = (sentences: string[][]) =>
+  sentences.flatMap((words) =>
+    words.slice(2).map((word, i) => `${words[i]} ${words[i + 1]} ${word}`),
+  );
+
 /**
- * Whether a colleague has had this text, or most of it. The offer or the closing question may be the same: that is how
- * we write. Two thirds of the words are not.
+ * Whether a colleague has had this text, or most of it. The offer and the closing question may be the same: that is how
+ * we write. What counts is what the email says about them. One that says nothing about them is compared as a whole.
  */
-function isTheirText(body: string, others: SentThere[]): boolean {
-  const mine = sentencesOf(body);
-  const count = (sentences: string[][]) => sentences.reduce((n, words) => n + words.length, 0);
+function isTheirText(body: string, others: SentThere[], facts: FactSheet): boolean {
+  const approved = new Set(
+    runsOf([...facts.approvedClaims, ...facts.offers.map((o) => o.pitch)].flatMap(sentencesOf)),
+  );
+  const isOffer = (words: string[]) =>
+    words.some((w) => ["we", "our", "linwerk"].includes(w)) ||
+    runsOf([words]).some((run) => approved.has(run));
+  const questions = new Set(
+    sentencesOf((withoutGreeting(body).match(/[^.!?\n]+\?/g) ?? []).join("\n")).map(String),
+  );
+  const all = sentencesOf(body);
+  const aboutThem = runsOf(all.filter((words) => !isOffer(words) && !questions.has(String(words))));
+  const mine = aboutThem.length ? aboutThem : runsOf(all);
   return others.some((o) => {
-    const had = new Set(sentencesOf(o.body).map((words) => words.join(" ")));
-    const same = mine.filter((words) => had.has(words.join(" ")));
-    return same.length > 0 && count(same) * 3 >= count(mine) * 2;
+    const had = new Set(runsOf(sentencesOf(o.body)));
+    return mine.length > 0 && mine.filter((run) => had.has(run)).length * 5 >= mine.length * 3;
   });
 }
 
@@ -569,7 +584,7 @@ const saveDraft = (items: Item[]): ToolDef =>
       const copy = checkEmailCopy(draft, { contact, company }, settings);
       const blocks = [...copy.blocks, ...addedBySystem(draft.body, settings)];
       const written = await writtenToOthers({ contact, company }, 20);
-      if (isTheirText(draft.body, written))
+      if (isTheirText(draft.body, written, settings.facts))
         blocks.push(
           "A colleague there has had this text or most of it; take another fact or another consequence, and repeat none of its sentences",
         );
@@ -610,10 +625,11 @@ const saveDraft = (items: Item[]): ToolDef =>
         blocks,
         warnings,
         policy: recipient.policy,
-        needsReview: recipient.needsReview,
+        // Also when the text speaks of a certificate or an award of theirs, which must not read as one of ours.
+        needsReview: recipient.needsReview || copy.needsReview,
       };
       const auto =
-        settings.agents.outreach.autonomy === "auto" && !recipient.needsReview && !reviewMissing;
+        settings.agents.outreach.autonomy === "auto" && !guard.needsReview && !reviewMissing;
       const status: EmailStatus = blocks.length
         ? "blocked"
         : auto

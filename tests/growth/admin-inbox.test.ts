@@ -772,6 +772,25 @@ async function filedAsOptOut(
   return who;
 }
 
+test("correction: an opt-out by somebody who only named the person can always be put right", async () => {
+  const { correctOptOut, getReply } = await inbox();
+  const { getCompany } = await import("@/lib/server/growth/store/crm");
+  const { q } = await db();
+  const who = await filedAsOptOut("Please unsubscribe", { from: "rick@leadgen.example" });
+  const says = (text: string) =>
+    q(`update growth.emails set body_text = $2, in_reply_to = null where id = $1`, [
+      who.reply!.id,
+      text,
+    ]);
+  const problem = async () => (await getReply(who.reply!.id))!.optOut!.problem;
+  await says("Please unsubscribe");
+  assert.match((await problem())!, /own words/, "nothing says that it is about somebody else");
+  await says(`Please unsubscribe ${who.contact.email}`);
+  assert.equal(await problem(), null);
+  await correctOptOut(who.reply!.id);
+  assert.equal((await getCompany(who.company.id))!.outreach_stopped_at, null);
+});
+
 test("correction: an opt-out that a rule read wrongly is put right", async () => {
   const { correctOptOut, getReply } = await inbox();
   const { getCompany, isSuppressed } = await import("@/lib/server/growth/store/crm");

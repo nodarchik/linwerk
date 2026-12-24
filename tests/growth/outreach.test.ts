@@ -273,6 +273,24 @@ test("on auto the email is approved for sending at once, unless the country asks
   assert.equal(by.get(fi.id)?.guard?.needsReview, true);
 });
 
+test("an email that speaks of a certificate of theirs waits for a person, also on auto", async () => {
+  const k = await person(
+    await company({ summary: "Health software, SOC 2 certified. An AWS Advanced Partner." }),
+  );
+  const body = BODY.replace(
+    "We place",
+    "You are SOC 2 certified, so outside help has to follow your process. We place",
+  );
+  const out = await run(await settingsWith({ autonomy: "auto" }), [
+    reply([draft(k, { body })]),
+    reply("Wrote one."),
+  ]);
+  const [email] = out.emails;
+  assert.deepEqual([email.status, email.approved_by], ["pending_approval", null]);
+  assert.equal(email.guard?.needsReview, true);
+  assert.match(email.guard!.warnings.join(), /You are SOC 2 certified.*of them and not of us/);
+});
+
 test("an unapproved claim comes back as an error and the corrected draft is saved", async () => {
   const k = await person(await company());
   const bad = BODY.replace("We place", "We are 150+ engineers, ISO 27001 certified. We place");
@@ -873,7 +891,7 @@ test("two people at one company do not get the same text, greeting aside", async
   const c = await company();
   const [a, b] = [await person(c), await person(c, { full_name: "Second Person" })];
   const again = (body: string) => draft(b, { body: body.replace("Hello Test,", "Hello Second,") });
-  const [question] = BODY.split("\n").slice(-1);
+  const fact = BODY.split("\n")[2];
   const out = await run(settings, [
     reply([draft(a)]),
     reply([again(BODY)]),
@@ -884,8 +902,8 @@ test("two people at one company do not get the same text, greeting aside", async
     },
     (r) => {
       assert.match(resultsIn(r)[0].content, /A colleague there has had this text or most of it/);
-      // The same question at the end is fine.
-      return reply([again(OTHER_BODY.replace(/[^\n]+$/, question))]);
+      // The offer and the question at the end may be the same, however short the new thought is.
+      return reply([again(BODY.replace(fact, "The Leeds depot opens in May, so routes change."))]);
     },
     reply("Wrote two."),
   ]);
@@ -896,6 +914,32 @@ test("two people at one company do not get the same text, greeting aside", async
       [b.id, "approved"],
     ],
   );
+
+  // A word changed in every sentence, or the sentences joined, is the same text to a colleague.
+  for (const text of [
+    BODY.replace("four backend", "several backend")
+      .replace("I suppose", "I guess")
+      .replace("We place", "We put")
+      .replace("Each one", "Every one")
+      .replace("useful", "helpful"),
+    BODY.replace("platform. I suppose", "platform; I suppose").replace(
+      "management. Each",
+      "management; each",
+    ),
+  ]) {
+    const d = await company();
+    const [first, second] = [await person(d), await person(d, { full_name: "Second Person" })];
+    let said = "";
+    await run(settings, [
+      reply([draft(first)]),
+      reply([draft(second, { body: text.replace("Hello Test,", "Hello Second,") })]),
+      (r) => {
+        said = resultsIn(r)[0].content;
+        return reply("One is left.");
+      },
+    ]);
+    assert.match(said, /A colleague there has had this text or most of it/, text);
+  }
 
   // At another company the same words are nobody's business.
   const alone = await person(await company());

@@ -2,6 +2,7 @@ import { SearchX } from "lucide-react";
 import { EmptyState } from "@/components/admin/empty-state";
 import { PageHeader } from "@/components/admin/page-header";
 import { Panel } from "@/components/admin/panel";
+import { CrumbLabel } from "@/components/admin/shell/crumbs";
 import { TextLink } from "@/components/admin/text-link";
 import { links } from "@/lib/admin/links";
 
@@ -9,6 +10,7 @@ import { links } from "@/lib/admin/links";
 export default function PanelNotFound() {
   return (
     <>
+      <CrumbLabel>Not found</CrumbLabel>
       <PageHeader title="Not found" />
       <Panel>
         <EmptyState

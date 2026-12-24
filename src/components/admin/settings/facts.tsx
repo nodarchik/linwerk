@@ -345,7 +345,7 @@ function CompanyTexts({ settings }: { settings: Settings }) {
               type="url"
               maxLength={300}
               defaultValue={calendarUrl}
-              hint="The agents offer it in their emails. Leave it empty when there is none."
+              hint="The agents offer it when they answer someone who showed interest, not in a first email or a follow-up. Leave it empty when there is none."
             />
           </SaveForm>
         </Panel>

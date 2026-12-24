@@ -55,6 +55,7 @@ push to the production branch goes live even when they fail, unless the reposito
 | `/admin/reports`          | Daily reports                                                                |
 | `/admin/learning`         | Lessons and playbooks                                                        |
 | `/admin/settings`         | Settings of the growth system                                                |
+| `/admin/guide`            | How to use the panel: shows `docs/growth/admin-guide.md`                     |
 
 Most pages are prerendered when the site is built. These are not, or not only:
 

@@ -31,6 +31,7 @@ export const links = {
   settingsSection: (section: "agents" | "sender" | "targeting" | "facts" | "data" | "health") =>
     `/admin/settings?section=${section}`,
   messages: "/admin/messages",
+  guide: "/admin/guide",
   cv: (messageId: number) => `/admin/cv/${messageId}`,
 };
 
@@ -44,7 +45,8 @@ export type SectionKey =
   | "reports"
   | "learning"
   | "settings"
-  | "messages";
+  | "messages"
+  | "guide";
 
 export const SECTIONS: { key: SectionKey; label: string; href: string }[] = [
   { key: "overview", label: "Overview", href: links.overview },
@@ -57,6 +59,7 @@ export const SECTIONS: { key: SectionKey; label: string; href: string }[] = [
   { key: "learning", label: "Learning", href: links.learning },
   { key: "messages", label: "Website messages", href: links.messages },
   { key: "settings", label: "Settings", href: links.settings },
+  { key: "guide", label: "Guide", href: links.guide },
 ];
 
 const byKey = Object.fromEntries(SECTIONS.map((s) => [s.key, s])) as Record<

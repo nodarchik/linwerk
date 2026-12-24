@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { linkTarget } from "@/lib/admin/link-target";
 import { refusalWatch } from "@/lib/admin/refusal";
-import { parseInline } from "@/lib/growth/markdown";
+import { headings, parseInline } from "@/lib/growth/markdown";
 import { resetDatabase } from "./helpers";
 
 // What the pages of the panel share, apart from what admin-foundation.test.ts covers.
@@ -144,4 +145,73 @@ test("an editor holds the version its text is based on until its own answer brin
     const source = readFileSync(`src/components/admin/${file}`, "utf8");
     assert.ok(source.includes(`<VersionField ${field}`), `${file} holds its version with its text`);
   }
+});
+
+test("the guide in the panel is the document itself, and every link in it leads to a heading", async () => {
+  const { readGuide } = await import("@/lib/server/growth/admin/guide");
+  const guide = await readGuide();
+  assert.ok(guide);
+  assert.doesNotMatch(guide, /^# /, "the page has its own title");
+  assert.ok(guide.includes("## 2. The first morning"));
+
+  const ids = headings(guide).map((h) => h.id);
+  assert.equal(
+    new Set(ids).size,
+    ids.length,
+    "two headings of one name could not both be linked to",
+  );
+  const inGuide = [...guide.matchAll(/\]\(([^)]*#[^)]*)\)/g)]
+    .map((m) => m[1])
+    .filter((href) => href.startsWith("/admin/guide#"));
+  assert.ok(inGuide.length > 10);
+  for (const href of inGuide) assert.ok(ids.includes(href.split("#")[1]), href);
+
+  assert.equal(await readGuide(() => readFile("docs/growth/no-such-guide.md", "utf8")), null);
+  // The build puts a file that is read into the deployment only when its path is written out where it is read.
+  assert.match(
+    readFileSync("src/lib/server/growth/admin/guide.ts", "utf8"),
+    /readFile\(path\.join\(process\.cwd\(\), "docs\/growth\/admin-guide\.md"\)/,
+  );
+});
+
+test("no heading of the guide shares its name with a part of the frame around it", async () => {
+  const { readGuide } = await import("@/lib/server/growth/admin/guide");
+  const ids = headings((await readGuide())!).map((h) => h.id);
+  const frame = readFileSync("src/app/(admin)/admin/(panel)/layout.tsx", "utf8");
+  const [, main] = /<main\s+id="([^"]+)"/.exec(frame)!;
+  assert.ok(!ids.includes(main), main);
+  assert.ok(frame.includes(`href="#${main}"`), "the link that skips the menu leads there");
+});
+
+test("each table in a text is announced by its columns", () => {
+  const source = readFileSync("src/components/admin/markdown.tsx", "utf8");
+  assert.match(source, /aria-label=\{`Table: \$\{b\.head\.map\(plainText\)\.join\(", "\)\}`\}/);
+});
+
+test("the breadcrumb of a page that does not exist says so", () => {
+  const source = readFileSync("src/app/(admin)/admin/(panel)/not-found.tsx", "utf8");
+  assert.match(source, /<CrumbLabel>Not found<\/CrumbLabel>/);
+});
+
+test("a heading is named as GitHub names it", () => {
+  assert.deepEqual(headings("# A `CRON_SECRET`: what now?\n\nText\n\n### 5. Über *uns* - (all)"), [
+    { level: 1, id: "a-cron_secret-what-now", text: "A CRON_SECRET: what now?" },
+    { level: 3, id: "5-über-uns---all", text: "5. Über uns - (all)" },
+  ]);
+});
+
+test("the last question before going live says that nobody has checked the law", () => {
+  const source = readFileSync("src/components/admin/settings/operations.tsx", "utf8");
+  const dialog = source.split("function WhatStarts")[1].split("\nfunction ")[0];
+  assert.match(dialog.replace(/\s+/g, " "), /only if a lawyer has answered in writing/);
+});
+
+test("the booking link's note says who is offered the link", () => {
+  const source = readFileSync("src/components/admin/settings/facts.tsx", "utf8");
+  assert.match(source, /answer someone who showed interest, not in a first email or a follow-up\./);
+});
+
+test("the suggested question about a country names one that is emailed", () => {
+  const source = readFileSync("src/components/admin/reports/ask-box.tsx", "utf8");
+  assert.match(source, /"How did our emails to the United States do this month\?"/);
 });

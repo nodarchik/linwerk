@@ -206,6 +206,14 @@ test("the activity feed says in words that no mail server answered, and keeps a 
   assert.deepEqual(await said(fake(() => refused)), [
     `${waits}The mail server refused the connection (127.0.0.1:587)`,
   ]);
+  // A host with several addresses, none of which answered: that error has no words of its own.
+  const none = Object.assign(new AggregateError([refused, refused]), {
+    code: "ECONNREFUSED",
+    command: "CONN",
+  });
+  assert.deepEqual(await said(fake(() => none)), [
+    `${waits}The mail server refused the connection (127.0.0.1:587)`,
+  ]);
   const [own] = await said(failing(535, "AUTH PLAIN", "535 Login closed", { code: "EAUTH" }));
   assert.match(own, /works again: .*535 Login closed/);
 });
@@ -298,12 +306,15 @@ test("trouble with reading does not stop sending, and neither side hides or ends
 // To whom an answer goes
 
 test("an answer goes to the address the person wrote from, and its link stops both", async () => {
-  const p = await person();
+  const p = await person({ country: "DE" });
   await answerTo(p, "Alias@elsewhere.example");
   const t = fake();
   assert.equal((await send(t)).sent, 1);
   const { mail } = t.calls[0];
   assert.equal(mail.to, "alias@elsewhere.example");
+  // The source on record is that of the other address.
+  assert.match(mail.text, /\nYou wrote to us from this address\. How we handle data: /);
+  assert.doesNotMatch(mail.text, /I found this address/);
   const owner = readToken(new URL(mail.unsubscribeUrl!).searchParams.get("t")!);
   assert.deepEqual(owner, {
     contactId: p.contact.id,
@@ -586,6 +597,45 @@ test("what an agent approved goes back to a person when the agent or the country
   }
 });
 
+test("a text that nobody read waits for a person once only the recipient's record speaks for its claim", async () => {
+  const claim = "Linwerk is SOC 2 certified";
+  const with_ = mergeSettings(settings(), {
+    facts: { approvedClaims: [...settings().facts.approvedClaims, claim] },
+  });
+  const said = `${BODY} You are SOC 2 certified; so is the bench.`;
+  const written = async (by: "auto" | "bulk" | "person", body_text: string) => {
+    const p = await person();
+    await q(`update growth.companies set summary = 'SOC 2 certified since May.' where id = $1`, [
+      p.company.id,
+    ]);
+    const e = await draft(p, { status: "pending_approval", body_text });
+    await emails.approveEmail(e.id, null, by);
+    return e;
+  };
+  const allowed = await written("auto", said);
+  await send(fake(), with_);
+  assert.equal((await email(allowed)).status, "sent", "while the claim is on the fact sheet");
+
+  const [auto, bulk, read, plain] = [
+    await written("auto", said),
+    await written("bulk", said),
+    await written("person", said),
+    await written("auto", BODY),
+  ];
+  const t = fake();
+  await send(t);
+  assert.equal(t.calls.length, 2);
+  for (const e of [read, plain]) assert.equal((await email(e)).status, "sent");
+  for (const e of [auto, bulk]) {
+    const back = await email(e);
+    assert.deepEqual([back.status, back.approved_by], ["pending_approval", null]);
+    assert.equal(back.guard!.needsReview, true);
+    assert.match(back.guard!.warnings[0], /a certificate, a partnership or an award/);
+    assert.match(back.guard!.warnings.join(), /You are SOC 2 certified; so is the bench/);
+  }
+  assert.equal((await events("email.returned")).length, 2);
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Settings that change during a tick
 
@@ -751,7 +801,11 @@ test("the footer names a commercial email as one, an answer not, and both come o
         const text = composeBody(body, foot, disclosure(s, by));
         assert.equal(text.startsWith("This email was written by an AI"), by !== "person");
         assert.equal(withoutFooter(text), body, `${kind}, ${by}`);
+        assert.match(foot, /I found this address/);
       }
+  const wrote = footer(base, contact, company, url, "reply", true);
+  assert.match(wrote, /You wrote to us from this address\..*\/privacy\/prospects/);
+  assert.equal(withoutFooter(composeBody(BODY, wrote)), BODY);
 });
 
 test("the footer of an email sent before the commercial line existed comes off as well", () => {

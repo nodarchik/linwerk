@@ -396,6 +396,17 @@ export const wordCount = (s: string) => s.trim().split(/\s+/).filter(Boolean).le
 
 const unfilled = (s: string) => PLACEHOLDER.test(s) || MARKERS.test(s);
 
+/** The sentence or the line around a place in a text. */
+function sentenceAt(text: string, at: number): string {
+  const start = Math.max(
+    ...[...text.slice(0, at).matchAll(/[.!?]\s|\n/g)].map((m) => m.index + 1),
+    0,
+  );
+  return (
+    /^[\s\S]+?(?:[.!?](?=\s|$)|(?=\n|$))/.exec(text.slice(start).trimStart())?.[0] ?? ""
+  ).trim();
+}
+
 /** The phrase as whole words: "50 engineers" on the approved list does not approve "0 engineers" or the reverse. */
 const phraseRe = (phrase: string) =>
   new RegExp(
@@ -609,18 +620,48 @@ const A_SUPPLIER =
 const PAPER = /^(?:,? type \w+)? (?:audits?|reports?|certificates?|certifications?|attestation)\b/i;
 const STANDING = /^ (?:status|page|badge|listing|level|tier|programme|program|agreement)\b/i;
 
+/** The sentence is about them from its first word: "You", "Your", "I read that you", "Your site says that you". */
+const FROM_THE_START =
+  /^\s*(?:(?:and|but|so|now that|since|because|while|as) )?(?:(?:i|we)(?:['’]ve| have)?(?: just| also| only)? (?:read|saw|see|noticed|heard|found|understand|suppose) (?:that )?|(?:as )?your (?:[\w-]+ ){1,3}(?:says|say|mentions|lists) (?:that )?)?(?:you\b|your\b|as an? $)(?! (?:next|new|future|possible)\b)/i;
+/** Behind the words: somebody else who is, or a likeness. "You are SOC 2 certified, the engineers too." */
+const SOMEBODY_ELSE =
+  /\b(?:too|as well|also|same|both|like|likewise|equally|just as|as is|twin|tbilisi|engineers|developers|specialists|experts|teams?|crew|colleagues|helpers|extension|suppliers?|partners?|vendors?|providers?|agency behind|company behind)\b/i;
+const THEIR_PEOPLE =
+  /\b(?:your (?:own )?|want outside )(?:team|people|engineers|developers|colleagues)\b/gi;
+/** The sentence before or after says the same of somebody else: "Ours is as well.", "The team holds it too." */
+const SAME_FOR_US =
+  /\b(?:too|as well|also|the same|both(?! (?:the|your)\b)|likewise|equally|ours|passed it|holds? it)\b|\b(?:are|is|have|has|got|holds?|passed) one\b/i;
+/** The same wherever it stands: "So are we.", "Same here." */
+const SO_ARE_WE =
+  /(?:^|[.!?]\s|\n)\W*(?:so (?:are|is|do|does|have|has|did)\b|same (?:here|with|for)\b|(?:us|we|me) too\b|likewise\b|ours\b|that (?:makes|is something)\b)/i;
+
 /**
  * Whether a certificate, a partnership or an award is said to be the reader's own: it stands on their record, the
  * sentence gives it to them, and nobody of ours is in it. "You are SOC 2 certified, and so are we" stays a claim.
+ *
+ * No list of words sees every way of taking it for us in the next breath, so it is narrow, and what it lets through is
+ * never sent unread (see lintEmail). An honest sentence that is refused costs a rewrite, a false certificate more.
  */
 function isTheirDistinction(text: string, at: number, hit: string, what: string, record: string) {
-  if (!DISTINCTIONS.has(what) || !hasPhrase(record, norm(hit).trim())) return false;
+  const words = norm(hit).trim();
+  if (!DISTINCTIONS.has(what)) return false;
+  // "No SOC 2 yet; working towards SOC 2" on the record is no support.
+  const onRecord = [...record.matchAll(phraseRe(words))];
+  if (!onRecord.length || onRecord.some((m) => isDenied(record, m.index))) return false;
   const before = text.slice(0, at);
   const start = Math.max(...[...before.matchAll(/[.!?]\s|\n/g)].map((m) => m.index + 1), 0);
   const after = text.slice(at + hit.length);
-  const sentence = text.slice(start, at + hit.length) + (/^[^.!?\n]*/.exec(after)?.[0] ?? "");
+  const rest = /^[^.!?\n]*/.exec(after)?.[0] ?? "";
+  const sentence = text.slice(start, at + hit.length) + rest;
   if (US_IN_IT.test(sentence.replace(WE_READ, ""))) return false;
   const lead = text.slice(start, at).replace(/\s+/g, " ");
+  if (!FROM_THE_START.test(lead) || SOMEBODY_ELSE.test(rest.replace(THEIR_PEOPLE, "")))
+    return false;
+  const beside = [
+    /([^.!?\n]*)[.!?\s]*$/.exec(text.slice(0, start))?.[1],
+    /^[.!?\s]*([^.!?\n]*)/.exec(after.slice(rest.length))?.[1],
+  ];
+  if (SO_ARE_WE.test(text) || beside.some((s) => SAME_FOR_US.test(s ?? ""))) return false;
   if (THEY_ARE.test(lead) || YOU_SAY.test(lead) || YOURS_AT.test(lead)) return true;
   if (YOUR.test(lead))
     return what === "a partnership" ? STANDING.test(after) : !A_SUPPLIER.test(after);
@@ -632,8 +673,8 @@ function isTheirDistinction(text: string, at: number, hit: string, what: string,
 }
 
 /**
- * Every claim in the text that the approved list does not carry, with its kind. With `theirs`, what is said to be the
- * reader's own and stands on their record goes there instead.
+ * Every claim in the text that the approved list does not carry, with its kind. With `theirs`, the sentence of one that
+ * is said to be the reader's own and stands on their record goes there instead.
  */
 function findClaims(
   text: string,
@@ -663,8 +704,13 @@ function findClaims(
       )
         continue;
       if (isTheirs(hit, what, figures) && !saidOfUs(text, m.index)) continue;
-      if (theirs && !m.groups?.name && isTheirDistinction(text, m.index, m[0], what, record)) {
-        theirs.add(hit);
+      if (
+        theirs &&
+        !denied &&
+        !m.groups?.name &&
+        isTheirDistinction(text, m.index, m[0], what, record)
+      ) {
+        theirs.add(sentenceAt(text, m.index));
         continue;
       }
       found.set(hit, { what, ours: ours || (found.get(hit)?.ours ?? false) });
@@ -861,6 +907,13 @@ export interface EmailDraft {
   companySite?: string;
 }
 
+/** A neighbour that says nothing: "free for" stands on many a record. */
+const SMALL_WORD =
+  /^(?:an?|and|or|the|of|for|to|in|on|at|by|from|with|your|our|you|we|is|are|it|this|that)$/;
+/** What we have to give ourselves, so that "free" in front of it is an offer whatever their record says. */
+const OUR_GOODS =
+  /^(?:trials?|audits?|quotes?|consultations?|estimates?|calls?|engineers?|developers?|specialists?|team|work|help|support)$/;
+
 /**
  * Whether the subject has a word of advertising. A word that stands on their record together with its neighbour is about
  * them: "your urgent care clinics".
@@ -868,15 +921,17 @@ export interface EmailDraft {
 function spamInSubject(subject: string, context: string): boolean {
   const record = norm(context);
   return [...subject.matchAll(new RegExp(SPAM_SUBJECT.source, "gi"))].some((m) => {
-    const next = /^\s+[\p{L}\p{N}-]+/u.exec(subject.slice(m.index + m[0].length))?.[0];
-    return !next || !hasPhrase(record, norm(m[0] + next));
+    const next = norm(/^\s+[\p{L}\p{N}-]+/u.exec(subject.slice(m.index + m[0].length))?.[0] ?? "");
+    const word = next.trim();
+    if (!word || SMALL_WORD.test(word) || OUR_GOODS.test(word)) return true;
+    return !hasPhrase(record, norm(m[0]) + next);
   });
 }
 
 export function lintEmail(
   d: EmailDraft,
   facts: FactSheet,
-): Pick<GuardVerdict, "blocks" | "warnings"> {
+): Pick<GuardVerdict, "blocks" | "warnings" | "needsReview"> {
   const blocks: string[] = [];
   const warnings: string[] = [];
   const subject = d.subject.trim();
@@ -982,11 +1037,11 @@ export function lintEmail(
     ...forbiddenProblems(all, facts),
     ...priceProblems(all, facts, d.context),
   );
-  for (const hit of theirs)
+  for (const sentence of theirs)
     warnings.push(
-      `Says "${hit}" of the recipient, as their record does; make sure that it is true`,
+      `"${sentence}": their record mentions it, and Linwerk may not claim it; check there that they hold it, and make sure it says this of them and not of us`,
     );
-  return { blocks, warnings };
+  return { blocks, warnings, ...(theirs.size ? { needsReview: true } : {}) };
 }
 
 /** LinkedIn's own limit for the note that goes with a connection request. */

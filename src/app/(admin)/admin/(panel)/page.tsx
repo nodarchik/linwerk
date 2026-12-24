@@ -163,7 +163,7 @@ function Needs({ needs }: { needs: Need[] }) {
 }
 
 function Numbers({ data, before }: { data: Overview; before: string }) {
-  const { now, before: then, budget } = data;
+  const { now, before: then, budget, enquiries } = data;
   const spent = `${usd(budget.spent)} of ${usd(budget.limit)}`;
   return (
     <StatGrid>
@@ -197,6 +197,13 @@ function Numbers({ data, before }: { data: Overview; before: string }) {
         before={then.positive}
         beforeLabel={before}
       />
+      <StatTile
+        label="Website enquiries"
+        value={enquiries.now}
+        before={enquiries.before}
+        beforeLabel={before}
+        hint="Without job applications"
+      />
       <StatTile label="Meetings" value={now.meetings} before={then.meetings} beforeLabel={before} />
       <StatTile
         label="Content published"
@@ -212,12 +219,7 @@ function Numbers({ data, before }: { data: Overview; before: string }) {
         before={then.spend}
         beforeLabel={before}
         better="neither"
-      />
-      <StatTile
-        label="Spent today"
-        value={budget.spent}
-        unit="usd"
-        hint={`${spent}, since midnight UTC`}
+        hint={`Today: ${spent}, since midnight UTC`}
       >
         <Meter value={budget.spent} max={budget.limit} label={`${spent}, the daily budget`} />
       </StatTile>

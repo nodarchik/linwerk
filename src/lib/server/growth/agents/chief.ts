@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { links } from "@/lib/admin/links";
+import { topicLabel } from "@/lib/contact";
 import { linkHosts } from "@/lib/growth/quality";
 import { AGENT_LABELS, DEFAULT_SETTINGS, type Settings } from "@/lib/growth/settings";
 import {
@@ -28,6 +29,7 @@ import {
   listHandoffs,
   type HandoffRow,
 } from "../store/emails";
+import { countUnread, enquiries, enquiryCount, type Enquiries } from "../store/enquiries";
 import { listExperiments, listLessons, listPlaybooks } from "../store/learning";
 import {
   agentStatsBetween,
@@ -152,7 +154,7 @@ function bounded(out: Record<string, unknown>, lists: string[]): unknown {
 
 const rowLimit = (n: number | null) => Math.min(MAX_ROWS, Math.max(1, Math.round(n ?? 10)));
 
-const numbers = (t: Totals, dryRun: number) => ({
+const numbers = (t: Totals, dryRun: number, web: Enquiries) => ({
   companies_added: t.companies,
   companies_added_with_fit_score: t.qualified,
   contacts_added: t.contacts,
@@ -170,8 +172,16 @@ const numbers = (t: Totals, dryRun: number) => ({
   linkedin_posts_published: t.linkedin,
   agent_runs: t.runs,
   agent_runs_failed: t.failedRuns,
+  website_enquiries: enquiryCount(web),
   model_spend_usd: usd(t.spend),
 });
+
+/** How many enquiries came with each topic of the forms, under the names the panel shows. */
+function byTopic(web: Enquiries): Record<string, number> {
+  const topics: Record<string, number> = {};
+  for (const { topic, n } of web) topics[topicLabel(topic)] = (topics[topicLabel(topic)] ?? 0) + n;
+  return topics;
+}
 
 const runView = (r: Run, tz: string) => ({
   run_id: r.id,
@@ -247,11 +257,12 @@ function state(settings: Settings) {
   };
 }
 
-const waiting = (p: Pending) => ({
+const waiting = (p: Pending, unread: number) => ({
   email_drafts_to_approve: { count: p.emails, page: "/admin/outreach" },
   emails_held_back_by_a_rule: { count: p.blocked, page: "/admin/outreach" },
   emails_that_failed_to_send: { count: p.failed, page: "/admin/outreach" },
   open_handoffs: { count: p.handoffs, page: "/admin/inbox" },
+  unread_website_messages: { count: unread, page: links.messages },
   articles_and_posts_to_approve: { count: p.content, page: "/admin/content" },
   lessons_proposed_by_the_coach: { count: p.lessons, page: "/admin/learning" },
   playbook_versions_proposed_by_the_coach: { count: p.playbooks, page: "/admin/learning" },
@@ -281,7 +292,7 @@ async function periodOf(fromDay: string, toDay: string, ctx: RunCtx) {
 const readMetrics = defineTool({
   name: "read_metrics",
   description:
-    "Exact counts for a period of whole local days, with an optional breakdown. Use it for every how-many and how-much question, and call it twice to compare two periods.",
+    "Exact counts for a period of whole local days, with an optional breakdown. Use it for every how-many and how-much question, and call it twice to compare two periods. website_enquiries counts what visitors sent through the forms on the website, without job applications; what they wrote is only in the panel, under Website messages.",
   input: z.object({
     from_day: dayInput,
     to_day: dayInput.describe("The last day of the period, included. YYYY-MM-DD."),
@@ -295,7 +306,11 @@ const readMetrics = defineTool({
   async run({ from_day, to_day, by }, ctx) {
     const { from, to } = await periodOf(from_day, to_day, ctx);
     const tz = ctx.settings.timezone;
-    const [all, dry] = await Promise.all([totals(from, to), dryRunSent(from, to)]);
+    const [all, dry, web] = await Promise.all([
+      totals(from, to),
+      dryRunSent(from, to),
+      enquiries(from, to, tz),
+    ]);
     const breakdown = async (): Promise<unknown[]> => {
       switch (by) {
         case "day": {
@@ -307,7 +322,11 @@ const readMetrics = defineTool({
           const points = await daily(Math.max(1, back), tz);
           return points
             .filter((p) => p.day >= from_day && p.day <= to_day)
-            .map((p) => ({ ...p, spend: usd(p.spend) }));
+            .map((p) => ({
+              ...p,
+              website_enquiries: enquiryCount(web.filter((e) => e.day === p.day)),
+              spend: usd(p.spend),
+            }));
         }
         case "agent":
           return (await agentStatsBetween(from, to)).map((s) => ({ ...s, spend: usd(s.spend) }));
@@ -322,7 +341,13 @@ const readMetrics = defineTool({
       }
     };
     return bounded(
-      { from_day, to_day, totals: numbers(all, dry), ...(by && { by, rows: await breakdown() }) },
+      {
+        from_day,
+        to_day,
+        totals: numbers(all, dry, web),
+        website_enquiries_by_topic: byTopic(web),
+        ...(by && { by, rows: await breakdown() }),
+      },
       ["rows"],
     );
   },
@@ -851,6 +876,9 @@ async function dayFacts(settings: Settings, now: Date) {
     playbooks,
     experiments,
     unreachable,
+    unread,
+    webYesterday,
+    webBefore,
   ] = await Promise.all([
     totals(period.from, period.to),
     dryRunSent(period.from, period.to),
@@ -873,6 +901,9 @@ async function dayFacts(settings: Settings, now: Date) {
     listPlaybooks(),
     listExperiments(),
     companiesWithoutAddress(settings),
+    countUnread(),
+    enquiries(period.from, period.to, tz),
+    enquiries(week.from, week.to, tz),
   ]);
 
   const metrics: ReportMetrics = {
@@ -885,16 +916,23 @@ async function dayFacts(settings: Settings, now: Date) {
     failed_runs: yesterday.failedRuns,
     spend: usd(yesterday.spend),
     waiting:
-      pend.emails + pend.content + pend.handoffs + pend.lessons + pend.playbooks + pend.experiments,
+      pend.emails +
+      pend.content +
+      pend.handoffs +
+      pend.lessons +
+      pend.playbooks +
+      pend.experiments +
+      unread,
   };
 
   const data = scrub({
     report_day: day,
     time_zone: tz,
-    waiting_for_a_person_now: waiting(pend),
+    waiting_for_a_person_now: waiting(pend, unread),
     open_handoffs_newest_first: handoffs.map((h) => handoffView(h, tz)),
-    yesterday: numbers(yesterday, yesterdayDry),
-    seven_days_before_yesterday: numbers(before, beforeDry),
+    yesterday: numbers(yesterday, yesterdayDry, webYesterday),
+    seven_days_before_yesterday: numbers(before, beforeDry, webBefore),
+    website_enquiries_yesterday_by_topic: byTopic(webYesterday),
     by_day: points.filter((p) => p.day < todayLocal).map((p) => ({ ...p, spend: usd(p.spend) })),
     agents_yesterday: AGENT_IDS.map((agent) => {
       const s = agents.find((a) => a.agent === agent);
@@ -1013,6 +1051,7 @@ function plainReport(facts: DayFacts, settings: Settings, why: string): string {
 - Companies added: ${y.companies_added}, people added: ${y.contacts_added}
 - Emails drafted: ${y.emails_drafted}, sent: ${y.emails_sent}${y.emails_sent_as_dry_run ? ` (${y.emails_sent_as_dry_run} as a dry run)` : ""}, bounced: ${y.bounced_of_those_sent}
 - People who replied: ${y.people_who_replied}, positive: ${y.people_with_positive_reply}, unsubscribed: ${y.unsubscribes}
+- Enquiries through the website: ${y.website_enquiries}
 - Published: ${y.articles_published} articles, ${y.linkedin_posts_published} LinkedIn posts
 - Model spend: $${y.model_spend_usd.toFixed(2)} (the budget is $${settings.dailyBudgetUsd} per UTC day)`,
     ran.length ? `## Agents\n${ran.join("\n")}` : "No agent ran yesterday.",
@@ -1128,8 +1167,9 @@ export async function askRun(settings: Settings, reportId: number): Promise<RunP
   if (!report || report.kind !== "ask" || !report.question?.trim() || report.body_md.trim())
     return null;
   const tz = settings.timezone;
-  const [pend, pipeline, spent, unreachable, earlier] = await Promise.all([
+  const [pend, unread, pipeline, spent, unreachable, earlier] = await Promise.all([
     pending(),
+    countUnread(),
     stages(),
     spendToday(),
     companiesWithoutAddress(settings),
@@ -1172,7 +1212,7 @@ Answer it and submit the answer with submit_answer. This is how things stand now
 
 ${json(
   scrub({
-    waiting_for_a_person: waiting(pend),
+    waiting_for_a_person: waiting(pend, unread),
     companies_by_stage: pipeline,
     qualified_companies_without_an_address_to_write_to: unreachable,
     system: state(settings),

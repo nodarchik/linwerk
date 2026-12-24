@@ -327,6 +327,20 @@ test("an empty text part does not hide what the HTML part says", async () => {
   assert.ok(long.text.length <= 40_000);
 });
 
+test("the cells of a table in an email without a text part stay apart", async () => {
+  const table = "<table><tr><td>Test Person</td><td>acme.example</td><td>Imprint</td></tr></table>";
+  const read = async (type: string, body: string) =>
+    (await toRawMail(
+      `From: test@private.example\r\nContent-Type: ${type}\r\n\r\n${body}`,
+      "a@outreach.example",
+    ))!.text;
+  const text = await read("text/html; charset=utf-8", `<p>No, thank you.</p>${table}`);
+  assert.match(text, /^No, thank you\.\s+Test Person acme\.example Imprint\s*$/);
+  // A text part of their own is what they wrote, whatever the HTML part says.
+  const both = `--b\r\nContent-Type: text/plain\r\n\r\nMy words.\r\n--b\r\nContent-Type: text/html\r\n\r\n${table}\r\n--b--\r\n`;
+  assert.equal((await read('multipart/alternative; boundary="b"', both)).trim(), "My words.");
+});
+
 test("the message a failure notice returns, and the marks of a newsletter, are kept", async () => {
   const to = "a@outreach.example";
   const notice = [

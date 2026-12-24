@@ -10,7 +10,13 @@ let n = 0;
 /** A model reply as the API would return it, with only the fields the harness reads filled in. */
 export function reply(
   content: Block[] | string,
-  o: { stop?: ModelMessage["stop_reason"]; input?: number; output?: number; searches?: number; model?: string } = {},
+  o: {
+    stop?: ModelMessage["stop_reason"];
+    input?: number;
+    output?: number;
+    searches?: number;
+    model?: string;
+  } = {},
 ): ModelMessage {
   const blocks = typeof content === "string" ? [{ type: "text" as const, text: content }] : content;
   return {
@@ -27,7 +33,9 @@ export function reply(
       cache_read_input_tokens: 0,
       cache_creation_input_tokens: 0,
       iterations: null,
-      server_tool_use: o.searches ? { web_search_requests: o.searches, web_fetch_requests: 0 } : null,
+      server_tool_use: o.searches
+        ? { web_search_requests: o.searches, web_fetch_requests: 0 }
+        : null,
     },
   } as unknown as ModelMessage;
 }
@@ -43,7 +51,9 @@ export const call = (name: string, input: unknown, id = `toolu_${++n}`): Block =
  * A model that answers from a script: each entry is a reply, or a function of the request that returns one (so a
  * test can look at what the harness sent). Every request is kept for assertions.
  */
-export function scripted(script: (ModelMessage | ((req: ModelRequest) => ModelMessage | Promise<ModelMessage>))[]) {
+export function scripted(
+  script: (ModelMessage | ((req: ModelRequest) => ModelMessage | Promise<ModelMessage>))[],
+) {
   const requests: ModelRequest[] = [];
   const client: ModelClient = {
     async send(req) {

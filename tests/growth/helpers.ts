@@ -7,7 +7,8 @@ import { Pool } from "pg";
 export const TEST_DB = process.env.TEST_DATABASE_URL ?? "";
 
 export function connectTestDatabase() {
-  if (!TEST_DB) throw new Error("Set TEST_DATABASE_URL to a disposable Postgres database to run these tests");
+  if (!TEST_DB)
+    throw new Error("Set TEST_DATABASE_URL to a disposable Postgres database to run these tests");
   process.env.DATABASE_URL = TEST_DB;
 }
 

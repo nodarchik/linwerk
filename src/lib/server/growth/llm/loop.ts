@@ -24,7 +24,14 @@ import {
   type ToolResult,
   type ToolUse,
 } from "./model";
-import { ToolError, toolParam, webFetchTool, webSearchTool, type RunCtx, type ToolDef } from "./tools";
+import {
+  ToolError,
+  toolParam,
+  webFetchTool,
+  webSearchTool,
+  type RunCtx,
+  type ToolDef,
+} from "./tools";
 
 export interface LoopOptions {
   agent: AgentId;
@@ -83,7 +90,9 @@ function describe(msg: ModelMessage) {
     model: msg.model,
     text: textOf(msg).slice(0, 4000),
     calls: msg.content.flatMap((b) =>
-      b.type === "tool_use" || b.type === "server_tool_use" ? [{ tool: b.name, input: b.input }] : [],
+      b.type === "tool_use" || b.type === "server_tool_use"
+        ? [{ tool: b.name, input: b.input }]
+        : [],
     ),
     usage: {
       input: msg.usage.input_tokens,
@@ -168,18 +177,36 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
   async function runTool(call: ToolUse): Promise<ToolResult> {
     const started = Date.now();
     const fail = async (message: string): Promise<ToolResult> => {
-      await step({ type: "tool", name: call.name, input: call.input, output: { error: message }, ok: false, ms: Date.now() - started });
+      await step({
+        type: "tool",
+        name: call.name,
+        input: call.input,
+        output: { error: message },
+        ok: false,
+        ms: Date.now() - started,
+      });
       return { type: "tool_result", tool_use_id: call.id, content: message, is_error: true };
     };
     const tool = byName.get(call.name);
     if (!tool) return fail(`There is no tool called ${call.name}.`);
     // Inputs are streamed without server-side buffering, so the schema is checked here before anything runs.
     const parsed = tool.input.safeParse(call.input);
-    if (!parsed.success) return fail(`The input does not match the tool's schema:\n${z.prettifyError(parsed.error)}`);
+    if (!parsed.success)
+      return fail(`The input does not match the tool's schema:\n${z.prettifyError(parsed.error)}`);
     try {
       const out = await tool.run(parsed.data, ctx);
-      await step({ type: "tool", name: call.name, input: parsed.data, output: out, ms: Date.now() - started });
-      return { type: "tool_result", tool_use_id: call.id, content: JSON.stringify(out ?? { ok: true }) };
+      await step({
+        type: "tool",
+        name: call.name,
+        input: parsed.data,
+        output: out,
+        ms: Date.now() - started,
+      });
+      return {
+        type: "tool_result",
+        tool_use_id: call.id,
+        content: JSON.stringify(out ?? { ok: true }),
+      };
     } catch (err) {
       if (err instanceof ToolError) return fail(err.message);
       console.error(`[growth] tool ${call.name} failed`, err);
@@ -243,7 +270,12 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
 
       totals.turns += 1;
       charge(msg);
-      await step({ type: "model", name: msg.model, output: describe(msg), ms: Date.now() - started });
+      await step({
+        type: "model",
+        name: msg.model,
+        output: describe(msg),
+        ms: Date.now() - started,
+      });
       await saveRunProgress(run.id, totals, msg.model);
 
       if (msg.stop_reason === "refusal") {
@@ -253,7 +285,8 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
       }
       if (msg.stop_reason === "schema_enforcement_failed") {
         // The output could not be held to a tool's schema: it is discarded, never run, and asked for again once.
-        if (++schemaFailures > 1) throw new Error("The model's output failed schema enforcement twice");
+        if (++schemaFailures > 1)
+          throw new Error("The model's output failed schema enforcement twice");
         continue;
       }
 
@@ -296,7 +329,8 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
             ? calls.map((call) => ({
                 type: "tool_result" as const,
                 tool_use_id: call.id,
-                content: "Your output was cut off before this call was complete, so it did not run. Make the call again with a shorter input.",
+                content:
+                  "Your output was cut off before this call was complete, so it did not run. Make the call again with a shorter input.",
                 is_error: true,
               }))
             : "Your reply was cut off by the length limit. Continue from where you stopped and be brief.",
@@ -308,7 +342,9 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
     }
   } catch (err) {
     status = "error";
-    error = isApiError(err) ? `The model API answered ${err.status ?? "an error"}: ${err.message}` : String(err);
+    error = isApiError(err)
+      ? `The model API answered ${err.status ?? "an error"}: ${err.message}`
+      : String(err);
     console.error(`[growth] run ${run.id} (${o.agent}/${o.kind}) failed`, err);
     await step({ type: "error", output: { error }, ok: false }).catch(() => {});
   }

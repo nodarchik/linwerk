@@ -118,7 +118,14 @@ interface Figure {
 const UNIT = String.raw`\s?%|\s?per\s?cent\b|\s?percentage\s+points?\b|x\b|×|k\b|m\b|bn\b|\s?thousand\b|\s?million\b|\s?billion\b`;
 const NUMBER = new RegExp(String.raw`(?<!\d|\d[.,])\d+(?:[.,]\d+)*(${UNIT})?`, "gi");
 const RANGE_TAIL = new RegExp(String.raw`^\s?(?:-|–|to)\s?\d+(?:[.,]\d+)*(${UNIT})`, "i");
-const SCALE: Record<string, number> = { k: 1e3, thousand: 1e3, m: 1e6, million: 1e6, bn: 1e9, billion: 1e9 };
+const SCALE: Record<string, number> = {
+  k: 1e3,
+  thousand: 1e3,
+  m: 1e6,
+  million: 1e6,
+  bn: 1e9,
+  billion: 1e9,
+};
 
 function figuresIn(text: string): Figure[] {
   const out: Figure[] = [];
@@ -133,8 +140,15 @@ function figuresIn(text: string): Figure[] {
     const digits = m[0].slice(0, m[0].length - (m[1]?.length ?? 0));
     // A bare year is a date.
     if (!unit && /^(?:199\d|20[0-3]\d)$/.test(digits)) continue;
-    const value = Number(digits.replace(/,(?=\d{3}(?!\d))/g, "").replace(",", ".")) * (SCALE[unit] ?? 1);
-    const kind = /^(?:%|per ?cent)$/.test(unit) ? "%" : /^percentage/.test(unit) ? "pp" : /^[x×]$/.test(unit) ? "x" : "";
+    const value =
+      Number(digits.replace(/,(?=\d{3}(?!\d))/g, "").replace(",", ".")) * (SCALE[unit] ?? 1);
+    const kind = /^(?:%|per ?cent)$/.test(unit)
+      ? "%"
+      : /^percentage/.test(unit)
+        ? "pp"
+        : /^[x×]$/.test(unit)
+          ? "x"
+          : "";
     out.push({ raw: m[0], index: m.index, key: `${Number.isNaN(value) ? digits : value}${kind}` });
   }
   return out;
@@ -146,7 +160,9 @@ const plain = (s: string) => ` ${s.toLowerCase().replace(/[\s-]+/g, " ")} `;
 function onFactSheet(text: string, f: Figure, facts: FactSheet): boolean {
   const phrase = text.slice(f.index).match(/^\S+?[\s-]+\p{L}+/u)?.[0];
   if (!phrase) return false;
-  return plain([...facts.approvedClaims, ...facts.offers.map((o) => o.pitch)].join(" ")).includes(plain(phrase).trimEnd());
+  return plain([...facts.approvedClaims, ...facts.offers.map((o) => o.pitch)].join(" ")).includes(
+    plain(phrase).trimEnd(),
+  );
 }
 
 const ABOUT_US = /\b(?:[Ll]inwerk|LINWERK|[Ww]e|[Oo]urs?|us)\b/;
@@ -169,7 +185,9 @@ function supportProblems(text: string, facts: FactSheet, cited: ReadonlySet<stri
     );
   }
   for (const m of prose.matchAll(NUMBER_WORD_PERCENT)) {
-    problems.add(`"${m[0]}" is a statistic in words. Write it in digits and list it under its source, or remove it`);
+    problems.add(
+      `"${m[0]}" is a statistic in words. Write it in digits and list it under its source, or remove it`,
+    );
   }
 
   // claimProblems accepts a figure that occurs in the context it is given: that is the cited ones, as written here.
@@ -190,7 +208,9 @@ function supportProblems(text: string, facts: FactSheet, cited: ReadonlySet<stri
     }
   }
   for (const m of prose.matchAll(CLIENT_STORY)) {
-    problems.add(`"${m[0]}" introduces a client story, and none is confirmed. Describe the situation in general terms`);
+    problems.add(
+      `"${m[0]}" introduces a client story, and none is confirmed. Describe the situation in general terms`,
+    );
   }
   return [...problems];
 }
@@ -204,10 +224,14 @@ const sourceInput = z.object({
     .array(
       z.object({
         figure: z.string().describe("The figure in digits, as the page prints it."),
-        quote: z.string().describe("The sentence of the page that contains the figure, word for word."),
+        quote: z
+          .string()
+          .describe("The sentence of the page that contains the figure, word for word."),
       }),
     )
-    .describe("Every figure in your text that comes from this page. Empty when the page only supports statements without numbers."),
+    .describe(
+      "Every figure in your text that comes from this page. Empty when the page only supports statements without numbers.",
+    ),
 });
 
 /** Reads the declared sources: what they support, what is wrong with them, and what a reviewer should compare. */
@@ -216,15 +240,19 @@ function readSources(sources: z.infer<typeof sourceInput>[]) {
   const problems: string[] = [];
   const checks: string[] = [];
   for (const s of sources) {
-    if (!/^https:\/\/[^\s/]+\.[^\s/]+/.test(s.url)) problems.push(`The source "${s.title}" has no valid https link`);
+    if (!/^https:\/\/[^\s/]+\.[^\s/]+/.test(s.url))
+      problems.push(`The source "${s.title}" has no valid https link`);
     for (const { figure, quote } of s.figures) {
       const declared = figuresIn(figure);
       const inQuote = new Set(figuresIn(quote).map((f) => f.key));
       if (!declared.length) {
         // A year needs no source, so one that is listed anyway does no harm.
-        if (!/\d/.test(figure)) problems.push(`"${figure}" (source "${s.title}") contains no number in digits`);
+        if (!/\d/.test(figure))
+          problems.push(`"${figure}" (source "${s.title}") contains no number in digits`);
       } else if (!declared.every((f) => inQuote.has(f.key))) {
-        problems.push(`The quote given for "${figure}" (source "${s.title}") does not contain that figure`);
+        problems.push(
+          `The quote given for "${figure}" (source "${s.title}") does not contain that figure`,
+        );
       } else {
         for (const f of declared) cited.add(f.key);
         checks.push(`Compare "${figure}" with ${s.url}: "${quote.trim().slice(0, 240)}"`);
@@ -237,21 +265,26 @@ function readSources(sources: z.infer<typeof sourceInput>[]) {
 
 function refuse(problems: string[]) {
   if (!problems.length) return;
-  throw new ToolError(`Not saved. Put these right and call the tool again:\n${[...new Set(problems)].map((p) => `- ${p}`).join("\n")}`);
+  throw new ToolError(
+    `Not saved. Put these right and call the tool again:\n${[...new Set(problems)].map((p) => `- ${p}`).join("\n")}`,
+  );
 }
 
 const passed = (warnings: string[]): GuardVerdict => ({ ok: true, blocks: [], warnings });
 
 function checkPillar(settings: Settings, pillar: string) {
   const keys = settings.marketing.pillars.map((p) => p.key);
-  if (!keys.includes(pillar)) throw new ToolError(`Unknown pillar "${pillar}". Use one of: ${keys.join(", ")}.`);
+  if (!keys.includes(pillar))
+    throw new ToolError(`Unknown pillar "${pillar}". Use one of: ${keys.join(", ")}.`);
 }
 
 async function checkIdea(id: number | null, channel: Channel) {
   if (id === null) return;
   const idea = await getContent(id);
   if (!idea || idea.channel !== channel || idea.status !== "idea") {
-    throw new ToolError(`There is no open ${channel} idea with id ${id}. Use an id from the list you were given, or null.`);
+    throw new ToolError(
+      `There is no open ${channel} idea with id ${id}. Use an id from the list you were given, or null.`,
+    );
   }
 }
 
@@ -274,18 +307,27 @@ const saveIdea = defineTool({
     keyword: z
       .string()
       .nullable()
-      .describe("For the blog: the search question or phrase it answers, as a buyer would type it. Null for LinkedIn."),
-    angle: z.string().describe("One or two sentences: what the piece argues, and why this buyer needs it now."),
+      .describe(
+        "For the blog: the search question or phrase it answers, as a buyer would type it. Null for LinkedIn.",
+      ),
+    angle: z
+      .string()
+      .describe("One or two sentences: what the piece argues, and why this buyer needs it now."),
   }),
   async run(input, ctx) {
     checkPillar(ctx.settings, input.pillar);
-    if (!input.title.trim() || !input.angle.trim()) throw new ToolError("An idea needs a title and an angle.");
+    if (!input.title.trim() || !input.angle.trim())
+      throw new ToolError("An idea needs a title and an angle.");
     if (input.channel === "blog" && !input.keyword?.trim()) {
-      throw new ToolError("A blog idea needs the search question or phrase it answers, in keyword.");
+      throw new ToolError(
+        "A blog idea needs the search question or phrase it answers, in keyword.",
+      );
     }
     const open = await openIdeas(input.channel);
     if (open.length >= quotaOf(ctx.settings, input.channel)) {
-      throw new ToolError(`There are enough open ${input.channel} ideas for the week. Do not add more.`);
+      throw new ToolError(
+        `There are enough open ${input.channel} ideas for the week. Do not add more.`,
+      );
     }
     const used = (await listContent({ channel: input.channel, limit: 300 })).map((c) => c.title);
     if (input.channel === "blog") used.push(...ARTICLES.map((a) => a.title));
@@ -312,11 +354,26 @@ const saveArticle = defineTool({
   description:
     "Saves the finished article and checks it: length, slug, sources, and that every figure and every statement about Linwerk is supported. When something is wrong nothing is saved and the answer lists what to put right; send the whole article again with the corrections.",
   input: z.object({
-    idea_id: z.number().nullable().describe("The idea this article was written from, or null when you proposed the subject yourself."),
+    idea_id: z
+      .number()
+      .nullable()
+      .describe(
+        "The idea this article was written from, or null when you proposed the subject yourself.",
+      ),
     title: z.string().describe("Under 60 characters where possible, 80 at most."),
-    slug: z.string().describe("The address of the page: a few lowercase words joined by hyphens, without a date."),
-    summary: z.string().describe("60 to 200 characters. Shown on the blog page and in search results."),
-    tag: z.string().describe("A short topic label shown to readers, in sentence case. Reuse an existing one where it fits."),
+    slug: z
+      .string()
+      .describe(
+        "The address of the page: a few lowercase words joined by hyphens, without a date.",
+      ),
+    summary: z
+      .string()
+      .describe("60 to 200 characters. Shown on the blog page and in search results."),
+    tag: z
+      .string()
+      .describe(
+        "A short topic label shown to readers, in sentence case. Reuse an existing one where it fits.",
+      ),
     keyword: z.string().describe("The search question or phrase the article answers."),
     pillar: z.string().describe("The key of the pillar it belongs to."),
     blocks: z
@@ -351,19 +408,35 @@ const saveArticle = defineTool({
     const lint = lintBlog({ title, slug, summary, body, sources: links }, settings.facts);
 
     problems.push(...lint.blocks);
-    if (words >= 600 && words < 800) problems.push(`${words} words; the article needs 900 to 1,500`);
-    if (words > 1800) problems.push(`${words} words; the article needs 900 to 1,500, so cut what the reader does not need`);
-    if (getArticle(slug) || (await slugTaken(slug))) problems.push(`The slug "${slug}" is taken. Choose another`);
+    if (words >= 600 && words < 800)
+      problems.push(`${words} words; the article needs 900 to 1,500`);
+    if (words > 1800)
+      problems.push(
+        `${words} words; the article needs 900 to 1,500, so cut what the reader does not need`,
+      );
+    if (getArticle(slug) || (await slugTaken(slug)))
+      problems.push(`The slug "${slug}" is taken. Choose another`);
     if (!links.length) problems.push("No sources. Cite the pages the article relies on");
-    if (!input.tag.trim() || input.tag.length > 40) problems.push("The tag must be a label of one to 40 characters");
-    if (body.some((b) => (typeof b === "object" && "list" in b ? !b.list.length || b.list.some((i) => !i.trim()) : !blocksText([b]).trim()))) {
+    if (!input.tag.trim() || input.tag.length > 40)
+      problems.push("The tag must be a label of one to 40 characters");
+    if (
+      body.some((b) =>
+        typeof b === "object" && "list" in b
+          ? !b.list.length || b.list.some((i) => !i.trim())
+          : !blocksText([b]).trim(),
+      )
+    ) {
       problems.push("A block is empty");
     }
     if (body.some((b) => MARKUP.test(blocksText([b])))) {
-      problems.push("Markdown or HTML in the text; the website prints it as it stands. Use the block types instead");
+      problems.push(
+        "Markdown or HTML in the text; the website prints it as it stands. Use the block types instead",
+      );
     }
     if (/https?:\/\//i.test(text)) {
-      problems.push("A web address in the text; it would not be a link. Name the publication and put the address in sources");
+      problems.push(
+        "A web address in the text; it would not be a link. Name the publication and put the address in sources",
+      );
     }
     problems.push(...supportProblems([title, summary, text].join("\n"), settings.facts, cited));
     refuse(problems);
@@ -400,7 +473,9 @@ const saveArticle = defineTool({
       words,
       minutes: article.minutes,
       publishes_at: scheduledAt?.toISOString() ?? null,
-      note: auto ? "It is published at that time unless a person pulls it." : "A person reads it before it is published.",
+      note: auto
+        ? "It is published at that time unless a person pulls it."
+        : "A person reads it before it is published.",
       worth_a_look: lint.warnings,
     };
   },
@@ -410,7 +485,8 @@ const EMOJI = /\p{Extended_Pictographic}/gu;
 const BAIT =
   /\b(?:agree\?|like (?:and|&) share|tag (?:someone|a friend|a colleague)|follow (?:me|us) for more|(?:repost|share|like) (?:this )?if you|comment ["“'][^"”']{1,20}["”'])/i;
 
-const articleUrl = (settings: Settings, slug: string) => `${settings.sender.website.replace(/\/+$/, "")}/blog/${slug}`;
+const articleUrl = (settings: Settings, slug: string) =>
+  `${settings.sender.website.replace(/\/+$/, "")}/blog/${slug}`;
 
 const savePost = defineTool({
   name: "save_post",
@@ -421,11 +497,19 @@ const savePost = defineTool({
     article_slug: z
       .string()
       .nullable()
-      .describe("The slug of the published article this post is built on, or null. Figures from that article need no further source."),
+      .describe(
+        "The slug of the published article this post is built on, or null. Figures from that article need no further source.",
+      ),
     label: z.string().describe("A few words that name the post in the team's list. Not published."),
-    text: z.string().describe("The post exactly as it will appear, in plain text with line breaks."),
+    text: z
+      .string()
+      .describe("The post exactly as it will appear, in plain text with line breaks."),
     pillar: z.string().describe("The key of the pillar it belongs to."),
-    sources: z.array(sourceInput).describe("The pages behind any figure or outside fact in the post. Empty when it states none."),
+    sources: z
+      .array(sourceInput)
+      .describe(
+        "The pages behind any figure or outside fact in the post. Empty when it states none.",
+      ),
   }),
   async run(input, ctx) {
     const { settings } = ctx;
@@ -439,9 +523,13 @@ const savePost = defineTool({
     const { cited, problems, checks, links } = readSources(input.sources);
     if (input.article_slug) {
       const article = await publishedPost(input.article_slug);
-      if (!article) throw new ToolError(`There is no published article with the slug "${input.article_slug}".`);
+      if (!article)
+        throw new ToolError(`There is no published article with the slug "${input.article_slug}".`);
       // The article's figures were checked when it was saved, and a reader of the post can follow them there.
-      for (const f of figuresIn([article.title, article.summary ?? "", blocksText(article.body)].join("\n"))) cited.add(f.key);
+      for (const f of figuresIn(
+        [article.title, article.summary ?? "", blocksText(article.body)].join("\n"),
+      ))
+        cited.add(f.key);
       links.unshift({ title: article.title, url: articleUrl(settings, article.slug!) });
     }
 
@@ -449,8 +537,12 @@ const savePost = defineTool({
     const lint = lintLinkedIn(text, settings.facts);
     problems.push(...lint.blocks);
     if ((text.match(EMOJI) ?? []).length > 2) problems.push("More than two emoji");
-    if (BAIT.test(text)) problems.push("Asks for likes, comments, shares or follows. End on the point, or on a question you want answered");
-    if (MARKUP.test(text.replace(/^\s*[-•]\s/gm, ""))) problems.push("Markdown or HTML in the text; LinkedIn prints it as it stands");
+    if (BAIT.test(text))
+      problems.push(
+        "Asks for likes, comments, shares or follows. End on the point, or on a question you want answered",
+      );
+    if (MARKUP.test(text.replace(/^\s*[-•]\s/gm, "")))
+      problems.push("Markdown or HTML in the text; LinkedIn prints it as it stands");
     const own = text.match(/https?:\/\/[^\s/]*linwerk[^\s/]*\/blog\/([a-z0-9-]+)/i)?.[1];
     if (own && !getArticle(own) && !(await publishedPost(own))) {
       problems.push(`The link goes to /blog/${own}, which is not a published article`);
@@ -633,7 +725,8 @@ async function recentWork(channel: Channel, days = 70) {
 }
 
 /** The articles that came with the website; they are not rows in the database. */
-const siteArticles = () => ARTICLES.map((a) => ({ title: a.title, tag: a.tag, summary: a.summary }));
+const siteArticles = () =>
+  ARTICLES.map((a) => ({ title: a.title, tag: a.tag, summary: a.summary }));
 
 /** Weekly: fills the list of ideas for the coming week. Null when enough ideas are open. */
 export async function planRun(settings: Settings): Promise<RunPlan | null> {
@@ -717,11 +810,16 @@ export async function linkedinRun(settings: Settings): Promise<RunPlan | null> {
     openIdeas("linkedin"),
     recentWork("linkedin"),
     publishedPosts(),
-    listContent({ channel: "linkedin", statuses: ["draft", "pending_approval", "approved", "published"], limit: 200 }),
+    listContent({
+      channel: "linkedin",
+      statuses: ["draft", "pending_approval", "approved", "published"],
+      limit: 200,
+    }),
   ]);
   // An article gets one post. In a week without a new article, the same one is not announced again.
   const url = latest ? articleUrl(settings, latest.slug!) : "";
-  const article = latest && !drafted.some((p) => p.sources.some((s) => s.url === url)) ? latest : null;
+  const article =
+    latest && !drafted.some((p) => p.sources.some((s) => s.url === url)) ? latest : null;
   const fromIdeas = missing - (article ? 1 : 0);
 
   return {

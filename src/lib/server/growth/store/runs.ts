@@ -24,7 +24,14 @@ export async function logEvent(
 ) {
   await q(
     `insert into growth.events (type, agent, summary, ref_type, ref_id, data) values ($1, $2, $3, $4, $5, $6::jsonb)`,
-    [type, o.agent ?? null, summary.slice(0, 500), o.refType ?? null, o.refId ?? null, JSON.stringify(o.data ?? {})],
+    [
+      type,
+      o.agent ?? null,
+      summary.slice(0, 500),
+      o.refType ?? null,
+      o.refId ?? null,
+      JSON.stringify(o.data ?? {}),
+    ],
   );
 }
 
@@ -86,7 +93,11 @@ export function claimJob(o: { id?: number; systemOnly?: boolean } = {}): Promise
   );
 }
 
-export async function finishJob(id: number, status: "done" | "failed" | "cancelled", error?: string) {
+export async function finishJob(
+  id: number,
+  status: "done" | "failed" | "cancelled",
+  error?: string,
+) {
   await q(
     `update growth.jobs set status = $2, last_error = $3, locked_at = null, finished_at = now() where id = $1`,
     [id, status, error?.slice(0, 2000) ?? null],
@@ -265,7 +276,15 @@ export async function createRun(r: {
   const row = await one<Run>(
     `insert into growth.runs (job_id, agent, kind, trigger, model, title, input)
      values ($1, $2, $3, $4, $5, $6, $7::jsonb) returning ${RUN_COLS}`,
-    [r.jobId ?? null, r.agent, r.kind, r.trigger, r.model, r.title, JSON.stringify(clip(r.input ?? {}))],
+    [
+      r.jobId ?? null,
+      r.agent,
+      r.kind,
+      r.trigger,
+      r.model,
+      r.title,
+      JSON.stringify(clip(r.input ?? {})),
+    ],
   );
   return row!;
 }
@@ -273,7 +292,14 @@ export async function createRun(r: {
 export async function addStep(
   runId: number,
   seq: number,
-  s: { type: Step["type"]; name?: string; input?: unknown; output?: unknown; ok?: boolean; ms?: number },
+  s: {
+    type: Step["type"];
+    name?: string;
+    input?: unknown;
+    output?: unknown;
+    ok?: boolean;
+    ms?: number;
+  },
 ) {
   await q(
     `insert into growth.steps (run_id, seq, type, name, input, output, ok, ms)
@@ -336,7 +362,9 @@ export async function finishRun(
   );
 }
 
-export function listRuns(o: { agent?: string; limit?: number; since?: Date; offset?: number } = {}) {
+export function listRuns(
+  o: { agent?: string; limit?: number; since?: Date; offset?: number } = {},
+) {
   return q<Run>(
     `select ${RUN_COLS} from growth.runs
      where ($1::text is null or agent = $1) and ($2::timestamptz is null or started_at >= $2)

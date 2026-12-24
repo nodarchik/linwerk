@@ -1,5 +1,13 @@
 import "server-only";
-import type { Company, Contact, Email, EmailStatus, GuardVerdict, Handoff, ReplyClass } from "@/lib/growth/types";
+import type {
+  Company,
+  Contact,
+  Email,
+  EmailStatus,
+  GuardVerdict,
+  Handoff,
+  ReplyClass,
+} from "@/lib/growth/types";
 import { one, q, tx } from "../db";
 import { domainCovered } from "./crm";
 
@@ -185,8 +193,12 @@ export async function dueToSend(limit: number): Promise<Sendable[]> {
   );
   if (!emails.length) return [];
   const [contacts, companies] = await Promise.all([
-    q<Contact>(`select * from growth.contacts where id = any($1)`, [emails.map((e) => e.contact_id)]),
-    q<Company>(`select * from growth.companies where id = any($1)`, [emails.map((e) => e.company_id)]),
+    q<Contact>(`select * from growth.contacts where id = any($1)`, [
+      emails.map((e) => e.contact_id),
+    ]),
+    q<Company>(`select * from growth.companies where id = any($1)`, [
+      emails.map((e) => e.company_id),
+    ]),
   ]);
   const contact = new Map(contacts.map((k) => [k.id, k]));
   const company = new Map(companies.map((c) => [c.id, c]));
@@ -215,7 +227,10 @@ export async function claimForSending(
 }
 
 export async function postponeSend(id: number, until: Date) {
-  await q(`update growth.emails set send_after = $2, updated_at = now() where id = $1`, [id, until]);
+  await q(`update growth.emails set send_after = $2, updated_at = now() where id = $1`, [
+    id,
+    until,
+  ]);
 }
 
 /** Puts a message whose send failed for a passing reason back in the queue. */
@@ -255,7 +270,13 @@ export async function markInterrupted(id: number, error: string): Promise<boolea
 
 export async function markSent(
   id: number,
-  s: { from: string; transport: string; messageId: string; providerId?: string | null; body: string },
+  s: {
+    from: string;
+    transport: string;
+    messageId: string;
+    providerId?: string | null;
+    body: string;
+  },
 ) {
   await q(
     `update growth.emails set status = 'sent', sent_at = now(), from_addr = $2, transport = $3, message_id = $4,
@@ -383,7 +404,10 @@ const LEFT_AT = `case when status = 'sending' then updated_at else sent_at end`;
 const MAY_HAVE_LEFT = `direction = 'out' and status in ('sending', 'sent', 'bounced', 'failed') and ${LEFT_AT} >= $2`;
 
 /** How many messages went out from one mailbox since a moment, and the time of the last one. */
-export async function mailboxUsage(address: string, since: Date): Promise<{ sent: number; last: Date | null }> {
+export async function mailboxUsage(
+  address: string,
+  since: Date,
+): Promise<{ sent: number; last: Date | null }> {
   const row = await one<{ sent: number; last: Date | null }>(
     `select count(*)::int as sent, max(${LEFT_AT}) as last from growth.emails
      where ${MAY_HAVE_LEFT} and from_addr = $1`,
@@ -454,12 +478,18 @@ export function saveInbound(m: InboundInput): Promise<Email | null> {
 }
 
 export async function classify(id: number, classification: ReplyClass) {
-  await q(`update growth.emails set classification = $2, updated_at = now() where id = $1`, [id, classification]);
+  await q(`update growth.emails set classification = $2, updated_at = now() where id = $1`, [
+    id,
+    classification,
+  ]);
 }
 
 /** Files a received message as the notice it turned out to be, so it is not counted among people's replies. */
 export async function refileInbound(id: number, kind: "bounce" | "auto") {
-  await q(`update growth.emails set kind = $2, updated_at = now() where id = $1 and direction = 'in'`, [id, kind]);
+  await q(
+    `update growth.emails set kind = $2, updated_at = now() where id = $1 and direction = 'in'`,
+    [id, kind],
+  );
 }
 
 export async function markReplied(id: number) {
@@ -467,7 +497,9 @@ export async function markReplied(id: number) {
 }
 
 /** Share of sent messages that bounced over a number of days. */
-export async function bounceRate(days: number): Promise<{ sent: number; bounced: number; rate: number }> {
+export async function bounceRate(
+  days: number,
+): Promise<{ sent: number; bounced: number; rate: number }> {
   const row = await one<{ sent: number; bounced: number }>(
     `select
        (select count(*)::int from growth.emails where direction = 'out' and status in ('sent', 'bounced')
@@ -482,7 +514,10 @@ export async function bounceRate(days: number): Promise<{ sent: number; bounced:
 }
 
 export async function markBounced(id: number) {
-  await q(`update growth.emails set status = 'bounced', updated_at = now() where id = $1 and status = 'sent'`, [id]);
+  await q(
+    `update growth.emails set status = 'bounced', updated_at = now() where id = $1 and status = 'sent'`,
+    [id],
+  );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -562,11 +597,10 @@ export async function hasOpenHandoff(contactId: number, kind: Handoff["kind"]): 
 
 /** Adds to an open handoff what was found or written after it was raised. Fields left out are kept. */
 export async function updateHandoff(id: number, h: { brief?: string; draft?: string }) {
-  await q(`update growth.handoffs set brief = coalesce($2, brief), draft = coalesce($3, draft) where id = $1`, [
-    id,
-    h.brief ?? null,
-    h.draft ?? null,
-  ]);
+  await q(
+    `update growth.handoffs set brief = coalesce($2, brief), draft = coalesce($3, draft) where id = $1`,
+    [id, h.brief ?? null, h.draft ?? null],
+  );
 }
 
 /** Dismisses the open handoffs about one message, when a newer reading of it replaces them. */

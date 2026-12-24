@@ -8,7 +8,9 @@ import { resetDatabase } from "./helpers";
 before(resetDatabase);
 beforeEach(async () => {
   const { q } = await import("@/lib/server/growth/db");
-  await q("truncate growth.content, growth.lessons, growth.playbooks, growth.settings restart identity cascade");
+  await q(
+    "truncate growth.content, growth.lessons, growth.playbooks, growth.settings restart identity cascade",
+  );
 });
 after(async () => {
   const { getPool } = await import("@/lib/server/db");
@@ -33,8 +35,16 @@ const auto = { agents: { marketing: { autonomy: "auto" } } } as unknown as Setti
 async function drive(plan: RunPlan | null, ...turns: [string, unknown][][]) {
   assert.ok(plan, "there is something to do");
   const { runLoop } = await import("@/lib/server/growth/llm/loop");
-  const model = scripted([...turns.map((calls) => reply(calls.map(([name, input]) => call(name, input)))), reply("Done.")]);
-  const result = await runLoop({ ...plan, deadline: Date.now() + 60_000, trigger: "test", client: model.client });
+  const model = scripted([
+    ...turns.map((calls) => reply(calls.map(([name, input]) => call(name, input)))),
+    reply("Done."),
+  ]);
+  const result = await runLoop({
+    ...plan,
+    deadline: Date.now() + 60_000,
+    trigger: "test",
+    client: model.client,
+  });
   assert.equal(result.status, "ok", result.error);
   const results = turns.flatMap((_, i) => {
     const messages = model.requests[i + 1].messages;
@@ -49,14 +59,20 @@ const PARAGRAPH =
 const SOURCE = {
   title: "Synthetic delivery survey",
   url: "https://survey.example/report",
-  figures: [{ figure: "42%", quote: "In the survey, 42% of teams said that a role stayed open for a full quarter." }],
+  figures: [
+    {
+      figure: "42%",
+      quote: "In the survey, 42% of teams said that a role stayed open for a full quarter.",
+    },
+  ],
 };
 
 const article = (o: Record<string, unknown> = {}) => ({
   idea_id: null,
   title: "How should you run a trial with an outside engineer?",
   slug: "run-a-trial-with-an-outside-engineer",
-  summary: "What a trial should prove, how long it needs, and the signs that tell you to stop before it costs a quarter.",
+  summary:
+    "What a trial should prove, how long it needs, and the signs that tell you to stop before it costs a quarter.",
   tag: "Buyer guide",
   keyword: "how to run an engineer trial",
   pillar: "buyer-guides",
@@ -70,12 +86,16 @@ const article = (o: Record<string, unknown> = {}) => ({
     { quote: "Decide on the evidence of the work." },
     "Linwerk engineers start with a risk-free trial, and delivered projects carry a 90-day warranty after launch.",
   ],
-  sources: [SOURCE, { title: "Synthetic contract guide", url: "https://guide.example/trials", figures: [] }],
+  sources: [
+    SOURCE,
+    { title: "Synthetic contract guide", url: "https://guide.example/trials", figures: [] },
+  ],
   ...o,
 });
 
 /** The article with one more paragraph. */
-const withLine = (line: string, o: Record<string, unknown> = {}) => article({ blocks: [...article().blocks, line], ...o });
+const withLine = (line: string, o: Record<string, unknown> = {}) =>
+  article({ blocks: [...article().blocks, line], ...o });
 
 const POST = `Most engineer trials test the wrong thing.
 They check speed on a small task, and the project fails on questions nobody asked.
@@ -97,8 +117,20 @@ const post = (o: Record<string, unknown> = {}) => ({
 test("the plan saves ideas with pillars, up to what the week needs", async () => {
   const { marketing, store, runs } = await load();
   const settings = await settingsWith();
-  await store.createContent({ channel: "linkedin", status: "idea", title: "Already open", pillar: "delivery-craft", body: [] });
-  await store.createContent({ channel: "blog", status: "published", title: "An earlier article", slug: "earlier", body: ["x"] });
+  await store.createContent({
+    channel: "linkedin",
+    status: "idea",
+    title: "Already open",
+    pillar: "delivery-craft",
+    body: [],
+  });
+  await store.createContent({
+    channel: "blog",
+    status: "published",
+    title: "An earlier article",
+    slug: "earlier",
+    body: ["x"],
+  });
 
   const idea = (channel: string, title: string, o = {}) => ({
     channel,
@@ -123,7 +155,10 @@ test("the plan saves ideas with pillars, up to what the week needs", async () =>
       ["save_idea", idea("linkedin", "Fourth")],
     ],
   );
-  assert.deepEqual(results.map((r) => Boolean(r.is_error)), [true, true, true, false, true, false, false, true]);
+  assert.deepEqual(
+    results.map((r) => Boolean(r.is_error)),
+    [true, true, true, false, true, false, false, true],
+  );
   assert.match(results[0].content, /Unknown pillar.*hiring-economics/);
   assert.match(results[1].content, /search question/);
   assert.match(results[2].content, /used already/);
@@ -154,7 +189,13 @@ test("the system prompt is the same between runs and carries the playbook; dates
   const { marketing, store } = await load();
   const { addPlaybook } = await import("@/lib/server/growth/store/learning");
   const settings = await settingsWith();
-  await addPlaybook({ agent: "marketing", body: marketing.seedPlaybook, change_note: "", created_by: "seed", activate: true });
+  await addPlaybook({
+    agent: "marketing",
+    body: marketing.seedPlaybook,
+    change_note: "",
+    created_by: "seed",
+    activate: true,
+  });
   const first = await marketing.blogRun(settings);
   await store.createContent({ channel: "blog", status: "idea", title: "New since then", body: [] });
   const second = await marketing.blogRun(settings);
@@ -178,7 +219,9 @@ test("in review mode an article waits for approval, with slug, minutes and sourc
     summary: "The angle of the idea",
     body: [],
   });
-  const { results, requests } = await drive(await marketing.blogRun(settings), [["save_article", article({ idea_id: idea.id })]]);
+  const { results, requests } = await drive(await marketing.blogRun(settings), [
+    ["save_article", article({ idea_id: idea.id })],
+  ]);
   assert.ok(!results[0].is_error, results[0].content);
   assert.match(requests[0].messages[0].content as string, /The angle of the idea/);
 
@@ -212,7 +255,10 @@ test("in auto mode an article is approved and scheduled on a later weekday morni
     ["save_article", article({ slug: "second-article" })],
     ["save_article", article({ slug: "third-article" })],
   ]);
-  assert.deepEqual(results.map((r) => Boolean(r.is_error)), [false, false, true]);
+  assert.deepEqual(
+    results.map((r) => Boolean(r.is_error)),
+    [false, false, true],
+  );
   assert.match(results[2].content, /already written/);
 
   const saved = await store.listContent({ channel: "blog", statuses: ["approved"] });
@@ -221,7 +267,10 @@ test("in auto mode an article is approved and scheduled on a later weekday morni
     new Intl.DateTimeFormat("en-GB", { timeZone: settings.timezone, ...o }).format(d);
   for (const c of saved) {
     assert.ok(c.scheduled_at! > new Date());
-    assert.equal(local(c.scheduled_at!, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }), "10:00");
+    assert.equal(
+      local(c.scheduled_at!, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+      "10:00",
+    );
     assert.doesNotMatch(local(c.scheduled_at!, { weekday: "short" }), /Sat|Sun/);
   }
   assert.notEqual(saved[0].scheduled_at!.getTime(), saved[1].scheduled_at!.getTime());
@@ -234,19 +283,47 @@ test("an article with unsupported statements is refused with the reason, and a c
   const cases: [string, unknown, RegExp][] = [
     ["a forbidden term", withLine("We offer a world-class service."), /world-class/],
     ["a company figure", withLine("Linwerk has 150 engineers on its bench."), /150 engineers/],
-    ["a cited figure turned into Linwerk's own", withLine("At Linwerk, 42% of trials end early."), /sentence about Linwerk/],
+    [
+      "a cited figure turned into Linwerk's own",
+      withLine("At Linwerk, 42% of trials end early."),
+      /sentence about Linwerk/,
+    ],
     ["a founding date", withLine("Linwerk was founded in 2021."), /founded in 2021/],
     ["a certification", withLine("Linwerk is ISO 27001 certified."), /iso 27001/],
-    ["a figure without a source", withLine("Another 37% never recover."), /"37%" has no cited source/],
-    ["a figure in the title", article({ title: "Why do 63% of trials fail?" }), /"63%" has no cited source/],
-    ["a statistic in words", withLine("Some seventy per cent of projects slip."), /statistic in words/],
-    ["a client story", withLine("We recently helped a fintech replace its ledger."), /client story/],
+    [
+      "a figure without a source",
+      withLine("Another 37% never recover."),
+      /"37%" has no cited source/,
+    ],
+    [
+      "a figure in the title",
+      article({ title: "Why do 63% of trials fail?" }),
+      /"63%" has no cited source/,
+    ],
+    [
+      "a statistic in words",
+      withLine("Some seventy per cent of projects slip."),
+      /statistic in words/,
+    ],
+    [
+      "a client story",
+      withLine("We recently helped a fintech replace its ledger."),
+      /client story/,
+    ],
     [
       "a quote that does not contain the figure",
-      article({ sources: [{ ...SOURCE, figures: [{ figure: "42%", quote: "Many teams said a role stayed open." }] }] }),
+      article({
+        sources: [
+          { ...SOURCE, figures: [{ figure: "42%", quote: "Many teams said a role stayed open." }] },
+        ],
+      }),
       /does not contain that figure/,
     ],
-    ["a figure close to the cited one", withLine("In the worst case it was 142% over."), /"142%" has no cited source/],
+    [
+      "a figure close to the cited one",
+      withLine("In the worst case it was 142% over."),
+      /"142%" has no cited source/,
+    ],
     ["no sources", article({ sources: [] }), /No sources/],
     ["markdown", withLine("This is **important** to know."), /Markdown/],
     ["too short", article({ blocks: article().blocks.slice(0, 6) }), /at least 600/],
@@ -290,7 +367,13 @@ test("figures are recognised however they are written; names, years and approved
 test("a taken or malformed slug is refused", async () => {
   const { marketing, store } = await load();
   const settings = await settingsWith();
-  await store.createContent({ channel: "blog", status: "archived", title: "Old", slug: "old-article", body: ["x"] });
+  await store.createContent({
+    channel: "blog",
+    status: "archived",
+    title: "Old",
+    slug: "old-article",
+    body: ["x"],
+  });
   const { results } = await drive(await marketing.blogRun(settings), [
     ["save_article", article({ slug: "old-article" })],
     ["save_article", article({ slug: "agency-launch" })],
@@ -299,7 +382,11 @@ test("a taken or malformed slug is refused", async () => {
   ]);
   assert.ok(results.every((r) => r.is_error));
   assert.match(results[0].content, /"old-article" is taken/);
-  assert.match(results[1].content, /"agency-launch" is taken/, "the articles built into the website count too");
+  assert.match(
+    results[1].content,
+    /"agency-launch" is taken/,
+    "the articles built into the website count too",
+  );
   assert.match(results[2].content, /lowercase words/);
   assert.match(results[3].content, /no open blog idea/);
   assert.equal(await store.contentSince("blog", new Date(0)), 0);
@@ -318,7 +405,13 @@ test("LinkedIn posts wait for a person even in auto mode, and one is built on th
     sources: [{ title: SOURCE.title, url: SOURCE.url }],
   });
   await store.markPublished(written.id);
-  const idea = await store.createContent({ channel: "linkedin", status: "idea", title: "An idea", summary: "Angle", body: [] });
+  const idea = await store.createContent({
+    channel: "linkedin",
+    status: "idea",
+    title: "An idea",
+    summary: "Angle",
+    body: [],
+  });
 
   const plan = await marketing.linkedinRun(settings);
   assert.match(plan!.task, /Write 3 LinkedIn posts/);
@@ -333,13 +426,27 @@ test("LinkedIn posts wait for a person even in auto mode, and one is built on th
     ["save_post", post({ label: "Third" })],
     ["save_post", post({ label: "Fourth" })],
   ]);
-  assert.deepEqual(results.map((r) => Boolean(r.is_error)), [true, false, false, false, true]);
-  assert.match(results[0].content, /"42%" has no cited source/, "the figure is supported only by the article");
+  assert.deepEqual(
+    results.map((r) => Boolean(r.is_error)),
+    [true, false, false, false, true],
+  );
+  assert.match(
+    results[0].content,
+    /"42%" has no cited source/,
+    "the figure is supported only by the article",
+  );
   assert.match(results[1].content, /approved by a person, whatever the autonomy/);
 
-  const posts = await store.listContent({ channel: "linkedin", statuses: ["pending_approval", "approved", "published"] });
+  const posts = await store.listContent({
+    channel: "linkedin",
+    statuses: ["pending_approval", "approved", "published"],
+  });
   assert.equal(posts.length, 3);
-  assert.ok(posts.every((p) => p.status === "pending_approval" && p.scheduled_at === null && p.guard?.needsReview));
+  assert.ok(
+    posts.every(
+      (p) => p.status === "pending_approval" && p.scheduled_at === null && p.guard?.needsReview,
+    ),
+  );
   const built = posts.find((p) => p.sources.length)!;
   assert.deepEqual(built.body, [cited]);
   assert.equal(built.sources[0].url, "https://linwerk.com/blog/vacant-role-cost");
@@ -348,7 +455,9 @@ test("LinkedIn posts wait for a person even in auto mode, and one is built on th
 
   // Next week, with no newer article, the same one is not used again.
   const { q } = await import("@/lib/server/growth/db");
-  await q("update growth.content set created_at = created_at - interval '8 days' where channel = 'linkedin'");
+  await q(
+    "update growth.content set created_at = created_at - interval '8 days' where channel = 'linkedin'",
+  );
   const next = await marketing.linkedinRun(settings);
   assert.ok(next);
   assert.doesNotMatch(next.task, /most recently published article/);
@@ -381,13 +490,22 @@ test("a LinkedIn post that breaks a rule is refused with the reason", async () =
 test("a rejected piece reopens the week, and its reason reaches the next run", async () => {
   const { marketing, store } = await load();
   const settings = await settingsWith();
-  const c = await store.createContent({ channel: "blog", status: "pending_approval", title: "Too salesy", slug: "a", body: ["x"] });
+  const c = await store.createContent({
+    channel: "blog",
+    status: "pending_approval",
+    title: "Too salesy",
+    slug: "a",
+    body: ["x"],
+  });
   assert.equal(await marketing.blogRun(settings), null);
   await store.setContentStatus(c.id, "rejected", { reason: "Reads like a brochure" });
   const plan = await marketing.blogRun(settings);
   assert.match(plan!.task, /Reads like a brochure/);
 
-  const none = { ...settings, marketing: { ...settings.marketing, blogPerWeek: 0, linkedinPerWeek: 0 } };
+  const none = {
+    ...settings,
+    marketing: { ...settings.marketing, blogPerWeek: 0, linkedinPerWeek: 0 },
+  };
   assert.equal(await marketing.planRun(none), null);
   assert.equal(await marketing.blogRun(none), null);
   assert.equal(await marketing.linkedinRun(none), null);
@@ -398,14 +516,24 @@ test("a quota belongs to the calendar week in the team's time zone", async () =>
   const { q } = await import("@/lib/server/growth/db");
   for (const timezone of ["Asia/Tbilisi", "America/New_York"]) {
     const settings = { ...(await settingsWith()), timezone };
-    const c = await store.createContent({ channel: "blog", status: "published", title: "This week", slug: null, body: ["x"] });
+    const c = await store.createContent({
+      channel: "blog",
+      status: "published",
+      title: "This week",
+      slug: null,
+      body: ["x"],
+    });
     const move = (offset: string) =>
       q(
         `update growth.content set created_at = (date_trunc('week', now() at time zone $2) at time zone $2) + $3::interval where id = $1`,
         [c.id, timezone, offset],
       );
     await move("0 seconds");
-    assert.equal(await marketing.blogRun(settings), null, "written on Monday at midnight counts for this week");
+    assert.equal(
+      await marketing.blogRun(settings),
+      null,
+      "written on Monday at midnight counts for this week",
+    );
     await move("-1 second");
     assert.ok(await marketing.blogRun(settings), "written a second earlier belongs to last week");
   }
@@ -415,14 +543,19 @@ test("the tools' schemas are closed, including the article's blocks", async () =
   const { marketing } = await load();
   const { strictSchema } = await import("@/lib/server/growth/llm/tools");
   const settings = await settingsWith();
-  const plans = [await marketing.planRun(settings), await marketing.blogRun(settings), await marketing.linkedinRun(settings)];
+  const plans = [
+    await marketing.planRun(settings),
+    await marketing.blogRun(settings),
+    await marketing.linkedinRun(settings),
+  ];
   const open: string[] = [];
   const walk = (node: unknown, path: string) => {
     if (typeof node !== "object" || node === null) return;
     const o = node as Record<string, unknown>;
     if (o.type === "object") {
       const keys = Object.keys(o.properties as object);
-      if (o.additionalProperties !== false || (o.required as string[]).length !== keys.length) open.push(path);
+      if (o.additionalProperties !== false || (o.required as string[]).length !== keys.length)
+        open.push(path);
     }
     for (const [k, v] of Object.entries(o)) walk(v, `${path}.${k}`);
   };

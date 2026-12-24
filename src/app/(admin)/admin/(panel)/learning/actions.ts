@@ -1,0 +1,75 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { z } from "zod";
+import { choice, id, optionalText, text } from "@/lib/admin/fields";
+import { links } from "@/lib/admin/links";
+import { AGENT_IDS } from "@/lib/growth/types";
+import { adminAction } from "@/lib/server/growth/admin/action";
+import {
+  acceptLesson,
+  activateVersion,
+  concludeByHand,
+  MAX_LESSON_CHARS,
+  MAX_PLAYBOOK_CHARS,
+  rejectLesson,
+  rejectVersion,
+  restoreLesson,
+  retireLesson,
+  rewordLesson,
+  saveByHand,
+} from "@/lib/server/growth/admin/learning";
+
+export const acceptLessonAction = adminAction({
+  input: z.object({ id }),
+  run: ({ id }) => acceptLesson(id),
+});
+
+export const rewordLessonAction = adminAction({
+  input: z.object({ id, lesson: text(MAX_LESSON_CHARS, "the lesson") }),
+  run: ({ id, lesson }) => rewordLesson(id, lesson),
+});
+
+export const rejectLessonAction = adminAction({
+  input: z.object({ id }),
+  run: ({ id }) => rejectLesson(id),
+});
+
+export const retireLessonAction = adminAction({
+  input: z.object({ id }),
+  run: ({ id }) => retireLesson(id),
+});
+
+export const restoreLessonAction = adminAction({
+  input: z.object({ id }),
+  run: ({ id }) => restoreLesson(id),
+});
+
+export const activatePlaybookAction = adminAction({
+  input: z.object({ id }),
+  run: ({ id }) => activateVersion(id),
+});
+
+export const rejectPlaybookAction = adminAction({
+  input: z.object({ id }),
+  run: ({ id }) => rejectVersion(id),
+});
+
+export const savePlaybookAction = adminAction({
+  input: z.object({
+    agent: choice(AGENT_IDS),
+    base: z.coerce.number().int().min(0),
+    body: text(MAX_PLAYBOOK_CHARS, "the playbook"),
+    note: optionalText(300),
+  }),
+  run: async (input) => {
+    const version = await saveByHand(input);
+    // Out of the editor, to the version that is now in force.
+    redirect(`${links.learningView("playbooks")}&agent=${input.agent}&saved=${version}`);
+  },
+});
+
+export const concludeExperimentAction = adminAction({
+  input: z.object({ id, result: text(1000, "what it showed") }),
+  run: ({ id, result }) => concludeByHand(id, result),
+});

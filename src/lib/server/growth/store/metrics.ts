@@ -126,7 +126,10 @@ const BREAKDOWN = (expr: string, join = "") => `
 
 /** Replies by the segment of the company written to. */
 export function bySegment(from: Date, to: Date) {
-  return q<Breakdown>(BREAKDOWN("c.segment", "left join growth.companies c on c.id = o.company_id"), [from, to]);
+  return q<Breakdown>(
+    BREAKDOWN("c.segment", "left join growth.companies c on c.id = o.company_id"),
+    [from, to],
+  );
 }
 
 /** Replies by the message variant the outreach agent labelled. Only first touches, where the variant is the test. */
@@ -200,8 +203,20 @@ export async function pending(): Promise<Pending> {
 
 /** What people changed or refused in the agents' work: the strongest signal the coach has. */
 export interface Feedback {
-  edited: { id: number; subject: string; original: string; final: string; segment: string | null }[];
-  rejected: { id: number; subject: string; body: string; reason: string | null; segment: string | null }[];
+  edited: {
+    id: number;
+    subject: string;
+    original: string;
+    final: string;
+    segment: string | null;
+  }[];
+  rejected: {
+    id: number;
+    subject: string;
+    body: string;
+    reason: string | null;
+    segment: string | null;
+  }[];
   contentEdited: { id: number; channel: string; title: string }[];
   contentRejected: { id: number; channel: string; title: string; reason: string | null }[];
 }
@@ -241,7 +256,13 @@ export async function feedback(from: Date, limit = 12): Promise<Feedback> {
 
 /** Recent replies with the message they answered, for the coach to read. */
 export function replySamples(from: Date, limit = 15) {
-  return q<{ classification: string | null; reply: string; subject: string; sent: string | null; segment: string | null }>(
+  return q<{
+    classification: string | null;
+    reply: string;
+    subject: string;
+    sent: string | null;
+    segment: string | null;
+  }>(
     `select r.classification, left(r.body_text, 600) as reply, r.subject,
        (select left(o.body_text, 900) from growth.emails o where o.contact_id = r.contact_id and o.direction = 'out'
           and o.status = 'sent' and o.sent_at <= r.received_at order by o.sent_at desc limit 1) as sent,
@@ -254,7 +275,11 @@ export function replySamples(from: Date, limit = 15) {
 }
 
 /** The moments a span of local days starts and ends: from midnight of `fromDay` to midnight after `toDay` (YYYY-MM-DD). */
-export async function localPeriod(fromDay: string, toDay: string, tz: string): Promise<{ from: Date; to: Date }> {
+export async function localPeriod(
+  fromDay: string,
+  toDay: string,
+  tz: string,
+): Promise<{ from: Date; to: Date }> {
   const row = await one<{ from: Date; to: Date }>(
     `select ($1::date::timestamp at time zone $3) as "from",
        (($2::date + 1)::timestamp at time zone $3) as "to"`,
@@ -265,7 +290,14 @@ export async function localPeriod(fromDay: string, toDay: string, tz: string): P
 
 /** agentStats for a closed period, with the runs a limit stopped counted apart from failures. */
 export function agentStatsBetween(from: Date, to: Date) {
-  return q<{ agent: string; runs: number; ok: number; stopped: number; failed: number; spend: number }>(
+  return q<{
+    agent: string;
+    runs: number;
+    ok: number;
+    stopped: number;
+    failed: number;
+    spend: number;
+  }>(
     `select agent, count(*)::int as runs,
        count(*) filter (where status = 'ok')::int as ok,
        count(*) filter (where status = 'stopped')::int as stopped,
@@ -287,7 +319,9 @@ export async function dryRunSent(from: Date, to: Date): Promise<number> {
 }
 
 /** What is due to happen before a moment: approved emails, follow-ups to be written, approved content to publish. */
-export async function dueBefore(until: Date): Promise<{ emails: number; followUps: number; content: number }> {
+export async function dueBefore(
+  until: Date,
+): Promise<{ emails: number; followUps: number; content: number }> {
   const row = await one<{ emails: number; followUps: number; content: number }>(
     `select
       (select count(*)::int from growth.emails where direction = 'out' and status = 'approved'

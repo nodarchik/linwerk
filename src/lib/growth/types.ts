@@ -67,13 +67,7 @@ export const REPLY_CLASSES = [
 export type ReplyClass = (typeof REPLY_CLASSES)[number];
 
 export type ContentStatus =
-  | "idea"
-  | "draft"
-  | "pending_approval"
-  | "approved"
-  | "published"
-  | "rejected"
-  | "archived";
+  "idea" | "draft" | "pending_approval" | "approved" | "published" | "rejected" | "archived";
 
 export interface Signal {
   type: string;

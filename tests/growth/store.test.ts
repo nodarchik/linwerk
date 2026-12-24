@@ -24,7 +24,8 @@ test("migrations create the schema once and are safe to run concurrently", async
 });
 
 test("settings merge saved changes over the defaults", async () => {
-  const { getSettings, saveSettings, isKilled } = await import("@/lib/server/growth/store/settings");
+  const { getSettings, saveSettings, isKilled } =
+    await import("@/lib/server/growth/store/settings");
   const first = await getSettings();
   assert.equal(first.sending.mode, "off");
   assert.equal(first.agents.outreach.autonomy, "review");
@@ -34,7 +35,11 @@ test("settings merge saved changes over the defaults", async () => {
   await saveSettings({ killSwitch: true, sender: { name: "Test Sender" } as never });
   const next = await getSettings();
   assert.equal(next.sending.mode, "dry_run");
-  assert.equal(next.sending.dailyCapPerMailbox, first.sending.dailyCapPerMailbox, "untouched fields keep defaults");
+  assert.equal(
+    next.sending.dailyCapPerMailbox,
+    first.sending.dailyCapPerMailbox,
+    "untouched fields keep defaults",
+  );
   assert.equal(next.sender.name, "Test Sender");
   assert.equal(next.sender.company, "Linwerk");
   assert.equal(await isKilled(), true);
@@ -51,7 +56,14 @@ test("companies are keyed by domain and research is merged, not duplicated", asy
     name: "Example",
     domain: "https://www.example.com/",
     country: "gb",
-    signals: [{ type: "funding", detail: "Raised 10M", url: "https://example.com/news", date: "2026-11-01" }],
+    signals: [
+      {
+        type: "funding",
+        detail: "Raised 10M",
+        url: "https://example.com/news",
+        date: "2026-11-01",
+      },
+    ],
   });
   assert.equal(a.created, true);
   assert.equal(a.company.domain, "example.com");
@@ -66,8 +78,18 @@ test("companies are keyed by domain and research is merged, not duplicated", asy
     fit_reason: "Hiring six engineers",
     qualify: true,
     signals: [
-      { type: "funding", detail: "Raised 10M", url: "https://example.com/news", date: "2026-11-01" },
-      { type: "hiring", detail: "6 engineering roles open", url: "https://example.com/careers", date: null },
+      {
+        type: "funding",
+        detail: "Raised 10M",
+        url: "https://example.com/news",
+        date: "2026-11-01",
+      },
+      {
+        type: "hiring",
+        detail: "6 engineering roles open",
+        url: "https://example.com/careers",
+        date: null,
+      },
     ],
   });
   assert.equal(b.created, false);
@@ -84,12 +106,29 @@ test("companies are keyed by domain and research is merged, not duplicated", asy
 
 test("contacts are keyed by address; suppression covers the address and the domain", async () => {
   const crm = await import("@/lib/server/growth/store/crm");
-  const { company } = await crm.upsertCompany({ name: "Acme", domain: "acme.example", country: "US", fit_score: 90, qualify: true });
-  const a = await crm.upsertContact({ company_id: company.id, full_name: "Dana Reyes", title: "CTO", email: "Dana@Acme.example", email_kind: "named" });
+  const { company } = await crm.upsertCompany({
+    name: "Acme",
+    domain: "acme.example",
+    country: "US",
+    fit_score: 90,
+    qualify: true,
+  });
+  const a = await crm.upsertContact({
+    company_id: company.id,
+    full_name: "Dana Reyes",
+    title: "CTO",
+    email: "Dana@Acme.example",
+    email_kind: "named",
+  });
   assert.equal(a.created, true);
   assert.equal(a.contact.email, "dana@acme.example");
   assert.equal(a.contact.first_name, "Dana");
-  const b = await crm.upsertContact({ company_id: company.id, full_name: "Dana Reyes", email: "dana@acme.example", linkedin_url: "https://www.linkedin.com/in/x" });
+  const b = await crm.upsertContact({
+    company_id: company.id,
+    full_name: "Dana Reyes",
+    email: "dana@acme.example",
+    linkedin_url: "https://www.linkedin.com/in/x",
+  });
   assert.equal(b.created, false);
   assert.equal(b.contact.title, "CTO");
   assert.equal(b.contact.linkedin_url, "https://www.linkedin.com/in/x");
@@ -109,12 +148,21 @@ test("contacts are keyed by address; suppression covers the address and the doma
 
 test("a job is added once per dedupe key and claimed by one worker", async () => {
   const runs = await import("@/lib/server/growth/store/runs");
-  const a = await runs.enqueueJob({ agent: "scout", kind: "prospect", dedupeKey: "scout:slot-1", payload: { segment: "x" } });
+  const a = await runs.enqueueJob({
+    agent: "scout",
+    kind: "prospect",
+    dedupeKey: "scout:slot-1",
+    payload: { segment: "x" },
+  });
   const b = await runs.enqueueJob({ agent: "scout", kind: "prospect", dedupeKey: "scout:slot-1" });
   assert.ok(a);
   assert.equal(b, null);
   await runs.enqueueJob({ agent: "system", kind: "send", priority: 5 });
-  await runs.enqueueJob({ agent: "chief", kind: "later", runAfter: new Date(Date.now() + 3_600_000) });
+  await runs.enqueueJob({
+    agent: "chief",
+    kind: "later",
+    runAfter: new Date(Date.now() + 3_600_000),
+  });
 
   const claimed = await Promise.all([runs.claimJob(), runs.claimJob(), runs.claimJob()]);
   const ids = claimed.filter(Boolean).map((j) => j!.id);
@@ -144,10 +192,24 @@ test("a lease is held by one caller until it is released or runs out", async () 
 
 test("runs record their steps, totals and spend", async () => {
   const runs = await import("@/lib/server/growth/store/runs");
-  const run = await runs.createRun({ agent: "scout", kind: "prospect", trigger: "test", model: "m", title: "t" });
+  const run = await runs.createRun({
+    agent: "scout",
+    kind: "prospect",
+    trigger: "test",
+    model: "m",
+    title: "t",
+  });
   await runs.addStep(run.id, 1, { type: "model", output: { text: "x".repeat(50_000) }, ms: 12.4 });
   await runs.addStep(run.id, 2, { type: "tool", name: "save_company", input: { a: 1 }, ok: false });
-  await runs.saveRunProgress(run.id, { turns: 2, inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, webSearches: 3, costUsd: 0.1234 });
+  await runs.saveRunProgress(run.id, {
+    turns: 2,
+    inputTokens: 10,
+    outputTokens: 5,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    webSearches: 3,
+    costUsd: 0.1234,
+  });
   await runs.finishRun(run.id, { status: "ok", summary: "done", stats: { companies: 2 } });
   const saved = await runs.getRun(run.id);
   assert.equal(saved?.status, "ok");
@@ -155,7 +217,11 @@ test("runs record their steps, totals and spend", async () => {
   assert.deepEqual(saved?.stats, { companies: 2 });
   const steps = await runs.listSteps(run.id);
   assert.equal(steps.length, 2);
-  assert.equal((steps[0].output as { clipped: boolean }).clipped, true, "a huge trace value is cut");
+  assert.equal(
+    (steps[0].output as { clipped: boolean }).clipped,
+    true,
+    "a huge trace value is cut",
+  );
   assert.equal(steps[1].ok, false);
   assert.ok((await runs.spendToday()) >= 0.1234);
 });

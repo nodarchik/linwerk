@@ -25,7 +25,10 @@ export interface FoundEmail {
   source: string;
 }
 
-async function hunter(path: string, params: Record<string, string>): Promise<Record<string, unknown> | null> {
+async function hunter(
+  path: string,
+  params: Record<string, string>,
+): Promise<Record<string, unknown> | null> {
   const key = process.env.HUNTER_API_KEY;
   if (!key) return null;
   const res = await fetch(`https://api.hunter.io/v2/${path}?${new URLSearchParams(params)}`, {
@@ -39,14 +42,22 @@ async function hunter(path: string, params: Record<string, string>): Promise<Rec
 }
 
 const statusOf = (s: unknown): FoundEmail["status"] =>
-  s === "valid" ? "valid" : s === "accept_all" || s === "unknown" || s === "webmail" ? "risky" : "unverified";
+  s === "valid"
+    ? "valid"
+    : s === "accept_all" || s === "unknown" || s === "webmail"
+      ? "risky"
+      : "unverified";
 
 /**
  * Looks up a named person's business address with Hunter (optional: needs HUNTER_API_KEY). Hunter builds its index
  * from addresses published on the web and says where each was seen, which is what lets us name the source to the
  * person if they ask.
  */
-export async function findEmail(domain: string, firstName: string, lastName: string): Promise<FoundEmail | null> {
+export async function findEmail(
+  domain: string,
+  firstName: string,
+  lastName: string,
+): Promise<FoundEmail | null> {
   const data = await hunter("email-finder", { domain, first_name: firstName, last_name: lastName });
   const email = typeof data?.email === "string" ? data.email.toLowerCase() : "";
   if (!email) return null;
@@ -65,6 +76,7 @@ export async function verifyEmail(email: string): Promise<"valid" | "risky" | "i
   const data = await hunter("email-verifier", { email });
   if (!data) return null;
   if (data.status === "valid") return "valid";
-  if (data.status === "invalid" || data.status === "disposable" || data.result === "undeliverable") return "invalid";
+  if (data.status === "invalid" || data.status === "disposable" || data.result === "undeliverable")
+    return "invalid";
   return "risky";
 }

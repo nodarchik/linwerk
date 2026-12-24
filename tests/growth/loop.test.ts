@@ -52,15 +52,34 @@ test("the schema sent to the API is closed, fully required and free of unsupport
       url: z.string().nullable(),
       items: z.array(z.object({ detail: z.string(), date: z.string().nullable() })).max(5),
     }),
-  ) as { properties: Record<string, Record<string, unknown>>; required: string[]; additionalProperties: boolean };
+  ) as {
+    properties: Record<string, Record<string, unknown>>;
+    required: string[];
+    additionalProperties: boolean;
+  };
   const text = JSON.stringify(schema);
-  for (const word of ["minLength", "maxLength", "minimum", "maximum", "maxItems", "$schema", "nullable"]) {
+  for (const word of [
+    "minLength",
+    "maxLength",
+    "minimum",
+    "maximum",
+    "maxItems",
+    "$schema",
+    "nullable",
+  ]) {
     assert.ok(!text.includes(`"${word}"`), `${word} is not sent`);
   }
   assert.equal(schema.additionalProperties, false);
   assert.deepEqual(schema.required, ["name", "score", "format", "url", "items"]);
-  assert.deepEqual(schema.properties.format.enum, ["a", "b"], "a field named like a keyword is kept");
-  const item = (schema.properties.items.items ?? {}) as { additionalProperties: boolean; required: string[] };
+  assert.deepEqual(
+    schema.properties.format.enum,
+    ["a", "b"],
+    "a field named like a keyword is kept",
+  );
+  const item = (schema.properties.items.items ?? {}) as {
+    additionalProperties: boolean;
+    required: string[];
+  };
   assert.equal(item.additionalProperties, false);
   assert.deepEqual(item.required, ["detail", "date"]);
 });
@@ -68,7 +87,11 @@ test("the schema sent to the API is closed, fully required and free of unsupport
 test("runs tools, feeds results back, and ends with the model's summary", async () => {
   const { runLoop, base, saved, runs } = await setup();
   const model = scripted([
-    reply([{ type: "text", text: "Saving two." }, call("save_note", { text: "one", tag: null }, "t1"), call("save_note", { text: "two", tag: "x" }, "t2")]),
+    reply([
+      { type: "text", text: "Saving two." },
+      call("save_note", { text: "one", tag: null }, "t1"),
+      call("save_note", { text: "two", tag: "x" }, "t2"),
+    ]),
     reply("Saved two notes."),
   ]);
   const result = await runLoop({ ...(await base()), client: model.client });
@@ -82,10 +105,18 @@ test("runs tools, feeds results back, and ends with the model's summary", async 
   assert.equal(second.length, 3);
   assert.equal(second[1].role, "assistant");
   const results = second[2].content as { type: string; tool_use_id: string; content: string }[];
-  assert.deepEqual(results.map((r) => [r.type, r.tool_use_id]), [["tool_result", "t1"], ["tool_result", "t2"]]);
+  assert.deepEqual(
+    results.map((r) => [r.type, r.tool_use_id]),
+    [
+      ["tool_result", "t1"],
+      ["tool_result", "t2"],
+    ],
+  );
   assert.deepEqual(JSON.parse(results[0].content), { id: 1 });
 
-  const tool = model.requests[0].tools!.find((t) => "name" in t && t.name === "save_note") as unknown as Record<string, unknown>;
+  const tool = model.requests[0].tools!.find(
+    (t) => "name" in t && t.name === "save_note",
+  ) as unknown as Record<string, unknown>;
   assert.equal(tool.strict, true);
   assert.equal(tool.eager_input_streaming, true);
 
@@ -95,19 +126,30 @@ test("runs tools, feeds results back, and ends with the model's summary", async 
   // Two turns of 1,000 input and 200 output tokens at $4 and $20 per million.
   assert.ok(Math.abs((run?.cost_usd ?? 0) - 0.016) < 1e-9);
   const steps = await runs.listSteps(result.runId);
-  assert.deepEqual(steps.map((s) => s.type), ["model", "tool", "tool", "model"]);
+  assert.deepEqual(
+    steps.map((s) => s.type),
+    ["model", "tool", "tool", "model"],
+  );
 });
 
 test("a bad input or a failing tool is reported to the model instead of being run or thrown", async () => {
   const { runLoop, base, saved } = await setup();
   const model = scripted([
-    reply([call("save_note", { text: 42 }, "a"), call("save_note", { text: "bad", tag: null }, "b"), call("save_note", { text: "crash", tag: null }, "c"), call("nope", {}, "d")]),
+    reply([
+      call("save_note", { text: 42 }, "a"),
+      call("save_note", { text: "bad", tag: null }, "b"),
+      call("save_note", { text: "crash", tag: null }, "c"),
+      call("nope", {}, "d"),
+    ]),
     reply("Could not save."),
   ]);
   const result = await runLoop({ ...(await base()), client: model.client });
   assert.equal(result.status, "ok");
   assert.deepEqual(saved, []);
-  const results = model.requests[1].messages[2].content as { is_error?: boolean; content: string }[];
+  const results = model.requests[1].messages[2].content as {
+    is_error?: boolean;
+    content: string;
+  }[];
   assert.equal(results.length, 4);
   assert.ok(results.every((r) => r.is_error));
   assert.match(results[0].content, /schema/);
@@ -119,15 +161,24 @@ test("a bad input or a failing tool is reported to the model instead of being ru
 test("a paused server-tool turn is resumed; a refusal ends the run without running anything", async () => {
   const { runLoop, base, saved } = await setup();
   const paused = scripted([
-    reply([{ type: "server_tool_use", id: "s1", name: "web_search", input: { query: "x" } }], { stop: "pause_turn", searches: 2 }),
+    reply([{ type: "server_tool_use", id: "s1", name: "web_search", input: { query: "x" } }], {
+      stop: "pause_turn",
+      searches: 2,
+    }),
     reply("Found it."),
   ]);
   const a = await runLoop({ ...(await base()), client: paused.client, web: { searches: 3 } });
   assert.equal(a.status, "ok");
-  assert.equal(paused.requests[1].messages.length, 2, "the paused turn is sent back with no new user message");
+  assert.equal(
+    paused.requests[1].messages.length,
+    2,
+    "the paused turn is sent back with no new user message",
+  );
   assert.ok(paused.requests[0].tools!.some((t) => "type" in t && t.type === "web_search_20260318"));
 
-  const refused = scripted([reply([call("save_note", { text: "x", tag: null })], { stop: "refusal" })]);
+  const refused = scripted([
+    reply([call("save_note", { text: "x", tag: null })], { stop: "refusal" }),
+  ]);
   const b = await runLoop({ ...(await base()), client: refused.client });
   assert.equal(b.status, "refused");
   assert.deepEqual(saved, []);
@@ -136,14 +187,18 @@ test("a paused server-tool turn is resumed; a refusal ends the run without runni
 test("output that failed schema enforcement is discarded and asked for again", async () => {
   const { runLoop, base, saved } = await setup();
   const model = scripted([
-    reply([call("save_note", { text: "half" , tag: null })], { stop: "schema_enforcement_failed" }),
+    reply([call("save_note", { text: "half", tag: null })], { stop: "schema_enforcement_failed" }),
     reply([call("save_note", { text: "whole", tag: null })]),
     reply("Done."),
   ]);
   const result = await runLoop({ ...(await base()), client: model.client });
   assert.equal(result.status, "ok");
   assert.deepEqual(saved, ["whole"]);
-  assert.equal(model.requests[1].messages.length, 1, "the failed reply is not kept in the conversation");
+  assert.equal(
+    model.requests[1].messages.length,
+    1,
+    "the failed reply is not kept in the conversation",
+  );
 });
 
 test("a tool call cut off by the length limit is not run", async () => {
@@ -155,14 +210,22 @@ test("a tool call cut off by the length limit is not run", async () => {
   const result = await runLoop({ ...(await base()), client: model.client });
   assert.equal(result.status, "ok");
   assert.deepEqual(saved, []);
-  const answer = model.requests[1].messages[2].content as { tool_use_id: string; is_error: boolean }[];
+  const answer = model.requests[1].messages[2].content as {
+    tool_use_id: string;
+    is_error: boolean;
+  }[];
   assert.equal(answer[0].tool_use_id, "cut");
   assert.equal(answer[0].is_error, true);
 });
 
 test("limits stop a run: turns, time, budget and the kill switch", async () => {
   const { runLoop, base, saved, saveSettings } = await setup();
-  const forever = () => scripted(Array.from({ length: 20 }, (_, i) => reply([call("save_note", { text: `n${i}`, tag: null })])));
+  const forever = () =>
+    scripted(
+      Array.from({ length: 20 }, (_, i) =>
+        reply([call("save_note", { text: `n${i}`, tag: null })]),
+      ),
+    );
 
   const turns = await runLoop({ ...(await base()), client: forever().client, maxTurns: 3 });
   assert.equal(turns.status, "stopped");
@@ -170,7 +233,11 @@ test("limits stop a run: turns, time, budget and the kill switch", async () => {
   assert.equal(saved.length, 3, "work done before the limit is kept");
 
   const late = scripted([reply("never asked")]);
-  const time = await runLoop({ ...(await base()), client: late.client, deadline: Date.now() + 1000 });
+  const time = await runLoop({
+    ...(await base()),
+    client: late.client,
+    deadline: Date.now() + 1000,
+  });
   assert.equal(time.status, "stopped");
   assert.equal(late.requests.length, 0);
 

@@ -31,12 +31,10 @@ export async function addReport(r: {
 
 /** Fills in an answer that was created empty when the question was asked. */
 export async function fillReport(id: number, title: string, body: string, runId: number | null) {
-  await q(`update growth.reports set title = $2, body_md = $3, run_id = coalesce($4, run_id) where id = $1`, [
-    id,
-    title.slice(0, 200),
-    body,
-    runId,
-  ]);
+  await q(
+    `update growth.reports set title = $2, body_md = $3, run_id = coalesce($4, run_id) where id = $1`,
+    [id, title.slice(0, 200), body, runId],
+  );
 }
 
 export function getReport(id: number) {
@@ -51,7 +49,9 @@ export function listReports(o: { kind?: "daily" | "ask"; limit?: number } = {}) 
 }
 
 export function lastDailyReport() {
-  return one<Report>(`select * from growth.reports where kind = 'daily' order by created_at desc, id desc limit 1`);
+  return one<Report>(
+    `select * from growth.reports where kind = 'daily' order by created_at desc, id desc limit 1`,
+  );
 }
 
 export async function markEmailed(id: number) {

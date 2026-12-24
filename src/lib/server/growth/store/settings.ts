@@ -3,7 +3,9 @@ import { DEFAULT_SETTINGS, mergeSettings, type Settings } from "@/lib/growth/set
 import { one, q } from "../db";
 
 /** A partial copy of the settings: only the fields to change. */
-export type SettingsPatch = { [K in keyof Settings]?: Settings[K] extends object ? Partial<Settings[K]> : Settings[K] };
+export type SettingsPatch = {
+  [K in keyof Settings]?: Settings[K] extends object ? Partial<Settings[K]> : Settings[K];
+};
 
 const KEY = "main";
 

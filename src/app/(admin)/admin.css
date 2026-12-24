@@ -45,8 +45,10 @@
   --accent-foreground: #3d2a50;
   --destructive: var(--rose-deep);
   --border: var(--line);
-  --input: #d6d3cc;
-  --ring: var(--lilac-deep);
+  /* The edge of a field and of a switch that is off: 3:1 on white and on linen, as WCAG 1.4.11 asks. */
+  --input: #8f8a94;
+  /* The kit draws the focus ring at half strength, which must still be 3:1. */
+  --ring: var(--aubergine-ink);
 
   --success: var(--sage-deep);
   --success-soft: var(--sage);
@@ -56,11 +58,13 @@
   --info: var(--lilac-deep);
   --info-soft: var(--lilac);
 
-  --chart-1: #634a7a;
-  --chart-2: #9b3f55;
-  --chart-3: #a5532a;
-  --chart-4: #506438;
-  --chart-5: #7f5e12;
+  /* The brand hues, moved apart in lightness so that neighbours in this order can be told apart by a colour-blind
+     reader as well. Give them to series in this order and never skip or repeat one. */
+  --chart-1: #6f4a9c;
+  --chart-2: #cf7a3a;
+  --chart-3: #a8325a;
+  --chart-4: #7f9a3a;
+  --chart-5: #8a5a12;
 
   --sidebar: var(--aubergine-ink);
   --sidebar-foreground: #efe9f2;
@@ -74,7 +78,8 @@
 }
 
 @theme inline {
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans:
+    var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
   --radius-sm: calc(var(--radius) - 4px);
@@ -134,4 +139,3 @@
     @apply bg-background text-foreground font-sans antialiased;
   }
 }
-

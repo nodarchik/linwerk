@@ -31,16 +31,23 @@ import {
 
 const signal = z.object({
   type: z.enum(["funding", "hiring", "leadership", "launch", "programme", "client_win", "other"]),
-  detail: z.string().describe("What happened, in one sentence, with the figure or role as the page reports it."),
+  detail: z
+    .string()
+    .describe("What happened, in one sentence, with the figure or role as the page reports it."),
   url: z.string().describe("The page that reports it."),
-  date: z.string().nullable().describe("YYYY-MM-DD or YYYY-MM, or null when the page gives no date."),
+  date: z
+    .string()
+    .nullable()
+    .describe("YYYY-MM-DD or YYYY-MM, or null when the page gives no date."),
 });
 
 const knownCompanies = defineTool({
   name: "known_companies",
   description:
     "Checks which company domains are already in the pipeline or must not be contacted. Call it with the domains you are considering before researching them in depth, so you do not repeat work.",
-  input: z.object({ domains: z.array(z.string()).describe("Company website domains, such as example.com.") }),
+  input: z.object({
+    domains: z.array(z.string()).describe("Company website domains, such as example.com."),
+  }),
   async run({ domains }) {
     const { known, suppressed } = await knownDomains(domains.slice(0, 40));
     return { already_in_pipeline: known, do_not_contact: suppressed };
@@ -54,7 +61,8 @@ function lookFor(email: Approach["email"], named: boolean): string {
       ? "Nothing. Nobody at this company can be written to, so save no contact."
       : "The company's general mailbox, such as info@ or hello@, as published on its own site. Record no person.";
   }
-  if (email === "named") return "One or two decision-makers, with a business address if one is published.";
+  if (email === "named")
+    return "One or two decision-makers, with a business address if one is published.";
   if (email === "role_only") {
     return "The company's published general mailbox (save it as a contact with no name), and one or two decision-makers by name and LinkedIn URL without an address.";
   }
@@ -68,20 +76,30 @@ const saveCompany = defineTool({
   input: z.object({
     name: z.string(),
     domain: z.string().describe("The company's own website domain, such as example.com."),
-    country: z.string().describe("Headquarters country as an ISO 3166-1 alpha-2 code, such as GB, US, AE."),
+    country: z
+      .string()
+      .describe("Headquarters country as an ISO 3166-1 alpha-2 code, such as GB, US, AE."),
     city: z.string().nullable(),
     industry: z.string().describe("A short label, such as Fintech or Logistics software."),
     size: z.enum(["11-50", "51-200", "201-500", "501-1000", "1001-5000", "unknown"]),
     legal_form: z
       .string()
       .nullable()
-      .describe("The legal form as the source states it, such as Ltd, PLC, LLP, GmbH or sole trader. Null when you have not read it anywhere."),
+      .describe(
+        "The legal form as the source states it, such as Ltd, PLC, LLP, GmbH or sole trader. Null when you have not read it anywhere.",
+      ),
     legal_form_source: z
       .string()
       .nullable()
-      .describe("The page that states the legal form: the company's legal notice or footer, or its entry in the public register. Required with legal_form."),
+      .describe(
+        "The page that states the legal form: the company's legal notice or footer, or its entry in the public register. Required with legal_form.",
+      ),
     segment: z.string().describe("The key of the segment it belongs to."),
-    summary: z.string().describe("Two sentences: what the company does, and why it may need engineering capacity now."),
+    summary: z
+      .string()
+      .describe(
+        "Two sentences: what the company does, and why it may need engineering capacity now.",
+      ),
     signals: z.array(signal).describe("The public evidence of need, newest first. At least one."),
     fit_score: z.number().describe("0 to 100, by the scoring guide."),
     fit_reason: z.string().describe("One sentence explaining the score."),
@@ -90,26 +108,38 @@ const saveCompany = defineTool({
   async run(input, ctx) {
     const domain = normalizeDomain(input.domain);
     if (!domain) throw new ToolError(`"${input.domain}" is not a website domain.`);
-    if (FREE_MAIL.has(domain)) throw new ToolError(`${domain} is a mail provider, not a company's own domain.`);
-    if (!/^[A-Za-z]{2}$/.test(input.country)) throw new ToolError("country must be a two-letter ISO code.");
-    if (!input.signals.length) throw new ToolError("Give at least one signal with the page that reports it.");
+    if (FREE_MAIL.has(domain))
+      throw new ToolError(`${domain} is a mail provider, not a company's own domain.`);
+    if (!/^[A-Za-z]{2}$/.test(input.country))
+      throw new ToolError("country must be a two-letter ISO code.");
+    if (!input.signals.length)
+      throw new ToolError("Give at least one signal with the page that reports it.");
     for (const s of input.signals) {
-      if (!/^https?:\/\/\S+\.\S+/.test(s.url)) throw new ToolError(`The signal "${s.detail.slice(0, 60)}" needs the URL of the page that reports it.`);
+      if (!/^https?:\/\/\S+\.\S+/.test(s.url))
+        throw new ToolError(
+          `The signal "${s.detail.slice(0, 60)}" needs the URL of the page that reports it.`,
+        );
     }
     const legalForm = input.legal_form?.trim() || null;
     const legalSource = legalForm ? input.legal_form_source?.trim() || null : null;
     if (legalForm && !/^https?:\/\/\S+\.\S+/.test(legalSource ?? "")) {
-      throw new ToolError("legal_form needs legal_form_source: the URL of the page that states it. If you have not read it on a page, leave both null.");
+      throw new ToolError(
+        "legal_form needs legal_form_source: the URL of the page that states it. If you have not read it on a page, leave both null.",
+      );
     }
     const segments = enabledSegments(ctx.settings);
     if (!segments.some((s) => s.key === input.segment)) {
-      throw new ToolError(`Unknown segment "${input.segment}". Use one of: ${segments.map((s) => s.key).join(", ")}.`);
+      throw new ToolError(
+        `Unknown segment "${input.segment}". Use one of: ${segments.map((s) => s.key).join(", ")}.`,
+      );
     }
     const { suppressed } = await knownDomains([domain]);
-    if (suppressed.length) throw new ToolError(`${domain} is on the do-not-contact list. Leave it out.`);
+    if (suppressed.length)
+      throw new ToolError(`${domain} is on the do-not-contact list. Leave it out.`);
 
     const score = Math.round(Math.min(100, Math.max(0, input.fit_score)));
-    const qualifies = score >= ctx.settings.scout.minFitScore && ctx.settings.agents.scout.autonomy === "auto";
+    const qualifies =
+      score >= ctx.settings.scout.minFitScore && ctx.settings.agents.scout.autonomy === "auto";
     const { company, created } = await upsertCompany({
       ...input,
       domain,
@@ -122,14 +152,23 @@ const saveCompany = defineTool({
     });
     ctx.bump(created ? "companies_added" : "companies_updated");
     if (created) {
-      await logEvent("company.found", `${company.name} (${company.country ?? "?"}, fit ${score}): ${input.fit_reason}`.slice(0, 300), {
-        agent: "scout",
-        refType: "company",
-        refId: company.id,
-      });
+      await logEvent(
+        "company.found",
+        `${company.name} (${company.country ?? "?"}, fit ${score}): ${input.fit_reason}`.slice(
+          0,
+          300,
+        ),
+        {
+          agent: "scout",
+          refType: "company",
+          refId: company.id,
+        },
+      );
     }
     const approach = approachFor(company.country, { settings: ctx.settings });
-    const missing = recipientRule(null, company.country).corporateOnly ? legalFormProblem(company) : null;
+    const missing = recipientRule(null, company.country).corporateOnly
+      ? legalFormProblem(company)
+      : null;
     return {
       company_id: company.id,
       created,
@@ -137,7 +176,9 @@ const saveCompany = defineTool({
       approach: approach.note,
       look_for: lookFor(approach.email, ctx.settings.outreach.namedContacts),
       ...(missing
-        ? { legal_form_needed: `Nobody at this company may be emailed yet: ${missing}. If you can find the page, save the company again with legal_form and legal_form_source.` }
+        ? {
+            legal_form_needed: `Nobody at this company may be emailed yet: ${missing}. If you can find the page, save the company again with legal_form and legal_form_source.`,
+          }
         : {}),
     };
   },
@@ -145,17 +186,29 @@ const saveCompany = defineTool({
 
 /** The checks an address has to pass before it is looked at any closer. Returns its domain. */
 function checkAddress(email: string, source: string | null, company: Company): string {
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ToolError(`"${email}" is not an email address.`);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    throw new ToolError(`"${email}" is not an email address.`);
   const domain = email.split("@")[1];
-  if (FREE_MAIL.has(domain)) throw new ToolError("That is a personal mailbox. Only company addresses are recorded.");
-  if (domain !== company.domain && !domain.endsWith(`.${company.domain}`) && !company.domain.endsWith(`.${domain}`)) {
-    throw new ToolError(`The address is on ${domain}, but the company's domain is ${company.domain}. Record only addresses on the company's own domain.`);
+  if (FREE_MAIL.has(domain))
+    throw new ToolError("That is a personal mailbox. Only company addresses are recorded.");
+  if (
+    domain !== company.domain &&
+    !domain.endsWith(`.${company.domain}`) &&
+    !company.domain.endsWith(`.${domain}`)
+  ) {
+    throw new ToolError(
+      `The address is on ${domain}, but the company's domain is ${company.domain}. Record only addresses on the company's own domain.`,
+    );
   }
   if (!source || !/^https?:\/\/\S+\.\S+/.test(source)) {
-    throw new ToolError("An address needs email_source_url: the public page where it is published. Without one it cannot be recorded.");
+    throw new ToolError(
+      "An address needs email_source_url: the public page where it is published. Without one it cannot be recorded.",
+    );
   }
   if (mailboxKind(email) === "functional") {
-    throw new ToolError(`${email} exists for another purpose, so no sales message may go there. Look for a general mailbox such as info@ or hello@; if none is published, leave the address out.`);
+    throw new ToolError(
+      `${email} exists for another purpose, so no sales message may go there. Look for a general mailbox such as info@ or hello@; if none is published, leave the address out.`,
+    );
   }
   return domain;
 }
@@ -163,7 +216,8 @@ function checkAddress(email: string, source: string | null, company: Company): s
 async function companyWithRoom(id: number): Promise<Company> {
   const company = await getCompany(id);
   if (!company) throw new ToolError(`There is no company with id ${id}. Save the company first.`);
-  if ((await listContacts(company.id)).length >= 6) throw new ToolError("This company already has six contacts. That is enough.");
+  if ((await listContacts(company.id)).length >= 6)
+    throw new ToolError("This company already has six contacts. That is enough.");
   return company;
 }
 
@@ -179,19 +233,32 @@ const saveMailbox = defineTool({
     "Saves a company's general mailbox, such as info@ or hello@, with the URL of the public page it appears on. The address decides: jobs@, support@, press@ and the like, and any address that could be a person's, are refused. No person is recorded, by name, title or profile.",
   input: z.object({
     company_id: z.number(),
-    email: z.string().describe("The general mailbox, exactly as published. Never one you assume exists."),
+    email: z
+      .string()
+      .describe("The general mailbox, exactly as published. Never one you assume exists."),
     email_source_url: z.string().describe("The page where the address is published."),
-    country: z.string().nullable().describe("ISO code of the country of the office the mailbox belongs to, if it differs from the company's."),
+    country: z
+      .string()
+      .nullable()
+      .describe(
+        "ISO code of the country of the office the mailbox belongs to, if it differs from the company's.",
+      ),
   }),
   async run(input, ctx) {
     const company = await companyWithRoom(input.company_id);
     const email = input.email.trim().toLowerCase();
     const domain = checkAddress(email, input.email_source_url, company);
     if (mailboxKind(email) !== "general") {
-      throw new ToolError("That is not a general mailbox the system knows, so it counts as a person's address and is not stored. Look for one such as info@, hello@ or sales@; if none is published, save no contact.");
+      throw new ToolError(
+        "That is not a general mailbox the system knows, so it counts as a person's address and is not stored. Look for one such as info@, hello@ or sales@; if none is published, save no contact.",
+      );
     }
-    const approach = approachFor(input.country ?? company.country, { settings: ctx.settings, company: company.country });
-    if (approach.email === "none") throw new ToolError(`Not stored. ${approach.note} Save no contact for this company.`);
+    const approach = approachFor(input.country ?? company.country, {
+      settings: ctx.settings,
+      company: company.country,
+    });
+    if (approach.email === "none")
+      throw new ToolError(`Not stored. ${approach.note} Save no contact for this company.`);
     const invalid = !(await acceptsMail(domain));
     const { contact, created } = await upsertContact({
       company_id: company.id,
@@ -202,7 +269,12 @@ const saveMailbox = defineTool({
       country: input.country,
     });
     if (created) ctx.bump("contacts_added");
-    return { contact_id: contact.id, created, email_recorded: true, note: invalid ? INVALID_NOTE : undefined };
+    return {
+      contact_id: contact.id,
+      created,
+      email_recorded: true,
+      note: invalid ? INVALID_NOTE : undefined,
+    };
   },
 });
 
@@ -216,17 +288,31 @@ const saveContact = defineTool({
     full_name: z.string().nullable().describe("Null for a general mailbox such as info@."),
     title: z.string().nullable().describe("Job title as published."),
     email: z.string().nullable(),
-    email_source_url: z.string().nullable().describe("The page where the address is published. Required with email."),
-    linkedin_url: z.string().nullable().describe("Only if a search result shows it. Do not open LinkedIn."),
-    country: z.string().nullable().describe("ISO code of the country the person works in, if it differs from the company's."),
+    email_source_url: z
+      .string()
+      .nullable()
+      .describe("The page where the address is published. Required with email."),
+    linkedin_url: z
+      .string()
+      .nullable()
+      .describe("Only if a search result shows it. Do not open LinkedIn."),
+    country: z
+      .string()
+      .nullable()
+      .describe("ISO code of the country the person works in, if it differs from the company's."),
   }),
   async run(input, ctx) {
     if (!ctx.settings.outreach.namedContacts) {
       throw new ToolError("Named people are not recorded at present. Save no contact.");
     }
     if (!input.full_name && !input.email) throw new ToolError("Give a name, an address, or both.");
-    if (input.linkedin_url && !/^https:\/\/([a-z]{2,3}\.)?linkedin\.com\/in\/[^/?#]+/i.test(input.linkedin_url)) {
-      throw new ToolError("linkedin_url must be a profile link of the form https://www.linkedin.com/in/name.");
+    if (
+      input.linkedin_url &&
+      !/^https:\/\/([a-z]{2,3}\.)?linkedin\.com\/in\/[^/?#]+/i.test(input.linkedin_url)
+    ) {
+      throw new ToolError(
+        "linkedin_url must be a profile link of the form https://www.linkedin.com/in/name.",
+      );
     }
     const company = await companyWithRoom(input.company_id);
 
@@ -237,9 +323,14 @@ const saveContact = defineTool({
       const domain = checkAddress(email, input.email_source_url, company);
       kind = mailboxKind(email) === "general" ? "role" : "named";
       if (kind === "named" && !input.full_name) {
-        throw new ToolError("That is not a general mailbox the system knows, so it counts as a person's address. Give the person's name as published, or leave the address out.");
+        throw new ToolError(
+          "That is not a general mailbox the system knows, so it counts as a person's address. Give the person's name as published, or leave the address out.",
+        );
       }
-      const approach = approachFor(input.country ?? company.country, { settings: ctx.settings, company: company.country });
+      const approach = approachFor(input.country ?? company.country, {
+        settings: ctx.settings,
+        company: company.country,
+      });
       if (approach.email === "none" || (approach.email === "role_only" && kind === "named")) {
         if (!input.full_name) throw new ToolError(`Not stored. ${approach.note}`);
         // The person is kept for a connection request sent by hand; the address is not stored at all.
@@ -266,7 +357,12 @@ const saveContact = defineTool({
       contact_id: contact.id,
       created,
       email_recorded: Boolean(contact.email),
-      note: input.email && !email ? "The address was not stored: email is not an allowed way to approach people in this country." : status === "invalid" ? INVALID_NOTE : undefined,
+      note:
+        input.email && !email
+          ? "The address was not stored: email is not an allowed way to approach people in this country."
+          : status === "invalid"
+            ? INVALID_NOTE
+            : undefined,
     };
   },
 });
@@ -280,11 +376,20 @@ const findEmailTool = defineTool({
     const company = await getCompany(company_id);
     if (!company) throw new ToolError(`There is no company with id ${company_id}.`);
     if (approachFor(company.country, { settings: ctx.settings }).email !== "named") {
-      return { found: false, note: "Named people at this company are not emailed; no lookup was made." };
+      return {
+        found: false,
+        note: "Named people at this company are not emailed; no lookup was made.",
+      };
     }
     const hit = await findEmail(company.domain, first_name, last_name);
     if (!hit || hit.score < 70) return { found: false };
-    return { found: true, email: hit.email, email_source_url: hit.source, confidence: hit.score, status: hit.status };
+    return {
+      found: true,
+      email: hit.email,
+      email_source_url: hit.source,
+      confidence: hit.score,
+      status: hit.status,
+    };
   },
 });
 

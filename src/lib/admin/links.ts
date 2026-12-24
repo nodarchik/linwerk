@@ -1,0 +1,97 @@
+import { AGENT_LABELS } from "@/lib/growth/settings";
+import type { AgentId } from "@/lib/growth/types";
+
+/** Where each thing lives in the panel. Build every internal link from here, so that a page can move in one place. */
+export const links = {
+  overview: "/admin",
+  login: "/admin/login",
+  agents: "/admin/agents",
+  agent: (id: AgentId) => `/admin/agents/${id}`,
+  run: (id: number) => `/admin/runs/${id}`,
+  pipeline: "/admin/pipeline",
+  stage: (stage: string) => `/admin/pipeline?stage=${stage}`,
+  company: (id: number) => `/admin/pipeline/${id}`,
+  /** Without a view: the drafts that need approval. */
+  outreach: "/admin/outreach",
+  outreachView: (view: "scheduled" | "sent" | "blocked" | "failed" | "rejected") =>
+    `/admin/outreach?view=${view}`,
+  /** Without a view: the open handoffs. */
+  inbox: "/admin/inbox",
+  inboxView: (view: "replies" | "later" | "done") => `/admin/inbox?view=${view}`,
+  /** Without a view: what needs approval. */
+  content: "/admin/content",
+  contentItem: (id: number) => `/admin/content/${id}`,
+  reports: "/admin/reports",
+  report: (id: number) => `/admin/reports/${id}`,
+  /** Without a view: the lessons. */
+  learning: "/admin/learning",
+  learningView: (view: "playbooks" | "experiments") => `/admin/learning?view=${view}`,
+  /** Without a section: operations, with the kill switch and the sending mode. */
+  settings: "/admin/settings",
+  settingsSection: (section: "agents" | "sender" | "targeting" | "facts" | "data" | "health") =>
+    `/admin/settings?section=${section}`,
+  messages: "/admin/messages",
+  cv: (messageId: number) => `/admin/cv/${messageId}`,
+};
+
+export type SectionKey =
+  | "overview"
+  | "agents"
+  | "pipeline"
+  | "outreach"
+  | "inbox"
+  | "content"
+  | "reports"
+  | "learning"
+  | "settings"
+  | "messages";
+
+export const SECTIONS: { key: SectionKey; label: string; href: string }[] = [
+  { key: "overview", label: "Overview", href: links.overview },
+  { key: "outreach", label: "Outreach", href: links.outreach },
+  { key: "inbox", label: "Inbox", href: links.inbox },
+  { key: "content", label: "Content", href: links.content },
+  { key: "pipeline", label: "Pipeline", href: links.pipeline },
+  { key: "agents", label: "Agents", href: links.agents },
+  { key: "reports", label: "Reports", href: links.reports },
+  { key: "learning", label: "Learning", href: links.learning },
+  { key: "messages", label: "Website messages", href: links.messages },
+  { key: "settings", label: "Settings", href: links.settings },
+];
+
+const byKey = Object.fromEntries(SECTIONS.map((s) => [s.key, s])) as Record<
+  SectionKey,
+  (typeof SECTIONS)[number]
+>;
+
+/** The section a path belongs to. The trace of a run has its own address and belongs to Agents. */
+export function sectionOf(pathname: string): SectionKey {
+  const segment = pathname.split("/")[2] ?? "";
+  if (segment === "runs") return "agents";
+  return segment in byKey ? (segment as SectionKey) : "overview";
+}
+
+/** The breadcrumbs of a path. `label` names the last one on a detail page. */
+export function crumbsFor(
+  pathname: string,
+  label?: string | null,
+): { label: string; href: string }[] {
+  const [, , segment, id] = pathname.split("/");
+  const section = byKey[sectionOf(pathname)];
+  const trail = [{ label: section.label, href: section.href }];
+  if (!id) return trail;
+  const fallback =
+    segment === "agents" && id in AGENT_LABELS
+      ? AGENT_LABELS[id as AgentId].name
+      : segment === "runs"
+        ? `Run ${id}`
+        : `No. ${id}`;
+  return [...trail, { label: label || fallback, href: pathname }];
+}
+
+/** A path inside the panel to go to after signing in; anything else becomes the overview. */
+export function safeReturnPath(to: unknown): string {
+  if (typeof to !== "string" || to.length > 500) return links.overview;
+  if (!/^\/admin(?:$|[/?])/.test(to) || /[\\\s]/.test(to)) return links.overview;
+  return to.startsWith(links.login) ? links.overview : to;
+}

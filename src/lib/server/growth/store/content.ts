@@ -1,5 +1,11 @@
 import "server-only";
-import type { ArticleBlock, ContentItem, ContentSource, ContentStatus, GuardVerdict } from "@/lib/growth/types";
+import type {
+  ArticleBlock,
+  ContentItem,
+  ContentSource,
+  ContentStatus,
+  GuardVerdict,
+} from "@/lib/growth/types";
 import { one, q } from "../db";
 
 /** The author the demo module (../demo.ts) puts on every piece it makes. Pieces with it never leave the admin panel. */
@@ -69,17 +75,23 @@ export function listContent(
 }
 
 export async function slugTaken(slug: string, exceptId?: number): Promise<boolean> {
-  const row = await one(`select 1 from growth.content where slug = $1 and ($2::int is null or id <> $2)`, [
-    slug,
-    exceptId ?? null,
-  ]);
+  const row = await one(
+    `select 1 from growth.content where slug = $1 and ($2::int is null or id <> $2)`,
+    [slug, exceptId ?? null],
+  );
   return row !== null;
 }
 
 /** A person's edit. The agent's own text stays in original_body. */
 export async function editContent(
   id: number,
-  c: { title: string; summary: string | null; body: ArticleBlock[]; tag?: string | null; guard: GuardVerdict },
+  c: {
+    title: string;
+    summary: string | null;
+    body: ArticleBlock[];
+    tag?: string | null;
+    guard: GuardVerdict;
+  },
 ) {
   await q(
     `update growth.content set title = $2, summary = $3, body = $4::jsonb, tag = coalesce($5, tag), guard = $6::jsonb,

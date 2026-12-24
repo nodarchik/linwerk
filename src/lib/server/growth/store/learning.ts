@@ -17,7 +17,15 @@ export async function addLesson(l: {
   const row = await one<Lesson>(
     `insert into growth.lessons (agent, scope, lesson, evidence, confidence, status, run_id)
      values ($1, $2, $3, $4, $5, $6, $7) returning *`,
-    [l.agent, l.scope, l.lesson.trim(), l.evidence.trim(), Math.min(1, Math.max(0, l.confidence)), l.status, l.run_id ?? null],
+    [
+      l.agent,
+      l.scope,
+      l.lesson.trim(),
+      l.evidence.trim(),
+      Math.min(1, Math.max(0, l.confidence)),
+      l.status,
+      l.run_id ?? null,
+    ],
   );
   return row!;
 }
@@ -45,7 +53,10 @@ export async function setLessonStatus(id: number, status: Lesson["status"]) {
 }
 
 export async function editLesson(id: number, lesson: string) {
-  await q(`update growth.lessons set lesson = $2, updated_at = now() where id = $1`, [id, lesson.trim()]);
+  await q(`update growth.lessons set lesson = $2, updated_at = now() where id = $1`, [
+    id,
+    lesson.trim(),
+  ]);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -75,20 +86,30 @@ export function addPlaybook(p: {
 }): Promise<Playbook> {
   return tx(async (client) => {
     // One writer per agent at a time, so two versions never get the same number.
-    await client.query(`select pg_advisory_xact_lock(hashtext($1))`, [`linwerk.growth.playbook.${p.agent}`]);
+    await client.query(`select pg_advisory_xact_lock(hashtext($1))`, [
+      `linwerk.growth.playbook.${p.agent}`,
+    ]);
     const { rows: v } = await client.query<{ next: number }>(
       `select coalesce(max(version), 0) + 1 as next from growth.playbooks where agent = $1`,
       [p.agent],
     );
     if (p.activate) {
-      await client.query(`update growth.playbooks set status = 'retired' where agent = $1 and status = 'active'`, [
-        p.agent,
-      ]);
+      await client.query(
+        `update growth.playbooks set status = 'retired' where agent = $1 and status = 'active'`,
+        [p.agent],
+      );
     }
     const { rows } = await client.query<Playbook>(
       `insert into growth.playbooks (agent, version, body, change_note, status, created_by)
        values ($1, $2, $3, $4, $5, $6) returning *`,
-      [p.agent, v[0].next, p.body.trim(), p.change_note.trim(), p.activate ? "active" : "proposed", p.created_by],
+      [
+        p.agent,
+        v[0].next,
+        p.body.trim(),
+        p.change_note.trim(),
+        p.activate ? "active" : "proposed",
+        p.created_by,
+      ],
     );
     return rows[0];
   });
@@ -104,7 +125,9 @@ export async function agentsWithPlaybook(): Promise<string[]> {
 export function addFirstPlaybook(agent: AgentId, body: string): Promise<boolean> {
   return tx(async (client) => {
     // The same lock as addPlaybook: two first ticks at once must not store two first versions.
-    await client.query(`select pg_advisory_xact_lock(hashtext($1))`, [`linwerk.growth.playbook.${agent}`]);
+    await client.query(`select pg_advisory_xact_lock(hashtext($1))`, [
+      `linwerk.growth.playbook.${agent}`,
+    ]);
     const { rowCount } = await client.query(
       `insert into growth.playbooks (agent, version, body, change_note, status, created_by)
        select $1::text, 1, $2::text, 'First version', 'active', 'seed'
@@ -118,17 +141,23 @@ export function addFirstPlaybook(agent: AgentId, body: string): Promise<boolean>
 /** Puts a version in force (a proposed one, or an old one to roll back to). */
 export function activatePlaybook(id: number): Promise<void> {
   return tx(async (client) => {
-    const { rows } = await client.query<{ agent: string }>(`select agent from growth.playbooks where id = $1`, [id]);
+    const { rows } = await client.query<{ agent: string }>(
+      `select agent from growth.playbooks where id = $1`,
+      [id],
+    );
     if (!rows[0]) return;
-    await client.query(`update growth.playbooks set status = 'retired' where agent = $1 and status = 'active'`, [
-      rows[0].agent,
-    ]);
+    await client.query(
+      `update growth.playbooks set status = 'retired' where agent = $1 and status = 'active'`,
+      [rows[0].agent],
+    );
     await client.query(`update growth.playbooks set status = 'active' where id = $1`, [id]);
   });
 }
 
 export async function rejectPlaybook(id: number) {
-  await q(`update growth.playbooks set status = 'retired' where id = $1 and status = 'proposed'`, [id]);
+  await q(`update growth.playbooks set status = 'retired' where id = $1 and status = 'proposed'`, [
+    id,
+  ]);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

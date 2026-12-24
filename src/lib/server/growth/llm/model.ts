@@ -114,7 +114,10 @@ export function spendOf(
   const fallbackPrice = prices[msg.model] ?? prices[requestedModel];
   const passes = (u.iterations ?? []) as Counts[];
   const tokens = passes.length
-    ? passes.reduce((sum, it) => sum + priced(it, (it.model && prices[it.model]) || fallbackPrice), 0)
+    ? passes.reduce(
+        (sum, it) => sum + priced(it, (it.model && prices[it.model]) || fallbackPrice),
+        0,
+      )
     : priced(u, fallbackPrice);
   const webSearches = u.server_tool_use?.web_search_requests ?? 0;
   return {

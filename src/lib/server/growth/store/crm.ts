@@ -56,7 +56,9 @@ export interface CompanyInput {
  * Adds a company, or fills in what is new on one already known by its domain. A known company keeps its stage and
  * notes; research fields are replaced only by non-empty values, and signals are added to the ones already held.
  */
-export async function upsertCompany(c: CompanyInput): Promise<{ company: Company; created: boolean }> {
+export async function upsertCompany(
+  c: CompanyInput,
+): Promise<{ company: Company; created: boolean }> {
   const domain = normalizeDomain(c.domain);
   if (!domain) throw new Error(`"${c.domain}" is not a domain`);
   const country = c.country ? c.country.toUpperCase().slice(0, 2) : null;
@@ -197,7 +199,9 @@ export const domainCovered = (value: string, domain: string) =>
   `(${domain} = ${value} or right(${domain}, length(${value}) + 1) = '.' || ${value})`;
 
 /** Which of these domains are already in the pipeline, and which the suppression list covers. */
-export async function knownDomains(domains: string[]): Promise<{ known: string[]; suppressed: string[] }> {
+export async function knownDomains(
+  domains: string[],
+): Promise<{ known: string[]; suppressed: string[] }> {
   const list = [...new Set(domains.map(normalizeDomain).filter(Boolean))];
   if (!list.length) return { known: [], suppressed: [] };
   const [known, suppressed] = await Promise.all([
@@ -253,7 +257,9 @@ export interface ContactInput {
 }
 
 /** Adds a person or a shared mailbox to a company. A known address is updated, not duplicated. */
-export async function upsertContact(c: ContactInput): Promise<{ contact: Contact; created: boolean }> {
+export async function upsertContact(
+  c: ContactInput,
+): Promise<{ contact: Contact; created: boolean }> {
   const email = c.email ? normalizeEmail(c.email) : null;
   const first = c.first_name?.trim() || c.full_name?.trim().split(/\s+/)[0] || null;
   const params = [
@@ -323,7 +329,10 @@ export async function setContactStatus(id: number, status: ContactStatus) {
 }
 
 export async function setEmailStatus(id: number, status: Contact["email_status"]) {
-  await q(`update growth.contacts set email_status = $2, updated_at = now() where id = $1`, [id, status]);
+  await q(`update growth.contacts set email_status = $2, updated_at = now() where id = $1`, [
+    id,
+    status,
+  ]);
 }
 
 export async function postponeContact(id: number, days: number) {
@@ -482,7 +491,12 @@ export async function setComeBackDate(id: number, days: number): Promise<Date | 
 // ---------------------------------------------------------------------------------------------------------------------
 // Suppressions: addresses and domains that must never be written to again.
 
-export async function suppress(kind: "email" | "domain", value: string, reason: string, note?: string) {
+export async function suppress(
+  kind: "email" | "domain",
+  value: string,
+  reason: string,
+  note?: string,
+) {
   const v = kind === "email" ? normalizeEmail(value) : normalizeDomain(value);
   if (!v) return;
   await q(
@@ -517,13 +531,20 @@ export interface Suppression {
 }
 
 export function listSuppressions(limit = 200) {
-  return q<Suppression>(`select * from growth.suppressions order by created_at desc, id desc limit $1`, [limit]);
+  return q<Suppression>(
+    `select * from growth.suppressions order by created_at desc, id desc limit $1`,
+    [limit],
+  );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Campaigns: one per segment and offer, so results can be compared.
 
-export async function ensureCampaign(segment: string, offer: Offer, name: string): Promise<Campaign> {
+export async function ensureCampaign(
+  segment: string,
+  offer: Offer,
+  name: string,
+): Promise<Campaign> {
   const row = await one<Campaign>(
     `insert into growth.campaigns (name, segment, offer) values ($1, $2, $3)
      on conflict (segment, offer) do update set updated_at = growth.campaigns.updated_at returning *`,

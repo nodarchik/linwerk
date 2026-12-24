@@ -8,7 +8,11 @@ import { factsBlock, json } from "./shared";
 
 const verdict = z.object({
   verdict: z.enum(["pass", "revise", "reject"]),
-  issues: z.array(z.string()).describe("Each problem in one plain sentence the writer can act on. Empty when the verdict is pass."),
+  issues: z
+    .array(z.string())
+    .describe(
+      "Each problem in one plain sentence the writer can act on. Empty when the verdict is pass.",
+    ),
 });
 
 export type Review = z.infer<typeof verdict>;

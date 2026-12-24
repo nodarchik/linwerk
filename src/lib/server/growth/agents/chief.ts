@@ -247,8 +247,8 @@ const waiting = (p: Pending) => ({
   emails_that_failed_to_send: { count: p.failed, page: "/admin/outreach" },
   open_handoffs: { count: p.handoffs, page: "/admin/inbox" },
   articles_and_posts_to_approve: { count: p.content, page: "/admin/content" },
-  lessons_proposed_by_the_coach: { count: p.lessons, page: "/admin" },
-  playbook_versions_proposed_by_the_coach: { count: p.playbooks, page: "/admin" },
+  lessons_proposed_by_the_coach: { count: p.lessons, page: "/admin/learning" },
+  playbook_versions_proposed_by_the_coach: { count: p.playbooks, page: "/admin/learning" },
 });
 
 const stages = async () => Object.fromEntries((await funnel()).map((r) => [r.stage, r.n]));

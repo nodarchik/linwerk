@@ -24,7 +24,9 @@ export function factsBlock(settings: Settings): string {
     ...f.offers.map((o) => `- ${o.name} ("${o.key}"): ${o.pitch}`),
     ``,
     `Stack: ${f.stack.join("; ")}.`,
-    f.calendarUrl ? `A call can be booked at ${f.calendarUrl}.` : `There is no booking link; propose a call and a person will arrange it.`,
+    f.calendarUrl
+      ? `A call can be booked at ${f.calendarUrl}.`
+      : `There is no booking link; propose a call and a person will arrange it.`,
     ``,
     `### What you may state as fact about Linwerk`,
     ...f.approvedClaims.map((c) => `- ${c}`),
@@ -111,4 +113,10 @@ export const CLOSING = `When you are finished, reply with two or three plain sen
 export const json = (value: unknown) => JSON.stringify(value, null, 1);
 
 export const today = (tz: string, now = new Date()) =>
-  new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(now);
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone: tz,
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(now);

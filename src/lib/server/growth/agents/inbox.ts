@@ -67,7 +67,8 @@ const clampDays = (days: number, max: number) => Math.min(max, Math.max(1, Math.
 
 /** Whether an out-of-office note may put this person back in their sequence, or why it may not. */
 async function whyNotResume(c: Case, settings: Settings): Promise<string | null> {
-  if (c.contact.sequence_step >= settings.outreach.sequenceDays.length) return "every email of the sequence has been sent";
+  if (c.contact.sequence_step >= settings.outreach.sequenceDays.length)
+    return "every email of the sequence has been sent";
   // Filing a message sets the person to "replied" whatever they were before, so an earlier answer of theirs (a no,
   // a conversation with a person) only shows in the thread. The automated sequence must not start again after one.
   const spoke = (await thread(c.contact.id)).some(
@@ -88,7 +89,9 @@ function classifyTool(c: Case): ToolDef {
       "Records what the reply means and applies what follows from it: the person's status, a handoff to the team, a stop to all email, or a pause. Call it first, and once: it cannot be undone or repeated in this run.",
     input: z.object({
       classification: z.enum(REPLY_CLASSES),
-      summary: z.string().describe("What they said, in one or two plain sentences, for the team's log."),
+      summary: z
+        .string()
+        .describe("What they said, in one or two plain sentences, for the team's log."),
       brief: z
         .string()
         .nullable()
@@ -97,11 +100,15 @@ function classifyTool(c: Case): ToolDef {
         ),
       wants_call: z
         .boolean()
-        .describe("True only when the class is interested and they proposed or accepted a call or meeting."),
+        .describe(
+          "True only when the class is interested and they proposed or accepted a call or meeting.",
+        ),
       referred_person: z
         .string()
         .nullable()
-        .describe("For referral: the name, role and contact details of the colleague, exactly as the reply gives them. Null otherwise."),
+        .describe(
+          "For referral: the name, role and contact details of the colleague, exactly as the reply gives them. Null otherwise.",
+        ),
       days: z
         .number()
         .nullable()
@@ -111,7 +118,9 @@ function classifyTool(c: Case): ToolDef {
     }),
     async run(input, ctx) {
       if (c.classification) {
-        throw new ToolError(`This reply is already classified as ${c.classification}. A reply is classified once.`);
+        throw new ToolError(
+          `This reply is already classified as ${c.classification}. A reply is classified once.`,
+        );
       }
       const cls = input.classification;
       if (HANDED_OVER.includes(cls) && !input.brief?.trim()) {
@@ -123,7 +132,8 @@ function classifyTool(c: Case): ToolDef {
       if (cls === "not_now" && input.days === null) {
         throw new ToolError("Give days: how long until it makes sense to come back to them.");
       }
-      if ((await getEmail(c.email.id))?.classification) throw new ToolError("Another run has already handled this reply.");
+      if ((await getEmail(c.email.id))?.classification)
+        throw new ToolError("Another run has already handled this reply.");
 
       const { email, contact, company } = c;
       const address = contact.email ?? email.from_addr ?? "";
@@ -140,7 +150,8 @@ function classifyTool(c: Case): ToolDef {
           brief: [
             input.brief,
             cls === "referral" && `Referred to: ${input.referred_person}`,
-            optedOut && "They had asked not to be contacted before this message, so the system will not email them.",
+            optedOut &&
+              "They had asked not to be contacted before this message, so the system will not email them.",
             c.otherAddress && `They wrote from ${email.from_addr}, not from the address on record.`,
           ]
             .filter(Boolean)
@@ -189,7 +200,12 @@ function classifyTool(c: Case): ToolDef {
         case "unsubscribe":
           await stopContact(contact.id, address, "unsubscribed", "reply");
           if (c.otherAddress && email.from_addr) {
-            await suppress("email", email.from_addr, "manual", "asked from this address not to be contacted");
+            await suppress(
+              "email",
+              email.from_addr,
+              "manual",
+              "asked from this address not to be contacted",
+            );
           }
           effect = "All email to them is stopped for good.";
           break;
@@ -207,11 +223,18 @@ function classifyTool(c: Case): ToolDef {
           break;
         }
         case "bounce": {
-          const last = (await thread(contact.id)).filter((m) => m.direction === "out" && m.status === "sent").pop();
+          const last = (await thread(contact.id))
+            .filter((m) => m.direction === "out" && m.status === "sent")
+            .pop();
           if (last) await markBounced(last.id);
           await refileInbound(email.id, "bounce");
           await setEmailStatus(contact.id, "bounced");
-          await stopContact(contact.id, address, "bounced", "delivery failure read by the inbox agent");
+          await stopContact(
+            contact.id,
+            address,
+            "bounced",
+            "delivery failure read by the inbox agent",
+          );
           effect = "The address is marked as bounced and will not be used again.";
           break;
         }
@@ -220,12 +243,16 @@ function classifyTool(c: Case): ToolDef {
           effect = "A person will read it.";
           break;
       }
-      await logEvent("reply.classified", `${whoIs(c)}: ${cls.replace(/_/g, " ")}. ${input.summary}`, {
-        agent: "inbox",
-        refType: "email",
-        refId: email.id,
-        data,
-      });
+      await logEvent(
+        "reply.classified",
+        `${whoIs(c)}: ${cls.replace(/_/g, " ")}. ${input.summary}`,
+        {
+          agent: "inbox",
+          refType: "email",
+          refId: email.id,
+          data,
+        },
+      );
       await saveClass(email.id, cls);
       c.classification = cls;
       ctx.bump("classified");
@@ -239,31 +266,52 @@ const AMOUNT =
 
 /** Amounts of money in an answer that the fact sheet does not hold. A price is a commitment only a person makes. */
 function priceProblems(text: string, facts: FactSheet): string[] {
-  const approved = [...facts.approvedClaims, ...facts.offers.map((o) => o.pitch)].join("\n").toLowerCase();
+  const approved = [...facts.approvedClaims, ...facts.offers.map((o) => o.pitch)]
+    .join("\n")
+    .toLowerCase();
   return [...new Set(text.match(AMOUNT) ?? [])]
     .filter((hit) => !approved.includes(hit.toLowerCase()))
-    .map((hit) => `"${hit.trim()}" is an amount of money that is not on the approved fact sheet; a person quotes prices`);
+    .map(
+      (hit) =>
+        `"${hit.trim()}" is an amount of money that is not on the approved fact sheet; a person quotes prices`,
+    );
 }
 
 /** Everything the rules say about one answer. */
-async function judgeReply(c: Case, contact: Contact, draft: { subject: string; body: string }, settings: Settings) {
+async function judgeReply(
+  c: Case,
+  contact: Contact,
+  draft: { subject: string; body: string },
+  settings: Settings,
+) {
   const { company, email } = c;
   const recipient = await checkRecipient({ contact, company }, 0, settings, { isReply: true });
-  const check = (known: Company) => checkEmailCopy({ ...draft, step: null }, { contact, company: known }, settings);
+  const check = (known: Company) =>
+    checkEmailCopy({ ...draft, step: null }, { contact, company: known }, settings);
   const copy = check(company);
 
   // A figure they wrote themselves ("we need 3 engineers") may be repeated to them, but it may also be a question
   // ("do you have 150 engineers?") that the answer now affirms. The check cannot tell which, so a person reads it.
   // Certifications, client names and dates get no such benefit of the doubt.
-  const known = check({ ...company, summary: `${company.summary ?? ""}\n${email.subject}\n${email.body_text}` }).blocks;
-  const echoed = copy.blocks.filter((b) => / is a (?:company figure|percentage) that /.test(b) && !known.includes(b));
+  const known = check({
+    ...company,
+    summary: `${company.summary ?? ""}\n${email.subject}\n${email.body_text}`,
+  }).blocks;
+  const echoed = copy.blocks.filter(
+    (b) => / is a (?:company figure|percentage) that /.test(b) && !known.includes(b),
+  );
 
-  const review = echoed.map((b) => `${b}; it repeats a figure from their message, check that it is not a claim about us`);
+  const review = echoed.map(
+    (b) => `${b}; it repeats a figure from their message, check that it is not a claim about us`,
+  );
   if (c.otherAddress) {
-    review.push(`They wrote from ${email.from_addr}; this answer goes to ${contact.email}, the address on record`);
+    review.push(
+      `They wrote from ${email.from_addr}; this answer goes to ${contact.email}, the address on record`,
+    );
   }
   const later = (await thread(contact.id)).some(
-    (m) => m.direction === "in" && m.kind === "inbound" && m.id > email.id && m.classification === null,
+    (m) =>
+      m.direction === "in" && m.kind === "inbound" && m.id > email.id && m.classification === null,
   );
   if (later) review.push("They have written again since the message this answers");
 
@@ -290,8 +338,12 @@ function draftReplyTool(c: Case): ToolDef {
     description:
       "Stores one answer to the reply, after classify, for the classes interested, question, referral and not_now. The text is checked against the approved facts and refused with reasons when it does not pass; correct it and call again. Depending on the class and the team's settings a person approves it or it is sent.",
     input: z.object({
-      subject: z.string().describe('The subject of their message, with "Re:" in front unless it is there already.'),
-      body: z.string().describe("The message only, in plain text. No signature, footer or quoted text."),
+      subject: z
+        .string()
+        .describe('The subject of their message, with "Re:" in front unless it is there already.'),
+      body: z
+        .string()
+        .describe("The message only, in plain text. No signature, footer or quoted text."),
       left_for_person: z
         .string()
         .nullable()
@@ -304,19 +356,35 @@ function draftReplyTool(c: Case): ToolDef {
       if (!ANSWERED.includes(c.classification)) {
         throw new ToolError(`A reply of class ${c.classification} gets no answer.`);
       }
-      if (c.answered) throw new ToolError("The answer to this reply is already stored. One reply gets one answer.");
+      if (c.answered)
+        throw new ToolError(
+          "The answer to this reply is already stored. One reply gets one answer.",
+        );
 
       // They may have unsubscribed through the link since the run began.
       const contact = await getContact(c.contact.id);
-      if (!contact) throw new ToolError("This person is no longer on record. Do not write to them.");
-      const { recipientBlocks, copyBlocks, verdict } = await judgeReply(c, contact, input, ctx.settings);
+      if (!contact)
+        throw new ToolError("This person is no longer on record. Do not write to them.");
+      const { recipientBlocks, copyBlocks, verdict } = await judgeReply(
+        c,
+        contact,
+        input,
+        ctx.settings,
+      );
       if (recipientBlocks.length) {
-        throw new ToolError(`This person may not be emailed: ${recipientBlocks.join("; ")}. Do not try again; the team handles it.`);
+        throw new ToolError(
+          `This person may not be emailed: ${recipientBlocks.join("; ")}. Do not try again; the team handles it.`,
+        );
       }
-      if (copyBlocks.length) throw new ToolError(`The answer was not stored. Correct this and call again:\n- ${copyBlocks.join("\n- ")}`);
+      if (copyBlocks.length)
+        throw new ToolError(
+          `The answer was not stored. Correct this and call again:\n- ${copyBlocks.join("\n- ")}`,
+        );
 
       const unattended =
-        ctx.settings.agents.inbox.autonomy === "auto" && UNATTENDED.includes(c.classification) && !verdict.needsReview;
+        ctx.settings.agents.inbox.autonomy === "auto" &&
+        UNATTENDED.includes(c.classification) &&
+        !verdict.needsReview;
       const saved = await createOutbound({
         contact_id: contact.id,
         company_id: c.company.id,
@@ -369,13 +437,16 @@ function handoffTool(c: Case): ToolDef {
     input: z.object({
       kind: z
         .enum(["reply_needed", "meeting", "review", "other"])
-        .describe("reply_needed: a person must write back. meeting: a call to arrange. review: something to read and judge. other: anything else."),
+        .describe(
+          "reply_needed: a person must write back. meeting: a call to arrange. review: something to read and judge. other: anything else.",
+        ),
       title: z.string().describe("One line that says what is needed."),
       brief: z.string().describe("What happened and what the person should decide or do."),
     }),
     async run(input, ctx) {
       if (!c.classification) throw new ToolError("Classify the reply first.");
-      if (!input.title.trim() || !input.brief.trim()) throw new ToolError("Give a title and a brief.");
+      if (!input.title.trim() || !input.brief.trim())
+        throw new ToolError("Give a title and a brief.");
       const row = await createHandoff({
         ...input,
         contact_id: c.contact.id,
@@ -453,7 +524,8 @@ const threadEntry = (m: Email) => ({
 /** A run that reads one reply. Null when there is nothing to do: no such reply, or it was handled already. */
 export async function triageRun(settings: Settings, emailId: number): Promise<RunPlan | null> {
   const email = await getEmail(emailId);
-  if (!email || email.direction !== "in" || email.kind !== "inbound" || email.classification) return null;
+  if (!email || email.direction !== "in" || email.kind !== "inbound" || email.classification)
+    return null;
   const contact = email.contact_id ? await getContact(email.contact_id) : null;
   const company = contact ? await getCompany(contact.company_id) : null;
   if (!contact || !company) return null;
@@ -463,14 +535,18 @@ export async function triageRun(settings: Settings, emailId: number): Promise<Ru
     contact,
     company,
     otherAddress: Boolean(
-      email.from_addr && contact.email && normalizeEmail(email.from_addr) !== normalizeEmail(contact.email),
+      email.from_addr &&
+      contact.email &&
+      normalizeEmail(email.from_addr) !== normalizeEmail(contact.email),
     ),
     classification: null,
     handoff: null,
     answered: false,
   };
   const messages = (await thread(contact.id)).filter(
-    (m) => m.id !== email.id && (m.direction === "in" || ["sending", "sent", "bounced"].includes(m.status)),
+    (m) =>
+      m.id !== email.id &&
+      (m.direction === "in" || ["sending", "sent", "bounced"].includes(m.status)),
   );
 
   return {
@@ -488,7 +564,9 @@ ${json({
   received_at: (email.received_at ?? email.created_at).toISOString(),
   subject: email.subject,
   text: email.body_text,
-  ...(c.otherAddress ? { note: `Sent from another address than the one on record, ${contact.email}.` } : {}),
+  ...(c.otherAddress
+    ? { note: `Sent from another address than the one on record, ${contact.email}.` }
+    : {}),
 })}
 
 The other messages with this person, oldest first${messages.length > THREAD_LIMIT ? ` (the last ${THREAD_LIMIT})` : ""}:

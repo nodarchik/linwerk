@@ -1,4 +1,4 @@
-import { isSignedIn } from "@/lib/server/admin-auth";
+import { denyUnlessAdmin } from "@/lib/server/admin-auth";
 import { getCv } from "@/lib/server/messages";
 
 const TYPES: Record<string, string> = {
@@ -9,7 +9,8 @@ const TYPES: Record<string, string> = {
 
 /** Downloads the CV of a job application; only for a signed-in admin. */
 export async function GET(_: Request, { params }: RouteContext<"/admin/cv/[id]">) {
-  if (!(await isSignedIn())) return new Response("Not found", { status: 404 });
+  const denied = await denyUnlessAdmin();
+  if (denied) return denied;
   const id = Number((await params).id);
   if (!Number.isSafeInteger(id)) return new Response("Not found", { status: 404 });
   const cv = await getCv(id);

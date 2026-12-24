@@ -128,13 +128,26 @@ export default async function CompanyPage({ params }: PageProps<"/admin/pipeline
       {relatedStop && (
         <Banner
           tone="warning"
-          title={`Outreach to ${relatedStop.name} (${relatedStop.domain}) is stopped`}
+          title={
+            relatedStop.id === null
+              ? `${relatedStop.domain} is on the do-not-contact list`
+              : `Outreach to ${relatedStop.name} (${relatedStop.domain}) is stopped`
+          }
           actions={
-            <TextLink href={links.company(relatedStop.id)}>Open {relatedStop.name}</TextLink>
+            relatedStop.id === null ? (
+              <TextLink
+                href={viewHref(links.pipeline, {}, { view: DNC_VIEW, q: relatedStop.domain })}
+              >
+                See the entry
+              </TextLink>
+            ) : (
+              <TextLink href={links.company(relatedStop.id)}>Open {relatedStop.name}</TextLink>
+            )
           }
         >
-          It shares its website address with {company.name}, so nobody here is written to either,
-          until that stop is lifted there
+          {relatedStop.id === null
+            ? `It asked not to be contacted and shares its website address with ${company.name}, so nobody here is written to either`
+            : `It shares its website address with ${company.name}, so nobody here is written to either, until that stop is lifted there`}
           {relatedStop.reason && `. Why it was stopped: ${relatedStop.reason}`}.
         </Banner>
       )}

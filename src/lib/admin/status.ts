@@ -80,7 +80,7 @@ const company: Record<CompanyStage, Status> = {
   meeting: s("Meeting", "success"),
   won: s("Won", "success"),
   lost: s("Lost", "neutral"),
-  disqualified: s("Disqualified", "neutral"),
+  disqualified: s("Not a fit", "neutral"),
 };
 
 const content: Record<ContentStatus, Status> = {

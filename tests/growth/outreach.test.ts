@@ -112,6 +112,15 @@ We place senior engineers in a client's team, under its own management. Each one
 
 Would a pair of extra hands be useful while you hire?`;
 
+/** For a colleague of theirs: built on another consequence, with another offer. */
+const OTHER_BODY = `Hello Test,
+
+Moving a route planner while hauliers use it every day usually means running the old one and the new one side by side for months. Somebody has to keep both in step.
+
+An audit of the old code shows what can be left behind. You get a written report, and the work after it is yours to decide.
+
+Is the old planner still in daily use?`;
+
 const draft = (contact: Contact, over: Record<string, unknown> = {}) =>
   call("save_draft", {
     contact_id: contact.id,
@@ -813,7 +822,7 @@ test("the writer, the second reader and the approver know what a colleague there
   ]);
   let seen = "";
   const out = await run(settings, [
-    reply([draft(k)]),
+    reply([draft(k, { body: OTHER_BODY })]),
     (r) => {
       seen = `${r.system}\n${r.messages[0].content}`;
       return verdict("pass");
@@ -848,7 +857,7 @@ test("a draft that waits for a colleague counts as well", async () => {
   const c = await company();
   const [a, b] = [await person(c), await person(c, { full_name: "Second Person" })];
   const out = await run(settings, [
-    reply([draft(a), draft(b, { body: BODY.replace("Hello Test,", "Hello Second,") })]),
+    reply([draft(a), draft(b, { body: OTHER_BODY.replace("Hello Test,", "Hello Second,") })]),
     reply("Wrote two."),
   ]);
   const [first, second] = out.emails;
@@ -857,6 +866,41 @@ test("a draft that waits for a colleague counts as well", async () => {
     second.guard!.warnings.join(),
     /An email to somebody else at this company is ready as well/,
   );
+});
+
+test("two people at one company do not get the same text, greeting aside", async () => {
+  const settings = await settingsWith({ autonomy: "auto" });
+  const c = await company();
+  const [a, b] = [await person(c), await person(c, { full_name: "Second Person" })];
+  const again = (body: string) => draft(b, { body: body.replace("Hello Test,", "Hello Second,") });
+  const [question] = BODY.split("\n").slice(-1);
+  const out = await run(settings, [
+    reply([draft(a)]),
+    reply([again(BODY)]),
+    (r) => {
+      assert.match(resultsIn(r)[0].content, /A colleague there has had this text or most of it/);
+      // One sentence changed is still their text.
+      return reply([again(BODY.replace("I saw that you have", "Your careers page shows"))]);
+    },
+    (r) => {
+      assert.match(resultsIn(r)[0].content, /A colleague there has had this text or most of it/);
+      // The same question at the end is fine.
+      return reply([again(OTHER_BODY.replace(/[^\n]+$/, question))]);
+    },
+    reply("Wrote two."),
+  ]);
+  assert.deepEqual(
+    out.emails.map((e) => [e.contact_id, e.status]),
+    [
+      [a.id, "approved"],
+      [b.id, "approved"],
+    ],
+  );
+
+  // At another company the same words are nobody's business.
+  const alone = await person(await company());
+  const next = await run(settings, [reply([draft(alone)]), reply("Wrote one.")]);
+  assert.equal(next.emails.at(-1)!.contact_id, alone.id);
 });
 
 test("a person erased while their draft is read a second time is let go without a word about them", async () => {

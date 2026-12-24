@@ -11,7 +11,9 @@ import {
   onlyOptsOut,
   optsOut,
   rawKind,
+  refusesFor,
   returnedIds,
+  speaksForNamed,
   stripQuoted,
   tokensIn,
   type RawMail,
@@ -199,6 +201,10 @@ test("a notice says whether the address failed, our own mailbox or something els
     `Your message to gone@acme.example could not be delivered.\n\nFinal-Recipient: rfc822; gone@acme.example\nAction: failed\nStatus: ${status}\nDiagnostic-Code: smtp; ${said}\n`;
   assert.equal(cause(report("5.0.0", "550 No such user\n    here")), "address");
   assert.equal(cause(report("5.1.1", "550 5.1.1 user unknown")), "address");
+  assert.equal(
+    cause(report("5.4.1", "550 5.4.1 Recipient address\n rejected: Access denied. AS(201806281)")),
+    "address",
+  );
   assert.equal(cause(report("5.4.5", "550 5.4.5 Daily user sending limit exceeded")), "account");
   assert.equal(cause(report("5.7.1", "554 5.7.1 Message rejected as spam by policy")), "other");
   assert.equal(cause(report("5.2.2", "552 5.2.2 The email account is over quota")), "other");
@@ -597,8 +603,167 @@ test("an absence note's date is read, and the later of two readings counts", () 
     ["I am away. Back soon.", null],
     ["Back in January.", null],
     ["Away until 31 February.", null],
+    ["Closed for the holidays. We reopen on Monday, January 4.", "2027-01-05"],
     ["I was at the fair on 4 January.", null],
     ["Away until 20 December 2026.", null],
   ] as const)
     assert.equal(until(text), day, text);
+});
+
+test("a short no after a few other words is an opt-out, and needs no person", () => {
+  for (const text of [
+    "Hi, no thank you. Unsubscribe please.",
+    "Not for us. Remove us please.",
+    "Not relevant for us. Please remove me, thanks.",
+    "No thanks, remove from list please.",
+    "Sorry, no. Please opt us out.",
+    "Not interested. Unsubscribe now.",
+    "Thanks, but remove us please.",
+    "Not a fit. Do not contact us please.",
+    "We are all set, thanks. Please remove me from your list.",
+    "No thank you. Kindly remove us from your database.",
+    "Thank you for the note, we are fully staffed at the moment and for all of next\nyear. Please remove me from your\nmailing list.",
+  ]) {
+    assert.equal(rawKind(mail({ text })), "unsubscribe", text);
+    if (!text.includes("staffed")) assert.equal(needsPerson(mail({ text })), null, text);
+  }
+  for (const text of [
+    "That sounds good. Don't email me on Friday, I am out.",
+    "We need a tool that lets people unsubscribe in one click. Can you build it?",
+    "Good timing. We had to remove two engineers from the project.",
+  ])
+    assert.equal(rawKind(mail({ text })), "reply", text);
+});
+
+test("an opt-out that is limited, or is about something else, is read by a person and can be corrected", () => {
+  for (const text of [
+    "Please do not contact me before Monday.",
+    "Do not contact us in January.",
+    "Do not contact me by phone.",
+    "Do not email me at this address, use anna@acme.example",
+    "Don't email me at my old address any more.",
+    "Don't write to me in German please.",
+    "Do not contact me on weekends.",
+    "Do not contact us via the web form.",
+    "Don't send me emails with attachments.",
+    "Please delete my old address.",
+    "Please delete my name from the CC line.",
+    "Remove us from the January slot.",
+    "Remove me from the invite, add Anna.",
+    "Take our name off the slide.",
+    "Take me off mute",
+    "Unsubscribe me from the newsletter but do send the offer we discussed",
+    "Unsubscribe from the newsletter only please.",
+    "Opt out of the trial?",
+    "Stop. Call me.",
+    "Don't email me, call me.",
+    "Bitte löschen Sie meine alte Nummer.",
+    "Löschen Sie uns nicht aus der Planung!",
+    "Bitte streichen Sie uns für Montag, Mittwoch passt.",
+    "Bitte schreiben Sie mir nicht vor Montag.",
+    "Kontaktieren Sie mich bitte nicht telefonisch.",
+    "Ne me contactez pas avant lundi.",
+  ]) {
+    const m = mail({ text });
+    assert.equal(rawKind(m), "unsubscribe", text);
+    assert.equal(needsPerson(m), "more", text);
+    assert.equal(onlyOptsOut(m), false, text);
+  }
+  for (const text of [
+    "Please remove us from all your lists now.",
+    "Please do not contact us by phone or email again.",
+    "Take me off this email chain.",
+    "Remove me from future mailings.",
+    "Delete my contact details from your records please",
+    "Please remove my email address from your list.",
+    "Bitte löschen Sie unsere E-Mail-Adresse.",
+    "Retirez-nous de vos fichiers.",
+    "Please remove test@acme.example [mailto:test@acme.example] from your\nlist.",
+  ]) {
+    const m = mail({ text });
+    assert.equal(needsPerson(m), null, text);
+    assert.equal(onlyOptsOut(m), true, text);
+  }
+});
+
+test("an opt-out speaks for whom it names when it is about them, not when it only mentions them", () => {
+  for (const text of [
+    "I'd like info@acme.example to be removed from your mailing list.",
+    "Please remove both info@acme.example and office@acme.example.",
+    "Please remove all addresses ending in @acme.example from your list.",
+    "info@acme.example wants to be removed from your list.",
+    "Please remove our address\ninfo@acme.example from\nyour mailing list.",
+    "Bitte info@acme.example löschen",
+    "Hiermit melde ich info@acme.example vom Newsletter ab.",
+    "Je vous prie de supprimer info@acme.example de votre liste.",
+    "¿Pueden eliminar info@acme.example de su lista?",
+    "Non scrivete più a info@acme.example",
+    "Kunt u info@acme.example verwijderen uit uw lijst?",
+    // A mail program writes the link behind the address.
+    "Please remove info@acme.example<mailto:info@acme.example> from your list",
+    "Please take info@acme.example <mailto:info@acme.example?subject=hello> off your list",
+    "Bitte info@acme.example<mailto:info@acme.example> löschen",
+    "info@acme.example <mailto:info@acme.example> wants to be removed from your list.",
+    "Unsubscribe. We are acme.example.",
+    "Please unsubscribe us.\n\nTest\nwww.acme.example",
+  ]) {
+    assert.equal(optsOut(mail({ text })), true, text);
+    assert.equal(speaksForNamed(mail({ text })), true, text);
+    assert.ok(namedIn(mail({ text })).domains.includes("acme.example"), text);
+  }
+  for (const text of [
+    "Stop spam in your inbox! Our filter is trusted by acme.example.",
+    "Stop emailing leads by hand. Teams like acme.example use our tool. Book a demo.",
+    "Unsubscribe rates down 40% at acme.example. Want to know how?",
+    "Opt out of high fees! acme.example saves 20%.",
+    "Opt out of paper invoices like acme.example did.",
+    "No more messages from angry customers, says acme.example.",
+  ])
+    assert.equal(speaksForNamed(mail({ text })), false, text);
+
+  const about = (text: string) => refusesFor(mail({ text }), ["info@acme.example"]);
+  for (const text of [
+    "Do not use info@acme.example any more.",
+    "Your emails to info@acme.example are unwanted.",
+    "Merci de supprimer l'adresse suivante de votre liste : info@acme.example",
+    // The request stands in the sentence beside the address.
+    "info@acme.example is my old address. Please remove it.",
+    "Hi, you have info@acme.example on your list. Please take it off.",
+    "Wir bekommen an info@acme.example ständig Ihre Mails. Bitte aufhören.",
+    "N'envoyez plus rien à info@acme.example",
+    "Je souhaite que info@acme.example soit retiré de votre liste.",
+    "info@acme.example no quiere recibir más correos",
+    "info@acme.example non vuole più ricevere email",
+    "Wilt u info@acme.example van de mailinglijst halen?",
+  ])
+    assert.equal(about(text), true, text);
+  for (const text of [
+    "Do you know info@acme.example? We never got an answer.",
+    "Write to info@acme.example.",
+    "If you want no more mail at info@acme.example, reply to me.",
+    "I retired from the board. My address is info@acme.example, it is quite new.",
+    "I met info@acme.example at a fair. Are you hiring? I had to stop my last contract in May.",
+  ])
+    assert.equal(about(text), false, text);
+});
+
+test("the words strangers use to refuse are for a person", () => {
+  for (const text of [
+    "Hi, I would like to be removed from your list please.",
+    "get me off this list",
+    "Please lose my email address.",
+    "Please cease all communication with our company.",
+    "Please refrain from contacting us in the future.",
+    "hiermit widerspreche ich der Nutzung meiner E-Mail-Adresse zu Werbezwecken.",
+    "Bitte senden Sie uns keine weiteren Angebote.",
+    "Lassen Sie uns bitte in Ruhe.",
+    "STOP PUB",
+    "Vi chiedo di cancellare il mio indirizzo dal vostro database",
+    "Basta email per favore!",
+    "Smettetela di scrivermi",
+    "Wilt u ons niet meer benaderen?",
+    "I am the owner of acme.example. Please stop all emails to our domain.",
+    "Nobody at acme.example wants your emails.",
+  ])
+    assert.equal(mayOptOut(mail({ text })) || optsOut(mail({ text })), true, text);
 });

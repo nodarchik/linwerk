@@ -352,6 +352,28 @@ test("a note must not be sent, and the to-do says why, once named people are off
   assert.equal((await contactOf(who.contact.id)).last_contacted_at, null);
 });
 
+test("a note must not be sent while another record of the same company is stopped", async () => {
+  const { markNoteSent, listTodos } = await inbox();
+  const { stopCompanyOutreach, clearCompanyStop, upsertCompany } =
+    await import("@/lib/server/growth/store/crm");
+  await allowNamed();
+  const who = await lead({ email: null, status: "new" });
+  const h = await todo(who, "linkedin_touch", { draft: "Hi Dana" });
+  const record = async (domain: string) => (await upsertCompany({ name: domain, domain })).company;
+  const alike = await record(`not${who.company.domain}`);
+  const eu = await record(`eu.${who.company.domain}`);
+  const problem = async () =>
+    (await listTodos(view({}, { view: null, kind: null }))).items[0].noteProblem;
+  await stopCompanyOutreach(alike.id, "They asked");
+  assert.equal(await problem(), null, "a domain that ends in the same letters is another company");
+  await stopCompanyOutreach(eu.id, "They asked");
+  assert.match((await problem())!, /outreach to eu\.firm\d+\.example is stopped/);
+  await assert.rejects(markNoteSent(h.id), /must not be sent: outreach to eu/);
+  await clearCompanyStop(eu.id);
+  await markNoteSent(h.id);
+  assert.equal((await handoffOf(h.id)).status, "done");
+});
+
 test("a to-do about someone's data offers to erase it, as long as there is something to erase", async () => {
   const { listTodos } = await inbox();
   const who = await lead();

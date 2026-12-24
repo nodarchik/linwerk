@@ -330,20 +330,37 @@ export const domainCovered = (value: string, domain: string) =>
  * for both. That us.example.com belongs to eu.example.com is not guessed, and a mail provider's domain ties nobody
  * together. A null or an empty domain is related to nobody.
  */
+const FREE_MAIL_SQL = `array[${[...FREE_MAIL].map((d) => `'${d}'`).join(", ")}]`;
 const stopHolds = (domain: string) => `(s.outreach_stopped_at is not null and not s.is_demo
-  and s.domain <> all(array[${[...FREE_MAIL].map((d) => `'${d}'`).join(", ")}])
+  and s.domain <> all(${FREE_MAIL_SQL})
   and (${domainCovered("s.domain", domain)} or ${domainCovered(domain, "s.domain")}))`;
 
+/**
+ * SQL: whether `l`, a row of growth.suppressions, is the objection of a company under a domain below this one, of which
+ * there is no record that could carry the stop. Where there is one, its own stop counts, which a person can lift. A
+ * domain above this one needs no word here: the list covers whatever is below an entry.
+ */
+const listedBelow = (
+  domain: string,
+) => `(l.kind = 'domain' and l.reason in ('unsubscribed', 'complaint')
+  and ${domain} <> '' and ${domain} <> all(${FREE_MAIL_SQL}) and right(l.value, length(${domain}) + 1) = '.' || ${domain}
+  and not exists (
+    select 1 from growth.companies r where not r.is_demo and ${domainCovered("l.value", "r.domain")}))`;
+
+/** SQL: whether outreach is stopped for this domain by another record of the company, or by the list. */
+const stoppedFor = (domain: string) => `(exists (
+    select 1 from growth.companies s where s.id <> c.id and ${stopHolds(domain)})
+  or exists (select 1 from growth.suppressions l where ${listedBelow(domain)}))`;
+
 /** SQL: whether outreach to another record of the company `c` has been stopped. */
-const RELATIVE_STOPPED = `exists (
-  select 1 from growth.companies s where s.id <> c.id and ${stopHolds("c.domain")})`;
+const RELATIVE_STOPPED = stoppedFor("c.domain");
 
 /** SQL: the same for the domain of the address of the contact `k`, who may be filed under `c`. */
-const ADDRESS_STOPPED = `exists (
-  select 1 from growth.companies s where s.id <> c.id and ${stopHolds("split_part(k.email, '@', 2)")})`;
+const ADDRESS_STOPPED = stoppedFor("split_part(k.email, '@', 2)");
 
 export interface StoppedCompany {
-  id: number;
+  /** Null when there is no record of it: its domain is on the do-not-contact list because it asked for that. */
+  id: number | null;
   name: string;
   domain: string;
   reason: string | null;
@@ -352,7 +369,8 @@ export interface StoppedCompany {
 /**
  * The company whose stop holds for one of these domains, or null: a company on record under the same domain, one above
  * it or one below it, to which outreach has been stopped. Pass the domain of a company and that of the address to be
- * written to, and as `exceptCompanyId` the company itself, whose own stop is on its own row.
+ * written to, and as `exceptCompanyId` the company itself, whose own stop is on its own row. An objection that is only on
+ * the do-not-contact list, because nobody there was on record, counts for the domain above it in the same way.
  *
  * The stop is looked up and not copied onto the other records, so taking it back on the one row ends it for all.
  */
@@ -364,12 +382,19 @@ export async function stoppedCompanyFor(
     (d) => d && !FREE_MAIL.has(d),
   );
   if (!list.length) return null;
-  return one<StoppedCompany>(
-    `select s.id, s.name, s.domain, s.outreach_stopped_reason as reason from growth.companies s
-     where ($2::int is null or s.id <> $2)
-       and exists (select 1 from unnest($1::text[]) d where ${stopHolds("d")})
-     order by s.id limit 1`,
-    [list, exceptCompanyId ?? null],
+  return (
+    (await one<StoppedCompany>(
+      `select s.id, s.name, s.domain, s.outreach_stopped_reason as reason from growth.companies s
+       where ($2::int is null or s.id <> $2)
+         and exists (select 1 from unnest($1::text[]) d where ${stopHolds("d")})
+       order by s.id limit 1`,
+      [list, exceptCompanyId ?? null],
+    )) ??
+    one<StoppedCompany>(
+      `select null::int as id, l.value as name, l.value as domain, l.note as reason from growth.suppressions l
+       where exists (select 1 from unnest($1::text[]) d where ${listedBelow("d")}) order by l.id limit 1`,
+      [list],
+    )
   );
 }
 
@@ -379,7 +404,8 @@ export async function relatedToStopped(domains: string[]): Promise<string[]> {
   if (!list.length) return [];
   const rows = await q<{ domain: string }>(
     `select d as domain from unnest($1::text[]) d where exists (
-       select 1 from growth.companies s where s.domain <> d and ${stopHolds("d")})`,
+       select 1 from growth.companies s where s.domain <> d and ${stopHolds("d")})
+       or exists (select 1 from growth.suppressions l where ${listedBelow("d")})`,
     [list],
   );
   return rows.map((r) => r.domain);
@@ -811,12 +837,17 @@ export function listContacts(companyId: number) {
   return q<Contact>(`select * from growth.contacts where company_id = $1 order by id`, [companyId]);
 }
 
-export async function setContactStatus(id: number, status: ContactStatus) {
+/** `unless` names what must stay: it is looked at in the same step, as an opt-out may arrive at that moment. */
+export async function setContactStatus(
+  id: number,
+  status: ContactStatus,
+  unless: ContactStatus[] = [],
+) {
   await q(
     `update growth.contacts set status = $2, updated_at = now(),
        next_step_at = case when $2 in ('new', 'in_sequence') then next_step_at else null end
-     where id = $1`,
-    [id, status],
+     where id = $1 and status <> all($3)`,
+    [id, status, unless],
   );
 }
 

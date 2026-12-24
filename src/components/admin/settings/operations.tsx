@@ -332,7 +332,11 @@ function Budget({ settings, spent }: { settings: Settings; spent: number }) {
         <p className="text-sm text-muted-foreground">{used}, counted from midnight UTC</p>
         <Meter value={spent} max={settings.dailyBudgetUsd} label={used} />
       </div>
-      <SaveForm action={budgetAction} version={versionOf("budget", settings)}>
+      <SaveForm
+        action={budgetAction}
+        version={versionOf("budget", settings)}
+        label="Save budget and time zone"
+      >
         <TextField
           name="dailyBudgetUsd"
           label="Daily budget in US dollars"

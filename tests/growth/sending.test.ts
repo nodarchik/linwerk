@@ -217,7 +217,10 @@ test("when one person answers, their colleagues' sequences stop and the event sa
   const [event, ...more] = await events("company.sequences_stopped");
   assert.equal(more.length, 0);
   assert.equal(event.ref_id, writer.company.id);
-  assert.match(event.summary, /Test Person at .+ answered.+2 sequence\(s\) stopped, 2 unsent/);
+  assert.match(
+    event.summary,
+    /^Somebody there answered.+ at Test Company \d+: 2 sequences stopped, 2 unsent emails/,
+  );
   assert.deepEqual(event.data.stopped, [
     { id: midway.contact.id, was: "in_sequence" },
     { id: fresh.contact.id, was: "new" },
@@ -586,8 +589,21 @@ test("going live undoes a rehearsal, so nobody gets a follow-up to an email that
   assert.equal((await email(untouched.next)).status, "approved");
   assert.equal((await contactOf(out)).status, "unsubscribed");
 
+  // A company is "contacted" once an email has really left.
+  const stage = async (x: { company: { id: number } }) =>
+    (await crm.getCompany(x.company.id))!.stage;
+  assert.deepEqual(await Promise.all([p, done, mixed].map(stage)), [
+    "qualified",
+    "qualified",
+    "contacted",
+  ]);
+
   const [event, ...more] = await events("sending.rehearsal_reset");
   assert.equal(more.length, 0);
+  assert.match(
+    event.summary,
+    /6 rehearsed emails no longer count as sent, and 3 contacts went back/,
+  );
   assert.deepEqual(event.data, { emails: 6, answers: 0, contacts: 3, followUps: 2 });
 
   // The first real email is a first email, and the reset is not repeated.

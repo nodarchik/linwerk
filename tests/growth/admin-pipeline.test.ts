@@ -290,6 +290,50 @@ test("never contacting a company covers its domain and everyone recorded there",
   );
 });
 
+test('"never again, they asked" holds for the company\'s other records, a decision of our own does not', async () => {
+  const offered = async () =>
+    (await crm.contactsForFirstTouch(0, 9)).map((t) => t.contact.email).sort();
+  const ready = { country: "US", fit_score: 90, stage: "qualified" as const };
+  const records = async (domain: string) => {
+    const parent = await company("Parent", { ...ready, domain });
+    const eu = await company("Eu", { ...ready, domain: `eu.${domain}` });
+    await person(parent.id, `info@${domain}`);
+    await person(eu.id, `info@eu.${domain}`);
+    return { parent, eu };
+  };
+  const asked = await records("acme.com");
+  const ours = await records("other.com");
+  assert.equal((await offered()).length, 4);
+
+  await admin.blockCompany(ours.eu.id, "ours");
+  assert.equal(await crm.stoppedCompanyFor(["other.com"], ours.parent.id), null);
+  await admin.blockCompany(asked.eu.id, "asked");
+  assert.deepEqual(await offered(), ["info@other.com"]);
+  const stop = await crm.stoppedCompanyFor(["acme.com"], asked.parent.id);
+  assert.equal(stop?.id, asked.eu.id);
+  // Lifting that stop frees the parent. The domain that objected stays on the list.
+  await crm.clearCompanyStop(asked.eu.id);
+  assert.deepEqual(await offered(), ["info@acme.com", "info@other.com"]);
+});
+
+test("an objection on the list from a domain without a record holds for the company above it, and for nobody else", async () => {
+  const c = await company("Acme", { country: "US", fit_score: 90, stage: "qualified" });
+  await person(c.id, "info@acme.com");
+  const offered = async () => (await crm.contactsForFirstTouch(0, 9)).length;
+  await admin.addSuppression("us.acme.com", "", "ours");
+  await admin.addSuppression("eu.notacme.com", "", "asked");
+  await admin.addSuppression("mail.gmail.com", "", "asked");
+  assert.equal(await crm.stoppedCompanyFor(["acme.com", "gmail.com", "", null]), null);
+  assert.equal(await offered(), 1);
+
+  await admin.addSuppression("eu.acme.com", "", "asked");
+  assert.equal(await offered(), 0);
+  assert.deepEqual(await crm.relatedToStopped(["acme.com", "cademe.com"]), ["acme.com"]);
+  const { relatedStop } = (await admin.companyDetail(c.id))!;
+  assert.deepEqual([relatedStop?.id, relatedStop?.domain], [null, "eu.acme.com"]);
+  assert.match(admin.relatedProblem(relatedStop!), /eu\.acme\.com.* is on the do-not-contact list/);
+});
+
 test("an address or a domain can be added by hand, and a manual entry removed", async () => {
   const c = await company("Acme");
   const ann = await person(c.id, "ann@acme.com");
@@ -726,6 +770,11 @@ test("a company added by hand passes the scout's checks, and what they refuse is
   assert.equal((await admin.findCompanies(view())).total, 1);
 });
 
+test("an entry by hand names a country that exists", async () => {
+  await assert.rejects(admin.addCompany(entry({ country: "ZZ" })), refusal(/"ZZ" is not the code/));
+  assert.equal(await crm.countCompanies(), 0);
+});
+
 test("an entry by hand does not relax a company on record without a word", async () => {
   const german = await company("Hand Found GmbH", { domain: "handfound.com", country: "DE" });
   await assert.rejects(
@@ -807,6 +856,9 @@ test("a person corrects the country and the legal form, with the page that state
   await assert.rejects(fix({ country: "UK" }), refusal(/Nothing is changed/));
   await assert.rejects(fix({ legalForm: "Ltd" }), refusal(/needs the address of the page/));
   await assert.rejects(fix({ country: "United" }), refusal(/two-letter code/));
+  // Two letters that name no country would leave the company under no rule at all.
+  for (const country of ["ZZ", "QQ", "EU"])
+    await assert.rejects(fix({ country }), refusal(/is not the code of a country/));
   assert.equal(await fix({ legalForm: "Ltd", legalFormSource: "https://acme.com/legal" }), "Saved");
   await fix({ legalForm: "Ltd", legalFormSource: "https://register.example/acme" });
   const now = (await crm.getCompany(c.id))!;

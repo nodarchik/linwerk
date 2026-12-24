@@ -3,12 +3,12 @@ import {
   correctRecordAction,
   researchAgainAction,
 } from "@/app/(admin)/admin/(panel)/pipeline/actions";
-import { ActionForm, SubmitButton } from "@/components/admin/action-form";
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { DefinitionList } from "@/components/admin/definition-list";
 import { Disclosure } from "@/components/admin/disclosure";
 import { TextField } from "@/components/admin/form-fields";
 import { Panel } from "@/components/admin/panel";
+import { SaveForm } from "@/components/admin/settings/save-form";
 import { ToneBadge } from "@/components/admin/status-badge";
 import { ExternalLink, Linkified, TextLink } from "@/components/admin/text-link";
 import { Time } from "@/components/admin/time";
@@ -158,12 +158,12 @@ export function FactsPanel({ company, settings }: { company: Company; settings: 
       />
       <div className="mt-3 border-t pt-2">
         <Disclosure strong label="Correct the country or the legal form">
-          {/* A refresh leaves what stands in the fields, so without the key they would hold the old record. */}
-          <ActionForm
-            key={recordKey(company)}
+          <SaveForm
             action={correctRecordAction}
-            hidden={{ id: company.id, seen: recordKey(company) }}
-            className="gap-3"
+            version={recordKey(company)}
+            hidden={{ id: company.id }}
+            what="This record was"
+            label="Save correction"
           >
             <TextField
               name="country"
@@ -190,12 +190,7 @@ export function FactsPanel({ company, settings }: { company: Company; settings: 
               maxLength={1000}
               autoComplete="off"
             />
-            <div>
-              <SubmitButton variant="outline" size="sm">
-                Save
-              </SubmitButton>
-            </div>
-          </ActionForm>
+          </SaveForm>
         </Disclosure>
       </div>
     </Panel>

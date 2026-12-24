@@ -575,13 +575,74 @@ function isRecipient(name: string, recipient: string): boolean {
   return theirs !== " " && (theirs.startsWith(said) || said.startsWith(theirs));
 }
 
-/** Every claim in the text that the approved list does not carry, with its kind. */
+/** What a company says of itself in words, so that it may be said to them: their certificate, their award. */
+const DISTINCTIONS = new Set([
+  "a certification",
+  "a compliance claim",
+  "an award or ranking",
+  "a partnership",
+  "a superlative",
+  "a client name",
+]);
+/** Somebody on our side in the sentence, other than as the one who read about them. */
+const US_IN_IT = /\b(?:we|us|our|ours|ourselves|linwerk|i|me|my|mine|myself)\b/i;
+const WE_READ =
+  /\b(?:we|i)(?:['’]ve| have)?(?: just| also| only)? (?:read|saw|see|noticed|heard|found|suspect|assume|imagine|guess|suppose|understand)\b/gi;
+const SMALL = String.raw`(?:an?|the|now|already|also|just|recently|even)`;
+/** What makes the words behind it theirs, by grammar: "you are a", "your". A thing they are to get is not among it. */
+const THEY_ARE = new RegExp(
+  String.raw`\byou(?:['’]re| are|(?:['’]ve| have) been| were)(?: ${SMALL}){0,3} $`,
+  "i",
+);
+const YOUR =
+  /(?<!\b(?:meet|be|become|becomes|being|get|gets|find|choose|hire|need|want|is|are|as|like|with|from|by|here['’]?s) )\byour $/i;
+const YOU_HAVE =
+  /\byou(?:['’]ve| have)?(?: (?:passed|got|have|hold|earned|published))?(?: an?| the| your)? $/i;
+const AS_A = /\bas an? $/i;
+const YOU_SAY =
+  /\b(?:you|your (?:[\w-]+ ){1,3})(?:say|says|said|mention|mentions|mentioned|write|writes|wrote|list|lists)\b[^.!?\n,;:]{0,60}\bthat $/i;
+const YOURS_AT =
+  /\byour (?:[\w-]+ ){0,3}(?:(?:sold|stocked|available|listed)(?: at| in| on| by)|(?:reviews?|ratings?|profile|listing|page|rank|launch)(?: on| at| in)) $/i;
+/** Behind the words: the one who would do the work for them, whom "your" makes nobody of theirs. */
+const A_SUPPLIER =
+  /^[^.!?\n]{0,40}\b(?:partners?|suppliers?|vendors?|providers?|contractors?|engineers|developers|specialists|experts|agency|bench|team (?:of|for|at|on|in))\b/i;
+const PAPER = /^(?:,? type \w+)? (?:audits?|reports?|certificates?|certifications?|attestation)\b/i;
+const STANDING = /^ (?:status|page|badge|listing|level|tier|programme|program|agreement)\b/i;
+
+/**
+ * Whether a certificate, a partnership or an award is said to be the reader's own: it stands on their record, the
+ * sentence gives it to them, and nobody of ours is in it. "You are SOC 2 certified, and so are we" stays a claim.
+ */
+function isTheirDistinction(text: string, at: number, hit: string, what: string, record: string) {
+  if (!DISTINCTIONS.has(what) || !hasPhrase(record, norm(hit).trim())) return false;
+  const before = text.slice(0, at);
+  const start = Math.max(...[...before.matchAll(/[.!?]\s|\n/g)].map((m) => m.index + 1), 0);
+  const after = text.slice(at + hit.length);
+  const sentence = text.slice(start, at + hit.length) + (/^[^.!?\n]*/.exec(after)?.[0] ?? "");
+  if (US_IN_IT.test(sentence.replace(WE_READ, ""))) return false;
+  const lead = text.slice(start, at).replace(/\s+/g, " ");
+  if (THEY_ARE.test(lead) || YOU_SAY.test(lead) || YOURS_AT.test(lead)) return true;
+  if (YOUR.test(lead))
+    return what === "a partnership" ? STANDING.test(after) : !A_SUPPLIER.test(after);
+  if (AS_A.test(lead))
+    return /^[^.!?\n,]{0,40},? you\b(?! (?:can|could|get|have)\b| (?:will|would) (?:get|have)\b)/i.test(
+      after,
+    );
+  return YOU_HAVE.test(lead) && PAPER.test(after);
+}
+
+/**
+ * Every claim in the text that the approved list does not carry, with its kind. With `theirs`, what is said to be the
+ * reader's own and stands on their record goes there instead.
+ */
 function findClaims(
   text: string,
   facts: FactSheet,
   context = "",
   recipient = "",
+  theirs?: Set<string>,
 ): Map<string, Claim> {
+  const record = theirs ? norm(context) : "";
   const statements = approvedStatements(facts);
   const figures = figuresIn(context);
   const found = new Map<string, Claim>();
@@ -602,6 +663,10 @@ function findClaims(
       )
         continue;
       if (isTheirs(hit, what, figures) && !saidOfUs(text, m.index)) continue;
+      if (theirs && !m.groups?.name && isTheirDistinction(text, m.index, m[0], what, record)) {
+        theirs.add(hit);
+        continue;
+      }
       found.set(hit, { what, ours: ours || (found.get(hit)?.ours ?? false) });
     }
   }
@@ -792,6 +857,20 @@ export interface EmailDraft {
   sites?: string[];
   /** The recipient's company. Some are called like their address (Booking.com), and may be addressed so. */
   companyName?: string;
+  /** Its web address, which may be named as plain text. */
+  companySite?: string;
+}
+
+/**
+ * Whether the subject has a word of advertising. A word that stands on their record together with its neighbour is about
+ * them: "your urgent care clinics".
+ */
+function spamInSubject(subject: string, context: string): boolean {
+  const record = norm(context);
+  return [...subject.matchAll(new RegExp(SPAM_SUBJECT.source, "gi"))].some((m) => {
+    const next = /^\s+[\p{L}\p{N}-]+/u.exec(subject.slice(m.index + m[0].length))?.[0];
+    return !next || !hasPhrase(record, norm(m[0] + next));
+  });
 }
 
 export function lintEmail(
@@ -814,7 +893,8 @@ export function lintEmail(
   if (first && /^\s*(?:re|fwd?|aw|tr)\s*:/i.test(subject)) {
     blocks.push('A first email must not pretend to be a reply or a forward ("Re:", "Fwd:")');
   }
-  if (!reply && SPAM_SUBJECT.test(subject)) blocks.push("The subject uses words that read as spam");
+  if (!reply && spamInSubject(subject, d.context))
+    blocks.push("The subject uses words that read as spam");
   if (subject.length > 8 && subject === subject.toUpperCase() && /[A-Z]/.test(subject)) {
     blocks.push("The subject is in capitals");
   }
@@ -826,7 +906,8 @@ export function lintEmail(
 
   const own = ownHosts(facts, d.sites ?? []);
   const theirName = norm(d.companyName ?? "");
-  const isName = (l: TextLink) => l.bare && hasPhrase(theirName, l.host);
+  const isName = (l: TextLink) =>
+    l.bare && (hasPhrase(theirName, l.host) || l.host === d.companySite?.toLowerCase());
   const links = linksIn(body).filter((l) => !isName(l));
   if (links.length > 1)
     blocks.push(
@@ -895,10 +976,16 @@ export function lintEmail(
       ? body.slice(greeting[0].length - greeting[1].length + d.firstName!.length)
       : body;
   const all = `${subject}\n${claimed}`;
+  const theirs = new Set<string>();
   blocks.push(
-    ...claimProblems(all, facts, d.context, d.companyName),
+    ...claimMessages(findClaims(all, facts, d.context, d.companyName, theirs)),
+    ...forbiddenProblems(all, facts),
     ...priceProblems(all, facts, d.context),
   );
+  for (const hit of theirs)
+    warnings.push(
+      `Says "${hit}" of the recipient, as their record does; make sure that it is true`,
+    );
   return { blocks, warnings };
 }
 

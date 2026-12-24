@@ -101,6 +101,55 @@ test("a refusal of our own account, in words known or not, never uses up the app
   }
 });
 
+test("a provider that lets a few out a day, in words nobody knows, does not use up what has waited once", async () => {
+  const words = "554 5.7.0 Kontingent fuer heute erschoepft";
+  for (let i = 0; i < 24; i += 1) await draft(await person());
+  let left = 0;
+  const t = fake(() => (left > 0 ? ((left -= 1), null) : refusal(words)));
+  const start = Date.now();
+  for (let day = 0; day < 4; day += 1) {
+    left = 3;
+    for (let minutes = 0; minutes < 8 * 60; minutes += 5) {
+      const now = new Date(start + day * DAY + minutes * MINUTE);
+      await pass(now);
+      await sendDue(settings({ warmupStartCap: 50, minGapSeconds: 240 }), {
+        transport: t.transport,
+        mailboxes: [A],
+        now,
+      });
+    }
+  }
+  // At most the first of each day pays for the words, as long as there is none to compare it with.
+  const { sent, failed = 0, approved } = await statuses();
+  assert.equal(sent, 12);
+  assert.ok(failed <= 4, `${failed} given up`);
+  assert.equal(approved, 12 - failed);
+});
+
+test("an email that is refused at two mailboxes in turn does not make both of them rest", async () => {
+  const stuck = await draft(await person());
+  const t = fake((mail) => (mail.to === stuck.to_addr ? refusal("451 4.3.0 try later") : null));
+  const start = Date.now();
+  const from: string[] = [];
+  // Good ones keep leaving from both, and each try of the bad one is made at the other mailbox.
+  for (let turn = 0; turn < 12; turn += 1) {
+    if ((await email(stuck)).status === "failed") break;
+    const box = turn % 2 ? B : A;
+    await draft(await person());
+    await allDue();
+    for (const minutes of [0, 20, 40])
+      await sendDue(settings({ warmupStartCap: 50 }), {
+        transport: t.transport,
+        mailboxes: [box],
+        now: new Date(start + turn * 6 * 60 * MINUTE + minutes * MINUTE),
+      });
+    from.push(box.address);
+  }
+  assert.equal((await email(stuck)).status, "failed", from.join());
+  assert.ok((await events("mailbox.error")).length <= 2);
+  assert.deepEqual(await mailboxTrouble(), []);
+});
+
 test("two emails that are really bad do not hold up the ones behind them", async () => {
   const bad = [await draft(await person()), await draft(await person())];
   const good = [await draft(await person()), await draft(await person())];
@@ -301,6 +350,20 @@ test("a mailbox whose sign-in failed is tried without an email, and is well agai
   assert.deepEqual(await mailboxTrouble(), []);
   assert.equal((await events("mailbox.recovered")).length, 1);
 
+  // Emails were refused, then the line dropped at the next try: that is no other trouble, and a sign-in does not end it.
+  await clearMailTables();
+  await draft(await person());
+  asked.length = 0;
+  await run(0, { transport: down(refusal("554 5.7.1 Your account is suspended")) });
+  await allDue();
+  await run(16, { transport: down({ code: "ECONNECTION", command: "CONN" }) });
+  assert.match((await mailboxTrouble())[0].reason, /No connection/, "it was tried again");
+  await q(`update growth.emails set status = 'draft' where status = 'approved'`);
+  await run(24 * 60);
+  assert.equal(asked.length, 0);
+  assert.equal((await mailboxTrouble())[0].kind, "sending");
+  assert.equal((await events("mailbox.recovered")).length, 0);
+
   // A limit, a refused sender, or a connection lost after the sign-in: that a sign-in works says nothing about them.
   for (const error of [
     refusal("550 5.4.5 Daily sending limit exceeded"),
@@ -430,6 +493,30 @@ test("one region alone, or one that cannot go today, leaves the whole limit to t
     from growth.companies c where c.id = k.company_id and c.country = 'BH'`);
   // On a Sunday only Bahrain works, and by Monday the places are free again.
   assert.equal(await sent(new Date("2026-01-04T02:00:00Z")), 4);
+});
+
+test("follow-ups that only a suspended mailbox may send take no place at the others", async () => {
+  // B's follow-ups go to America, whose day is not over before the next one in Britain begins.
+  for (let i = 0; i < 6; i += 1) {
+    const p = await person({ country: "US" });
+    const first = await draft(p);
+    await q(
+      `update growth.emails set status = 'sent', from_addr = $2, transport = 'smtp',
+         sent_at = now() - interval '5 days' where id = $1`,
+      [first.id, B.address],
+    );
+    await draft(p, { step: 1 });
+  }
+  for (let i = 0; i < 8; i += 1) await draft(await person({ country: "GB" }));
+  const down: Transport = async (from, mail) => {
+    if (from.address === B.address) throw refusal("554 5.7.1 Your account is suspended");
+    return t.transport(from, mail);
+  };
+  const t = fake();
+  const s = settings({ windowStartHour: 8, windowEndHour: 16, warmupStartCap: 4 });
+  await q(`update growth.emails set send_after = '2026-01-05T06:00:00Z' where status = 'approved'`);
+  await sendDue(s, { transport: down, mailboxes: [A, B], now: new Date("2026-01-05T09:00:00Z") });
+  assert.equal(t.calls.length, 4, "all of A's limit goes to the emails it may send");
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

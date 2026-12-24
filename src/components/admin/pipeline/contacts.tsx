@@ -81,6 +81,8 @@ function ContactRow({
   settings: Settings;
 }) {
   const name = contactName(k);
+  // In a question, and where two mailboxes stand below one another, "General mailbox" does not say which.
+  const who = k.full_name ?? k.email ?? name;
   // Already stopped for good: there is nothing left to stop.
   const stopped =
     (k.status === "do_not_contact" || k.status === "unsubscribed") && (!k.email || listed);
@@ -139,10 +141,10 @@ function ContactRow({
             hidden={{ id: k.id }}
             destructive
             variant="outline"
-            aria-label={`Stop contacting ${name}`}
+            aria-label={`Stop contacting ${who}`}
             trigger="Stop contacting"
             confirm={{
-              title: `Stop contacting ${name}?`,
+              title: `Stop contacting ${who}?`,
               description: k.email
                 ? `${k.email} goes on the do-not-contact list. Unsent emails to it are cancelled and the sequence ends.`
                 : "They are marked Do not contact and LinkedIn notes waiting for them are dismissed.",
@@ -158,17 +160,17 @@ function ContactRow({
             hidden={{ id: k.id, why: "asked" }}
             destructive
             variant="outline"
-            aria-label={`${name} asked us to stop`}
+            aria-label={`They asked us to stop: ${who}`}
             trigger="They asked us to stop"
             confirm={{
-              title: `Did ${name} ask not to be contacted?`,
+              title: `Did ${who} ask not to be contacted?`,
               description:
                 "Until now this was our own decision. If they asked for it, the entry stays for good, and nobody else at their company is written to until a person lifts that stop.",
               label: "They asked us to stop",
             }}
           />
         )}
-        {!k.purged_at && <EraseButton contactId={k.id} name={name} />}
+        {!k.purged_at && <EraseButton contactId={k.id} name={who} />}
       </div>
     </li>
   );

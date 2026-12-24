@@ -11,11 +11,12 @@ import {
   exactTime,
   localDay,
   percent,
+  readingTime,
   relativeTime,
   shiftDay,
   usd,
 } from "@/lib/admin/format";
-import { afterFailure, modelFailure } from "@/lib/admin/failure";
+import { afterFailure, mailFailure, modelFailure } from "@/lib/admin/failure";
 import { choice, flag, id, many, optionalText, text } from "@/lib/admin/fields";
 import { crumbsFor, safeReturnPath, sectionOf } from "@/lib/admin/links";
 import { parseView, viewHref } from "@/lib/admin/view";
@@ -78,6 +79,25 @@ test("numbers and money", () => {
   assert.equal(percent(1, 3), "33%");
   assert.equal(duration(125_000), "2 min 5 s");
   assert.equal(duration(3_600_000), "1 h");
+});
+
+test("a confirmation stays as long as it takes to read", () => {
+  assert.equal(readingTime("Saved"), 4_000);
+  assert.equal(readingTime("x".repeat(300)), 18_000);
+  assert.equal(readingTime("x".repeat(5_000)), 30_000);
+});
+
+test("a mailbox that no server answers for is said in words, with the server", () => {
+  assert.equal(
+    mailFailure("connect ECONNREFUSED 10.0.0.1:993"),
+    "The mail server refused the connection (10.0.0.1:993)",
+  );
+  assert.equal(
+    mailFailure("getaddrinfo ENOTFOUND imap.out.example"),
+    "No mail server was found under this name (imap.out.example)",
+  );
+  assert.equal(mailFailure("read ECONNRESET"), "The mail server broke off the connection");
+  assert.equal(mailFailure("535 sign-in failed"), "535 sign-in failed", "its own words stay");
 });
 
 test("a list's state is read from the URL, checked, and written back without defaults", () => {

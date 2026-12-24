@@ -481,6 +481,80 @@ test("an article may give advice with small numbers in words, but no such figure
   assert.notDeepEqual(of("Our clients include Heineken."), []);
 });
 
+const THEIR_RECORD = `SOC 2 Type II report published in 2026. SOC 2 certified, ISO 13485 certified. AWS Advanced Partner,
+Google Cloud partner since 2019. Award-winning agency, trusted by 2,000 schools. Sold at Sephora. Listed on Clutch.
+Chain of urgent care clinics with free delivery.`;
+
+test("their own certificate, partnership or award may be told to them, with a warning", () => {
+  for (const sentence of [
+    "As an ISO 13485 certified company you will want outside engineers to follow your process.",
+    "You got your SOC 2 report this year, and I see five open platform roles.",
+    "I read that you are SOC 2 certified.",
+    "Your SOC 2 audit is over, so the platform work can go on.",
+    "Your site says you are an AWS Advanced Partner with a waiting list for migrations.",
+    "You have been a Google Cloud partner since 2019, so the people are the problem.",
+    "You are an award-winning agency, so clients expect a lot.",
+    "Your site says you are trusted by 2,000 schools.",
+    "I read that your serum is now sold at Sephora.",
+    "Your reviews on Clutch praise the speed of your team.",
+  ]) {
+    const { blocks: refused, warnings } = lintEmail(
+      draft({ body: body(sentence), context: THEIR_RECORD }),
+      sheet,
+    );
+    assert.deepEqual(refused, [], sentence);
+    assert.match(warnings.join(), /of the recipient, as their record does/, sentence);
+    assert.notEqual(blocks({ body: body(sentence) }), "", `not on their record: ${sentence}`);
+  }
+  for (const sentence of [
+    "We are SOC 2 certified.",
+    "Our award-winning team could join yours.",
+    "You are SOC 2 certified, and so are we.",
+    "Like you, Linwerk is SOC 2 certified.",
+    "Your SOC 2 report is out, and our SOC 2 report is as well.",
+    "Your team gets SOC 2 certified engineers.",
+    "You get an award-winning team.",
+    "Meet your award-winning engineering partner.",
+    "Your award-winning partner for migrations writes to you.",
+    "Your AWS Advanced Partner in Tbilisi has time in January.",
+    "You have access to SOC 2 certified engineers.",
+    "As a SOC 2 certified company, your data is safe.",
+    "As an award-winning agency, you can rely on the result.",
+    "Work with an AWS Advanced Partner on your migration.",
+    "The engineers are SOC 2 certified, which suits you.",
+    "An award-winning team is ready for your project.",
+    "You know Sephora, a client of many years.",
+    "You will find the team on Clutch.",
+    "Your competitors work with a team trusted by 2,000 schools.",
+    "You are SOC 2 certified. We are SOC 2 certified.",
+  ])
+    assert.notEqual(blocks({ body: body(sentence), context: THEIR_RECORD }), "", sentence);
+});
+
+test("a word of advertising in the subject is theirs only as their record has it", () => {
+  const context = THEIR_RECORD;
+  for (const subject of ["Booking at your urgent care clinics", "Free delivery and your cut-off"]) {
+    assert.equal(blocks({ subject, context }), "", subject);
+    assert.match(blocks({ subject }), /read as spam/, subject);
+  }
+  for (const subject of [
+    "Urgent: your open roles",
+    "Free engineers for your clinics",
+    "Urgent care is free this week",
+    "Two weeks for free",
+  ])
+    assert.match(blocks({ subject, context }), /read as spam/, subject);
+});
+
+test("their own web address may stand in the text, but no link to it", () => {
+  const at = (sentence: string) =>
+    blocks({ body: body(sentence), companyName: "Larkfield", companySite: "larkfield.example" });
+  assert.equal(at("The careers page on larkfield.example lists a platform lead."), "");
+  assert.match(at("See https://larkfield.example/careers for the role."), /Links to/);
+  assert.match(at("See larkfield.example.evil.example for the role."), /Links to/);
+  assert.match(at("See other.example for the role."), /Links to/);
+});
+
 test("only figures and percentages may be an echo of their own message", () => {
   const [figure] = claimProblems("You have 40 engineers.", sheet);
   const [share] = claimProblems("You grew 40%.", sheet);

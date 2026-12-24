@@ -59,7 +59,7 @@ function MailboxTrouble({ trouble }: { trouble: SendingState["trouble"] }) {
               {addresses > 1 ? TROUBLE_SIDE[t.side] : capital(TROUBLE_SIDE[t.side])}:{" "}
             </span>
             {t.reason.replace(/[.\s]+$/, "")}. Since <Time at={t.since} />
-            {t.nextTry && (
+            {t.nextTry && t.nextTry > new Date() && (
               <>
                 , next try <Time at={t.nextTry} />
               </>

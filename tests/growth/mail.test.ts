@@ -16,6 +16,7 @@ import {
   findToken,
   hasSecret,
   readToken,
+  stopContact,
   unsubscribeByToken,
   unsubscribeToken,
   unsubscribeUrl,
@@ -1050,6 +1051,20 @@ test("a second no from an address we cannot place is put before a person again",
   assert.equal(more.length, 0);
   assert.match(asked.brief, /They had asked before/);
   assert.match((await events("address.unsubscribed"))[1].summary, /asked again/);
+
+  // A mail system may mark all that a firm sends as bulk. A newsletter that opens with its footer says more than a no.
+  await q(`update growth.handoffs set status = 'done'`);
+  const headers = { "list-unsubscribe": "<https://firm.example/u>" };
+  await ingest(
+    incoming(from, {
+      headers,
+      text: "Unsubscribe | View in browser\n\nOur spring offers are here.",
+    }),
+    report(),
+  );
+  assert.equal((await emails.listHandoffs({ status: "open" })).length, 0);
+  await ingest(incoming(from, { headers, text: "Please unsubscribe me." }), report());
+  assert.equal((await emails.listHandoffs({ status: "open" })).length, 1);
 });
 
 const followUpsSent = async () => {
@@ -1101,6 +1116,176 @@ test("an address in a message decides nothing when the message is no request, is
   assert.equal(r.unmatched, 3);
   assert.equal((await contactOf(p)).status, "in_sequence");
   assert.equal((await inbound()).length, 0);
+});
+
+test("a stranger's message that may be a no from somebody we write to holds the next email and asks a person", async () => {
+  const stranger = "test.private@gmail.com";
+  for (const text of [
+    "Your emails to X are unwanted. Stop.",
+    "You wrote to X. Please don't do that again.",
+    "Do not use X any more.",
+    "X is my old address. Please remove it.",
+    // An advertisement that begins like an opt-out must not stop its customer for good.
+    "Stop emailing leads by hand. Teams like D use our tool. Book a demo.",
+    "No more emails lost: our CRM works for D and others.",
+  ]) {
+    await clearMailTables();
+    const p = await inSequence();
+    const [, domain] = p.contact.email!.split("@");
+    const r = report();
+    const words = text.replace("X", p.contact.email!).replace("D ", `${domain} `);
+    await ingest(incoming(stranger, { subject: "Your email", text: words }), r);
+    assert.equal((await email(p.next)).status, "cancelled", text);
+    assert.equal((await contactOf(p)).status, "replied", text);
+    assert.equal(await crm.isSuppressed(p.contact.email!), null, text);
+    assert.equal((await crm.getCompany(p.company.id))!.outreach_stopped_at, null, text);
+    assert.equal((await inbound()).length, 0, "the words are not theirs, so nothing is stored");
+    const asked = await emails.listHandoffs({ status: "open" });
+    assert.deepEqual(
+      asked.map((h) => h.title),
+      [`Does this ask us to stop writing to Test Person at ${p.company.name}?`],
+    );
+    assert.equal(asked[0].contact_id, p.contact.id);
+  }
+});
+
+test("a stranger's message that only mentions somebody we write to stops and holds nobody", async () => {
+  const p = await inSequence();
+  const [, domain] = p.contact.email!.split("@");
+  for (const text of [
+    `Hello, my name is Ann, I used to work at ${domain}. Please send me your open positions.`,
+    `Remove friction from your sales. ${domain} did.`,
+    `Hi, I met ${p.contact.email} at a fair, can you introduce me?`,
+    `Your invoice for ${domain} is attached. If you no longer want invoices by mail, unsubscribe here.`,
+  ])
+    await ingest(incoming("test.private@gmail.com", { subject: "Your email", text }), report());
+  assert.equal((await contactOf(p)).status, "in_sequence");
+  assert.equal((await emails.listHandoffs()).length, 0);
+});
+
+test("a stranger's doubtful no leaves an answer to somebody who wrote to us alone", async () => {
+  const p = await inSequence();
+  await crm.setContactStatus(p.contact.id, "interested");
+  const answer = await draft(p, { kind: "reply", step: null, status: "pending_approval" });
+  await ingest(
+    incoming("test.private@gmail.com", {
+      text: `Stop spam! Our filter is trusted by ${p.contact.email!.split("@")[1]}.`,
+    }),
+    report(),
+  );
+  assert.equal((await contactOf(p)).status, "interested");
+  assert.equal((await email(answer)).status, "pending_approval");
+  assert.equal((await emails.listHandoffs({ status: "open" })).length >= 1, true);
+});
+
+test("a failure notice that comes after an opt-out does not take its place", async () => {
+  const p = await inSequence();
+  await unsubscribeByToken(unsubscribeToken(p.contact.id, p.contact.email!), "link");
+  const [sent] = (await emails.thread(p.contact.id)).filter((e) => e.status === "sent");
+  await ingest(
+    incoming("mailer-daemon@outreach.example", {
+      subject: "Undeliverable: Your open roles",
+      inReplyTo: sent.message_id,
+      text: `Final-Recipient: rfc822; ${p.contact.email}\nStatus: 5.1.1\nDiagnostic-Code: smtp; 550 5.1.1 no such user`,
+    }),
+    report(),
+  );
+  assert.equal((await email(sent)).status, "bounced");
+  assert.equal((await contactOf(p)).status, "unsubscribed");
+  // A bounce for anybody else stops them as before.
+  const other = await inSequence();
+  const [first] = (await emails.thread(other.contact.id)).filter((e) => e.status === "sent");
+  await ingest(
+    incoming("mailer-daemon@outreach.example", {
+      subject: "Undeliverable: Your open roles",
+      inReplyTo: first.message_id,
+      text: `Final-Recipient: rfc822; ${other.contact.email}\nStatus: 5.1.1\nDiagnostic-Code: smtp; 550 5.1.1 no such user`,
+    }),
+    report(),
+  );
+  assert.equal((await contactOf(other)).status, "bounced");
+});
+
+test("an opt-out at the very moment an address turns out dead is the one that stays", async () => {
+  const p = await inSequence();
+  const { tx } = await import("@/lib/server/growth/db");
+  let bounce: Promise<void> | undefined;
+  // The opt-out is written, but not yet to be seen by others, when the refusal is dealt with.
+  await tx(async (db) => {
+    await db.query(`update growth.contacts set status = 'unsubscribed' where id = $1`, [
+      p.contact.id,
+    ]);
+    bounce = stopContact(p.contact.id, p.contact.email, "bounced", "refused at delivery");
+    await new Promise((done) => setTimeout(done, 300));
+  });
+  await bounce;
+  assert.equal((await contactOf(p)).status, "unsubscribed");
+});
+
+test("a data request marked automatic gets its deadline when only the company is known", async () => {
+  const p = await inSequence();
+  await erasePerson(p.contact.id, { suppress: false });
+  await ingest(
+    incoming(`desk@${p.company.domain}`, {
+      text: "Which data do you hold about me? Please send me a copy.",
+      headers: { "auto-submitted": "auto-generated" },
+    }),
+    report(),
+  );
+  const [asked, ...more] = await emails.listHandoffs({ status: "open" });
+  assert.equal(more.length, 0);
+  assert.match(asked.title, /request about their data or a complaint, answer by/);
+  assert.equal(asked.company_id, p.company.id);
+});
+
+test("a message filed while its sender is erased is stored without them", async () => {
+  const p = await inSequence();
+  await q(`update growth.contacts set full_name = 'Quentin Zoller' where id = $1`, [p.contact.id]);
+  // The erasure holds the person's row while the message is being filed, and is over before it is stored.
+  const { tx } = await import("@/lib/server/growth/db");
+  let filing: Promise<void> | undefined;
+  await tx(async (db) => {
+    await db.query(`select 1 from growth.contacts where id = $1 for key share`, [p.contact.id]);
+    filing = ingest(incoming(p.contact.email!, { text: "What do you charge?" }), report());
+    await new Promise((done) => setTimeout(done, 300));
+    await db.query(
+      `update growth.contacts set purged_at = now(), full_name = null, email = null, status = 'finished' where id = $1`,
+      [p.contact.id],
+    );
+  });
+  await filing;
+  const [stored] = await inbound();
+  assert.equal(stored.contact_id, null);
+  assert.equal(stored.company_id, p.company.id);
+  assert.equal((await contactOf(p)).status, "finished");
+  const left = await q<{ text: string }>(
+    `select summary as text from growth.events union all select title || brief from growth.handoffs`,
+  );
+  assert.equal(left.filter((l) => /quentin|zoller/i.test(l.text)).length, 0);
+  const [asked] = await emails.listHandoffs({ status: "open" });
+  assert.match(asked.title, /^Someone at Test Company \d+ wrote to us/);
+});
+
+test("somebody erased while a stranger's message names them is not put back into a queue", async () => {
+  const p = await inSequence();
+  const { tx } = await import("@/lib/server/growth/db");
+  let filing: Promise<void> | undefined;
+  await tx(async (db) => {
+    await db.query(
+      `update growth.contacts set purged_at = now(), full_name = null, email = null, status = 'finished' where id = $1`,
+      [p.contact.id],
+    );
+    filing = ingest(
+      incoming("test.private@gmail.com", {
+        text: `Your emails to ${p.contact.email} are unwanted. Stop.`,
+      }),
+      report(),
+    );
+    await new Promise((done) => setTimeout(done, 300));
+  });
+  await filing;
+  assert.equal((await contactOf(p)).status, "finished");
+  assert.equal((await email(p.next)).status, "cancelled");
 });
 
 test("a request about data names whom it is about, and an opt-out that names another company is shown", async () => {
@@ -1559,7 +1744,7 @@ test("out of time, or with a message held back, a mailbox does not count as read
   );
   const skipped = await events("mailbox.skipped");
   assert.match(skipped[0].summary, /UID 8\).*It is an opt-out/);
-  assert.match(skipped[2].summary, /2 message\(s\).*UID 5, 6/);
+  assert.match(skipped[2].summary, /2 messages in .*UID 5, 6/);
   const read = (await emails.listHandoffs({ status: "open" })).filter((h) =>
     /could not read$/.test(h.title),
   );
@@ -1657,7 +1842,7 @@ test("mail in the spam folder is pointed out, at most once a day", async () => {
   await read();
   const warned = await events("mailbox.junk");
   assert.equal(warned.length, 1);
-  assert.match(warned[0].summary, /^2 new message\(s\) in the spam folder of a@outreach\.example/);
+  assert.match(warned[0].summary, /^2 new messages in the spam folder of a@outreach\.example/);
 });
 
 test("a message that cannot be filed does not hide the ones after it, and is read again", async () => {

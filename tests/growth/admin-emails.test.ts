@@ -1058,6 +1058,19 @@ test("while mail goes unread Outreach and Overview say why cold email waits, nam
 test("an approval says how many are ahead when the day's limit cannot take them all", async () => {
   await withMailboxes([box("a@out.example")], async () => {
     await goLive();
+    // Nothing is promised while an opt-out may lie unread. An answer is not held by that.
+    const unread =
+      /^Approved\. Mail to us lies unread, so it waits until every mailbox has been read\./;
+    const early = await draft(await prospect());
+    assert.match(await approve(early), unread);
+    const first = await draft(await prospect());
+    assert.match(
+      await panel.approveClean([panel.refOf(first)]),
+      /^1 draft approved\. Mail to us lies unread, so it waits/,
+    );
+    assert.doesNotMatch(await approve((await conversation()).answer), /unread/);
+    await db.q(`delete from growth.emails`);
+    await db.kvSet("imap:a@out.example:read_at", new Date().toISOString());
     const cap = DEFAULT_SETTINGS.sending.warmupStartCap;
     for (let i = 0; i < cap; i++) await draft(await prospect(), { status: "approved" });
     // As many ahead as a day takes: its turn comes with the time that is named.

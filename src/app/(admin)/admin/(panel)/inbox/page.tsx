@@ -34,7 +34,7 @@ export default async function InboxPage({ searchParams }: PageProps<"/admin/inbo
       {unreadable.length > 0 && (
         <Banner
           tone="danger"
-          title="Mailboxes with trouble"
+          title={`${plural(unreadable.length, "mailbox", "mailboxes")} cannot be read`}
           actions={<TextLink href={links.settingsSection("health")}>See what is wrong</TextLink>}
         >
           {unreadable.map((m) => (
@@ -42,7 +42,7 @@ export default async function InboxPage({ searchParams }: PageProps<"/admin/inbo
               {m.address}: {m.reason}
             </p>
           ))}
-          <p>Replies to these addresses are missing here until they can be read again.</p>
+          <p>Replies that arrive there are missing here until that works again.</p>
         </Banner>
       )}
       {counts.unread > 0 && (
@@ -53,8 +53,9 @@ export default async function InboxPage({ searchParams }: PageProps<"/admin/inbo
             <TextLink href={`${links.inboxView("replies")}&class=unread`}>Read now</TextLink>
           }
         >
-          The inbox agent has not sorted them, so they are not in To do. One of them may be a warm
-          lead.
+          {counts.unread === 1
+            ? "The inbox agent has not sorted it, so it is not in To do. It may be a warm lead."
+            : "The inbox agent has not sorted them, so they are not in To do. One of them may be a warm lead."}
         </Banner>
       )}
       {counts.due > 0 && current !== "later" && (

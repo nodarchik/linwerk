@@ -191,6 +191,25 @@ test("a mailbox that cannot sign in rests, keeps its emails unharmed and is name
   assert.equal(event.agent, "system");
 });
 
+test("the activity feed says in words that no mail server answered, and keeps a server's own words", async () => {
+  const said = async (failure: ReturnType<typeof failing>) => {
+    await clearMailTables();
+    await draft(await person());
+    await send(failure);
+    return (await events("mailbox.error")).map((e) => e.summary);
+  };
+  const refused = Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:587"), {
+    code: "ESOCKET",
+    command: "CONN",
+  });
+  const waits = `Could not send from ${A.address}. Its emails wait until it works again: `;
+  assert.deepEqual(await said(fake(() => refused)), [
+    `${waits}The mail server refused the connection (127.0.0.1:587)`,
+  ]);
+  const [own] = await said(failing(535, "AUTH PLAIN", "535 Login closed", { code: "EAUTH" }));
+  assert.match(own, /works again: .*535 Login closed/);
+});
+
 test("credentials in a server's words reach neither the store nor the activity feed", async () => {
   await draft(await person());
   const key = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
@@ -222,6 +241,10 @@ test("whose fault a refusal is decides who pays for it", async () => {
     [failing(552, "RCPT TO", "552 5.2.2 Mailbox full, try later"), 1, 0],
     [failing(554, "RCPT TO", "554 5.7.1 Rejected by policy"), 1, 0],
     [failing(550, "RCPT TO", "550 Refused"), 1, 0],
+    [failing(550, "RCPT TO", "550 mailbox unavailable\n550 Sender address is not allowed."), 0, 1],
+    [failing(550, "RCPT TO", "550 5.1.0 Sending address not accepted due to spam filter"), 0, 1],
+    // Whose address is unknown here nobody can say, but it is ours that is named.
+    [failing(550, "RCPT TO", `550 User unknown: ${A.address}`), 1, 0],
   ] as const) {
     const p = await person();
     const e = await draft(p);
@@ -402,6 +425,24 @@ test("an objection or a stop in the very moment of sending still counts", async 
   });
   const back = await email(other);
   assert.deepEqual([back.status, back.attempts, back.message_id], ["approved", 0, null]);
+  assert.equal(t.calls.length, 0);
+
+  // A country that asks for a person, set by hand at that moment: nobody has read this email.
+  await clearMailTables();
+  const moved = await person();
+  const unread = await draft(moved, { status: "pending_approval" });
+  await emails.approveEmail(unread.id, null, "bulk");
+  await send(t, settings(), {
+    current: async () => {
+      if (await claimed())
+        await q(`update growth.companies set country = 'FR' where id = $1`, [moved.company.id]);
+      return settings();
+    },
+  });
+  assert.equal(t.calls.length, 0);
+  assert.equal((await email(unread)).status, "approved");
+  await send(t);
+  assert.equal((await email(unread)).status, "pending_approval");
   assert.equal(t.calls.length, 0);
 });
 

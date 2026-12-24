@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { mailFailure } from "@/lib/admin/failure";
 import { text } from "@/lib/admin/fields";
 import { count, exactTime, plural } from "@/lib/admin/format";
 import type { View } from "@/lib/admin/view";
@@ -519,6 +520,12 @@ async function capToday(settings: Settings): Promise<number> {
   return caps.reduce((sum, cap) => sum + cap, 0);
 }
 
+/** Said after an approval while no first email or follow-up may leave: the line at the top of the page names the mailbox. */
+async function heldForMail(settings: Settings, many = false): Promise<string | null> {
+  if (settings.sending.mode !== "live" || !(await unreadMail())) return null;
+  return `Mail to us lies unread, so ${many ? "they wait" : "it waits"} until every mailbox has been read. The top of this page says more.`;
+}
+
 async function confirmation(item: EmailItem, when: Date, settings: Settings): Promise<string> {
   const { email, company } = item;
   const held = heldBack(settings, company?.is_demo ?? false);
@@ -527,6 +534,8 @@ async function confirmation(item: EmailItem, when: Date, settings: Settings): Pr
   if (paused) return `Approved. ${paused}, so it waits until that is changed.`;
   // An answer takes its turn before everything. The rest can be days behind the time that was worked out for it.
   if (email.kind !== "reply") {
+    const unread = await heldForMail(settings);
+    if (unread) return `Approved. ${unread}`;
     const [ahead, cap] = await Promise.all([approvedAhead(email.id), capToday(settings)]);
     if (cap > 0 && ahead > cap)
       return `Approved. It goes out from ${exactTime(when, settings.timezone)}, as the daily limit allows; ${count(ahead)} are ahead of it.`;
@@ -916,6 +925,7 @@ export async function approveClean(refs: DraftRef[]): Promise<string> {
     throw new Refusal("None was approved: they have been decided already, or something changed.");
   const fate =
     heldBack(settings, demo === approved, approved > 1) ??
+    (await heldForMail(settings, approved > 1)) ??
     "The queue sends them in the recipients' working hours.";
   return [
     `${plural(approved, "draft", "drafts")} approved.`,
@@ -1073,7 +1083,7 @@ export async function sendingState(settings: Settings, now = new Date()): Promis
     problems,
     stopped,
     mailboxes,
-    trouble: trouble.map((t) => ({ ...t, reason: redact(t.reason) })),
+    trouble: trouble.map((t) => ({ ...t, reason: mailFailure(redact(t.reason)) })),
     rehearsal,
     bounces,
     paused: pause,

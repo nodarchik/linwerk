@@ -53,6 +53,7 @@ import {
   setContactStatus,
   stopCompanyOutreach,
   stoppedCompanyFor,
+  type StoppedCompany,
   suppress,
   unsuppress,
   upsertCompany,
@@ -456,8 +457,10 @@ export function qualifyProblem(
 }
 
 /** The same for a stop on another record of the company, which holds for this one until it is lifted there. */
-export const relatedProblem = (stopped: { name: string; domain: string }) =>
-  `outreach to ${stopped.name} (${stopped.domain}), which shares its website address, is stopped`;
+export const relatedProblem = (stopped: StoppedCompany) =>
+  stopped.id === null
+    ? `${stopped.domain}, which shares its website address, is on the do-not-contact list`
+    : `outreach to ${stopped.name} (${stopped.domain}), which shares its website address, is stopped`;
 
 /** What still keeps the outreach agent from writing to a company that was qualified, as a sentence, or "". */
 function notYet(company: Company, settings: Settings): string {
@@ -660,6 +663,12 @@ async function blockDomain(domain: string, note: string, why: StopReason): Promi
     [domain],
   );
   const companyIds = companies.map((c) => c.id);
+  // An objection speaks for the company on its other records too, the parent's among them, as an opt-out by email does.
+  // A decision of our own is about this domain only.
+  if (why === "asked") {
+    for (const id of companyIds)
+      await stopCompanyOutreach(id, `Someone there asked not to be contacted (${TOLD})`);
+  }
   const people = await q<{ id: number; email: string | null }>(
     `select id, email from growth.contacts
      where company_id = any($1) or ${domainCovered("$2::text", "split_part(email, '@', 2)")}`,
@@ -970,6 +979,23 @@ async function asPerson<T>(work: Promise<T>): Promise<T> {
   }
 }
 
+const COUNTRIES = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" });
+/** Codes that have a name and are no country: groups of countries, and "unknown". */
+const NO_COUNTRY = ["EU", "EZ", "QO", "UN", "XA", "XB", "ZZ"];
+
+/** A country as a person typed it, as its code; null when nothing was typed. Any other two letters are a slip. */
+function typedCountry(typed: string | null | undefined): string | null {
+  const code = countryCode(typed);
+  if (!code) return null;
+  if (!/^[A-Z]{2}$/.test(code)) {
+    throw new Refusal("The country must be a two-letter code, such as GB, US or AE.");
+  }
+  if (NO_COUNTRY.includes(code) || !COUNTRIES.of(code)) {
+    throw new Refusal(`"${code}" is not the code of a country. Write one such as GB, US or AE.`);
+  }
+  return code;
+}
+
 /**
  * What an entry by hand would relax on a company that is on record already, in words, or null. Whoever fills in "Add a
  * company" does not know of the record, so nothing that keeps us from writing to somebody may give way to it unseen.
@@ -993,6 +1019,7 @@ function relaxed(known: Company, entry: CompanyEntry, settings: Settings): strin
 /** Adds a company a person has found, or adds to the one with that domain, and returns its id for the page to open. */
 export async function addCompany(entry: CompanyEntry): Promise<number> {
   await refuseDuringDemo();
+  typedCountry(entry.country);
   const settings = await getSettings();
   const known = await one<Company>(`select * from growth.companies where domain = $1`, [
     normalizeDomain(entry.domain),
@@ -1028,6 +1055,7 @@ const whatChanged = (was: Company, now: Company) => ({
 
 /** Adds a general mailbox, or a person while named people are switched on. */
 export async function addContact(entry: ContactEntry): Promise<string> {
+  typedCountry(entry.country);
   const settings = await getSettings();
   const { contact, created, note } = await asPerson(recordContact(entry, settings));
   await logEvent(
@@ -1055,10 +1083,7 @@ export async function correctRecord(
   if (!company) throw new Refusal("This company is not on record any more.");
   if (o.seen !== recordKey(company)) throw new Refusal(MOVED);
   // "UK" is what most people type, and stored as it is it would escape the rule about legal forms.
-  const country = countryCode(o.country) ?? "";
-  if (country && !/^[A-Z]{2}$/.test(country)) {
-    throw new Refusal("The country must be a two-letter code, such as GB, US or AE.");
-  }
+  const country = typedCountry(o.country) ?? "";
   const form = o.legalForm.trim();
   const source = o.legalFormSource.trim();
   if (source && !form) throw new Refusal("Write the legal form that this page states.");

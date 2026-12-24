@@ -88,7 +88,7 @@ export function researchContext(
 }
 
 /**
- * Checks the words of an email against the copy rules and the fact sheet (lintEmail runs claimProblems itself, so
+ * Checks the words of an email against the copy rules and the fact sheet (lintEmail looks for claims itself, so
  * one call covers both). Use the same function for an agent's draft and for a person's edit. `step` is null for a
  * reply to a message they sent; `names` then holds whom it may greet (see namesToGreet).
  */
@@ -112,6 +112,7 @@ export function checkEmailCopy(
       context: researchContext(target.company),
       sites: [settings.sender.website, settings.sending.publicBaseUrl],
       companyName: target.company.name,
+      companySite: target.company.domain,
     },
     settings.facts,
   );

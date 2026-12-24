@@ -42,6 +42,22 @@ export function modelFailure(text: string): Failure | null {
   };
 }
 
+/** What the system's own network error says when no mail server answered. A server's own words are shown as they are. */
+const NO_MAIL_SERVER: [RegExp, string][] = [
+  [/\bECONNREFUSED\b/, "The mail server refused the connection"],
+  [/\b(?:ENOTFOUND|EAI_AGAIN)\b/, "No mail server was found under this name"],
+  [/\b(?:ETIMEDOUT|EHOSTUNREACH|ENETUNREACH)\b/, "The mail server did not answer"],
+  [/\b(?:ECONNRESET|EPIPE)\b/, "The mail server broke off the connection"],
+];
+
+/** Why a mailbox does not work, in words, with the server that was asked: "connect ECONNREFUSED 10.0.0.1:993". */
+export function mailFailure(reason: string): string {
+  const plain = NO_MAIL_SERVER.find(([error]) => error.test(reason))?.[1];
+  if (!plain) return reason;
+  const server = /(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|UNREACH) (\S+)/.exec(reason)?.[1];
+  return server ? `${plain} (${server})` : plain;
+}
+
 /** What becomes of a run that the model service failed: whether it left anything, and whether it is tried again. */
 export function afterFailure(o: {
   /** The run ended before the model's first turn and left nothing in the records. */

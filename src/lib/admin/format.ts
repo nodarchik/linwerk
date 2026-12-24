@@ -141,3 +141,7 @@ export function sentence(name: string): string {
 export function plural(n: number, one: string, many: string): string {
   return `${count(n)} ${n === 1 ? one : many}`;
 }
+
+/** How long a message has to stay to be read, in milliseconds: some confirmations are a paragraph. */
+export const readingTime = (text: string): number =>
+  Math.min(30_000, Math.max(4_000, text.length * 60));

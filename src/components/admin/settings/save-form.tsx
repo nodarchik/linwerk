@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import type { PanelAction } from "@/lib/admin/action-state";
+import { focusIsLost } from "@/lib/admin/focus";
 
 /** A value that has to be confirmed before it is saved. Leave it out when it is the saved value already. */
 export interface Risk {
@@ -24,7 +25,7 @@ export interface Risk {
 }
 
 /**
- * One section of the settings. The form remembers which saved values it was filled from (`version`): when those change
+ * One section of the settings, or the corrections to a record. The form remembers which saved values it was filled from (`version`): when those change
  * because somebody else saved, it is filled again and says so, and the server refuses a save from older values.
  */
 export function SaveForm({
@@ -35,6 +36,7 @@ export function SaveForm({
   confirm,
   label = "Save",
   variant = "outline",
+  what = "These settings were",
   children,
 }: {
   action: PanelAction;
@@ -45,6 +47,8 @@ export function SaveForm({
   confirm?: ComponentProps<typeof SubmitButton>["confirm"];
   label?: string;
   variant?: "default" | "outline";
+  /** The start of the sentence that says that somebody else has saved. */
+  what?: string;
   children: ReactNode;
 }) {
   const [shown, setShown] = useState(version);
@@ -62,15 +66,15 @@ export function SaveForm({
   useEffect(() => {
     if (!refocus.current) return;
     refocus.current = false;
-    if (document.activeElement === document.body)
-      box.current?.querySelector<HTMLElement>("button[type=submit]")?.focus();
+    const button = box.current?.querySelector<HTMLElement>("button[type=submit]");
+    if (button && focusIsLost(button)) button.focus();
   }, [shown]);
 
   return (
     <div ref={box} className="flex flex-col gap-4">
       {replaced && (
         <p role="status" className="text-sm text-warning">
-          These settings were changed somewhere else. The form shows the values in force now.
+          {what} changed somewhere else. The form shows the values in force now.
         </p>
       )}
       <ActionForm

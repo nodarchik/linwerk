@@ -2,6 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { choice, flag, id, optionalText, text } from "@/lib/admin/fields";
+import { mailFailure } from "@/lib/admin/failure";
 import { plural, usd } from "@/lib/admin/format";
 import { links } from "@/lib/admin/links";
 import { statusOf } from "@/lib/admin/status";
@@ -365,7 +366,7 @@ export async function goLivePlan(settings: Settings, now = new Date()): Promise<
     also: [
       ...missing,
       ...unread,
-      ...trouble.map((t) => `${t.address} ${TROUBLE_SIDE[t.side]}: ${t.reason}`),
+      ...trouble.map((t) => `${t.address} ${TROUBLE_SIDE[t.side]}: ${mailFailure(t.reason)}`),
     ],
     bounces: bounces.over ? { ...bounces, accepted: !onceLive.over } : null,
   };
@@ -537,6 +538,9 @@ async function awaitingNote(): Promise<string> {
     : "";
 }
 
+/** What was done, and what followed from it when anything did. A message without a second sentence has no full stop. */
+const withNote = (done: string, note: string) => (note ? `${done}.${note}` : done);
+
 /**
  * Approved emails that an agent approved by itself. Outreach writes the sequence and the inbox agent the answers, so
  * these are the ones the sender holds back once the agent is on "review" again.
@@ -591,7 +595,8 @@ export const agentSettings = spec({
       takenBack && (agent === "outreach" || agent === "inbox") ? await approvedByItself(agent) : 0;
     if (held)
       return `${name} saved. ${plural(held, "approved email that no person read is", "approved emails that no person read are")} not sent: ${held === 1 ? "it goes" : "they go"} back to waiting for your approval.`;
-    if (agent === "scout" && mode === "review") return `${name} saved.${await awaitingNote()}`;
+    if (agent === "scout" && mode === "review")
+      return withNote(`${name} saved`, await awaitingNote());
     return `${name} saved`;
   },
 });
@@ -803,7 +808,7 @@ export const limits = spec({
         };
       },
     );
-    return lowered ? `Limits saved.${await awaitingNote()}` : "Limits saved";
+    return withNote("Limits saved", lowered ? await awaitingNote() : "");
   },
 });
 
@@ -816,10 +821,15 @@ function withItem<T extends { key: string }>(items: T[], key: string, change: (i
   return items.map((i) => (i.key === key ? change(i) : i));
 }
 
+/** What the activity feed calls an item: the owners know its name and have never seen its key. */
+const nameOf = (items: { key: string; name: string }[], key: string) =>
+  items.find((i) => i.key === key)?.name ?? key;
+
 export const segmentSwitch = spec({
   input: z.object({ key, enabled: flag }),
   run: async ({ key, enabled }) => {
-    await save(`Segment "${key}" switched ${enabled ? "on" : "off"}`, (s) => ({
+    const name = nameOf((await getSettings()).segments, key);
+    await save(`Segment "${name}" switched ${enabled ? "on" : "off"}`, (s) => ({
       segments: withItem(s.segments, key, (i) => ({ ...i, enabled })),
     }));
     return enabled ? "Segment switched on" : "Segment switched off";
@@ -1081,9 +1091,12 @@ export const editClaim = spec({
       },
       same ? undefined : { claim, replacedBy: text },
     );
-    if (same) return `Claim saved.${note}`;
+    if (same) return withNote("Claim saved", note);
     const places = statedElsewhere(await getSettings(), claim, text);
-    return `Claim saved.${note}${places.length ? ` The old wording is still said in ${namesOf(places)}. Change it there too.` : ""}`;
+    const again = places.length
+      ? ` The old wording is still said in ${namesOf(places)}. Change it there too.`
+      : "";
+    return withNote("Claim saved", `${note}${again}`);
   },
 });
 
@@ -1138,7 +1151,7 @@ export const offer = spec({
         }),
       },
     }));
-    return `Offer saved.${note}`;
+    return withNote("Offer saved", note);
   },
 });
 
@@ -1153,7 +1166,7 @@ export const about = spec({
       mustMatch(seen, versionOf("about", s));
       return { facts: next };
     });
-    return `Description saved.${note}`;
+    return withNote("Description saved", note);
   },
 });
 
@@ -1173,7 +1186,7 @@ export const vocabulary = spec({
       mustMatch(seen, versionOf("words", s));
       return { facts: next };
     });
-    return `Saved.${note}`;
+    return withNote("Words and stack saved", note);
   },
 });
 
@@ -1196,7 +1209,7 @@ export const booking = spec({
         return { facts: { calendarUrl } };
       },
     );
-    return calendarUrl ? `Booking link saved.${note}` : `There is no booking link now.${note}`;
+    return withNote(calendarUrl ? "Booking link saved" : "There is no booking link now", note);
   },
 });
 
@@ -1296,7 +1309,8 @@ export const addPillar = spec({
 export const removePillar = spec({
   input: z.object({ key }),
   run: async ({ key }) => {
-    await save(`Content pillar "${key}" was removed`, (s) => {
+    const name = nameOf((await getSettings()).marketing.pillars, key);
+    await save(`Content pillar "${name}" was removed`, (s) => {
       const { pillars } = s.marketing;
       const left = pillars.filter((p) => p.key !== key);
       if (left.length === pillars.length) throw new Refusal("This pillar was removed already.");

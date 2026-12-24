@@ -83,16 +83,14 @@ export function DraftCard({ draft, settings }: { draft: Draft; settings: Setting
           )
         }
         approve={{
-          title: isReply ? `Approve the answer to ${who}?` : `Approve the email to ${at}?`,
+          title: `Approve the ${isReply ? "answer" : "email"} to ${at}?`,
           description: approval(draft, address, country, settings),
           label: "Approve",
         }}
         reject={{
           title: blocked
             ? `Discard the draft for ${at}?`
-            : isReply
-              ? `Reject the answer to ${who}?`
-              : `Reject the email to ${at}?`,
+            : `Reject the ${isReply ? "answer" : "email"} to ${at}?`,
           description: isReply
             ? "This answer is not sent. The conversation stays in the Inbox for you to answer, unless you choose below that they are not to be contacted again."
             : "It is not sent. The agent may write a new draft with your reason in mind. Choose below if they are not to be contacted again.",

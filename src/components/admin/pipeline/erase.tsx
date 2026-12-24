@@ -12,7 +12,7 @@ export function EraseButton({ contactId, name }: { contactId: number; name: stri
       hidden={{ id: contactId }}
       destructive
       variant="ghost"
-      aria-label={`Erase the details of ${name}`}
+      aria-label={`Erase details of ${name}`}
       trigger={
         <>
           <Eraser aria-hidden />

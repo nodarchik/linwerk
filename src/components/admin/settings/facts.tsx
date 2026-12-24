@@ -13,6 +13,7 @@ import {
 import { ActionForm, SubmitButton } from "@/components/admin/action-form";
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { AcceptClaims, ClaimList, howToChange } from "@/components/admin/content/stated-claims";
+import { Disclosure } from "@/components/admin/disclosure";
 import { EmptyState } from "@/components/admin/empty-state";
 import { TextField } from "@/components/admin/form-fields";
 import { Panel } from "@/components/admin/panel";
@@ -311,7 +312,11 @@ function CompanyTexts({ settings }: { settings: Settings }) {
           </Panel>
         </div>
         <Panel title="Words and stack">
-          <SaveForm action={vocabularyAction} version={versionOf("words", settings)}>
+          <SaveForm
+            action={vocabularyAction}
+            version={versionOf("words", settings)}
+            label="Save words and stack"
+          >
             <TextField
               name="forbiddenTerms"
               label="Words the agents never use, one per line"
@@ -352,37 +357,53 @@ function CompanyTexts({ settings }: { settings: Settings }) {
       >
         <ul>
           {offers.map((o) => (
-            <li
-              key={o.key}
-              id={`offer-${o.key}`}
-              className="scroll-mt-16 border-b p-4 last:border-0"
-            >
-              <SaveForm
-                action={offerAction}
-                version={itemVersion(o)}
-                hidden={{ key: o.key }}
-                label="Save offer"
-                confirm={{
-                  title: "Change this offer?",
-                  description:
-                    "The agents state it to prospects and in public content as a fact about Linwerk. It has to be true, and you have to be able to prove it.",
-                  label: "Save offer",
-                }}
-              >
-                <TextField name="name" label="Name" maxLength={80} required defaultValue={o.name} />
-                <TextField
-                  name="pitch"
-                  label={`What is offered: ${o.name}`}
-                  rows={5}
-                  maxLength={600}
-                  required
-                  defaultValue={o.pitch}
-                />
-              </SaveForm>
-            </li>
+            <OfferRow key={o.key} offer={o} />
           ))}
         </ul>
       </Panel>
     </div>
+  );
+}
+
+function OfferRow({ offer: o }: { offer: Settings["facts"]["offers"][number] }) {
+  return (
+    <li
+      id={`offer-${o.key}`}
+      className="flex scroll-mt-16 flex-col gap-2 border-b px-4 py-4 last:border-0"
+    >
+      <h3 className="text-sm font-medium wrap-anywhere">{o.name}</h3>
+      <p className="max-w-prose text-sm text-muted-foreground wrap-anywhere">{o.pitch}</p>
+      <Disclosure
+        strong
+        label={
+          <>
+            Edit<span className="sr-only"> {o.name}</span>
+          </>
+        }
+      >
+        <SaveForm
+          action={offerAction}
+          version={itemVersion(o)}
+          hidden={{ key: o.key }}
+          label="Save offer"
+          confirm={{
+            title: "Change this offer?",
+            description:
+              "The agents state it to prospects and in public content as a fact about Linwerk. It has to be true, and you have to be able to prove it.",
+            label: "Save offer",
+          }}
+        >
+          <TextField name="name" label="Name" maxLength={80} required defaultValue={o.name} />
+          <TextField
+            name="pitch"
+            label="What is offered"
+            rows={5}
+            maxLength={600}
+            required
+            defaultValue={o.pitch}
+          />
+        </SaveForm>
+      </Disclosure>
+    </li>
   );
 }

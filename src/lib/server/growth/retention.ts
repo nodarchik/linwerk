@@ -286,6 +286,17 @@ async function clearRecords(limits: CutOffs, until: number): Promise<boolean> {
       [],
     ],
     [
+      // The same for what was noted about their messages, whose subject is part of it.
+      `update growth.events set summary = $1, data = data - 'reply_to'
+       where id in ${pick(
+         "events",
+         `type = 'email.reply' and ref_type = 'email' and summary <> $1 and exists (
+            select 1 from growth.emails e join growth.contacts k on k.id = e.contact_id
+            where e.id = events.ref_id and k.purged_at is not null)`,
+       )}`,
+      ["Reply from somebody whose details were erased"],
+    ],
+    [
       // A task without a run or a draft was made by a rule and names nobody, but it can be the person asking about
       // their data after the erasure. It stays until somebody has dealt with it.
       `update growth.handoffs set brief = '${ERASED}', draft = null,

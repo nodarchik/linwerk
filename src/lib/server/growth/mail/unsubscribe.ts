@@ -1,5 +1,6 @@
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { plural } from "@/lib/admin/format";
 import { DEFAULT_SETTINGS } from "@/lib/growth/settings";
 import type { Contact } from "@/lib/growth/types";
 import {
@@ -117,12 +118,13 @@ export async function stopContact(
   if (email) await suppress("email", email, reason, how);
   // Whoever still waits for an answer has to be reached in another way when the address does not work.
   const cancelled = await cancelUnsent(contactId, reason, { reopen: reason === "bounced" });
-  await setContactStatus(
-    contactId,
-    reason === "bounced" ? "bounced" : reason === "manual" ? "do_not_contact" : "unsubscribed",
-  );
+  // An email that comes back late says nothing against an objection, which the status is read for as well.
+  if (reason === "bounced")
+    await setContactStatus(contactId, "bounced", ["unsubscribed", "do_not_contact"]);
+  else await setContactStatus(contactId, reason === "manual" ? "do_not_contact" : "unsubscribed");
   const who = email ? masked(email) : "Someone whose details were erased";
-  await logEvent(`contact.${reason}`, `${who} ${reason} (${how})`, {
+  const what = reason === "manual" ? "is not contacted any more" : reason;
+  await logEvent(`contact.${reason}`, `${who} ${what} (${how})`, {
     // An event without an agent is shown as done by a person, which only the manual stop is.
     ...(reason === "manual" ? {} : { agent: "system" }),
     refType: "contact",
@@ -151,7 +153,7 @@ export async function stopCompany(companyId: number, exceptContactId: number | n
   const company = await getCompany(companyId);
   await logEvent(
     "company.sequences_stopped",
-    `Someone at ${company?.name ?? "a company"} asked not to be contacted, so the system writes to nobody else there${ended ? `: ${stopped.contacts.length} sequence(s) stopped, ${stopped.emails} unsent email(s) withdrawn` : ""}`,
+    `Someone at ${company?.name ?? "a company"} asked not to be contacted, so the system writes to nobody else there${ended ? `: ${plural(stopped.contacts.length, "sequence", "sequences")} stopped, ${plural(stopped.emails, "unsent email", "unsent emails")} withdrawn` : ""}`,
     {
       agent: "system",
       refType: "company",

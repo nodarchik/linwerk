@@ -50,7 +50,7 @@ export async function Targeting({ settings }: { settings: Settings }) {
   return (
     <>
       <NamedPeople on={on} waiting={waiting} />
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid items-start gap-3 lg:grid-cols-2">
         <Regions settings={settings} />
         <Limits settings={settings} awaiting={awaiting} />
       </div>

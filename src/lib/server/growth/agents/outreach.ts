@@ -335,7 +335,7 @@ const STATE = { sending: "sent", sent: "sent", approved: "approved, not sent yet
  * be the same email again. Who they are stays out of it: the text is given without its greeting, and their names and
  * addresses are taken out.
  */
-async function writtenToOthers({ contact, company }: Target): Promise<SentThere[]> {
+async function writtenToOthers({ contact, company }: Target, limit = 4): Promise<SentThere[]> {
   const theirs = (await companyEmails(company.id)).filter(
     (e) =>
       e.contact_id !== contact.id &&
@@ -346,7 +346,7 @@ async function writtenToOthers({ contact, company }: Target): Promise<SentThere[
   if (!theirs.length) return [];
   const people = await listContacts(company.id);
   const others = people.filter((k) => k.id !== contact.id);
-  return theirs.slice(0, 4).map((e) => {
+  return theirs.slice(0, limit).map((e) => {
     const to = others.find((k) => k.id === e.contact_id);
     return {
       to: !to || isSharedMailbox(to) ? "general mailbox" : "named person",
@@ -355,6 +355,28 @@ async function writtenToOthers({ contact, company }: Target): Promise<SentThere[
       subject: withoutNames(e.subject, others),
       body: withoutNames(withoutGreeting(withoutFooter(e.body_text)), others),
     };
+  });
+}
+
+/** The sentences of a text without its greeting, each as its bare words. */
+const sentencesOf = (body: string) =>
+  withoutGreeting(body)
+    .toLowerCase()
+    .split(/\n+|(?<=[.!?])\s+/)
+    .map((s) => s.match(/[\p{L}\p{N}]+/gu) ?? [])
+    .filter((words) => words.length > 0);
+
+/**
+ * Whether a colleague has had this text, or most of it. The offer or the closing question may be the same: that is how
+ * we write. Two thirds of the words are not.
+ */
+function isTheirText(body: string, others: SentThere[]): boolean {
+  const mine = sentencesOf(body);
+  const count = (sentences: string[][]) => sentences.reduce((n, words) => n + words.length, 0);
+  return others.some((o) => {
+    const had = new Set(sentencesOf(o.body).map((words) => words.join(" ")));
+    const same = mine.filter((words) => had.has(words.join(" ")));
+    return same.length > 0 && count(same) * 3 >= count(mine) * 2;
   });
 }
 
@@ -546,7 +568,12 @@ const saveDraft = (items: Item[]): ToolDef =>
       };
       const copy = checkEmailCopy(draft, { contact, company }, settings);
       const blocks = [...copy.blocks, ...addedBySystem(draft.body, settings)];
-      const others = step === 0 ? await writtenToOthers({ contact, company }) : [];
+      const written = await writtenToOthers({ contact, company }, 20);
+      if (isTheirText(draft.body, written))
+        blocks.push(
+          "A colleague there has had this text or most of it; take another fact or another consequence, and repeat none of its sentences",
+        );
+      const others = step === 0 ? written.slice(0, 4) : [];
       const warnings = [...recipient.warnings, ...othersWarning(others), ...copy.warnings];
       let reviewMissing = false;
       // The review costs a model call, so it reads only what the free checks have passed.

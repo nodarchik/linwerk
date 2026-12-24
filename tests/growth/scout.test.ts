@@ -729,6 +729,13 @@ test("a company's record holds no person's address, profile or, while people are
     { signals: signals("Named Omar Al Sample Chief Digital Officer") },
     { signals: signals("Appointed Jane Sample Managing Director") },
     { signals: signals("CTO J. Sample joined in November") },
+    // Beside an advert too, when the words are about somebody.
+    { signals: signals("Open role: VP Engineering, reports to the CTO, Jane Sample") },
+    { signals: signals("Five open roles, says the CEO, Jane Sample") },
+    { signals: signals("Open role: CTO, Jane Sample leaves in May") },
+    { signals: signals("Open role: Head of Data (Jane Sample left)") },
+    { signals: signals("Open roles: 5. CTO Jane Sample wants them filled") },
+    { city: "Leeds", signals: signals("Jane Sample, CTO") },
   ];
   const fine: Record<string, unknown>[] = [
     { name: "Keller Logistics", summary: "Keller Logistics, CTO wanted. It moves freight." },
@@ -738,6 +745,12 @@ test("a company's record holds no person's address, profile or, while people are
     { fit_reason: "Sample Group appointed a CTO; Series B led by Morgan Stanley" },
     // A job advert: the role, then the city or the next role.
     { signals: signals("Open role: VP Engineering, San Francisco") },
+    { signals: signals("Open role: VP Engineering, Fort Worth, posted in November") },
+    { signals: signals("Open role: Head of Data, Sample Heights.") },
+    { signals: signals("Open roles: Head of Digital, Milton Keynes; Data Engineer, Leeds") },
+    { signals: signals("Hiring a CTO (Las Vegas) and a Head of IT (Virginia Beach)") },
+    { city: "Sample Springs", fit_reason: "Head of Technology, Sample Springs, since October" },
+    { signals: signals("Partnership with Goldman Sachs, CEO announced in May") },
     { signals: signals("Hiring a Head of Engineering (Los Angeles)") },
     { signals: signals("Open roles: Head of Data, Staff Engineer and Machine Learning Lead") },
     { signals: signals("Hiring a VP Engineering, N. America, and a CTO, U.S. Midwest") },

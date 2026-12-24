@@ -1,5 +1,6 @@
 import "server-only";
 import type { PoolClient } from "pg";
+import { mailFailure } from "@/lib/admin/failure";
 import { plural, shortDate } from "@/lib/admin/format";
 import type { View } from "@/lib/admin/view";
 import { needsPerson, onlyOptsOut, type RawMail } from "@/lib/growth/inbound";
@@ -25,6 +26,8 @@ import {
   normalizeEmail,
   setComeBackDate,
   setContactStatus,
+  stoppedCompanyFor,
+  type StoppedCompany,
   suppress,
 } from "../store/crm";
 import { cancelUnsent, classify, createHandoff, getEmail, type HandoffRow } from "../store/emails";
@@ -143,6 +146,22 @@ async function askedToStop(contactIds: number[]): Promise<Set<number>> {
   return new Set(rows.map((r) => r.id));
 }
 
+/** The other record of the company whose stop holds for the people these notes are to, by the to-do. */
+async function stoppedElsewhere(notes: Handoff[]): Promise<Map<number, StoppedCompany>> {
+  const rows = await q<{ id: number; company_id: number | null; domains: (string | null)[] }>(
+    `select h.id, c.id as company_id, array[c.domain, split_part(k.email, '@', 2)] as domains
+     from growth.handoffs h
+     left join growth.contacts k on k.id = h.contact_id
+     left join growth.companies c on c.id = coalesce(h.company_id, k.company_id)
+     where h.id = any($1)`,
+    [notes.map((h) => h.id)],
+  );
+  const found = await Promise.all(
+    rows.map(async (r) => [r.id, await stoppedCompanyFor(r.domains, r.company_id ?? undefined)]),
+  );
+  return new Map(found.filter((f): f is [number, StoppedCompany] => f[1] !== null));
+}
+
 /**
  * Why a LinkedIn note must not be sent, by the to-do it is in: named people may not be contacted at all, the person is
  * stopped, or outreach to their company is. Notes wait here for days, so what was right when one was written may not be.
@@ -159,9 +178,11 @@ async function noteProblems(handoffs: Handoff[]): Promise<Map<number, string>> {
       [companyIds],
     ),
   ]);
+  // The stop may be on another record of the company, above or below it by its web address, as for an email.
+  const elsewhere = await stoppedElsewhere(notes);
   const out = new Map<number, string>();
   for (const h of notes) {
-    const company = paused.find((c) => c.id === h.company_id);
+    const company = paused.find((c) => c.id === h.company_id) ?? elsewhere.get(h.id);
     const why =
       h.contact_id !== null && stopped.has(h.contact_id)
         ? "they are not to be contacted"
@@ -251,7 +272,9 @@ export async function inboxCounts(now = new Date()): Promise<InboxCounts> {
 
 /** The mailboxes whose replies are not read at the moment, so that an empty inbox is not taken for silence. */
 export const unreadableMailboxes = async () =>
-  (await mailboxTrouble()).filter((m) => m.side === "read");
+  (await mailboxTrouble())
+    .filter((m) => m.side === "read")
+    .map((m) => ({ ...m, reason: mailFailure(m.reason) }));
 
 // ---------------------------------------------------------------------------------------------------------------------
 // To do
@@ -738,7 +761,7 @@ export function finishHandoff(id: number, outcome: Outcome, note = ""): Promise<
     if (!company) return "Marked done";
     if (company.stage === "won") return `Marked done. ${company.name} stays at Won`;
     if (company.stage === "meeting") return `Marked done. ${company.name} is at Meeting already`;
-    // Also from Lost or Disqualified: a booked meeting puts a company back in play.
+    // Also from Lost or Not a fit: a booked meeting puts a company back in play.
     await db.query(
       `update growth.companies set stage = 'meeting', updated_at = now() where id = $1`,
       [company.id],

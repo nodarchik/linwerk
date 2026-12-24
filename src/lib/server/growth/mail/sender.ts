@@ -1,5 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import { mailFailure } from "@/lib/admin/failure";
+import { plural } from "@/lib/admin/format";
 import { judgeRecipient, senderProblems } from "@/lib/growth/compliance";
 import { UTC_OFFSET } from "@/lib/growth/compliance-rules";
 import { causeOfRefusal } from "@/lib/growth/refusals";
@@ -26,6 +28,7 @@ import {
   dueToSend,
   findByMessageId,
   firstLeft,
+  firstMailboxes,
   firstSent,
   getEmail,
   interruptedSends,
@@ -319,12 +322,17 @@ async function rest(
     reason,
     nextTry: nextTry.toISOString(),
     side: "send",
-    kind,
+    // A mailbox whose emails were refused is not well again because it can be signed in to: a line that dropped at the
+    // next try changes nothing about that.
+    kind: known?.side === "send" && known.kind === "sending" ? "sending" : kind,
   } satisfies Trouble);
   if (known?.side !== "send") {
     await logEvent(
       "mailbox.error",
-      clip(`Could not send from ${address}. Its emails wait until it works again: ${reason}`, 400),
+      clip(
+        `Could not send from ${address}. Its emails wait until it works again: ${mailFailure(reason)}`,
+        400,
+      ),
       { agent: "system", data: { mailbox: address, side: "send" } },
     );
   }
@@ -411,13 +419,13 @@ const greylisted = (e: SendError) => (e.responseCode ?? 0) < 500 && says(e, /gr[
  * recipient: a permanent refusal of the address itself, a bounce we learn of at once. Only the answer to RCPT TO
  *   speaks of the recipient, and only when its words or its code do (see causeOfRefusal): it comes from our own
  *   provider's server, which states its limits and its rules at the same point. Suppressing a person for those would
- *   silence everybody we write to.
+ *   silence everybody we write to. `from` is our own address.
  * message: a permanent refusal of the content; the same text would be refused again.
  * mailbox: the connection, the sign-in, our address as the sender, a sending limit, or a server in passing trouble.
  *   The same would happen to every other email, so it says nothing about this one.
  * passing: anything else about this one email, worth another try later.
  */
-function faultOf(e: SendError): "recipient" | "message" | "mailbox" | "passing" {
+function faultOf(e: SendError, from: string): "recipient" | "message" | "mailbox" | "passing" {
   const code = e.responseCode ?? 0;
   if (e.command === "RCPT TO" || e.command === "DATA") {
     if (greylisted(e)) return "passing";
@@ -429,7 +437,9 @@ function faultOf(e: SendError): "recipient" | "message" | "mailbox" | "passing" 
       return says(e, /\b5\.4\.\d+/) ? "passing" : "message";
     }
     // Any other answer may be about this recipient only, so it does not stop the others. Two in a row do: see blame.
-    return code >= 550 && code <= 554 && cause === "address" ? "recipient" : "passing";
+    // So does one that names our own address: whatever does not exist by its words may be that one.
+    const ours = (e.response ?? "").toLowerCase().includes(from.toLowerCase());
+    return code >= 550 && code <= 554 && cause === "address" && !ours ? "recipient" : "passing";
   }
   const lost = ["EAUTH", "ECONNECTION", "EDNS", "ESOCKET", "ETIMEDOUT", "ETLS", "EPROTOCOL"];
   if (lost.includes(e.code ?? "")) return "mailbox";
@@ -517,14 +527,29 @@ async function blame(
   const last: Tries =
     stored?.mailbox === box.address
       ? stored
-      : { mailbox: box.address, sends: record.sends, tries: 0, first: "", charged: null };
+      : // What the email has been through at another mailbox counts: a bad one would start afresh at every change.
+        {
+          tries: stored?.tries ?? 0,
+          first: stored?.first ?? "",
+          charged: stored?.charged ?? null,
+          mailbox: box.address,
+          sends: record.sends,
+        };
   const tries = { ...last, tries: last.tries + 1, first: last.first || now.toISOString() };
   const longAgo = (since: string) => now.getTime() - new Date(since).getTime() >= GIVE_UP_AFTER_MS;
 
   // Trouble that is noted began after the last email it sent, so then the others fail as well.
   const trouble = await kvGet<Trouble>(troubleKey(box.address));
-  const itself = record.sends > tries.sends && trouble?.side !== "send";
+  // Several in a row speak against the mailbox, also for an email that had failed before: a provider that lets a few
+  // out a day would otherwise use up all that have waited once.
   const inARow = unknown && record.refused.length > 1;
+  // What another mailbox has shown about the email holds here too, unless this one cannot even be signed in to.
+  const elsewhere =
+    stored && stored.mailbox !== box.address
+      ? (await recordOf(stored.mailbox)).sends > stored.sends
+      : false;
+  const again = (tries.charged !== null || elsewhere) && (e.signedIn || refused(e));
+  const itself = (record.sends > tries.sends || again) && trouble?.side !== "send" && !inARow;
   let verdict: Blame["verdict"];
   if (!itself && (fault === "mailbox" || inARow)) {
     // The only one that is refused, for a day: there is nothing to compare it with, and one email is all it can cost.
@@ -609,7 +634,7 @@ async function endRehearsal(settings: Settings) {
   const { emails, contacts, answers } = reset;
   await logEvent(
     "sending.rehearsal_reset",
-    `Sending is live: ${emails} rehearsed email(s) no longer count as sent, and ${contacts} contact(s) went back to where they were before the rehearsal${
+    `Sending is live: ${plural(emails, "rehearsed email no longer counts", "rehearsed emails no longer count")} as sent, and ${plural(contacts, "contact went back to where they were", "contacts went back to where they were")} before the rehearsal${
       answers
         ? `. ${answers} of the emails answered someone who wrote to us and is still waiting`
         : ""
@@ -632,6 +657,7 @@ const windowOf = (item: Sendable) => windowAt(countryOf(item));
  */
 export function divideLimit(cap: number, waiting: Map<number, number>): Map<number, number> {
   const share = new Map<number, number>();
+  if (!waiting.size) return share;
   for (const window of waiting.keys()) share.set(window, share.size < cap ? 1 : 0);
   for (let left = cap - waiting.size; left > 0; left -= 1) {
     // One place after the other to the window with the most emails for each place it has.
@@ -656,15 +682,20 @@ async function shares(
   const items = await waitingBy(new Date(soon), MAX_LOOKUP);
   if (new Set(items.map(windowOf)).size < 2) return null;
   const paused = await pausedWork(settings);
-  const waiting = new Map<number, number>();
+  // By mailbox: a follow-up leaves only from the one its first email came from. Counted at the others as well, those of
+  // a mailbox that is suspended would hold places there that nobody can use.
+  const waiting = new Map(boxes.map((b) => [b.address, new Map<number, number>()]));
+  const own = await firstMailboxes(items.map((i) => i.contact.id));
   for (const item of [...items].sort((a, b) => a.email.id - b.email.id)) {
     const from = item.email.send_after && item.email.send_after > now ? item.email.send_after : now;
     // One that cannot go today, such as over a weekend there, leaves its place to the others.
     if (nextSendTime(settings, countryOf(item), from).getTime() >= soon) continue;
     if (await planHold(item, paused)) continue;
-    waiting.set(windowOf(item), (waiting.get(windowOf(item)) ?? 0) + 1);
+    const window = windowOf(item);
+    const only = waiting.get(own.get(item.contact.id) ?? "");
+    for (const at of only ? [only] : waiting.values()) at.set(window, (at.get(window) ?? 0) + 1);
   }
-  if (waiting.size < 2) return null;
+  if ([...waiting.values()].every((at) => at.size < 2)) return null;
 
   const used = new Map<string, number>();
   const key = (address: string, window: number) => `${address} ${window}`;
@@ -673,7 +704,7 @@ async function shares(
   const addresses = boxes.map((b) => b.address);
   for (const s of await sentByCountry(addresses, new Date(now.getTime() - DAY)))
     take(s.from_addr, windowAt(s.country), s.n);
-  const part = new Map(addresses.map((a) => [a, divideLimit(usage.get(a)!.cap, waiting)]));
+  const part = new Map(addresses.map((a) => [a, divideLimit(usage.get(a)!.cap, waiting.get(a)!)]));
   return {
     take,
     left: (address: string, window: number) =>
@@ -1153,7 +1184,7 @@ async function sendOne(item: Sendable, x: SendContext): Promise<Outcome> {
       return { result: "failed", broken: box.address, from: box.address };
     }
 
-    const fault = faultOf(e ?? {});
+    const fault = faultOf(e ?? {}, box.address);
     if (fault === "recipient") {
       const why = `The recipient's server refused the address: ${message}`;
       await markBouncedAtSend(email.id, box.address, why);
@@ -1248,8 +1279,10 @@ async function lastLook(
   if (!e || !k || !c) return "again";
   // Another text than the one that was checked just now.
   if (e.body_text !== email.body_text || e.subject !== email.subject) return "again";
-  const { stops } = await judgeNow({ email: e, contact: k, company: c }, to, settings);
+  const { verdict, stops } = await judgeNow({ email: e, contact: k, company: c }, to, settings);
   if (stops.length) return stops.join("; ");
+  // Their country may have been corrected to one that asks for a person. The next look hands it back.
+  if (needsPerson(e, verdict, settings)) return "again";
   if (e.kind === "reply" && (await laterAnswer(e))) return "again";
   return null;
 }

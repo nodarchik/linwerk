@@ -864,6 +864,21 @@ test("a name that is also a word leaves texts about other things alone", async (
       "Anna Testname will know",
     ],
     ["Anna Price", ["The price Anna quoted"], "The price Anna quoted", "Price lead"],
+    // Two words that stand side by side in ordinary texts, in small letters.
+    [
+      "Bill Price",
+      ["Check the bill price first."],
+      "Shows the bill price at once.",
+      "Head of Sales",
+    ],
+    [
+      "Miles Long",
+      ["The queue is miles long."],
+      "Sells hoses that are miles long.",
+      "Head of Sales",
+    ],
+    ["Penny Stock", ["No penny stock firms."], "Lists penny stock offers.", "Head of Sales"],
+    ["Sandy Beach", ["Hotels at a sandy beach."], "Runs a sandy beach hotel.", "Head of Sales"],
   ];
   for (const [name, texts, summary, colleague] of untouched) {
     assert.deepEqual(
@@ -872,6 +887,40 @@ test("a name that is also a word leaves texts about other things alone", async (
       name,
     );
   }
+});
+
+test("a name is found in the spellings that lists, capitals and signatures give it", async () => {
+  for (const [name, texts] of [
+    ["Bill Price", ["Bill Price", "BILL PRICE", "bill.price", "Price, Bill"]],
+    ["Mark Price", ["Price, Mark"]],
+    ["Tim Berg", ["Tim Berg", "tim.berg", "Berg, Tim"]],
+    [
+      "Jürgen Müller-Groß",
+      ["JÜRGEN MÜLLER-GROSS", "Jürgen Müller-Gross", "Juergen Mueller-Gross", "J. Müller-Groß"],
+    ],
+    [
+      "Jan van der Berg",
+      [
+        "Jan van der Berg",
+        "J. van der Berg",
+        "Jan v.d. Berg",
+        "Jan v. d. Berg",
+        "jan-van-der-berg",
+      ],
+    ],
+  ] as const) {
+    const { left } = await eraseNamed(
+      name,
+      texts.map((t) => `${t} (CTO) wrote.`),
+    );
+    assert.deepEqual(
+      left,
+      texts.map(() => "[erased] (CTO) wrote."),
+      name,
+    );
+  }
+  const others = ["Hans van der Berg wrote.", "P. van der Berg wrote.", "J. Berg wrote."];
+  assert.deepEqual((await eraseNamed("Jan van der Berg", others)).left, others);
 });
 
 test("a person with such a name is still taken out where they are meant", async () => {
@@ -1122,8 +1171,26 @@ test("what was written for a person while they were erased is found by the daily
     );
   await task(`Answer ${p.full_name}`, run.id, `${p.full_name} asks for a call`);
   await task("Someone at Sample: request about their data", null, "Answer by 1 February");
+  const other = await person({ age: 3 });
+  const theirs = await received(other, "inbound", 1);
+  for (const [who, id] of [
+    [p, answer!.id],
+    [other, theirs.id],
+  ] as const)
+    await runs.logEvent("email.reply", `Reply from ${who.full_name}: Hello`, {
+      refType: "email",
+      refId: id,
+      data: { reply_to: who.email },
+    });
 
   await purge();
+  const noted = await db.q(
+    `select summary, data from growth.events where type = 'email.reply' order by id`,
+  );
+  assert.deepEqual(noted, [
+    { summary: "Reply from somebody whose details were erased", data: {} },
+    { summary: `Reply from ${other.full_name}: Hello`, data: { reply_to: other.email } },
+  ]);
   const row = async (r: { id: number } | null) => (await emails.getEmail(r!.id))!;
   const cancelled = await row(waiting);
   assert.deepEqual(

@@ -1,4 +1,5 @@
 import "server-only";
+import { mailFailure } from "@/lib/admin/failure";
 import { localDay, shiftDay } from "@/lib/admin/format";
 import { links } from "@/lib/admin/links";
 import type { Settings } from "@/lib/growth/settings";
@@ -80,7 +81,10 @@ export function needsFrom(
       count: new Set(p.mailboxes?.map((m) => m.address)).size,
       label: "Mailboxes with trouble",
       hint: trouble
-        ? clip(`${trouble.address} ${TROUBLE_SIDE[trouble.side]}: ${trouble.reason}`, 160)
+        ? clip(
+            `${trouble.address} ${TROUBLE_SIDE[trouble.side]}: ${mailFailure(trouble.reason)}`,
+            160,
+          )
         : "",
       href: links.settingsSection("health"),
       problem: true,

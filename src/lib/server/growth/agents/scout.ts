@@ -130,14 +130,44 @@ const NOT_A_NAME = new Set(
 const PLACE =
   /^(?:(?:new|san|santa|los|las|salt|hong|north|south|east|west|el)\s|(?:abu dhabi|tel aviv|kuala lumpur|cape town|ras al)\b|[nsew]\.\s(?:america|africa|asia|europe|ireland|korea|coast)\b)/;
 
-/** The first person named by their job in a text, or null. Two words of the company's own name are no person. */
-function personIn(text: string, company: string): string | null {
+/** Towns and firms that are written like a first and a last name, and are nobody's. */
+const NOBODY = new Set(
+  `ann arbor|baton rouge|boca raton|cedar rapids|colorado springs|costa mesa|des moines|fort collins|fort lauderdale|
+   fort wayne|fort worth|grand rapids|green bay|jersey city|kansas city|little rock|long beach|menlo park|miami beach|
+   mountain view|oklahoma city|orange county|overland park|palo alto|redwood city|silicon valley|sioux falls|
+   st. louis|virginia beach|winston-salem|greater manchester|greater london|milton keynes|canary wharf|tunbridge wells|
+   buenos aires|costa rica|den haag|the hague|mexico city|petah tikva|quebec city|rio de janeiro|saudi arabia|
+   sri lanka|best buy|goldman sachs|morgan stanley|red hat|whole foods`
+    .split("|")
+    .map((s) => s.trim()),
+);
+/**
+ * An advert in front of "Head of Data, Sample Heights": what follows the role there is where it is. Not when somebody
+ * speaks or acts in the same sentence.
+ */
+const OPEN_ROLE =
+  /\b(?:open (?:roles?|positions?|posts?|jobs?)|vacanc(?:y|ies)|careers page lists|job (?:ads?|adverts?|postings?|openings?))\b(?:(?!\b(?:says?|said|by|led|under|to|told|from|with|contact|asks?)\b)[^.!?\n])*$/i;
+const ENDS_THERE = /^(?:$|[.;]|,?\s(?:and|or|posted|since|open)\b|,\s[\p{Lu}\d])/u;
+
+/**
+ * The first person named by their job in a text, or null. Two words of the company's own name are no person, and neither
+ * is its city.
+ */
+function personIn(text: string, company: string, city: string | null): string | null {
   const own = new Set(company.toLowerCase().split(/[^\p{L}\p{N}]+/u));
   for (const re of PERSON_BY_TITLE) {
     for (const m of text.matchAll(re)) {
       const who = m.groups?.who ?? "";
       const words = who.toLowerCase().split(/[^\p{L}\p{N}]+/u);
-      if (PLACE.test(who.toLowerCase())) continue;
+      const lower = who.toLowerCase();
+      if (PLACE.test(lower) || NOBODY.has(lower) || lower === city?.trim().toLowerCase()) continue;
+      const at = m.index + m[0].indexOf(who);
+      if (
+        /\p{L},\s$/u.test(text.slice(m.index, at)) &&
+        OPEN_ROLE.test(text.slice(Math.max(0, m.index - 200), m.index)) &&
+        ENDS_THERE.test(text.slice(at + who.length))
+      )
+        continue;
       if (words.some((w) => NOT_A_NAME.has(w)) || words.every((w) => own.has(w))) continue;
       return who;
     }
@@ -173,7 +203,7 @@ function noPersonalData(input: CompanyEntry, settings: Settings) {
   }
   if (settings.outreach.namedContacts) return;
   for (const text of texts) {
-    const person = personIn(text, input.name);
+    const person = personIn(text, input.name, input.city);
     if (!person) continue;
     throw new ToolError(
       `"${person}" reads like a person's name, and people are not recorded while "Contacting named people" is switched off. Write the role and the event instead, such as "a new CTO started in March". If it is no person, word the sentence so that it does not stand next to a job title.`,

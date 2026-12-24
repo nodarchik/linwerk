@@ -67,6 +67,12 @@ export default async function ContentItemPage({
     sorts: CONTENT_SORTS,
   });
   const editing = editable && view.filters.edit === "1";
+  // Without a tab in the address it is the list of what waits, or a link from elsewhere to a piece that is long decided.
+  const back = view.filters.view
+    ? VIEW_LABELS[view.filters.view as ContentView]
+    : editable
+      ? VIEW_LABELS.approve
+      : "Content";
   const list = (path: string, edit: string | null = null) =>
     viewHref(path, view.params, { edit, page: view.page });
 
@@ -74,9 +80,7 @@ export default async function ContentItemPage({
     <>
       <CrumbLabel>{item.title}</CrumbLabel>
       <p className="text-sm">
-        <TextLink href={list(links.content)}>
-          Back to {VIEW_LABELS[(view.filters.view ?? "approve") as ContentView]}
-        </TextLink>
+        <TextLink href={list(links.content)}>Back to {back}</TextLink>
       </p>
       <PageHeader
         title={item.title}

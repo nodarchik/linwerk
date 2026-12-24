@@ -41,6 +41,12 @@ const ORDINARY = new Set(
   ),
 );
 
+/** Names that are words as well, but say who is meant when they have a capital: "the bill price", "miles long". */
+const EVERYDAY = new Set(
+  `art beach bill chase cherry chip cliff crisp dusty fair frank miles pat peg penny rob rusty sandy skip sky
+   stock`.split(/\s+/),
+);
+
 /** A word of a name that cannot be told from another word in a text about more than this person: "Li", "May", "Price". */
 const isAmbiguous = (word: string) => letters([word]) < 4 || ORDINARY.has(word.toLowerCase());
 
@@ -64,7 +70,18 @@ function ways(word: string): string[] {
     const two = { ä: "ae", ö: "oe", ü: "ue", ß: "ss" }[c.toLowerCase()]!;
     return c === c.toLowerCase() ? two : two[0].toUpperCase() + two[1];
   });
-  return [...new Set([nfc, word.normalize("NFD"), plain(nfc), plain(spelled)])];
+  // Capitals have no "ß", so there it is written out while the dots stay: "MÜLLER-GROSS".
+  const sharp = nfc.replace(/ß/g, "ss");
+  return [
+    ...new Set([
+      nfc,
+      word.normalize("NFD"),
+      sharp,
+      sharp.normalize("NFD"),
+      plain(nfc),
+      plain(spelled),
+    ]),
+  ];
 }
 
 // The patterns below are read by two engines. Postgres' \s leaves out the spaces that do not break a line, which web
@@ -176,13 +193,15 @@ function tracesOf(p: Person): Traces {
     const ordinary = full.every(isAmbiguous);
     const strict = ordinary || letters([first, last]) < 8;
     const exact = (w: string) => wordPattern([...new Set([...ways(w), ...ways(w.toUpperCase())])]);
+    // Two words that both stand in ordinary texts, though not in this order with capitals.
+    const everyday = full.every((w) => isAmbiguous(w) || EVERYDAY.has(w.toLowerCase()));
     const seen = new Set<string>();
     for (const words of [full, [first, last], [last, first]]) {
       if (seen.has(words.join(" "))) continue;
       seen.add(words.join(" "));
       const middle = words.length === 2 && words[0] === first;
       // The other way round, one ordinary word is enough: "Anna Smith will join" is not about Will Smith.
-      const asWritten = strict || (words[0] === last && full.some(isAmbiguous));
+      const asWritten = strict || everyday || (words[0] === last && full.some(isAmbiguous));
       const pattern = asWritten ? exact : (w: string) => wordPattern(ways(w));
       out.search.push(words.map((w) => wordPattern(ways(w))).join(betweenWide(middle)));
       const name = words
@@ -192,11 +211,50 @@ function tracesOf(p: Person): Traces {
       // "In May, Will and Ann left" is not about Will May.
       (ordinary && words[0] === last ? out.own : out.certain).push(form);
     }
+    // In a list the role follows in brackets, which no sentence with these words has: "Price, Mark (CTO)".
+    if (ordinary)
+      out.certain.push(
+        new RegExp(`${START}${exact(last)}, ${exact(first)}${END}(?=\\s?\\()`, "gu"),
+      );
     // As part of an address: "mark-price", "testname.will".
     const joined = (a: string, b: string) =>
       new RegExp(`${START}${exact(a)}(?:[._+-]|%20)${exact(b)}${END}`, "giu");
-    if (strict) out.own.push(joined(first, last));
-    else if (full.some(isAmbiguous)) out.own.push(joined(last, first));
+    // Two words of the language are joined by a hyphen in other texts too ("penny-stock"), but not by a full stop.
+    if (ordinary) out.own.push(joined(first, last));
+    else if (strict) out.certain.push(joined(first, last));
+    else if (everyday) {
+      out.own.push(joined(first, last));
+      out.certain.push(
+        new RegExp(`${START}${exact(first)}(?:[._]|%20)${exact(last)}${END}`, "giu"),
+      );
+    } else if (full.some(isAmbiguous)) out.own.push(joined(last, first));
+
+    if (full.length > 2 && !ordinary)
+      out.certain.push(new RegExp(START + full.map(exact).join("[._+-]") + END, "giu"));
+
+    // A last name of several words says who is meant with the initial alone: "J. van der Berg", "J. Müller-Groß".
+    const family = full.slice(1);
+    if (family.length > 1 || /\p{L}[\u2010\u2011-]\p{L}/u.test(last)) {
+      const rest = family
+        .map((w, i) => (i ? between(family[i - 1], 1, false) : "") + exact(w))
+        .join("");
+      if (!family.some((w) => letters([w]) < 2)) {
+        const wide = family.map((w) => wordPattern(ways(w))).join(betweenWide(false));
+        const initial = first[0].toUpperCase();
+        out.search.push(`${initial}\\.${betweenWide(false)}${wide}`);
+        out.certain.push(new RegExp(`${START}${initial}\\.\\s?${rest}${END}`, "gu"));
+      }
+    }
+    // The small words of a name are shortened: "Jan v.d. Berg", "Jan v. d. Berg".
+    if (full.length === 4 && /^v[ao]n$/i.test(full[1]) && /^de[rnm]?$/i.test(full[2])) {
+      const small = "v\\.? ?d\\.?";
+      out.search.push(
+        `${wordPattern(ways(first))}${betweenWide(false)}${small}${betweenWide(false)}${wordPattern(ways(last))}`,
+      );
+      out.certain.push(
+        new RegExp(`${START}${exact(first)}\\s${small}\\s?${exact(last)}${END}`, "giu"),
+      );
+    }
     out.titled.push(new RegExp(`(?<=${START}${TITLE}\\.?\\s{1,2})${exact(last)}${END}`, "gu"));
   }
 

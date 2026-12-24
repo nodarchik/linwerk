@@ -45,7 +45,8 @@ export function ConfirmAction({
           {trigger}
         </Button>
       </AlertDialogTrigger>
-      <AlertDialogContent>
+      {/* A long question on a small screen scrolls, so that its buttons can be reached. */}
+      <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <ActionForm action={action} hidden={hidden} onSuccess={() => setOpen(false)} message="end">
           <AlertDialogHeader>
             <AlertDialogTitle>{confirm.title}</AlertDialogTitle>

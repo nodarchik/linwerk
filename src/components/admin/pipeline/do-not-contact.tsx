@@ -25,6 +25,13 @@ const REASONS: Record<string, string> = {
   complaint: "Complaint",
 };
 
+/** How an opt-out reached us, where the record keeps only a word for it. Every other note is a sentence already. */
+const NOTES: Record<string, string> = {
+  reply: "in a reply",
+  "one-click": "with the unsubscribe button of their mail program",
+  "unsubscribe page": "on the unsubscribe page",
+};
+
 const KINDS = { email: "Address", domain: "Domain" };
 
 /** The addresses and domains nothing is ever sent to, with the way to add one. */
@@ -50,7 +57,9 @@ export function DoNotContact({
             {KINDS[s.kind]}
             <span className="sm:hidden"> · {REASONS[s.reason] ?? s.reason}</span>
           </span>
-          {s.note && <span className="block text-xs text-muted-foreground">{s.note}</span>}
+          {s.note && (
+            <span className="block text-xs text-muted-foreground">{NOTES[s.note] ?? s.note}</span>
+          )}
         </>
       ),
     },

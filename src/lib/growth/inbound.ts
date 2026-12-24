@@ -132,9 +132,28 @@ const OUR_FOOTER =
 /** All that the words of a message are read from. */
 type Said = Pick<RawMail, "subject" | "text">;
 
+// A mail program writes a linked address twice in the plain text: "a@b.example <mailto:a@b.example>", and a linked site
+// with its whole address behind it.
+const LINKED_TWICE =
+  /([a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,200}\.[a-z]{2,24})\s{0,3}[<([](?:mailto:)?\1(?:\?[^\s<>()[\]]{0,300})?[>)\]]/gi;
+const LINK_BEHIND =
+  /((?<![\w@.-])(?:[a-z0-9-]{1,63}\.){1,4}[a-z]{2,24})\s{0,3}[<([]https?:\/\/[^\s>)\]]{1,300}[>)\]]/gi;
+
+// Where a mail program broke a long line, or the line ends in a word that cannot end a sentence: "remove us from
+// your list" on two lines is one request. A closing and a word that begins a request keep their line.
+const WRAPPED =
+  /(?:(?<=[^\n]{60})|(?<=[ \n](?:from|off|of|your|our|my|the|address|aus|von|dem|der|die|ihrem|ihrer|de|votre|la|su|dalla|vostra|van|uit|uw)))[ \t]?\n(?=[\p{Ll}"'<([])(?!(?:please|pls|kindly|remove|unsubscribe|delete|erase|take|stop|opt|do not|don['’]?t|never|no|bitte|ne|non|geen|keine|thanks|thank|regards|best|kind|cheers|yours|viele|gru(?:ss|ß)|mit freund|mfg|lg|vg|merci|cordialement|bien|gracias|saludos|atentamente|cordiali|distinti|saluti|grazie|met vriend|groet)\b)/gu;
+
 /** What the person wrote, in the form the patterns below expect. */
 const ownWords = (m: Said) =>
-  stripQuoted(m.text.replace(ZERO_WIDTH, "")).normalize("NFC").replace(OUR_FOOTER, "").trim();
+  stripQuoted(m.text.replace(ZERO_WIDTH, ""))
+    .normalize("NFC")
+    .replace(OUR_FOOTER, "")
+    .replace(WRAPPED, " ")
+    .replace(LINKED_TWICE, "$1")
+    .replace(LINK_BEHIND, "$1")
+    .replace(/\bmailto:/gi, "")
+    .trim();
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Opt-outs
@@ -146,14 +165,20 @@ const SALUTATION =
 const GREETING = /^(?:hi|hello|hey|dear|hallo|bonjour|hola|ciao)\b(?: (?:there|all|team))?[\s,!]*/i;
 
 // Whoever writes from another mailbox than the one we wrote to names that one: "remove info@example.com from your list".
-const MAILBOX = String.raw`[<"'“„]?[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,200}\.[a-z]{2,24}[>"'”“]?`;
+const MAILBOX = String.raw`[<"'“„([]?[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,200}\.[a-z]{2,24}[>"'”“)\]]?`;
 const SITE = String.raw`(?:[a-z0-9-]{1,63}\.){1,4}[a-z]{2,24}`;
+/** One mailbox or several: "info@example.com and sales@example.com". */
+const MAILBOXES = String.raw`${MAILBOX}(?:(?:,|;| &|,? (?:and|or|und|oder|et|ou|y|e|en|of)) ${MAILBOX}){0,4}`;
+/** What it is called before it is named: "our old email address", "all addresses ending in". */
+const CALLED = String.raw`(?:(?:my|our|the|this|these|any|all|both|following) ){0,2}(?:(?:old|work|business|company|general|shared) )?(?:(?:e-?mail (?:address(?:es)?|account)|e-?mails?|address(?:es)?(?: ending in)?|domains?|mailbox(?:es)?)(?: |: ?))?`;
 /** The end of what was said about it: "remove info@example.com and add Anna" is no opt-out. */
 const ENDS = String.raw`(?=\s*(?:$|[!,;)\n]|\.(?:\s|$)|(?:please|thanks|thank you|again|any ?more)\b))`;
 const OF_LIST = String.raw`\b[^.!?\n]{0,30}\b(?:lists?|mailings?|database|e-?mails?|distribution|records|crm|systems?|newsletters?)\b`;
 const NAMED = [
-  `(?:unsubscribe|remove|delete|erase|take) (?:the )?(?:(?:e-?mail )?address )?(?:${MAILBOX}(?: off)?${ENDS}|(?:${MAILBOX}|${SITE}) (?:from|off)${OF_LIST})`,
-  `(?:do not|don['’]?t|never|stop) (?:send(?:ing)?|writ(?:e|ing)|e-?mail(?:ing)?|contact(?:ing)?) (?:(?:any|more|further|your|these) ){0,3}(?:(?:e-?mails?|mails?|messages?) )?(?:to )?(?:the )?(?:address )?${MAILBOX}(?!\\s*,)${ENDS}`,
+  `(?:unsubscribe|remove|delete|erase|take|opt) ${CALLED}(?:${MAILBOXES}(?: off| out)?${ENDS}|(?:${MAILBOXES}|@?${SITE}(?: (?:e-?mail )?address(?:es)?)?) (?:from|off|out)${OF_LIST})`,
+  `(?:do not|don['’]?t|never|stop) (?:send(?:ing)?|writ(?:e|ing)|e-?mail(?:ing)?|mail(?:ing)?|contact(?:ing)?) (?:(?:any|more|further|your|these) ){0,3}(?:(?:e-?mails?|mails?|messages?) )?(?:to )?${CALLED}${MAILBOX}(?!\\s*,)${ENDS}`,
+  // The same with the address in front: "info@example.com wants to be removed", "should not get any more mail".
+  `(?:(?:i|we)(?: would|['’]d)? (?:like|want|need|ask(?: for)?) )?${CALLED}${MAILBOXES} (?:(?:(?:wants?|wish(?:es)?|would like|asks?|needs?|has|have|ought|is|are) )?(?:to )?be (?:removed|unsubscribed|deleted|erased|taken off|opted out)\\b|(?:should|must|may) not (?:be (?:contacted|e-?mailed|written to)\\b|(?:get|receive) [^.!?\\n]{0,30}\\b(?:e-?mails?|mails?|messages?|newsletters?)\\b)|(?:does not|doesn['’]?t|do not|don['’]?t|no longer) (?:want|wish)[^.!?\\n]{0,40}\\b(?:e-?mails?|mails?|messages?|newsletters?|contacted)\\b)`,
 ].join("|");
 
 // "Don't send me a deck yet" is no opt-out, "don't send me emails" is. What goes out to many may have any word before it
@@ -180,31 +205,42 @@ const STOP_ELSEWHERE = new RegExp(
     // "Nehmen Sie meine Kollegin in Kopie" and "Melden Sie uns Ihre Preise" are answers of somebody who is interested.
     `(?:bitte )?(?:nehmen|tragen|melden) sie (?:mich|uns|meine|unsere)\\b(?:, ?bitte\\b,?)?[^.!?,\\n]{0,60}\\b(?:${AUS_LISTE}|(?:aus|heraus|raus|ab)(?=\\s*(?:$|[.!,;\\n]|(?:bitte|danke)\\b)))`,
     `(?:bitte )?(?:entfernen|l[öo]schen|streichen|nehmen|tragen) sie (?:(?:bitte|die|diese|unsere|meine) ){0,2}(?:(?:e-?mail-?)?adresse )?(?:(?:${MAILBOX}|${SITE}) (?:bitte )?${AUS_LISTE}|${MAILBOX}(?: aus)?${ENDS})`,
+    // "Bitte info@example.com aus dem Verteiler nehmen", "ich bitte Sie, info@example.com zu löschen".
+    `(?:(?:bitte|hiermit|ich bitte sie|k[öo]nn(?:t?en) sie|w[üu]rden sie|(?:ich|wir) m[öo]chten?),? ){0,3}(?:(?:die|diese|folgende|meine|unsere) )?(?:(?:e-?mail-?)?adresse )?${MAILBOX} (?:bitte )?(?:${AUS_LISTE} )?(?:zu )?(?:l[öo]schen|entfernen|streichen|austragen|abmelden|herausnehmen|rausnehmen|nehmen)\\b`,
+    `(?:bitte )?(?:schreiben|kontaktieren) sie (?:bitte )?(?:an )?${MAILBOX} (?:bitte )?nicht (?:mehr|l[äa]nger|weiter)\\b`,
+    `(?:hiermit )?(?:melde|bestelle) ich ${MAILBOX} [^.!?\\n]{0,40}\\bab\\b`,
     // "Keine Mail nötig, rufen Sie an" asks for a call.
     "(?:bitte )?(?:keine (?:weiteren (?:e-?mails?|mails?|nachrichten|werbung)|(?:e-?mails?|mails?|nachrichten|werbung)(?=\\s*(?:$|[.!,;\\n]|(?:mehr|bitte|danke|von|an|per|zu|und|oder|dieser|(?:zu)?(?:schicken|senden)|erw[üu]nscht|gew[üu]nscht)\\b)))|(?:kontaktieren|schreiben) sie (?:mich|mir|uns) (?:bitte )?nicht)\\b",
     // French
     "(?:(?:merci de|veuillez|pri[èe]re de) )?(?:(?:me|nous) (?:retirer|supprimer)|(?:(?:me|nous) )?(?:d[ée]sabonn(?:er|ez|ement)|d[ée]sinscri(?:re|vez|ption))|(?:retire[rz]|supprime[rz])[ -](?:moi|nous|mon|mes|notre|nos)\\b)",
-    `(?:(?:merci de|veuillez|pri[èe]re de) )?(?:retire[rz]|supprime[rz]|d[ée]sinscri(?:re|vez)|d[ée]sabonne[rz]) (?:l['’]adresse )?(?:${MAILBOX}${ENDS}|(?:${MAILBOX}|${SITE}) ${DE_LISTE})`,
+    `(?:(?:merci de|veuillez|pri[èe]re de|pou(?:vez|rriez)[ -]vous|je vous (?:prie|demande) de|nous vous (?:prions|demandons) de) )?(?:bien vouloir )?(?:retire[rz]|supprime[rz]|d[ée]sinscri(?:re|vez)|d[ée]sabonne[rz]) (?:l['’]adresse )?(?:${MAILBOX}${ENDS}|(?:${MAILBOX}|${SITE}) ${DE_LISTE})`,
+    `(?:(?:merci de|veuillez|pri[èe]re de) )?ne (?:plus|pas) (?:[ée]crire|contacter|envoyer [^.!?\\n]{0,30}) ?(?:[àa] )?${MAILBOX}`,
     "(?:(?:merci de|veuillez|pri[èe]re de) )?ne (?:plus )?(?:me|nous) (?:plus )?(?:contacte|[ée]cri|sollicite)",
     // Spanish
     "(?:por favor,? )?(?:(?:d[eé]n?|dar)(?:me|nos) de baja|baja(?=\\s*(?:$|[.!,\\n]))|no (?:me|nos) (?:contacten?|escriban?)\\b|no (?:me|nos) env[ií]en?(?=\\s*(?:$|[.!,;\\n]|(?:m[áa]s|nada)\\b|(?:(?!(?:el|la)\\b)[^\\s.!?,;]{1,20} ){0,4}(?:correos?|e-?mails?|mensajes?|publicidad|propaganda|spam|ofertas|propuestas|informaci[óo]n)\\b))|elim[ií]n(?:en?|ar)(?:me|nos)\\b)",
-    `(?:por favor,? )?(?:(?:elimin|borr|quit|retir)(?:en?|ar)|(?:d[eé]n?|dar) de baja) (?:a )?(?:(?:la |esta )?direcci[óo]n )?(?:${MAILBOX}${ENDS}|(?:${MAILBOX}|${SITE}) ${DE_LISTE})`,
+    `(?:(?:por favor|pueden?|podr[íi]an?|(?:les? |os )?(?:pido|rogamos|ruego) que),? ){0,2}(?:(?:elimin|borr|quit|retir)(?:en?|ar)|(?:d[eé]n?|dar) de baja) (?:a )?(?:(?:la |esta )?direcci[óo]n )?(?:${MAILBOX}${ENDS}|(?:${MAILBOX}|${SITE}) ${DE_LISTE})`,
+    `(?:por favor,? )?no (?:escriban?|env[ií]en?|contacten?) (?:m[áa]s )?(?:[^\\s.!?@]{1,20} ){0,2}(?:a )?${MAILBOX}`,
+    `(?:solicit(?:o|amos)|pido|pedimos) la baja de ${MAILBOX}`,
     // Italian
     "(?:per favore,? )?(?:cancell(?:ami|atemi|ateci)\\b|disiscriv|rimuov(?:imi|etemi|eteci)\\b|non (?:mi|ci) (?:contattate|scrivete)\\b)",
-    `(?:per favore,? )?(?:cancell|rimuov|elimin)(?:ate|ete|are|ere|i|a) (?:l['’]indirizzo )?(?:${MAILBOX}${ENDS}|(?:${MAILBOX}|${SITE}) ${DE_LISTE})`,
+    `(?:(?:per favore|pot(?:ete|reste)|vi (?:prego|preghiamo|chiedo|chiediamo) di),? ){0,2}(?:cancell|rimuov|elimin)(?:ate|ete|are|ere|i|a) (?:l['’]indirizzo )?(?:${MAILBOX}${ENDS}|(?:${MAILBOX}|${SITE}) ${DE_LISTE})`,
+    `(?:per favore,? )?non (?:scrivete|scrivere|inviate|contattate) (?:pi[ùu] )?(?:[^\\s.!?@]{1,20} ){0,2}(?:a )?${MAILBOX}`,
     // Dutch
     "schrijf (?:mij|me|ons) uit\\b|(?:graag |gelieve )?(?:(?:mij|me|ons) )?(?:uitschrijven|afmelden|(?:te )?verwijderen)\\b|geen (?:e-?mails?|mails?) meer\\b",
-    `(?:graag |gelieve )?(?:(?:verwijder|schrijf) (?:het adres )?${MAILBOX}|(?:het adres )?${MAILBOX} (?:uitschrijven|afmelden|verwijderen)\\b)`,
+    `(?:graag |gelieve )?(?:(?:verwijder|schrijf) (?:het adres )?${MAILBOX}|(?:(?:kunt|wilt) u )?(?:het adres )?${MAILBOX} (?:te )?(?:uitschrijven|afmelden|verwijderen)\\b)`,
   ].join("|")})`,
   "i",
 );
+
+/** Where an opt-out in the middle of a message is over: "remove us please", but not "don't email me on Friday". */
+const STOP_ENDS = String.raw`(?=\s*(?:$|[.!;\n]|,?\s*(?:please|pls|thanks|thank you|now|immediately)\b))`;
 
 /**
  * An opt-out after a few polite words: "Thanks for your email, but please take us off your list". In the middle of a
  * message the wording has to be plainer than at its start, because "don't call me, write to me" is no opt-out.
  */
 const STOP_LATER = new RegExp(
-  String.raw`^\W*(?:(?:so|and|but|please|pls|kindly|just|i want to|i(?: would|['’]d) like to|(?:can|could|would) you)[\s,]+){0,3}(?:unsubscribe(?=\s*(?:$|[.!;\n]|(?:me|us)\b|from (?:your|this|the|all|any)\b))|(?:remove|take|delete) (?:me|us|(?:my|our|this) (?:e-?mail|address|name|company|contact))\b[^.!?\n]{0,40}\b(?:from|off)\b[^.!?\n]{0,30}\b(?:lists?|mailings?|database|e-?mails?|distribution|records|crm)\b|(?:remove|unsubscribe) (?:me|us)(?=\s*(?:$|[.!;\n]))|(?:do not|don['’]?t|never|stop) (?:contact|e-?mail|writ(?:e|ing) to)(?:ing)? (?:me|us)\b[^.!?\n]{0,20}(?:again|any ?more|further|in (?:the )?future|$)|(?:cease|stop) (?:all )?(?:contact|e-?mail)(?:ing|s)?(?=\s*(?:$|[.!;\n]|(?:me|us)\b))|no (?:more|further) (?:e-?mails?|messages?)\b|${NAMED})`,
+  String.raw`^\W*(?:(?:so|and|but|please|pls|kindly|just|i want to|i(?: would|['’]d) like to|(?:can|could|would) you)[\s,]+){0,3}(?:unsubscribe(?:${STOP_ENDS}|(?=\s*(?:(?:me|us)\b|from (?:your|this|the|all|any)\b)))|(?:remove|take|delete) (?:me|us|(?:my|our|this) (?:e-?mail|address|name|company|contact))\b[^.!?\n]{0,40}\b(?:from|off)\b[^.!?\n]{0,30}\b(?:lists?|mailings?|database|e-?mails?|distribution|records|crm)\b|remove from (?:(?:your|the|this) )?(?:(?:e-?mail|mailing) )?list\b|(?:remove|(?:remove|unsubscribe) (?:me|us)|(?:take|opt) (?:me|us) (?:off|out)|take (?:my|our) (?:(?:e-?mail )?address|name|e-?mail) off|opt out|(?:do not|don['’]?t|never|stop) (?:contact|e-?mail|writ(?:e|ing) to)(?:ing)? (?:me|us))${STOP_ENDS}|(?:do not|don['’]?t|never|stop) (?:contact|e-?mail|writ(?:e|ing) to)(?:ing)? (?:me|us)\b[^.!?\n]{0,20}(?:again|any ?more|further|in (?:the )?future|$)|(?:cease|stop) (?:all )?(?:contact|e-?mail)(?:ing|s)?(?=\s*(?:$|[.!;\n]|(?:me|us)\b))|no (?:more|further) (?:e-?mails?|messages?)\b|${NAMED})`,
   "im",
 );
 
@@ -214,7 +250,7 @@ const CONDITION =
 
 /** A line, or a subject, that says nothing but the opt-out. */
 const ONLY_STOP = new RegExp(
-  String.raw`^\W*(?:(?:please|pls|plz|kindly)[\s,]+)?(?:unsubscribe|stop|opt(?:ing)?[ -]?(?:(?:me|us) )?out|(?:remove|delete) (?:me|us|${MAILBOX})|take (?:me|us|${MAILBOX}) off|abmelden|abmeldung|abbestellen|d[ée]sinscription|d[ée]sabonnement|baja|disiscrivimi|uitschrijven|afmelden)(?:[\s,:]+(?:me|us|now|please|thanks|thank you|(?:from|off) [\w-]{1,20}(?: [\w-]{1,20}){0,4}|${MAILBOX}|${SITE})){0,3}\W*$`,
+  String.raw`^\W*(?:${MAILBOX}[\s,:–-]+)?(?:(?:please|pls|plz|kindly)[\s,]+)?(?:unsubscribe|remove from (?:(?:your|the|this) )?(?:(?:e-?mail|mailing) )?list|stop|opt(?:ing)?[ -]?(?:(?:me|us) )?out|(?:remove|delete) (?:me|us|${MAILBOX})|take (?:me|us|${MAILBOX}) off|abmelden|abmeldung|abbestellen|d[ée]sinscription|d[ée]sabonnement|baja|disiscrivimi|uitschrijven|afmelden)(?:[\s,:–-]+(?:me|us|now|please|thanks|thank you|(?:from|off) [\w-]{1,20}(?: [\w-]{1,20}){0,4}|${MAILBOX}|${SITE})){0,3}\W*$`,
   "i",
 );
 
@@ -267,6 +303,8 @@ function laterStop(said: string): { at: number; length: number } | null {
 /** What else the person wrote around an opt-out. */
 interface Around {
   before: string;
+  /** The words that are read as the opt-out: "remove me from your". */
+  what: string;
   /** The rest of the opt-out sentence itself: "from your mailing list". */
   rest: string;
   after: string;
@@ -280,11 +318,20 @@ function aroundWords(m: Said, search: Search): Around | null {
   const words = ownWords(m);
   const subject = subjectOf(m);
   if (SUBJECT_TOKEN.test(subject) || (subject.length <= 120 && ONLY_STOP.test(subject)))
-    return { before: "", rest: "", after: words };
+    return { before: "", what: subject, rest: "", after: words };
   const split = (said: string, at: number, length: number): Around => {
     const after = said.slice(at + length);
-    const rest = /^(?:[^.!?,;:\n]|[.,:](?=[^\s.,:]))*/.exec(after)![0];
-    return { before: said.slice(0, at), rest, after: after.slice(rest.length) };
+    // Short lines are broken by hand, and "from your list" may stand on the next one.
+    const rest =
+      /^(?:[^.!?,;:\n]|[.,:](?=[^\s.,:])|\n(?=[a-z0-9._%+-]{1,64}@|(?:from|off|aus|von|vom|de|du|dalla?|van|uit)\b))*/i.exec(
+        after,
+      )![0];
+    return {
+      before: said.slice(0, at),
+      what: said.slice(at, at + length),
+      rest,
+      after: after.slice(rest.length),
+    };
   };
   // The second form is for a greeting that runs on without a comma: "Hi please unsubscribe me".
   for (const said of [words.replace(SALUTATION, ""), words.replace(GREETING, "")]) {
@@ -298,6 +345,7 @@ function aroundWords(m: Said, search: Search): Around | null {
   if (line >= 0)
     return {
       before: lines.slice(0, line).join("\n").replace(SALUTATION, ""),
+      what: lines[line],
       rest: "",
       after: `\n${lines.slice(line + 1).join("\n")}`,
     };
@@ -324,27 +372,131 @@ const NAME_LINE =
 
 // What people say to be polite, or to explain an opt-out. It is part of a no and no message of its own.
 const POLITE =
-  /^\W*(?:(?:but|and|so|aber|mais|pero|ma|maar) )?(?:(?:many |vielen |besten |muchas |hartelijk )?(?:thanks|thank you|thx|dank(?:e|jewel)?|bedankt|merci|gracias|grazie)\b|(?:no|nope|nein|non|nee|hi|hello|hallo|bonjour|hola|ciao|sorry|please|bitte|por favor|per favore|s['’]il vous pla[iî]t|svp|alstublieft)\W*$|(?:good|guten) (?:morning|afternoon|evening|day|tag|morgen|abend)\b|(?!.*\b(?:but|yet|until|now)\b)(?:(?:i|we|this|it|that|your)\b.{0,12})?\b(?:not|never|no|\w{2,4}n['’]?t)\b.{0,20}\b(?:interest(?:ed|ing)?|relevant|need|right (?:person|contact|address)|for (?:me|us)|sign(?:ed)? up|subscribed?|asked?|request(?:ed)?)\b|(?:wir haben |ich habe |es besteht )?kein(?:en|e)? (?:interesse|bedarf)\b|(?:pas|plus) int[ée]ress|(?:je ne suis|nous ne sommes) pas int[ée]ress|no (?:me|nos|estoy|estamos) interes|non (?:mi|ci|sono|siamo) interess|geen interesse)/i;
+  /^\W*(?:(?:but|and|so|aber|mais|pero|ma|maar) )?(?:(?:many |vielen |besten |muchas |hartelijk )?(?:thanks|thank you|thx|dank(?:e|jewel)?|bedankt|merci|gracias|grazie)\b|(?:no|nope|nein|non|nee|hi|hello|hallo|bonjour|hola|ciao|sorry|please|bitte|por favor|per favore|s['’]il vous pla[iî]t|svp|alstublieft|(?:no|nein|non|nee),? (?:thanks|thank you|thx|danke|merci|gracias|grazie|bedankt)(?: (?:very|so) much)?|(?:we(?: are|['’]re)|i(?: am|['’]m)) (?:all set|all good|good|fine|covered))\W*$|(?:good|guten) (?:morning|afternoon|evening|day|tag|morgen|abend)\b|(?!.*\b(?:but|yet|until|now)\b)(?:(?:i|we|this|it|that|your)\b.{0,12})?\b(?:not|never|no|\w{2,4}n['’]?t)\b.{0,20}\b(?:interest(?:ed|ing)?|relevant|need|fit|right (?:person|contact|address)|for (?:me|us)|sign(?:ed)? up|subscribed?|asked?|request(?:ed)?)\b|(?:wir haben |ich habe |es besteht )?kein(?:en|e)? (?:interesse|bedarf)\b|(?:pas|plus) int[ée]ress|(?:je ne suis|nous ne sommes) pas int[ée]ress|no (?:me|nos|estoy|estamos) interes|non (?:mi|ci|sono|siamo) interess|geen interesse)/i;
 
 /** A remark longer than this is no politeness any more. */
 const POLITE_WORDS = 9;
+
+/** More words than this around an opt-out are a message of their own. */
+const FEW_WORDS = 2;
 
 const wordsIn = (text: string) => text.split(/\s+/).filter((w) => /[\p{L}\d]/u.test(w));
 
 // How the sentence of an opt-out goes on: "me FROM your list", "contact us AGAIN". "Unsubscribe RATES are" does not.
 const GOES_ON =
-  /^\w{0,12}\s*(?:$|(?:e-?mail|mail|contact|send|messag|writ|spam)|(?:from|off|out|of|in|on|at|to|with|about|again|an?|another|any|all|further|cold|unsolicited|unwanted|automated|marketing|sales|promotional|such|immediately|now|please|and|or|me|us|my|our|it|this|these|your|the|aus|von|vom|ab|an|per|zu|und|oder|dieser|mehr|weiter\w*|nicht|bitte|sofort|umgehend|mich|uns|de|des|du|par|plus|s'il|svp|por|del|est[eo]s?|sus?|m[áa]s|pi[ùu]|dalla?|van|uit|meer|a\.?u\.?b)\b)/i;
+  /^\w{0,12}\s*(?:$|(?:e-?mail|mail|contact|send|messag|writ|spam)|(?:from|off|out|of|in|on|at|to|with|about|again|an?|another|any|all|further|cold|unsolicited|unwanted|automated|marketing|sales|promotional|such|immediately|now|please|and|or|me|us|my|our|it|this|these|your|the|aus|von|vom|ab|an|per|zu|und|oder|dieser|mehr|weiter\w*|nicht|bitte|ihre[mnrs]?|eure[mr]?|alle[nr]?|sofort|umgehend|mich|uns|de|des|du|par|plus|s'il|svp|por|del|est[eo]s?|sus?|m[áa]s|pi[ùu]|dalla?|vostr[aeio]|votre|vos|van|naar|uit|uw|jullie|meer|a\.?u\.?b)\b)/i;
+
+/** An address or a site, as the words of a message name it. */
+const NAME = `(?:${MAILBOX}|${SITE})`;
+
+const NAMES = new RegExp(NAME, "i");
+const EACH_NAME = new RegExp(NAME, "gi");
+const STARTS_WITH_NAME = new RegExp(`^\\s*${NAME}(?=\\s|$)`, "i");
+
+// "Remove my email ADDRESS from your list": the rest of what they want to be taken off.
+const REST_OF_THEIRS =
+  /^\s*(?:(?:e-?mail|contact|personal|business|company)[ -])?(?:address(?:es)?|details|data|info(?:rmation)?|name|accounts?)(?=\s|$)/i;
+
+/** "Remove our address info@example.com from your list" goes on after the address. */
+const goesOn = (rest: string) =>
+  GOES_ON.test(rest.replace(REST_OF_THEIRS, "").replace(STARTS_WITH_NAME, ""));
 
 // Where the sentence of an opt-out turns to something else: "take me off your list AND CALL ME on Tuesday". "And my
 // colleagues", "and delete my address" or "and confirm" belong to the opt-out.
 const TURNS =
-  /(?<=\s)(?:and|but|und|aber|et|mais|y|pero|ma|maar)\s+(?!(?:please |bitte )?(?:me|us|my|our|all|any|do|don|never|not|no|stop|delete|remove|erase|unsubscribe|take|from|the|this|these|other|your|further|confirm|thank\w*|mich|uns|meine|unsere|alle|keine|l[öo]schen|entfernen|nicht|danke|moi|mes|nos|ne|merci|mis|gracias|non|grazie|niet|geen)\b)/i;
+  /(?<=\s)(?:and|but|und|aber|et|mais|y|pero|ma|maar)\s+(?!(?:please |bitte )?(?:me|us|my|our|all|any|do not|don['’]?t|never|not|no|stop|delete|remove|erase|unsubscribe|take|from|the|this|these|other|your|further|confirm|thank\w*|mich|uns|meine|unsere|alle|keine|l[öo]schen|entfernen|nicht|danke|moi|mes|nos|ne|merci|mis|gracias|non|grazie|niet|geen)\b)/i;
+
+const WEEKDAY = String.raw`(?:mon|tues|wednes|thurs|fri|satur|sun)days?|(?:mon|diens|donners|frei|sams|sonn)tags?|mittwochs?|lundi|mardi|mercredi|jeudi|vendredi|lunes|martes|mi[ée]rcoles|jueves|viernes|(?:lune|marte|mercole|giove|vener)d[ìi]|(?:maan|dins|woens|donder|vrij)dag`;
+const MONTH_NAME = String.raw`(?:jan(?:uar[yi]?|vier)?|enero|gennaio|feb(?:ruar[yi]?)?|f[ée]vrier|febrero|febbraio|m[aä]r(?:ch|z|s|zo)|maart|a[pvb]ril[e]?|ma[iy]|mayo|maggio|mei|jun[ei]?|juin|junio|giugno|jul[yi]?|juillet|julio|luglio|aug(?:ust(?:us)?)?|ao[ûu]t|agosto|sept?(?:ember|embre|iembre)?|settembre|o[ck]t(?:ober|obre|ubre)?|ottobre|nov(?:ember|embre|iembre)?|de[cz](?:ember|embre|iembre)?|d[ée]cembre|dicembre|diciembre)`;
+
+/**
+ * What limits a no: until when, by which way, in which language, or with what exception. "Do not contact me by phone",
+ * "schreiben Sie mir nicht vor Montag". It is obeyed as a no all the same, and a person reads it.
+ */
+const LIMITED = new RegExp(
+  `(?<![\\p{L}\\d-])(?:${[
+    // Until when
+    "week-?ends?|wochenende\\w{0,2}|fin(?:es)? de semana|(?:at|by) night|nachts|abends|in the (?:morning|afternoon|evening)s?",
+    `${WEEKDAY}|(?:in|on|by|from|after|before|until|this|next|im|vor|bis|ab|en|avant|hasta|a|prima di|fino a|voor|tot) ${MONTH_NAME}`,
+    "before|until|till|during|while|for now|at the moment|tomorrow|(?:this|next) (?:week|month|quarter|year|spring|summer|autumn|fall|winter)",
+    "vor (?!allem)|bis|w[äa]hrend|solange|vorerst|zurzeit|momentan|n[äa]chste[nrs]? (?:woche|monat|jahr)|avant|jusqu\\S{0,3}|pendant|pour l['’]instant|antes de|hasta|por ahora|prima d\\S{1,4}|fino a\\S{0,3}|per ora|voorlopig|tot",
+    // By which way, or in which language
+    "(?:by|via|per|over|through|on|par|por|al|mit|[üu]ber|auf) (?:(?:the|my|our|mein|unser)\\w{0,2} )?(?:tele)?(?:phone|mobile|cell|linkedin|whatsapp|sms|text|fax|post|xing|teams|slack|skype|telegram|(?:(?:web|contact|online)[ -]?)?form|(?:kontakt)?formular\\w{0,2}|formulaire|telefon|handy|t[ée]l[ée]phone|tel[ée]fono|cellulare|telefoon)|telefonisch|call(?:s|ing)?",
+    // Of which kind
+    "(?:with|as|mit|als|avec|con) (?:\\w{1,12} )?(?:attach\\w{1,6}|pdfs?|anh[äa]nge?n?|pi[èe]ces? jointes?|allegati|adjuntos)",
+    "(?:in|auf|en|in het) (?:german|english|french|spanish|italian|dutch|deutsch|englisch|franz[öo]sisch|allemand|anglais|fran[çc]ais|alem[áa]n|ingl[ée]s|espa[ñn]ol|tedesco|inglese|italiano|duits|engels|nederlands)",
+    "(?:at|under|unter|on) (?:my|our|the|meiner|unserer|der) (?:old|former|previous|other|private|personal|alten?|fr[üu]heren|privaten)",
+    // With what exception
+    "but|except|only|unless|besides|apart from|aber|nur|au(?:ß|ss)er|sondern|mais|sauf|seulement|pero|salvo|excepto|s[óo]lo|solamente|sino|ma|tranne|soltanto|maar|behalve|alleen",
+  ].join("|")})(?![\\p{L}\\d])`,
+  "iu",
+);
+/** Words that make it a no to every way of writing: "neither by phone nor by email". */
+const EVERY_WAY = /\b(?:e-?mails?|any (?:way|means|channel)|at all)\b/i;
+const CHANNEL =
+  /(?:phone|mobile|cell|linkedin|whatsapp|sms|text|fax|post|xing|teams|slack|skype|telegram|telefon|handy|t[ée]l[ée]phone|tel[ée]fono|cellulare|telefoon|telefonisch|call(?:s|ing)?)\b/i;
+
+/** The verbs that take somebody off something. What they are taken off tells a no from a wish about something else. */
+const TAKE_OFF =
+  /(?<!\p{L})(?:remove|delete|erase|take|unsubscribe|opt|entfernen|l[öo]schen|streichen|nehmen|tragen|melden|retire[rz]|supprime[rz]|d[ée]sabonn\w*|d[ée]sinscri\w*|(?:elimin|borr|quit|retir|cancell|rimuov)\p{L}*|baja|verwijder\w*|schrijf|uitschrijven)(?!\p{L})/iu;
+const FROM_WHAT =
+  /\s(?:off|from|out of|aus|von|vom|du|des|del?|dal|dalla|dai|uit|van)\s+(\S[^]{0,200})$/i;
+/** What people are written to from: lists and files, and the emails themselves. */
+const LISTED_IN =
+  /lists?\b|mailing|data ?base|e-?mails?\b|\bmails?\b|messages?\b|distribution|records?\b|\bcrm\b|systems?\b|newsletter|campaign|sequence|outreach|communication|correspondence|contacts?\b|\bfiles?\b|\bdata\b|register|registry|directory|marketing|\bspam|\bjunk\b|advert|\bsales\b|thread\b|conversation|service\b|platform|software|updates?\b|offers?\b|promotion|subscription|programs?\b|address ?book|\bstuff\b|nonsense|\bads?\b|verteiler|liste|datenbank|system|kontakt|kartei|bestand|datei|daten|unterlagen|adress|werbung|verzeichnis|speicher|\bbases?\b|fichier|diffusion|envois?\b|registre|courriel|publicit|lista|datos|correos?\b|bolet[ií]n|registro|sistema|env[ií]os|publicidad|\bbaja\b|elenco|archivi|contatti|indirizz|rubrica|lijst|bestand|nieuwsbrief|systeem|gegevens|adres|@|\.[a-z]{2,24}\b|^\W*(?:this|these|that|it|them|all|here|you|there|everything)\W*$/i;
+/** What may be said about how it is to be done: "from your list immediately, please". */
+const HOW =
+  /\b(?:please|pls|kindly|now|asap|immediately|at once|right (?:away|now)|straight away|as soon as possible|today|thanks?|thank you|again|any ?more|in (?:the )?future|permanently|completely|entirely|altogether|ever|forever|for good|bitte|sofort|umgehend|danke|merci|svp|gracias|grazie|graag|aub)\b/gi;
+/** What of theirs is erased with an opt-out, where the opt-out itself stops at "my": "löschen Sie meine ...". */
+const OF_THEIRS =
+  /^\W*(?:(?:e-?mail|mail|kontakt|firmen|pers[öo]nlichen?|gesamten?|s[äa]mtlichen?)[ -]?)*(?:adressen?|daten|angaben|kontakte?|eintr[äa]ge?|namen?|firma|infos?|informationen|profil|konto|adresse|e-?mail|mail|noms?|contacts?|coordonn[ée]es|donn[ée]es|soci[ée]t[ée]|entreprise|compte)\b|^\W*\S{1,64}@/i;
+const NOT_THE_LATEST =
+  /\b(?:my|our|mein\w{0,2}|unser\w{0,2})\s(?:[\w-]{1,20}\s){0,2}(?:old|former|previous|last|earlier|other|second|wrong|duplicate|alten?|letzten?|fr[üu]heren?|falschen?|zweiten?)\b/i;
+
+// Few words that ask for something else: "Stop. Call me.", "Don't email me, call me.", "Remove me, add Anna."
+const ASKS_ELSE = new RegExp(
+  String.raw`(?<!\p{L})(?:call|ring|phone|text|use|try|ask|add|write|talk|speak|meet|instead|send|(?:an)?rufen?|ruf|passt|schreiben|fragen|nehmen|appele[rz]|[ée]crive[rz]|ll[áa]m\p{L}*|escr[ií]b\p{L}*|chiam\p{L}*|scriv\p{L}*|bel|bellen|${WEEKDAY})(?!\p{L})|@|\d{5}`,
+  "iu",
+);
+const REFUSES =
+  /n['’]t(?!\p{L})|(?<!\p{L})(?:not|never|no|stop|nicht|kein\w*|pas|plus|non|niet|geen)(?!\p{L})/iu;
+const asksElse = (said: string) => ASKS_ELSE.test(said) && !REFUSES.test(said);
+
+/** What leads into an opt-out: the "but" of "thanks, but please do not write again" is no exception. */
+const LEADS_IN = /^\W*(?:(?:so|and|but|und|aber|et|mais|y|pero|ma|en|maar)\s)?/i;
+
+/**
+ * Whether the sentence of an opt-out says more than a no, although it begins like one: a limit, an exception, or
+ * something that is no list of ours. "Do not contact me by phone", "remove us from the January slot", "löschen Sie uns
+ * nicht aus der Planung".
+ */
+function sentenceSaysMore(what: string, rest: string): boolean {
+  const own = `${what}${rest}`.replace(/\s+/g, " ").replace(LEADS_IN, "");
+  const limit = LIMITED.exec(own)?.[0];
+  if (limit && !(CHANNEL.test(limit) && EVERY_WAY.test(rest))) return true;
+  const verb = TAKE_OFF.exec(own);
+  if (!verb) return false;
+  const [clause, ...others] = own
+    .slice(verb.index)
+    .split(/\s(?:and|or|as|so|because|since|und|oder|et|y|en|e)\s/i);
+  if (/(?<!\p{L})(?:not|nicht)(?!\p{L})/iu.test(clause)) return true;
+  // "Remove tom@example.com and add Anna."
+  if (others.some((said) => asksElse(said.replace(ADDRESS, "")))) return true;
+  if (/(?:meine|unsere|mon|mes|notre|nos)$/i.test(what) && !OF_THEIRS.test(rest)) return true;
+  const source = FROM_WHAT.exec(clause)?.[1].replace(HOW, " ") ?? "";
+  if (/[\p{L}\d]/u.test(source)) return !LISTED_IN.test(source);
+  // "Take me off mute" has nothing between.
+  if (/ off$/i.test(what) && /[\p{L}\d]/u.test(rest.split(TURNS)[0].replace(HOW, " ")))
+    return !LISTED_IN.test(rest);
+  return NOT_THE_LATEST.test(clause);
+}
 
 /**
  * What a person said besides opting out, in words: without what goes with an opt-out, such as the rest of its sentence,
- * thanks, a signature, or that they are not interested.
+ * thanks, a signature, or that they are not interested. Few words that say something else count for more than there
+ * are, so that a person reads them.
  */
-function saidMore({ before, rest, after }: Around): number {
+function saidMore({ before, what, rest, after }: Around): number {
   // Both end a message only when they come after the opt-out.
   const signed = Math.min(
     CLOSING.exec(after)?.index ?? Infinity,
@@ -355,9 +507,11 @@ function saidMore({ before, rest, after }: Around): number {
     .map((said) => ({ said, words: wordsIn(said) }))
     .filter(({ said, words }) => !(words.length <= POLITE_WORDS && POLITE.test(said)));
   const turn = TURNS.exec(rest);
-  const said = turn && GOES_ON.test(rest) ? rest.slice(turn.index) : rest;
-  const own = wordsIn(said).length > 2 && (turn || !GOES_ON.test(rest)) ? wordsIn(said).length : 0;
-  return others.reduce((n, { words }) => n + words.length, own);
+  const said = turn && goesOn(rest) ? rest.slice(turn.index) : rest;
+  const own = wordsIn(said).length > 2 && (turn || !goesOn(rest)) ? wordsIn(said).length : 0;
+  const count = others.reduce((n, { words }) => n + words.length, own);
+  const other = sentenceSaysMore(what, rest) || others.some((o) => asksElse(o.said));
+  return other ? Math.max(count, FEW_WORDS + 1) : count;
 }
 
 /**
@@ -372,13 +526,66 @@ export function onlyOptsOut(m: Said): boolean {
   return ONLY_STOP.test(subject.slice(0, 120)) || SUBJECT_TOKEN.test(subject) || !saidMore(around);
 }
 
+/** "We are example.com", "you wrote to info@example.com": whom somebody who opts out writes for. */
+const WRITES_FOR = new RegExp(
+  `(?<!\\p{L})(?:${[
+    `(?:i|we|this|it)(?:['’](?:m|re)| am| are| is) (?:[^\\s.!?@]{1,30} ){0,4}?(?:(?:from|at|of) )?`,
+    "(?:i|we) (?:work|write) (?:at|for|from) ",
+    "(?:i|we) (?:also )?(?:got|get|receive|received|read) (?:[^\\s.!?@]{1,30} ){0,5}?(?:at |on |under )?",
+    "you (?:wrote|write|sent|send|e-?mailed|have|keep) (?:[^\\s.!?@]{1,30} ){0,5}?(?:to |at )?",
+    "your (?:e-?mails?|messages?) (?:to|at) ",
+    "(?:my|our) (?:[^\\s.!?@]{1,30} ){0,2}?(?:e-?mail|address|mailbox|domain|company|site|website)(?: is)?:? ",
+    "(?:ich bin|wir sind|hier (?:ist|schreibt)|sie haben an) (?:[^\\s.!?@]{1,30} ){0,4}?(?:(?:von|bei|der) )?",
+    "(?:je suis|nous sommes|ici|soy|somos|sono|siamo|ik ben|wij zijn) (?:[^\\s.!?@]{1,30} ){0,4}?(?:(?:de|chez|di|van) )?",
+  ].join("|")})${NAME}`,
+  "iu",
+);
+/** Words that speak of a customer and not of oneself: "we are trusted by example.com". */
+const REFERENCE =
+  /\b(?:by|like|with|trusted|used|clients?|customers?|helped|von|wie|kunden?|par|comme|por|como|da|come|door|zoals)\b/i;
+
+/** The same between an opt-out and a name in one sentence: what is asked for there is not about them. */
+const AS_THEY_DO =
+  /\b(?:like|as|says?|said|used|trusted|clients?|customers?|wie|kunden?|comme|clientes?|como|clienti|come|zoals|klanten)\b/i;
+
+/**
+ * Whether an opt-out speaks for whoever its words name: it says "remove info@example.com" or "unsubscribe us, we are
+ * example.com", or says nothing but the no, so that the name stands in a signature. "Stop writing emails by hand!
+ * Teams like example.com use our tool" begins like an opt-out and names somebody too, and is an advertisement.
+ */
+export function speaksForNamed(m: RawMail): boolean {
+  const around = aroundOptOut(m);
+  if (around === null) return false;
+  const names = (text: string) => NAMES.test(text);
+  if (names(around.what)) return true;
+  // "Remove our address info@example.com from your list", "no more mail to info@example.com". Not "opt out of paper
+  // invoices like example.com", nor "no more messages from angry customers, says example.com".
+  const asTheyDo = (text: string) => names(text) && AS_THEY_DO.test(text.split(NAMES)[0]);
+  if (names(around.rest)) return goesOn(around.rest) && !asTheyDo(around.rest);
+  if ([around.before, around.after].some((text) => text.split(/[.!?\n]\s/).some(asTheyDo)))
+    return false;
+  // Of the other sentences, those that only say who writes, or whom to take off, are part of the no.
+  const other = (text: string) =>
+    text
+      .split(/(?<=[.!?])\s|\n/)
+      .filter(
+        (said) =>
+          wordsIn(said.replace(EACH_NAME, "")).length > 0 &&
+          (!WRITES_FOR.test(said) || REFERENCE.test(said) || names(said.replace(WRITES_FOR, ""))),
+      )
+      .join("\n");
+  return (
+    saidMore({ ...around, before: other(around.before), after: other(around.after) }) <= FEW_WORDS
+  );
+}
+
 /** The addresses and the domains a person names, without those they quote: whom they mean, when they write from another. */
 export function namedIn(m: Said): { addresses: string[]; domains: string[] } {
   const text = `${subjectOf(m)}\n${ownWords(m)}`.toLowerCase();
   const addresses = Array.from(text.matchAll(ADDRESS), ([a]) => a);
-  const sites = Array.from(text.replace(ADDRESS, " ").matchAll(DOMAIN), ([d]) =>
-    d.replace(/^www\./, ""),
-  );
+  // "All addresses ending in @example.com" names the domain.
+  const rest = text.replace(ADDRESS, " ").replace(/(?<![\w.+-])@/g, " ");
+  const sites = Array.from(rest.matchAll(DOMAIN), ([d]) => d.replace(/^www\./, ""));
   return {
     addresses: [...new Set(addresses)].slice(0, 5),
     domains: [...new Set([...addresses.map((a) => a.split("@")[1]), ...sites])].slice(0, 20),
@@ -395,9 +602,6 @@ const DATA_REQUEST =
 // With an opt-out these words are reason enough for a person to look; alone they may be a customer's question.
 const COMPLAINT =
   /\b(?:gdpr|dsgvo|ds-gvo|rgpd|ccpa|pecr|personal data|data protection|privacy|complain(?:t|ts|ing)?|report(?:ing)? (?:you|this)|lawyer|solicitor|attorney|legal|lawsuit|illegal|unlawful|spam(?:m(?:er|ing))?|regulator|authority|ombudsman|ico|cnil|datenschutz|beschwer(?:de|en)|anwalt|abmahnung|rechtswidrig|plainte|avocat|ill[ée]gal|queja|denuncia|abogado|ilegal|reclamo|avvocato|garante|klacht|advocaat)\b/i;
-
-/** More words than this around an opt-out are a message of their own. */
-const FEW_WORDS = 2;
 
 /**
  * Why a person must read a message, whatever else is done with it:
@@ -418,12 +622,12 @@ export function needsPerson(m: RawMail): "data" | "more" | null {
 
 // Words that may mean "leave us alone", in more forms than the opt-outs above, which are obeyed at once.
 const MAYBE_STOP =
-  /(?<![\w-])(?:unsubscribe|opt(?:ing)?[ -]?out|remove (?:me|us|my|our)|take (?:me|us) off|(?:remove|delete|erase|take)\b[^.!?\n]{0,60}\b(?:from|off) (?:your|the|this|all|any)\b[^.!?\n]{0,20}\b(?:lists?|mailings?|database|records|crm)|delist|desist|(?:do not|don['’]?t|never|stop) (?:contact|e-?mail|writ|send|spam|bother)\w*|leave (?:me|us) alone|no (?:more|further) (?:e-?mails?|messages?)|not interested|no interest|abmelden|abbestellen|austragen|verteiler|kein interesse|keine werbung|keine weiteren (?:e-?mails?|mails?|nachrichten)|nicht (?:mehr |weiter )?(?:anschreiben|kontaktieren)|unterlassen sie|d[ée]sinscri\w*|d[ée]sabonn\w*|pas int[ée]ress\w*|ne (?:souhait|veu|d[ée]sir)\w* (?:plus|pas) (?:recevoir|[êe]tre)|ne (?:plus|pas) (?:me |nous |m['’])?(?:recevoir|envoyer|[ée]crire|contacter|recontacter)|arr[êe]te[rz] de|de baja|la baja|no (?:me|nos) contact\w*|no (?:quiero|queremos|deseo|deseamos) (?:recibir|m[áa]s)|dej(?:en|e|ad) de (?:escrib|envi|contact|mand)\w*|cancellar?(?:mi|ci)|disiscriv\w*|non (?:voglio|vogliamo|desidero|desideriamo|scrive\w*)|uitschrijven|afmelden|geen interesse|geen (?:e-?mails?|mails?) meer)/i;
+  /(?<![\w-])(?:unsubscribe|opt(?:ing)?[ -]?out|remove (?:me|us|my|our)|take (?:me|us) off|(?:remove|delete|erase|take)\b[^.!?\n]{0,60}\b(?:from|off) (?:your|the|this|all|any)\b[^.!?\n]{0,20}\b(?:lists?|mailings?|database|records|crm)|delist|desist|(?:do not|don['’]?t|never|stop) (?:(?:all|any|these|those|your|the|further) ){0,2}(?:contact|e-?mail|mail|messag|newsletter|writ|send|spam|bother)\w*|leave (?:me|us) alone|no (?:more|further) (?:e-?mails?|messages?)|not interested|no interest|abmelden|abbestellen|austragen|verteiler|kein interesse|keine werbung|keine weiteren (?:e-?mails?|mails?|nachrichten)|nicht (?:mehr |weiter )?(?:anschreiben|kontaktieren)|unterlassen sie|d[ée]sinscri\w*|d[ée]sabonn\w*|pas int[ée]ress\w*|ne (?:souhait|veu|d[ée]sir)\w* (?:plus|pas) (?:recevoir|[êe]tre)|ne (?:plus|pas) (?:me |nous |m['’])?(?:recevoir|envoyer|[ée]crire|contacter|recontacter)|arr[êe]te[rz] de|de baja|la baja|no (?:me|nos) contact\w*|no (?:quiero|queremos|deseo|deseamos) (?:recibir|m[áa]s)|dej(?:en|e|ad) de (?:escrib|envi|contact|mand)\w*|cancellar?(?:mi|ci)|disiscriv\w*|non (?:voglio|vogliamo|desidero|desideriamo|scrive\w*)|uitschrijven|afmelden|geen interesse|geen (?:e-?mails?|mails?) meer)/i;
 
 // More of the same. In an automatic answer these say too little, and from somebody we know the inbox agent reads them:
 // here nobody else would.
 const STRANGER_STOP =
-  /(?<![\w-])(?:(?:do not|don['’]?t|no longer) (?:want|wish|need|like)\b[^.!?\n]{0,40}\b(?:e-?mails?|mails?|messages?|mailings?|newsletters?|contacted|hear)\b|asked (?:you )?(?:\w+ )?to (?:stop|remove|delete|unsubscribe)|(?:please |now )?stop (?:this|it)\b|you keep (?:on )?(?:e-?mail|writ|send|contact|spam)\w*|still (?:get|receiv)\w* (?:your|these|this|e-?mails|mails)|exclude (?:me|us|my|our)\b|enough (?:e-?mails|mails|spam)|keine (?:e-?mails?|mails?|nachrichten)\b[^.!?\n]{0,30}\b(?:mehr|von ihnen|bekommen|erhalten)\b|h[öo]ren sie (?:bitte )?(?:damit )?auf|ne (?:m['’] ?|me |nous )(?:[ée]cri|envo|contact|sollicit)\w* (?:plus|pas)|stop aux? (?:e-?mails?|mails?)|enleve[rz][ -](?:moi|nous)|(?:qu[ií]t|b[óo]rr|s[áa]qu|elim[ií]n|ret[ií]r)\w{0,3}(?:me|nos) de|no (?:me|nos) (?:env[ií]|mand|escrib)\w*|(?:togli|rimuov|cancell|elimin)\w{0,4}(?:mi|ci) d[ai]|non (?:mand|invi|scriv|contatt)\w{1,4}(?:mi|ci)\b|haal (?:mij|me|ons) (?:van|uit)|stop met (?:mailen|e-?mailen|schrijven))/i;
+  /(?<![\w-])(?:(?:do not|don['’]?t|no longer) (?:want|wish|need|like)\b[^.!?\n]{0,40}\b(?:e-?mails?|mails?|messages?|mailings?|newsletters?|contacted|hear)\b|(?:nobody|no one|none of us) [^.!?\n]{0,40}\b(?:wants?|needs?|asked for) [^.!?\n]{0,20}\b(?:e-?mails?|mails?|messages?|newsletters?)\b|asked (?:you )?(?:\w+ )?to (?:stop|remove|delete|unsubscribe)|(?:please |now )?stop (?:this|it)\b|you keep (?:on )?(?:e-?mail|writ|send|contact|spam)\w*|still (?:get|receiv)\w* (?:your|these|this|e-?mails|mails)|exclude (?:me|us|my|our)\b|enough (?:e-?mails|mails|spam)|(?:refrain|abstain) from\b|cease\b[^.!?\n]{0,30}\b(?:contact|communicat|correspond|e-?mail|writ|send)\w*|to be (?:removed|unsubscribed|deleted|taken off|excluded)\b|(?:should|must|may) not (?:be (?:contacted|e-?mailed)|(?:get|receive)\b[^.!?\n]{0,30}\b(?:e-?mails?|mails?|messages?)\b)|get (?:me|us) off|lose (?:my|our|this) (?:e-?mail|address|number|contact|details)|don['’]?t do (?:this|that|it) (?:again|any ?more)|(?:are|is) (?:unwanted|not wanted|not welcome)|(?:remove|delete|unsubscribe) (?:pls|plz|please|this address)\b|remove from (?:the |your |this )?(?:mailing )?list|keine (?:weiteren |weitere )?(?:angebote|kontaktaufnahmen?|zusendungen|anfragen)\b|widersprech\w*|widerspruch|in ruhe\b|(?:adresse|mich|uns)\b[^.!?\n]{0,60}\b(?:l[öo]schen|streichen|entfernen|austragen)\b(?=\W*$)|stop pub\b|pas de (?:pub|publicit[ée])\b|(?:cessez|cesser) de|keine (?:e-?mails?|mails?|nachrichten)\b[^.!?\n]{0,30}\b(?:mehr|von ihnen|bekommen|erhalten)\b|h[öo]ren sie (?:bitte )?(?:damit )?auf|ne (?:m['’] ?|me |nous )(?:[ée]cri|envo|contact|sollicit)\w* (?:plus|pas)|stop aux? (?:e-?mails?|mails?)|enleve[rz][ -](?:moi|nous)|(?:qu[ií]t|b[óo]rr|s[áa]qu|elim[ií]n|ret[ií]r)\w{0,3}(?:me|nos) de|no (?:me|nos) (?:env[ií]|mand|escrib)\w*|(?:togli|rimuov|cancell|elimin)\w{0,4}(?:mi|ci) d[ai]|non (?:mand|invi|scriv|contatt)\w{1,4}(?:mi|ci)\b|basta (?:con |alle |le )?(?:e-?mail|mail|messagg|pubblicit)\w*|smett\w* di|(?:mio|nostro) indirizzo (?:dal|dalla|dai)\b|niet meer (?:benader|mail|schrijv|contact|aanschrijv|lastigvall)\w*|laat (?:mij|me|ons) met rust|haal (?:mij|me|ons) (?:van|uit)|stop met (?:mailen|e-?mailen|schrijven))/i;
 
 // Words that say nobody reads the address any more.
 const GONE =
@@ -441,12 +645,44 @@ const EXPLAINS =
  */
 export const mayOptOut = (m: RawMail): boolean =>
   !isBulk(m) &&
-  (`${subjectOf(m)}\n${ownWords(m)}`.match(/[^.!?\n]+[.!?]*/g) ?? []).some(
-    (said) =>
-      (MAYBE_STOP.test(said) || STRANGER_STOP.test(said)) &&
-      !CONDITION.test(said) &&
-      !EXPLAINS.test(said),
+  // The dot in an address ends no sentence.
+  sentences(unnamed(`${subjectOf(m)}\n${ownWords(m)}`)).some(
+    (said) => (MAYBE_STOP.test(said) || STRANGER_STOP.test(said)) && !explains(said),
   );
+
+/** The text with something without a dot in place of every address and site in it. */
+const unnamed = (text: string) => text.replace(ADDRESS, "their@address").replace(DOMAIN, "website");
+
+const sentences = (text: string): string[] => text.match(/[^.!?\n]+[.!?]*/g) ?? [];
+
+const explains = (said: string) => CONDITION.test(said) || EXPLAINS.test(said);
+
+// Next to the address we wrote to, a single word of refusal is enough for a person to look. The first are about being
+// written to or listed; the others only refuse something, and count in the sentence of the address alone.
+const REMOVAL = String.raw`unsubscri|remov|delet|eras(?:e|ing)|opt(?:ed|ing)?[ -]?out|take (?:it|this|that|them|me|us) off|stop|cease|desist|refrain|exclud|unwanted|unsolicited|no (?:more|longer|further)|not (?:interested|wanted)|block|spam|abmeld|abbestell|austrag|l[öo]sch|entfern|streich|nicht (?:mehr|weiter|l[äa]nger)|widerspr|unterlass|verbiet|untersag|aufh[öo]r|verteiler|retir(?:e[rz]|é|en|ar)|supprim|efface|enl[eè]ve|d[ée]sinscri|d[ée]sabonn|ne (?:plus|pas)|ne \w{1,12} (?:plus|pas)|n['’][ée]crivez|n['’]envoyez|arr[êe]te|elimin|borr[ae]|quit(?:en|ar)|baja|no (?:escrib|env[ií]|contact|mand|quier|dese)|dej(?:en|ad?) de|rimuov|cancell|disiscri|non (?:scriv|invi|mand|contatt|vuol|vogl|desider)|smett|verwijder|uitschrijv|afmeld|niet meer|haal(?!\p{L})|halen(?!\p{L})|schrap`;
+const REMOVES = new RegExp(String.raw`(?<!\p{L})(?:${REMOVAL})`, "iu");
+const REFUSAL = new RegExp(
+  String.raw`(?<!\p{L})(?:${REMOVAL}|do not|don['’]?t|never|kein|geen|quite (?:a )?that@address)`,
+  "iu",
+);
+
+/**
+ * Whether a message may refuse email to one of these addresses, given in lower case: in the sentence that holds it, or
+ * right before or after it. "This is my old address. Please remove it."
+ */
+export function refusesFor(m: RawMail, addresses: string[]): boolean {
+  if (isBulk(m) || !addresses.length) return false;
+  let words = `${subjectOf(m)}\n${ownWords(m)}`.toLowerCase();
+  for (const address of addresses) words = words.replaceAll(address, "that@address");
+  // A line that goes on in small letters is the same sentence, broken by a mail program.
+  const said = sentences(unnamed(words).replace(/\n(?=[\p{Ll}"'<([])/gu, " "));
+  const named = said.map((one) => one.includes("that@address"));
+  return said.some(
+    (one, i) =>
+      !explains(one) &&
+      (named[i] ? REFUSAL.test(one) : (named[i - 1] || named[i + 1]) && REMOVES.test(one)),
+  );
+}
 
 // What automatic answers are for: to say that someone is away, or that a message has arrived.
 const PLAIN_AUTO =
@@ -548,7 +784,10 @@ export function bounceDetails(m: RawMail): {
     : /does not exist|user unknown|no such user|address not found|unknown recipient|invalid recipient|account (?:is )?disabled|\b55\d\b/i.test(
         text,
       );
-  const said = (text.replace(/\r/g, "").match(SERVER_SAID) ?? []).join("\n");
+  // Unfolded, so that words are found that a line break stands between.
+  const said = (text.replace(/\r/g, "").match(SERVER_SAID) ?? [])
+    .map((field) => field.replace(/\n[ \t]+/g, " "))
+    .join("\n");
   const notice = text.slice(0, 4000);
   const cause = causeOfRefusal(
     DIAGNOSTIC.test(said) ? said : `${said}\n${notice.slice(0, COPY_BELOW.exec(notice)?.index)}`,
@@ -625,7 +864,7 @@ const DATES: { form: RegExp; read: (g: (string | undefined)[]) => Reading[] }[] 
 
 // The words that stand before the last day of an absence, or the first day back.
 const UNTIL =
-  /(?:\b(?:until|till|til|through|thru|to|back|return\w{0,5}|resum\w{0,5}|available (?:again )?(?:from|on)|bis|zuruck|wieder|ab|jusqu\w{0,3}|au|retour|revien\w{0,4}|rentr\w{0,4}|hasta|al|vuel\w{0,4}|regres\w{0,4}|fino|rientr\w{0,4}|torn\w{0,4}|tot|terug|weer)\b[^\n!?]{0,40}|[-\u2013] ?)$/;
+  /(?:\b(?:until|till|til|through|thru|to|back|return\w{0,5}|re-?open\w{0,3}|resum\w{0,5}|available (?:again )?(?:from|on)|bis|zuruck|wieder|ab|jusqu\w{0,3}|au|retour|revien\w{0,4}|rentr\w{0,4}|hasta|al|vuel\w{0,4}|regres\w{0,4}|fino|rientr\w{0,4}|torn\w{0,4}|tot|terug|weer)\b[^\n!?]{0,40}|[-\u2013] ?)$/;
 
 /** The first moment of a day as it was written, or null when there is no such day or it has passed. */
 function dayAhead([year, month, day]: Reading, from: Date): number | null {

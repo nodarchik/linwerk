@@ -28,7 +28,7 @@ const MEANING: Record<AgentId, { review: string; auto: string }> = {
   },
   outreach: {
     review: "Every email waits for a person.",
-    auto: "Emails that pass the guards are sent without a person reading them. For countries whose rules ask for a person, which is most of Europe, they still wait.",
+    auto: "Emails that pass the checks are sent without a person reading them. For countries whose rules ask for a person, which is most of Europe, they still wait.",
   },
   inbox: {
     review: "Every answer it writes waits for a person.",
@@ -47,11 +47,11 @@ const MEANING: Record<AgentId, { review: string; auto: string }> = {
 
 const RISKS: Partial<Record<AgentId, string>> = {
   outreach:
-    "Emails to prospects that pass the guards will be sent in Linwerk's name without a person reading them. You see them only after they have left.",
+    "Emails to prospects that pass the checks will be sent in Linwerk's name without a person reading them. You see them only after they have left.",
   inbox:
     "Answers to questions and to “not now” will be sent in Linwerk's name without a person reading them. You see them only after they have left.",
   marketing:
-    "Articles that pass the guards will appear on the public website without a person reading them.",
+    "Articles that pass the checks will appear on the public website without a person reading them.",
 };
 
 /** claude-opus-5-6 is "Claude Opus 5.6". */
@@ -212,7 +212,7 @@ function AgentPanel({
             defaultValue={now.autonomy}
             options={[
               { value: "review", label: "Review: a person decides" },
-              { value: "auto", label: "Auto: goes when the guards pass" },
+              { value: "auto", label: "Auto: goes when the checks pass" },
             ]}
             hint={
               <>

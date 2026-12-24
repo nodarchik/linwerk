@@ -610,6 +610,15 @@ export function resetRehearsal(sequenceDays: number[]): Promise<RehearsalReset |
        returning k.id`,
       [people.map((e) => e.contact_id), sequenceDays],
     );
+    // "Contacted" is said of a company once an email has left. What a person has made of it since stays.
+    await client.query(
+      `update growth.companies c set stage = 'qualified', updated_at = now()
+       where c.stage = 'contacted' and c.id in (select company_id from growth.emails where id = any($1))
+         and not exists (
+           select 1 from growth.emails e where e.company_id = c.id and e.direction = 'out'
+             and e.sent_at is not null and coalesce(e.transport, 'smtp') <> 'dry_run')`,
+      [rehearsed.map((e) => e.id)],
+    );
     const { rowCount: followUps } = await client.query(
       `update growth.emails e set status = 'cancelled', updated_at = now(),
          reject_reason = 'It follows an email that was only rehearsed'
@@ -694,6 +703,18 @@ export function firstLeft(contactId: number) {
   );
 }
 
+/** The mailbox that the first message of each of these people's sequences left from, as firstLeft names it. */
+export async function firstMailboxes(contactIds: number[]): Promise<Map<number, string>> {
+  const rows = await q<{ contact_id: number; from_addr: string }>(
+    `select distinct on (contact_id) contact_id, from_addr from growth.emails
+     where contact_id = any($1) and direction = 'out' and kind = 'sequence'
+       and status in ('sent', 'bounced', 'failed') and sent_at is not null
+     order by contact_id, sent_at, id`,
+    [contactIds],
+  );
+  return new Map(rows.map((r) => [r.contact_id, r.from_addr]));
+}
+
 /** Whether another email of the same step has left, or may have. */
 export async function stepHasLeft(email: Pick<Email, "id" | "contact_id" | "step">) {
   const row = await one(
@@ -733,28 +754,39 @@ export interface InboundInput {
   received_at: Date;
 }
 
-/** Stores a received message once: a second delivery of the same Message-ID returns null. */
+/**
+ * Stores a received message once: a second delivery of the same Message-ID returns null. A person who was erased in the
+ * meantime is not named with it: it is kept like a message from somebody at the company who is not on record.
+ */
 export function saveInbound(m: InboundInput): Promise<Email | null> {
-  return one<Email>(
-    `insert into growth.emails
+  return tx(async (client) => {
+    // The person's row is the lock, as for createOutbound: an erasure is either over or finds the message.
+    const { rows: known } = await client.query<{ purged_at: Date | null }>(
+      `select purged_at from growth.contacts where id = $1 for update`,
+      [m.contact_id],
+    );
+    const { rows } = await client.query<Email>(
+      `insert into growth.emails
        (contact_id, company_id, direction, kind, subject, body_text, from_addr, to_addr, status, message_id,
         in_reply_to, classification, received_at)
      values ($1, $2, 'in', $3, $4, $5, $6, $7, 'received', $8, $9, $10, $11)
      on conflict (message_id) where message_id is not null do nothing returning *`,
-    [
-      m.contact_id,
-      m.company_id,
-      m.kind,
-      m.subject.slice(0, 500),
-      m.body_text.slice(0, 20_000),
-      m.from_addr,
-      m.to_addr,
-      m.message_id,
-      m.in_reply_to,
-      m.classification,
-      m.received_at,
-    ],
-  );
+      [
+        known.length && !known[0].purged_at ? m.contact_id : null,
+        m.company_id,
+        m.kind,
+        m.subject.slice(0, 500),
+        m.body_text.slice(0, 20_000),
+        m.from_addr,
+        m.to_addr,
+        m.message_id,
+        m.in_reply_to,
+        m.classification,
+        m.received_at,
+      ],
+    );
+    return rows[0] ?? null;
+  });
 }
 
 /**

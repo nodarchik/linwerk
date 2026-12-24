@@ -27,6 +27,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { IDLE, type ActionState, type PanelAction } from "@/lib/admin/action-state";
+import { focusIsLost } from "@/lib/admin/focus";
+import { readingTime } from "@/lib/admin/format";
 import { refusalWatch } from "@/lib/admin/refusal";
 import { cn } from "@/lib/utils";
 
@@ -69,7 +71,9 @@ export function ActionForm({
 }) {
   const form = useRef<HTMLFormElement>(null);
   const [pressed, setPressed] = useState("");
-  const [watch] = useState(() => refusalWatch((text) => toast.error(text)));
+  const [watch] = useState(() =>
+    refusalWatch((text) => toast.error(text, { duration: readingTime(text) })),
+  );
   useEffect(() => {
     watch.shown();
     return watch.gone;
@@ -90,7 +94,7 @@ export function ActionForm({
       }
       // Here and not in an effect: the row this form is in may be gone from the refreshed page.
       if (next.status === "ok") {
-        toast.success(next.message);
+        toast.success(next.message, { duration: readingTime(next.message) });
         if (resetOnSuccess) form.current?.reset();
         onSuccess?.();
       }
@@ -104,6 +108,15 @@ export function ActionForm({
     IDLE,
   );
 
+  // The pressed button cannot keep the focus while it waits. A field that was refused gets it, otherwise the button.
+  const button = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (pending || !button.current) return;
+    const back = form.current?.querySelector<HTMLElement>("[aria-invalid=true]") ?? button.current;
+    button.current = null;
+    if (focusIsLost(back)) back.focus();
+  }, [pending, state]);
+
   // Submitted by hand, because React empties a form after its action, also when the action refused.
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -111,6 +124,7 @@ export function ActionForm({
     const { submitter } = event.nativeEvent as SubmitEvent;
     const data = new FormData(event.currentTarget, submitter);
     setPressed(submitter instanceof HTMLButtonElement ? submitter.value : "");
+    button.current = submitter ?? event.currentTarget.querySelector("button[type=submit]");
     startTransition(() => dispatch(data));
   }
 

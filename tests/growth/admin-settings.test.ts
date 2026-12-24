@@ -184,6 +184,25 @@ test("going live is refused for each thing that is missing, and then accepted", 
   await refused(/Choose one/, forms.sendingMode, { mode: "everything" });
 });
 
+test("a confirmation is a phrase, or sentences when something followed, and the feed names things", async () => {
+  const { forms, db } = await load();
+  const { offers } = DEFAULT_SETTINGS.facts;
+  const offer = { key: offers[0].key, name: offers[0].name, pitch: offers[0].pitch };
+  const done = await send(forms.offer, { ...offer, seen: forms.itemVersion(offers[0]) });
+  assert.equal(done.message, "Offer saved");
+  const [segment] = DEFAULT_SETTINGS.segments;
+  await accepted(forms.segmentSwitch, { key: segment.key, enabled: "off" });
+  const [pillar] = DEFAULT_SETTINGS.marketing.pillars;
+  await accepted(forms.removePillar, { key: pillar.key });
+  const feed = await db.q<{ summary: string }>(
+    "select summary from growth.events order by id desc",
+  );
+  assert.deepEqual(
+    feed.slice(0, 2).map((e) => e.summary),
+    [`Content pillar "${pillar.name}" was removed`, `Segment "${segment.name}" switched off`],
+  );
+});
+
 test("budget and time zone", async () => {
   const { forms } = await load();
   const seen = forms.versionOf("budget", await settings());
@@ -906,7 +925,7 @@ test("the description of the company, the words and stack, and the booking link"
     forbiddenTerms: "bargain\r\n\r\nninja",
     stack: "Go",
   });
-  assert.match(words.message, /^Saved\. 1 waiting email/);
+  assert.match(words.message, /^Words and stack saved\. 1 waiting email/);
   assert.deepEqual((await settings()).facts.forbiddenTerms, ["bargain", "ninja"]);
   assert.deepEqual((await settings()).facts.stack, ["Go"]);
   assert.equal((await stored(waiting)).status, "blocked");

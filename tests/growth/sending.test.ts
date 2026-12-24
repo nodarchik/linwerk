@@ -10,7 +10,7 @@ import { sendDue } from "@/lib/server/growth/mail/sender";
 import { sendSmtp } from "@/lib/server/growth/mail/smtp";
 import * as crm from "@/lib/server/growth/store/crm";
 import * as emails from "@/lib/server/growth/store/emails";
-import { listEvents } from "@/lib/server/growth/store/runs";
+import { listEvents, logEvent } from "@/lib/server/growth/store/runs";
 import {
   A,
   B,
@@ -144,9 +144,9 @@ test("an answer goes out at night, past the cap and the gap, while cold emails w
 
 test("an answer is not hidden behind a long queue of cold emails, nor held by the domain limit", async () => {
   const t = fake();
-  for (let i = 0; i < 6; i += 1) await draft(await person(), { send_after: new Date() });
   const known = await person();
-  await draft(known); // due at once, so it comes before the others
+  await draft(known); // written before the others, so it goes before them
+  for (let i = 0; i < 6; i += 1) await draft(await person(), { send_after: new Date() });
   await sendDue(settings(), { transport: t.transport, mailboxes: [A], limit: 1 });
   assert.equal(t.calls[0].mail.to, known.contact.email, "their domain has had its email today");
 
@@ -325,7 +325,7 @@ test("drafts waiting for approval do not cancel an approved first email", async 
 // ---------------------------------------------------------------------------------------------------------------------
 // Failures
 
-test("a message the server refuses for good is failed at once, and the mailbox goes on", async () => {
+test("a message the server refuses for good is failed at once, and the next one is not used up as well", async () => {
   const server = await smtpServer({ end: "554 5.6.0 Message rejected" });
   try {
     const p = await person();
@@ -335,22 +335,26 @@ test("a message the server refuses for good is failed at once, and the mailbox g
       mailboxes: [box("a", server.port)],
     });
     assert.equal(r.failed, 2);
-    for (const x of [e, second]) {
-      const { status, error, attempts } = await email(x);
-      assert.deepEqual([status, attempts], ["failed", 1]);
-      assert.match(error!, /554 5\.6\.0 Message rejected/);
-    }
+    const { status, error, attempts } = await email(e);
+    assert.deepEqual([status, attempts], ["failed", 1]);
+    assert.match(error!, /554 5\.6\.0 Message rejected/);
+    // Two different emails in a row: it may as well be the mailbox, so that one waits unharmed.
+    const waiting = await email(second);
+    assert.deepEqual([waiting.status, waiting.attempts], ["approved", 0]);
     assert.equal(await crm.isSuppressed(p.contact.email!), null);
     assert.equal((await contactOf(p)).status, "new");
     const logged = await events("email.failed");
-    assert.deepEqual(logged.map((x) => x.ref_id).sort(), [e.id, second.id].sort());
+    assert.deepEqual(
+      logged.map((x) => x.ref_id),
+      [e.id],
+    );
     assert.match(logged[0].summary, /refused by the mail server/);
   } finally {
     await server.close();
   }
 });
 
-test("the sixth attempt that fails is the last", async () => {
+test("an email that is put off every time is given up after a day of tries, not after an hour", async () => {
   const e = await draft(await person());
   const t = fake(() =>
     Object.assign(new Error("Greylisted, try again later"), {
@@ -359,17 +363,26 @@ test("the sixth attempt that fails is the last", async () => {
       response: "451 4.7.1 Greylisted, try again later",
     }),
   );
-  for (let attempt = 1; attempt <= 7; attempt += 1) {
+  const start = Date.now();
+  let at = start;
+  const waits: number[] = [];
+  for (let attempt = 1; attempt <= 8; attempt += 1) {
+    await sendDue(settings(), { transport: t.transport, mailboxes: [A], now: new Date(at) });
+    const { status, attempts, send_after } = await email(e);
+    assert.equal(status, attempt < 8 ? "approved" : "failed", `attempt ${attempt}`);
+    assert.equal(attempts, attempt);
+    assert.equal((await events("email.failed")).length, attempt < 8 ? 0 : 1);
+    if (attempt === 8) break;
+    waits.push((send_after!.getTime() - at) / 60_000);
+    at = send_after!.getTime();
     await q(`update growth.emails set send_after = now() where id = $1`, [e.id]);
-    await send(t);
-    const { status, attempts } = await email(e);
-    assert.equal(status, attempt < 6 ? "approved" : "failed", `attempt ${attempt}`);
-    assert.equal(attempts, Math.min(attempt, 6));
-    assert.equal((await events("email.failed")).length, attempt < 6 ? 0 : 1);
   }
-  assert.equal(t.calls.length, 6);
+  assert.deepEqual(waits, [15, 30, 60, 120, 240, 480, 720]);
+  assert.ok(at - start >= DAY);
+  assert.equal(t.calls.length, 8);
   assert.match((await email(e)).error!, /Greylisted/);
-  assert.match((await events("email.failed"))[0].summary, /given up after 6 attempts/);
+  assert.match((await events("email.failed"))[0].summary, /given up after 8 attempts/);
+  assert.equal((await q(`select 1 from growth.kv where key like 'email:%'`)).length, 0);
 });
 
 test("an interrupted send is not sent again, and the sequence goes on", async () => {
@@ -591,6 +604,87 @@ test("a follow-up to someone who was never written to is withdrawn", async () =>
   assert.equal((await send(t)).cancelled, 1);
   assert.equal(t.calls.length, 0);
   assert.match((await email(e)).reject_reason!, /email before this one has not been sent/);
+});
+
+/** An approved answer whose Inbox task was closed by approving it, as the panel does. Returns the task's state. */
+async function closeTask(p: Person, answerId: number) {
+  const task = await emails.createHandoff({
+    kind: "reply_needed",
+    contact_id: p.contact.id,
+    company_id: p.company.id,
+    title: "Answer them",
+    brief: "",
+  });
+  await emails.closeHandoff(task.id, "done");
+  await logEvent("handoff.closed", "Answered: Answer them", {
+    refType: "handoff",
+    refId: task.id,
+    data: { outcome: "answered", answer_id: answerId },
+  });
+  return async () =>
+    (await q<{ status: string }>(`select status from growth.handoffs where id = $1`, [task.id]))[0]
+      .status;
+}
+
+test("a rehearsed answer opens its task again, unless its writer has said no since", async () => {
+  const [waits, left] = [await person(), await person()];
+  const open = await closeTask(waits, (await answerTo(waits)).id);
+  const closed = await closeTask(left, (await answerTo(left)).id);
+  await sendDue(settings({ mode: "dry_run" }), { mailboxes: [] });
+  await crm.setContactStatus(left.contact.id, "unsubscribed");
+  await send(fake());
+  assert.deepEqual([await open(), await closed()], ["open", "done"]);
+  const [event, ...more] = await events("handoff.reopened");
+  assert.equal(more.length, 0);
+  assert.match(event.summary, /did not reach them: Answer them/);
+});
+
+test("an answer that is withdrawn or bounces opens its task again; an objection does not", async () => {
+  // Their address turned out to be dead before the answer left.
+  const dead = await person();
+  const withdrawn = await answerTo(dead);
+  const first = await closeTask(dead, withdrawn.id);
+  await crm.setEmailStatus(dead.contact.id, "bounced");
+  // The answer itself is refused.
+  const gone = await person();
+  const refused = await answerTo(gone);
+  const second = await closeTask(gone, refused.id);
+  // They objected in the meantime, by address only or by status.
+  const objected = [];
+  for (const how of ["unsubscribed", "manual"]) {
+    const p = await person();
+    objected.push(await closeTask(p, (await answerTo(p)).id));
+    await crm.suppress("email", p.contact.email!, how);
+  }
+  await send(
+    fake(() =>
+      Object.assign(new Error("No such user"), {
+        command: "RCPT TO",
+        responseCode: 550,
+        response: "550 5.1.1 No such user",
+      }),
+    ),
+  );
+  assert.equal((await email(withdrawn)).status, "cancelled");
+  assert.equal((await email(refused)).status, "bounced");
+  assert.deepEqual([await first(), await second()], ["open", "open"]);
+  for (const task of objected) assert.equal(await task(), "done");
+  const told = await events("email.withdrawn");
+  assert.equal(told.length, 3);
+  assert.match(told[0].summary, /^Reply to Test Person at .+ is withdrawn: /);
+});
+
+test("withdrawing what is unsent opens the task of an answer only when it is asked to", async () => {
+  const p = await person();
+  const task = await closeTask(p, (await answerTo(p)).id);
+  assert.equal(await emails.cancelUnsent(p.contact.id, "unsubscribed"), 1);
+  assert.equal(await task(), "done");
+  const other = await person();
+  const theirs = await closeTask(other, (await answerTo(other)).id);
+  await draft(other, { status: "pending_approval" });
+  assert.equal(await emails.cancelUnsent(other.contact.id, "bounced", { reopen: true }), 2);
+  assert.equal(await theirs(), "open");
+  assert.equal(await emails.reopenAnswerTasks([]), 0);
 });
 
 test("an answer that was only rehearsed is named in the event, and its writer is not put back", async () => {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { DEFAULT_SETTINGS, mergeSettings } from "@/lib/growth/settings";
 import type { ContactStatus } from "@/lib/growth/types";
+import type { SeenRecord } from "@/lib/server/growth/store/crm";
 import { resetDatabase } from "./helpers";
 
 /* What the CRM store promises the rest: who is stopped, what research may change, and what is worth researching. */
@@ -15,7 +16,7 @@ beforeEach(async () => {
   const { q } = await db();
   await q(
     `truncate growth.runs, growth.companies, growth.contacts, growth.emails, growth.handoffs, growth.events,
-       growth.suppressions, growth.settings restart identity cascade`,
+       growth.suppressions, growth.settings, growth.kv restart identity cascade`,
   );
 });
 
@@ -70,6 +71,119 @@ test("a stopped company is offered to nobody, a mailbox saved later included, un
   assert.equal((await store.getCompany(c.id))!.outreach_stopped_reason, null);
 });
 
+test("a company's no covers its other records on the same or a covering domain, and ends for all at once", async () => {
+  const store = await crm();
+  const { q } = await db();
+  const eu = await company("eu.acme.example", { name: "Acme Europe" });
+  const parent = await company("acme.example", { fit_score: 80 });
+  const below = await company("shop.eu.acme.example", { fit_score: 79 });
+  const sister = await company("us.acme.example", { fit_score: 78 });
+  const other = await company("beta.example", { fit_score: 77 });
+  const mail = async (id: number, email: string) => (await person(id, { email })).contact.id;
+  await mail(parent.id, "hello@acme.example");
+  await mail(below.id, "info@shop.eu.acme.example");
+  await mail(sister.id, "info@us.acme.example");
+  // Filed under a company that has nothing to do with it: the address decides.
+  await mail(other.id, "sales@eu.acme.example");
+  await mail(other.id, "info@beta.example");
+  const all = [
+    "hello@acme.example",
+    "info@shop.eu.acme.example",
+    "info@us.acme.example",
+    "sales@eu.acme.example",
+    "info@beta.example",
+  ];
+  const allowed = ["info@us.acme.example", "info@beta.example"];
+  const first = async () => (await store.contactsForFirstTouch(65, 20)).map((t) => t.contact.email);
+  assert.deepEqual(await first(), all);
+
+  assert.equal(await store.stopCompanyOutreach(eu.id, "asked"), true);
+  assert.equal(await store.stopCompanyOutreach(eu.id, "asked again"), false);
+  assert.deepEqual(await first(), allowed, "us.acme.example is not guessed to be the same company");
+  await q("update growth.contacts set status = 'in_sequence', next_step_at = now()");
+  const next = async () => (await store.contactsForFollowUp(20)).map((t) => t.contact.email).sort();
+  assert.deepEqual(await next(), [...allowed].sort());
+  for (const c of [parent, sister])
+    await person(c.id, {
+      full_name: `Test ${c.domain}`,
+      linkedin_url: `https://www.linkedin.com/in/t${c.id}`,
+    });
+  const notes = async () =>
+    (await store.contactsForLinkedIn(65, 20)).map((t) => t.company.domain).sort();
+  assert.deepEqual(await notes(), ["us.acme.example"]);
+
+  // Found again later: the address is kept without the person and offered to nobody.
+  const late = await person(parent.id, {
+    full_name: "Test Late",
+    email: "late@eu.acme.example",
+    email_source: "https://acme.example/contact",
+    country: "de",
+  });
+  assert.match(
+    late.stopped ?? "",
+    /outreach to Acme Europe \(eu\.acme\.example\) has been stopped/,
+  );
+  assert.deepEqual([late.contact.full_name, late.contact.status], [null, "new"]);
+  assert.equal(late.contact.country, "DE", "its country still counts once the stop is taken back");
+  assert.match((await person(parent.id, { email: "hello@acme.example" })).stopped ?? "", /Acme/);
+  assert.equal((await person(sister.id, { email: "x@us.acme.example" })).stopped, undefined);
+  assert.deepEqual((await first()).includes("late@eu.acme.example"), false);
+
+  await store.clearCompanyStop(eu.id);
+  assert.deepEqual(await next(), [...all].sort(), "one stop taken back frees every record");
+  assert.ok((await first()).includes("late@eu.acme.example"));
+  assert.deepEqual(await notes(), ["acme.example", "us.acme.example"]);
+});
+
+test("the stopped company is found by its domains in both directions, never through a mail provider", async () => {
+  const store = await crm();
+  const eu = await company("eu.acme.example", { name: "Acme Europe" });
+  const parent = await company("acme.example");
+  const provider = await company("gmail.com");
+  const demo = await company("demo.example", { is_demo: true });
+  for (const c of [eu, provider, demo]) await store.stopCompanyOutreach(c.id, "asked");
+  const found = async (d: (string | null | undefined)[], except?: number) =>
+    (await store.stoppedCompanyFor(d, except))?.domain;
+
+  assert.deepEqual(await store.stoppedCompanyFor(["https://www.Acme.example/"], parent.id), {
+    id: eu.id,
+    name: "Acme Europe",
+    domain: "eu.acme.example",
+    reason: "asked",
+  });
+  assert.equal(await found([null, undefined, "", "mail.eu.acme.example"]), "eu.acme.example");
+  assert.equal(await found(["beta.example", "eu.acme.example"]), "eu.acme.example");
+  assert.equal(
+    await found(["eu.acme.example"], eu.id),
+    undefined,
+    "its own stop is on its own row",
+  );
+  for (const d of [
+    "us.acme.example",
+    "notacme.example",
+    "gmail.com",
+    "x.gmail.com",
+    "demo.example",
+  ])
+    assert.equal(await found([d]), undefined, d);
+  assert.equal(await store.stoppedCompanyFor([null, ""]), null);
+});
+
+test("research leaves out another record of a stopped company, also when a person asks for it", async () => {
+  const store = await crm();
+  const eu = await company("eu.acme.example");
+  const parent = await company("acme.example", { country: "GB" });
+  await store.upsertCompany({ name: "New", domain: "shop.eu.acme.example", country: "US" });
+  await store.requestResearch(parent.id);
+  const lists = async () => [
+    domains(await store.companiesLeftToEnrich(9, { settings: settings() })),
+    domains(await store.companiesToResearchAgain(settings(), 9)).filter((d) => d !== eu.domain),
+  ];
+  assert.deepEqual(await lists(), [["shop.eu.acme.example"], ["acme.example"]]);
+  await store.stopCompanyOutreach(eu.id, "asked");
+  assert.deepEqual(await lists(), [[], []]);
+});
+
 test("a blocked company's domain covers an address on its parent domain", async () => {
   const { isSuppressed, suppress } = await crm();
   await suppress("domain", "eu.acme.example", "manual");
@@ -101,6 +215,46 @@ test("an opt-out takes the place of an entry made by hand, never the reverse, an
     (await listSuppressions()).map((s) => s.value),
     ["a@acme.example"],
   );
+});
+
+test("a bounced address can be taken off the list, unless its owner has objected", async () => {
+  const store = await crm();
+  const c = await company("acme.example");
+  const bounced = async (email: string, status: ContactStatus = "bounced") => {
+    const { contact } = await person(c.id, { email });
+    await store.setEmailStatus(contact.id, "bounced");
+    await store.setContactStatus(contact.id, status);
+    await store.suppress("email", email, "bounced", "refused at delivery");
+    return contact.id;
+  };
+  const entry = async (value: string) =>
+    (await store.listSuppressions()).find((s) => s.value === value);
+  const lift = async (value: string) => store.unsuppress((await entry(value))!.id);
+
+  const info = await bounced("info@acme.example");
+  assert.equal(await lift("info@acme.example"), true);
+  assert.equal(await store.isSuppressed("info@acme.example"), null);
+  const freed = (await store.getContact(info))!;
+  assert.deepEqual([freed.email_status, freed.status], ["unverified", "finished"]);
+  assert.deepEqual(await store.contactsForFirstTouch(65, 9), [], "nothing starts by itself");
+
+  // Another status says something else about them, and stays.
+  const talking = await bounced("sales@acme.example", "interested");
+  assert.equal(await lift("sales@acme.example"), true);
+  const kept = (await store.getContact(talking))!;
+  assert.deepEqual([kept.email_status, kept.status], ["unverified", "interested"]);
+
+  await bounced("no@acme.example", "unsubscribed");
+  assert.equal(await lift("no@acme.example"), false);
+  // An objection after the bounce takes its place, so that nobody can take it off by mistake.
+  for (const reason of ["unsubscribed", "complaint"]) {
+    const value = `${reason}@acme.example`;
+    await bounced(value);
+    await store.suppress("email", value, reason, "later");
+    await store.suppress("email", value, "bounced", "once more");
+    assert.equal((await entry(value))!.reason, reason);
+    assert.equal(await lift(value), false);
+  }
 });
 
 test("someone who objected is recognised by name or profile, whatever they are saved with next", async () => {
@@ -270,6 +424,46 @@ test("a legal form that forbids email is not replaced by one that allows it", as
   assert.equal((await save("Ltd", {}, { byPerson: true })).company.legal_form, "Ltd");
 });
 
+test("a correction is written only while the record is what the person saw", async () => {
+  const { upsertCompany, getCompany, CompanyChanged } = await crm();
+  const ltd = { legal_form: "Ltd", legal_form_source: "https://acme.example/legal" };
+  const c = await company("acme.example");
+  const seen = { country: "US", legal_form: null, legal_form_source: null };
+  const correct = (o: Record<string, unknown>, expected: SeenRecord) =>
+    upsertCompany({ name: "Renamed", domain: "acme.example", ...o }, { byPerson: true, expected });
+  await upsertCompany({ name: "acme", domain: "acme.example", country: "DE" });
+  const before = await getCompany(c.id);
+  await assert.rejects(correct({ country: "US", ...ltd }, seen), CompanyChanged);
+  assert.deepEqual(await getCompany(c.id), before, "nothing at all is written");
+
+  const now = { ...seen, country: "DE" };
+  const saved = await correct({ country: "US", ...ltd }, now);
+  assert.deepEqual([saved.company.country, saved.company.legal_form], ["US", "Ltd"]);
+  // Each of the three counts.
+  const good = { country: "US", ...ltd };
+  for (const old of [
+    { ...good, country: "DE" },
+    { ...good, legal_form: "LLP" },
+    { ...good, legal_form_source: "https://acme.example/old" },
+  ])
+    await assert.rejects(correct({ legal_form: "LLP" }, old), CompanyChanged);
+  assert.equal((await correct({ legal_form: "LLP" }, good)).company.legal_form, "LLP");
+
+  // Two people save from the same page at the same moment: one of them is told.
+  const both = { ...good, legal_form: "LLP", legal_form_source: null };
+  const results = await Promise.allSettled([
+    correct({ country: "IE" }, both),
+    correct({ country: "FR" }, both),
+  ]);
+  assert.deepEqual(results.map((x) => x.status).sort(), ["fulfilled", "rejected"]);
+  // Nor does a correction bring back a company that is gone.
+  await assert.rejects(
+    upsertCompany({ name: "Gone", domain: "gone.example" }, { byPerson: true, expected: seen }),
+    CompanyChanged,
+  );
+  assert.equal((await getCompany(c.id))!.name, "Renamed");
+});
+
 async function enrichRun(names: string[], status: string, turns = 1) {
   const { q } = await db();
   await q(
@@ -347,11 +541,14 @@ test("a company is researched again when the settings now ask for more than is o
   const store = await crm();
   const { q } = await db();
   const ltd = { legal_form: "Ltd", legal_form_source: "https://x.example/legal" };
-  await company("people.example");
-  await company("noform.example", { country: "GB" });
-  await company("trader.example", { country: "GB", ...ltd, legal_form: "Sole trader" });
-  await company("complete.example", { country: "GB", ...ltd });
-  await company("mailbox.example", { country: "BE" });
+  for (const [domain, o] of Object.entries({
+    "people.example": {},
+    "noform.example": { country: "GB" },
+    "trader.example": { country: "GB", ...ltd, legal_form: "Sole trader" },
+    "complete.example": { country: "GB", ...ltd },
+    "mailbox.example": { country: "BE" },
+  }))
+    await person((await company(domain, o)).id, { email: `info@${domain}` });
   await company("closed.example", { country: "DE" });
   await company("weak.example", { fit_score: 60, qualify: false });
   await company("demo.example", { country: "GB", is_demo: true });
@@ -388,6 +585,48 @@ test("a company is researched again when the settings now ask for more than is o
   assert.deepEqual(await again(), [], "at most once in 30 days");
   await q("update growth.companies set researched_again_at = now() - interval '31 days'");
   assert.deepEqual(await again(), ["noform.example"]);
+});
+
+test("a company without an address that takes mail is looked at once more, wherever email is allowed", async () => {
+  const store = await crm();
+  const { q } = await db();
+  const none = await company("none.example");
+  const emirates = await company("emirates.example", { country: "AE" });
+  await company("closed.example", { country: "DE" });
+  await company("weak.example", { fit_score: 60, qualify: false });
+  await company("demo.example", { is_demo: true });
+  const stopped = await company("stopped.example");
+  await store.stopCompanyOutreach(stopped.id, "asked");
+  await company("eu.stopped.example");
+  await company("listed.example");
+  await store.suppress("domain", "listed.example", "manual");
+  await person((await company("fine.example")).id, { email: "info@fine.example" });
+  const erased = await company("erased.example");
+  await q("insert into growth.contacts (company_id, purged_at) values ($1, now())", [erased.id]);
+  const dead = await company("dead.example");
+  await person(dead.id, { email: "info@dead.example", email_status: "invalid" });
+
+  const lacking = ["dead.example", "emirates.example", "none.example"];
+  const again = async (patch = {}, o = {}) =>
+    domains(await store.companiesToResearchAgain(settings(patch), 20, o)).sort();
+  assert.deepEqual(await again(), lacking);
+  assert.equal(await store.companiesWithoutAddress(settings()), 3);
+  // Where only a general mailbox may be written to, it is missed with named people switched on as well.
+  const named = { outreach: { namedContacts: true } };
+  assert.ok((await again(named)).includes("emirates.example"));
+  assert.equal(
+    await store.companiesWithoutAddress(settings(named)),
+    3,
+    "DE is open to LinkedIn only",
+  );
+  assert.equal(await store.companiesWithoutAddress(settings({ regions: { US: false } })), 1);
+  assert.deepEqual(await again({}, { withoutAddress: false }), []);
+
+  for (const c of [none, emirates, dead]) await store.markResearchedAgain(c.id);
+  assert.deepEqual(await again(), []);
+  await q("update growth.companies set researched_again_at = now() - interval '90 days'");
+  assert.deepEqual(await again(), [], "a site that has only a form is not paid for every month");
+  assert.equal(await store.companiesWithoutAddress(settings()), 3, "the owners still see them");
 });
 
 test("a person's request comes first and is done once, but never for whoever is not to be contacted", async () => {

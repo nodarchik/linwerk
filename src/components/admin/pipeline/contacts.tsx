@@ -8,6 +8,7 @@ import { ExternalLink } from "@/components/admin/text-link";
 import { Time } from "@/components/admin/time";
 import type { Settings } from "@/lib/growth/settings";
 import type { Company, Contact } from "@/lib/growth/types";
+import { mayStillObject } from "@/lib/server/growth/admin/pipeline";
 import { approachFor } from "@/lib/server/growth/agents/shared";
 import { ContactForm } from "./contact-form";
 import { EraseButton } from "./erase";
@@ -46,7 +47,7 @@ export function ContactsPanel({
               key={k.id}
               contact={k}
               company={company}
-              listed={Boolean(k.email && blocked[k.email])}
+              listed={(k.email && blocked[k.email]) || null}
               settings={settings}
             />
           ))}
@@ -55,7 +56,11 @@ export function ContactsPanel({
         <EmptyState
           icon={UserRound}
           title="No contacts yet"
-          description="The scout adds a mailbox or people when it researches the company."
+          description={
+            company.fit_score === null
+              ? "The scout adds a mailbox or people when it researches the company."
+              : `No address was found, so nobody here can be written to.${open ? " Add a mailbox if you know one." : ""}`
+          }
         />
       )}
       {open && <ContactForm company={company} named={settings.outreach.namedContacts} />}
@@ -71,13 +76,16 @@ function ContactRow({
 }: {
   contact: Contact;
   company: Company;
-  listed: boolean;
+  /** Why the address is on the do-not-contact list, or null. */
+  listed: string | null;
   settings: Settings;
 }) {
   const name = contactName(k);
   // Already stopped for good: there is nothing left to stop.
   const stopped =
     (k.status === "do_not_contact" || k.status === "unsubscribed") && (!k.email || listed);
+  // Our decision gives way to theirs, which then holds for good and for their company as well.
+  const upgrade = stopped && mayStillObject(k.status, listed);
   // Another country than the company's can only make the rule stricter.
   const abroad =
     k.country && k.country !== company.country
@@ -143,6 +151,22 @@ function ContactRow({
           >
             <StopReasonField />
           </ConfirmAction>
+        )}
+        {upgrade && (
+          <ConfirmAction
+            action={stopContactAction}
+            hidden={{ id: k.id, why: "asked" }}
+            destructive
+            variant="outline"
+            aria-label={`${name} asked us to stop`}
+            trigger="They asked us to stop"
+            confirm={{
+              title: `Did ${name} ask not to be contacted?`,
+              description:
+                "Until now this was our own decision. If they asked for it, the entry stays for good, and nobody else at their company is written to until a person lifts that stop.",
+              label: "They asked us to stop",
+            }}
+          />
         )}
         {!k.purged_at && <EraseButton contactId={k.id} name={name} />}
       </div>

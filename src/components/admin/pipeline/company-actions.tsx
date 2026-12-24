@@ -68,7 +68,7 @@ export function CompanyActions({
           label="Mark lost"
           icon={<X aria-hidden />}
           title={`Mark ${company.name} as lost?`}
-          description="Follow-ups that have not been sent are cancelled and no new outreach is written."
+          description="Follow-ups that have not been sent are cancelled, no new outreach is written, and dates to come back to someone there are cleared."
         />
       )}
       {CLOSED_STAGES.includes(company.stage) && (
@@ -195,7 +195,7 @@ export function NotAFitButton({ company }: { company: StageCompany }) {
       label="Not a fit"
       icon={<ThumbsDown aria-hidden />}
       title={`Set ${company.name} aside as not a fit?`}
-      description="Nobody there is written to, and unsent emails are cancelled. The company stays on record, so the scout does not bring it up as new. You can put it back."
+      description="Nobody there is written to, unsent emails are cancelled, and dates to come back to someone there are cleared. The company stays on record, so the scout does not bring it up as new. You can put it back."
     />
   );
 }

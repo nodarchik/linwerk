@@ -163,6 +163,8 @@ export const correctRecordAction = adminAction({
     country: optionalText(2),
     legalForm: optionalText(100),
     legalFormSource: optionalText(1000),
+    // Not trimmed or cut: it is compared with the record as it stands.
+    seen: z.string({ error: "Reload the page and try again" }),
   }),
   run: ({ id, ...record }) => correctRecord(id, record),
 });

@@ -26,7 +26,12 @@ import { links } from "@/lib/admin/links";
 import { statusOf } from "@/lib/admin/status";
 import { viewHref } from "@/lib/admin/view";
 import { requireAdmin } from "@/lib/server/admin-auth";
-import { companyDetail, DNC_VIEW, qualifyProblem } from "@/lib/server/growth/admin/pipeline";
+import {
+  companyDetail,
+  DNC_VIEW,
+  qualifyProblem,
+  relatedProblem,
+} from "@/lib/server/growth/admin/pipeline";
 import { panelSettings } from "@/lib/server/growth/admin/shell";
 import { detailTitle } from "@/lib/server/growth/admin/title";
 
@@ -58,9 +63,11 @@ export default async function CompanyPage({ params }: PageProps<"/admin/pipeline
   const [settings, detail] = await Promise.all([panelSettings(), load(id)]);
   if (!detail) notFound();
   const { company, contacts, emails, handoffs, activity, domainBlock, blocked } = detail;
-  const { stageChange, objectors } = detail;
+  const { stageChange, objectors, relatedStop } = detail;
   // Why nobody there may be written to at all, which is also why there is no use in more research or contacts.
-  const problem = qualifyProblem(company, domainBlock?.value ?? null, settings);
+  const problem =
+    qualifyProblem(company, domainBlock?.value ?? null, settings) ??
+    (relatedStop && relatedProblem(relatedStop));
 
   return (
     <>
@@ -116,6 +123,19 @@ export default async function CompanyPage({ params }: PageProps<"/admin/pipeline
           Since <Time at={company.outreach_stopped_at} />
           {company.outreach_stopped_reason && `: ${company.outreach_stopped_reason}`}. Nobody there
           is written to first; an answer to someone who wrote to us still goes out.
+        </Banner>
+      )}
+      {relatedStop && (
+        <Banner
+          tone="warning"
+          title={`Outreach to ${relatedStop.name} (${relatedStop.domain}) is stopped`}
+          actions={
+            <TextLink href={links.company(relatedStop.id)}>Open {relatedStop.name}</TextLink>
+          }
+        >
+          It shares its website address with {company.name}, so nobody here is written to either,
+          until that stop is lifted there
+          {relatedStop.reason && `. Why it was stopped: ${relatedStop.reason}`}.
         </Banner>
       )}
       {stageChange && stageChange.stage === company.stage && (

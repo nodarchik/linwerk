@@ -14,7 +14,13 @@ import type {
   Signal,
 } from "@/lib/growth/types";
 import { kvGet, kvSet, one, q } from "../db";
-import { checkEmailCopy, checkRecipient, isSharedMailbox, researchContext } from "../guards";
+import {
+  checkEmailCopy,
+  checkRecipient,
+  isSharedMailbox,
+  researchContext,
+  stoppedFamily,
+} from "../guards";
 import { defineTool, ToolError, type ToolDef } from "../llm/tools";
 import { addedBySystem, reusable, withoutFooter } from "../mail/compose";
 import { pausedWork } from "../mail/holds";
@@ -27,12 +33,14 @@ import {
   getCompany,
   getContact,
   knownDomains,
+  listContacts,
   postponeContact,
   postponeNewContact,
   type Target,
 } from "../store/crm";
 import {
   DuplicateEmail,
+  ErasedContact,
   companyEmails,
   createHandoff,
   createOutbound,
@@ -42,7 +50,7 @@ import {
   thread,
 } from "../store/emails";
 import { logEvent } from "../store/runs";
-import { reviewDraft, type DraftSetting } from "./review";
+import { reviewDraft, type DraftSetting, type SentThere } from "./review";
 import {
   approachFor,
   CLOSING,
@@ -64,6 +72,8 @@ const MAX_SKIPS = 3;
 const REFUSED = { countsForDays: 60, restDays: 30 };
 /** The furthest down a list of candidates a run looks for people it may write to. */
 const MAX_LOOKUP = 800;
+/** Runs for one person alone that cost money and ended half way, after which the others get their turn. */
+const MAX_BROKEN_RUNS = 3;
 
 const WAITING: EmailStatus[] = ["draft", "pending_approval", "approved", "sending"];
 
@@ -118,16 +128,22 @@ const asideKey = (contactId: number) => `outreach:aside:${contactId}`;
 const isAside = async (t: Target) =>
   (await kvGet<{ research: string }>(asideKey(t.contact.id)))?.research === researchKey(t.company);
 
-/** How often the model has declined a run at this person, for the touch they are waiting for. */
-async function refusals(contact: Contact): Promise<number> {
+/** How many events of a type there are about this person of late, for the touch they are waiting for. */
+async function eventsAbout(type: string, contact: Contact): Promise<number> {
   const row = await one<{ n: number }>(
     `select count(*)::int as n from growth.events
-     where type = 'outreach.refused' and ref_type = 'contact' and ref_id = $1 and (data->>'step')::int = $2
+     where type = $4 and ref_type = 'contact' and ref_id = $1 and (data->>'step')::int = $2
        and created_at > now() - make_interval(days => $3)`,
-    [contact.id, stepOf(contact), REFUSED.countsForDays],
+    [contact.id, stepOf(contact), REFUSED.countsForDays, type],
   );
   return row?.n ?? 0;
 }
+
+/** How often the model has declined a run at this person. */
+const refusals = (contact: Contact) => eventsAbout("outreach.refused", contact);
+
+/** Whether the person was erased since the list was made. What is said of them now would put their name back. */
+const isGone = async ({ contact }: Item) => (await getContact(contact.id))?.purged_at !== null;
 
 /**
  * What follows from a run the model declined. People are written to in order and saved one by one, so the first one
@@ -136,7 +152,7 @@ async function refusals(contact: Contact): Promise<number> {
  */
 async function afterRefusal(items: Item[]): Promise<void> {
   const item = items.find((i) => !i.closed);
-  if (!item) return;
+  if (!item || (await isGone(item))) return;
   const { contact, company, step } = item;
   const who = `${nameOf(contact, company)} at ${company.name}`;
   const again = (await refusals(contact)) > 0;
@@ -153,6 +169,23 @@ async function afterRefusal(items: Item[]): Promise<void> {
     },
   );
   if (again) await leaveOut(item, "the model declined twice to write to them");
+}
+
+/**
+ * What follows from a run for one person alone that broke off. They have it to themselves because the model declined
+ * at them before, so if it broke off every time, nobody else would be written to. A run that cost nothing never
+ * reached the model and says nothing about the person.
+ */
+async function afterBrokenRun(item: Item, status: string, costUsd: number): Promise<void> {
+  const { contact, company, step } = item;
+  if (costUsd <= 0 || !(await refusals(contact))) return;
+  await logEvent(
+    "outreach.broken_off",
+    `A run for ${nameOf(contact, company)} at ${company.name} alone ended without a message`,
+    { agent: "outreach", refType: "contact", refId: contact.id, data: { step, status } },
+  );
+  if ((await eventsAbout("outreach.broken_off", contact)) >= MAX_BROKEN_RUNS)
+    await leaveOut(item, `${MAX_BROKEN_RUNS} runs for them alone ended half way`);
 }
 
 /** Takes someone the model cannot get past out of the list for some weeks. */
@@ -269,6 +302,7 @@ async function listPeople(settings: Settings, now = new Date()): Promise<Item[]>
       const countries = [t.contact.country ?? t.company.country, t.company.country];
       if (countries.some((c) => !settings.regions[regionOf(c)])) return false;
       if ((await knownDomains([t.company.domain])).suppressed.length) return false;
+      if (await stoppedFamily(t.contact, t.company)) return false;
       if (!(await room(t, await linkedinTouchesAtCompany(t.company.id)))) return false;
       pick(t);
       return true;
@@ -292,6 +326,70 @@ const threadEntry = (e: Email) => ({
     e.direction === "out" ? withoutFooter(e.body_text) : stripQuoted(e.body_text).slice(0, 2000),
 });
 
+/** The states of an email that a colleague has had or is about to have. */
+const WRITTEN: EmailStatus[] = ["sending", "sent", "approved", "pending_approval"];
+const STATE = { sending: "sent", sent: "sent", approved: "approved, not sent yet" } as const;
+
+/**
+ * What other people at the company were written, newest first. Colleagues compare their mail, so the next one must not
+ * be the same email again. Who they are stays out of it: the text is given without its greeting, and their names and
+ * addresses are taken out.
+ */
+async function writtenToOthers({ contact, company }: Target): Promise<SentThere[]> {
+  const theirs = (await companyEmails(company.id)).filter(
+    (e) =>
+      e.contact_id !== contact.id &&
+      e.direction === "out" &&
+      e.kind === "sequence" &&
+      WRITTEN.includes(e.status),
+  );
+  if (!theirs.length) return [];
+  const people = await listContacts(company.id);
+  const others = people.filter((k) => k.id !== contact.id);
+  return theirs.slice(0, 4).map((e) => {
+    const to = others.find((k) => k.id === e.contact_id);
+    return {
+      to: !to || isSharedMailbox(to) ? "general mailbox" : "named person",
+      date: (e.sent_at ?? e.created_at).toISOString().slice(0, 10),
+      state: STATE[e.status as keyof typeof STATE] ?? "waits for approval",
+      subject: withoutNames(e.subject, others),
+      body: withoutNames(withoutGreeting(withoutFooter(e.body_text)), others),
+    };
+  });
+}
+
+const withoutGreeting = (body: string) =>
+  body.replace(/^\s*(?:hi|hello|hey|dear|good (?:morning|afternoon))\b[^\n]{0,60}\n+/i, "");
+
+function withoutNames(text: string, people: Contact[]): string {
+  const parts = people
+    .flatMap((k) => [
+      k.email,
+      k.full_name,
+      k.first_name,
+      // The surname alone as well, but not the "van" or "de" in it.
+      ...(k.full_name?.split(/\s+/).filter((w) => /^\p{Lu}.{2}/u.test(w)) ?? []),
+    ])
+    .filter((p) => p !== null && p.length > 1)
+    .sort((a, b) => b!.length - a!.length)
+    .map((p) => p!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!parts.length) return text;
+  return text.replace(
+    new RegExp(`(?<![\\p{L}\\p{N}])(?:${parts.join("|")})(?![\\p{L}\\p{N}])`, "gu"),
+    "(a colleague)",
+  );
+}
+
+/** For the person who approves the email, who sees one draft at a time. */
+function othersWarning([last]: SentThere[]): string[] {
+  if (!last) return [];
+  return [
+    last.state === "sent"
+      ? `Somebody else at this company was written to on ${last.date}; make sure that this email does not say the same`
+      : `An email to somebody else at this company is ready as well (written on ${last.date}); make sure that this one does not say the same`,
+  ];
+}
+
 async function describe(item: Item, settings: Settings) {
   const { contact, company, channel, step } = item;
   const touches = settings.outreach.sequenceDays.length;
@@ -301,6 +399,8 @@ async function describe(item: Item, settings: Settings) {
   const offer = settings.facts.offers.find((o) => o.key === segment?.offer);
   const shared = isSharedMailbox(contact);
 
+  // A first message only: a follow-up builds on the thread it stands in.
+  const others = step === 0 ? await writtenToOthers(item) : [];
   const sent = step > 0 ? (await thread(contact.id)).filter(inThread) : [];
   const rejected = (await companyEmails(company.id))
     .filter((e) => e.contact_id === contact.id && e.status === "rejected")
@@ -336,6 +436,7 @@ async function describe(item: Item, settings: Settings) {
       : {}),
     ...(item.threadSubject ? { thread_subject: item.threadSubject } : {}),
     ...(sent.length ? { emails_so_far: sent.map(threadEntry) } : {}),
+    ...(others.length ? { already_written_to_others_there: others } : {}),
     ...(rejected.length ? { drafts_the_team_rejected: rejected } : {}),
   };
 }
@@ -344,7 +445,12 @@ async function describe(item: Item, settings: Settings) {
 // Tools
 
 /** What the reviewer has to know besides the draft and the research. */
-const settingOf = (item: Item, messages: Email[], settings: Settings): DraftSetting => {
+const settingOf = (
+  item: Item,
+  messages: Email[],
+  others: SentThere[],
+  settings: Settings,
+): DraftSetting => {
   const segment = segmentOf(item.company, settings);
   const offer = settings.facts.offers.find((o) => o.key === segment?.offer);
   return {
@@ -354,6 +460,7 @@ const settingOf = (item: Item, messages: Email[], settings: Settings): DraftSett
     angle: segment?.angle ?? null,
     offer: offer ? { name: offer.name, pitch: offer.pitch } : null,
     earlier: item.step > 0 ? messages.filter(inThread).map(threadEntry) : [],
+    others,
   };
 };
 
@@ -439,7 +546,8 @@ const saveDraft = (items: Item[]): ToolDef =>
       };
       const copy = checkEmailCopy(draft, { contact, company }, settings);
       const blocks = [...copy.blocks, ...addedBySystem(draft.body, settings)];
-      const warnings = [...recipient.warnings, ...copy.warnings];
+      const others = step === 0 ? await writtenToOthers({ contact, company }) : [];
+      const warnings = [...recipient.warnings, ...othersWarning(others), ...copy.warnings];
       let reviewMissing = false;
       // The review costs a model call, so it reads only what the free checks have passed.
       if (!blocks.length && settings.outreach.llmReview) {
@@ -447,7 +555,7 @@ const saveDraft = (items: Item[]): ToolDef =>
           ctx,
           draft,
           researchRecord(company),
-          settingOf({ ...item, contact, company }, messages, settings),
+          settingOf({ ...item, contact, company }, messages, others, settings),
         );
         if (!review) {
           reviewMissing = true;
@@ -507,6 +615,8 @@ const saveDraft = (items: Item[]): ToolDef =>
         guard,
         send_after: status === "approved" ? new Date() : null,
       }).catch((err: unknown) => {
+        // Erased while the draft was read a second time. No event says so: it would name them again.
+        if (err instanceof ErasedContact) throw close(item, `${err.message}.`);
         // Another run was quicker. There is nothing left to do for this person.
         if (!(err instanceof DuplicateEmail)) throw err;
         item.closed = "This person's email is already saved.";
@@ -561,6 +671,7 @@ const saveLinkedinNote = (items: Item[]): ToolDef =>
         throw new ToolError("This person may be emailed. Use save_draft.");
       if (!ctx.settings.outreach.namedContacts)
         throw close(item, "Named people are not contacted at present.");
+      if (await isGone(item)) throw close(item, "This person is no longer in the pipeline.");
       const { contact, company } = item;
       const note = input.note.trim();
       // The rules for a reply are the part of the email checks that suits a note: claims, names and holes, no length.
@@ -618,6 +729,7 @@ const skip = (items: Item[]): ToolDef =>
     }),
     async run({ contact_id, reason }, ctx) {
       const item = open(items, contact_id);
+      if (await isGone(item)) throw close(item, "This person is no longer in the pipeline.");
       const { contact, company } = item;
       const days = contact.status === "in_sequence" ? SKIP_DAYS.inSequence : SKIP_DAYS.new;
       const research = researchKey(company);
@@ -715,7 +827,7 @@ Some people may not be emailed under their country's law, or have no published a
 Skip when the record holds nothing both true and specific enough to build on: no real event, only a general description, news too old to matter, or a fact whose link to engineering work you would have to stretch. The same goes for a follow-up with nothing new to add. Skipping is a good result, because it tells the scout what to look for, and it is better than an email that could have gone to anyone.`,
     `## How to work
 Take the people in the order given and finish each one before the next: a run can be cut off at any moment, and saved work is kept. Each person ends with exactly one of ${named ? "save_draft, save_linkedin_note" : "save_draft"} or skip.
-Use the variants your playbook names. Spread them evenly over the first emails of a run where the record supports them, and label each email with the one you used, since comparing labels is how the team learns what works. When you write to two people at one company, build on different facts or consequences: they talk to each other.
+Use the variants your playbook names. Spread them evenly over the first emails of a run where the record supports them, and label each email with the one you used, since comparing labels is how the team learns what works. When you write to two people at one company, build on different facts or consequences: they talk to each other. When a person has already_written_to_others_there, a colleague of theirs has had that message or is about to: take another fact, or another consequence of the same one, and repeat none of its sentences.
 If a person has drafts_the_team_rejected, a teammate turned those down. Take the reason as a correction; if it says this person should not be contacted, skip.
 If a saved draft comes back with problems, rewrite the sentence that caused them and not just the word. After ${MAX_ATTEMPTS} refused attempts the draft is left for a teammate.
 You can open a page with web_fetch. Use it only on the signal you are about to quote, and only when it may have expired: an open role or an announced date that is more than about three weeks old. If the page no longer supports it, use another fact or skip. Do not go looking for new facts there: everything you write is checked against the record.
@@ -767,10 +879,10 @@ ${json(people)}`,
       if (result.status === "refused") return afterRefusal(items);
       // Someone who had a run of their own and was left open by it would have every following run to themselves too.
       const [only] = items;
-      if (result.status === "ok" && items.length === 1 && !only.closed) {
-        if (await refusals(only.contact))
-          await leaveOut(only, "a run for them alone ended without a message or a reason");
-      }
+      if (items.length !== 1 || only.closed || (await isGone(only))) return;
+      if (result.status !== "ok") return afterBrokenRun(only, result.status, result.costUsd);
+      if (await refusals(only.contact))
+        await leaveOut(only, "a run for them alone ended without a message or a reason");
     },
   };
 }

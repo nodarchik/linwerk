@@ -54,6 +54,16 @@ export function listReports(o: { kind?: "daily" | "ask"; limit?: number } = {}) 
   );
 }
 
+/** The last questions of the 24 hours before a question that have an answer, newest first. */
+export function answersBefore(question: Report, limit: number) {
+  return q<Report>(
+    `select * from growth.reports where kind = 'ask' and id < $1 and btrim(question) <> '' and btrim(body_md) <> ''
+       and created_at > $2::timestamptz - interval '24 hours'
+     order by created_at desc, id desc limit $3`,
+    [question.id, question.created_at, limit],
+  );
+}
+
 export function lastDailyReport() {
   return one<Report>(
     `select * from growth.reports where kind = 'daily' order by created_at desc, id desc limit 1`,

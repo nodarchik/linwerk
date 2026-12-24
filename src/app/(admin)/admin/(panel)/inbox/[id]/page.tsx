@@ -60,7 +60,14 @@ export default async function ReplyPage({ params }: PageProps<"/admin/inbox/[id]
         actions={<TextLink href={links.inboxView("replies")}>All replies</TextLink>}
       />
       {reply.stopped && (
-        <Banner tone="warning" title="They asked not to be contacted">
+        <Banner
+          tone="warning"
+          title={
+            contact?.status === "unsubscribed"
+              ? "They asked not to be contacted"
+              : "They are not to be contacted"
+          }
+        >
           Nothing more is sent to them by the system.
         </Banner>
       )}
@@ -103,6 +110,7 @@ export default async function ReplyPage({ params }: PageProps<"/admin/inbox/[id]
                 label: "From",
                 value: message.from && <MailLink email={message.from} />,
               },
+              { label: "They asked for answers at", value: reply.replyTo },
               { label: "Role", value: contact?.title },
               {
                 label: "Person",
@@ -139,6 +147,7 @@ export default async function ReplyPage({ params }: PageProps<"/admin/inbox/[id]
           classification={message.classification}
           interest={mayBeInterest(reply.kind, message.classification, contact.status)}
           optOut={reply.optOut}
+          newAddress={reply.newAddress}
         />
       )}
     </>

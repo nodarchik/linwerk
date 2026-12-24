@@ -4,6 +4,7 @@ import type { Settings } from "@/lib/growth/settings";
 import { AGENT_IDS, type AgentId, type Company, type Job } from "@/lib/growth/types";
 import type { sendTeamEmail } from "@/lib/server/mail";
 import { one } from "../db";
+import { dayIn, momentAt } from "../orchestrator/planner";
 import {
   companiesLeftToEnrich,
   companiesToResearchAgain,
@@ -88,6 +89,17 @@ async function companyToResearch(id: number, settings: Settings): Promise<Compan
   return company;
 }
 
+/**
+ * The moment the morning report looks back from: the present, unless the job gets its turn after midnight. Its slot says
+ * which day it is for, and the report is still the one on the day before that. A job without a slot is from a person
+ * who wants the report now.
+ */
+function reportMoment(job: Job, { timezone, report }: Settings, now = new Date()): Date {
+  const day = /^slot:chief:daily:(\d{4}-\d{2}-\d{2}):/.exec(job.dedupe_key ?? "")?.[1];
+  if (!day || day === dayIn(timezone, now)) return now;
+  return momentAt(day, report.hour * 60, timezone);
+}
+
 /** What a job runs, or why there is nothing for it to do. Throws for a job no agent knows. */
 export async function planFor(
   job: Job,
@@ -133,7 +145,7 @@ export async function planFor(
       );
     case "chief/daily":
       return or(
-        await chief.dailyReportRun(settings, o.now, o.sendTeam),
+        await chief.dailyReportRun(settings, reportMoment(job, settings, o.now), o.sendTeam),
         "The report for that day is already written",
       );
     case "chief/ask":

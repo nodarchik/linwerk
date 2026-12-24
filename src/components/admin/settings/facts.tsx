@@ -12,10 +12,12 @@ import {
 } from "@/app/(admin)/admin/(panel)/settings/actions";
 import { ActionForm, SubmitButton } from "@/components/admin/action-form";
 import { ConfirmAction } from "@/components/admin/confirm-action";
+import { AcceptClaims, ClaimList, howToChange } from "@/components/admin/content/stated-claims";
 import { EmptyState } from "@/components/admin/empty-state";
 import { TextField } from "@/components/admin/form-fields";
 import { Panel } from "@/components/admin/panel";
 import { TextLink } from "@/components/admin/text-link";
+import { links } from "@/lib/admin/links";
 import type { Settings } from "@/lib/growth/settings";
 import {
   itemVersion,
@@ -24,16 +26,55 @@ import {
   versionOf,
   type Place,
 } from "@/lib/server/growth/admin/settings";
+import { publishedStating, type StatedClaims } from "@/lib/server/growth/publish/claims";
 import { SaveForm } from "./save-form";
 
 export async function Facts({ settings }: { settings: Settings }) {
-  const withdrawn = await stillStated(settings);
+  const [withdrawn, published] = await Promise.all([
+    stillStated(settings),
+    publishedStating(settings.facts),
+  ]);
   return (
     <>
+      <Published pieces={published} />
       <StillStated withdrawn={withdrawn} />
       <Claims settings={settings} />
       <CompanyTexts settings={settings} />
     </>
+  );
+}
+
+/** What is on the website or on LinkedIn already and no longer passes the claim check. */
+function Published({ pieces }: { pieces: StatedClaims[] }) {
+  if (!pieces.length) return null;
+  return (
+    <div id="published" className="scroll-mt-16">
+      <Panel
+        title="Published, but not carried by the fact sheet"
+        description="These are out as they were. Nothing is taken down by itself: edit each, take it down or accept it."
+        flush
+      >
+        <ul>
+          {pieces.map((piece) => (
+            <li
+              key={piece.id}
+              className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b px-4 py-3 text-sm last:border-0"
+            >
+              <div className="min-w-0 flex-1 basis-60 wrap-anywhere">
+                <p className="font-medium">
+                  <TextLink href={links.contentItem(piece.id)}>{piece.title}</TextLink>
+                </p>
+                <div className="mt-0.5 text-muted-foreground">
+                  <ClaimList claims={piece.claims} />
+                  <p>{howToChange(piece.channel)}</p>
+                </div>
+              </div>
+              <AcceptClaims piece={piece} />
+            </li>
+          ))}
+        </ul>
+      </Panel>
+    </div>
   );
 }
 

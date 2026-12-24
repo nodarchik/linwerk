@@ -11,7 +11,7 @@ import type { FactSheet, Settings } from "@/lib/growth/settings";
 import type { ArticleBlock, ContentItem, ContentStatus } from "@/lib/growth/types";
 import { one, q } from "../db";
 import { stoppedBy } from "../orchestrator/runner";
-import { citedBy, citedFigures, claimsIn } from "../publish/claims";
+import { citedBy, citedFigures, claimsIn, statedBy } from "../publish/claims";
 import { hasLinkedIn } from "../publish/linkedin";
 import { DEMO_AUTHOR, getContent, listContent, setMetrics, slugTaken } from "../store/content";
 import { logEvent } from "../store/runs";
@@ -232,6 +232,8 @@ export async function contentDetail(contentId: number, now = new Date()) {
   return {
     item,
     demo,
+    /** For a published piece: what it says that the fact sheet does not carry now, unless a person accepted it. */
+    stated: item.status === "published" && !demo ? await statedBy(item, settings.facts) : null,
     linkedInReady: hasLinkedIn(),
     due: isDue(item, now),
     problems,

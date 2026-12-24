@@ -11,7 +11,7 @@ import { plural } from "@/lib/admin/format";
 import { links } from "@/lib/admin/links";
 import { parseView } from "@/lib/admin/view";
 import { requireAdmin } from "@/lib/server/admin-auth";
-import { inboxCounts } from "@/lib/server/growth/admin/inbox";
+import { inboxCounts, unreadableMailboxes } from "@/lib/server/growth/admin/inbox";
 
 export const metadata: Metadata = { title: "Inbox" };
 
@@ -22,7 +22,7 @@ export default async function InboxPage({ searchParams }: PageProps<"/admin/inbo
   const params = await searchParams;
   const current = parseView(params, { filters: { view: ["replies", "later", "done"] } }).filters
     .view as keyof typeof VIEWS | undefined;
-  const counts = await inboxCounts();
+  const [counts, unreadable] = await Promise.all([inboxCounts(), unreadableMailboxes()]);
   const View = current ? VIEWS[current] : TodoView;
 
   return (
@@ -31,6 +31,20 @@ export default async function InboxPage({ searchParams }: PageProps<"/admin/inbo
         title="Inbox"
         description="Replies from prospects, and what a person has to pick up."
       />
+      {unreadable.length > 0 && (
+        <Banner
+          tone="danger"
+          title="Mailboxes with trouble"
+          actions={<TextLink href={links.settingsSection("health")}>See what is wrong</TextLink>}
+        >
+          {unreadable.map((m) => (
+            <p key={m.address}>
+              {m.address}: {m.reason}
+            </p>
+          ))}
+          <p>Replies to these addresses are missing here until they can be read again.</p>
+        </Banner>
+      )}
       {counts.unread > 0 && (
         <Banner
           tone="warning"

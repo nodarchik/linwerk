@@ -794,6 +794,145 @@ test("the reviewer is told the date, the step, the angle, the thread so far and 
   assert.ok(!seen.includes("1 Test Street"));
 });
 
+test("the writer, the second reader and the approver know what a colleague there was sent, and not who it was", async () => {
+  const { outreachRun, q } = await load();
+  const settings = await settingsWith({ outreach: { llmReview: true } });
+  const c = await company();
+  const colleague = await person(c, {
+    full_name: "Quentin van Testhuis",
+    email: `quentin@${c.domain}`,
+  });
+  await sendFirst(c, colleague, settings);
+  await q(
+    "update growth.emails set body_text = replace(body_text, 'Hello Test,', 'Hello Quentin,')",
+  );
+  const k = await person(c);
+  // The colleague's own follow-up is not due yet.
+  await q("update growth.contacts set next_step_at = now() + interval '3 days' where id = $1", [
+    colleague.id,
+  ]);
+  let seen = "";
+  const out = await run(settings, [
+    reply([draft(k)]),
+    (r) => {
+      seen = `${r.system}\n${r.messages[0].content}`;
+      return verdict("pass");
+    },
+    reply("Done."),
+  ]);
+  const [p] = peopleIn(out.plan.task);
+  const [before, ...rest] = p.already_written_to_others_there as Record<string, string>[];
+  assert.equal(rest.length, 0);
+  assert.equal(before.to, "named person");
+  assert.equal(before.state, "sent");
+  assert.equal(before.subject, "Backend roles and the planner move");
+  assert.match(before.body, /^I saw that you have four backend roles open/);
+  assert.doesNotMatch(before.body, /1 Test Street|Not relevant/, "without the footer");
+  assert.match(out.plan.system, /already_written_to_others_there/);
+  assert.match(seen, /Already written to others at this company:/);
+  assert.match(seen, /Colleagues talk to each other/);
+  const saved = out.emails.at(-1)!;
+  assert.equal(saved.status, "pending_approval");
+  assert.match(saved.guard!.warnings.join(), /Somebody else at this company was written to on 20/);
+  for (const text of [out.plan.task, seen, saved.guard!.warnings.join()])
+    assert.doesNotMatch(text, /quentin|testhuis/i);
+
+  // Nobody there was written to: nothing is said about it. A follow-up builds on its own thread.
+  await person(await company({ fit_score: 99 }));
+  const [fresh] = peopleIn((await outreachRun(settings))!.task);
+  assert.ok(!("already_written_to_others_there" in fresh));
+});
+
+test("a draft that waits for a colleague counts as well", async () => {
+  const settings = await settingsWith();
+  const c = await company();
+  const [a, b] = [await person(c), await person(c, { full_name: "Second Person" })];
+  const out = await run(settings, [
+    reply([draft(a), draft(b, { body: BODY.replace("Hello Test,", "Hello Second,") })]),
+    reply("Wrote two."),
+  ]);
+  const [first, second] = out.emails;
+  assert.deepEqual(first.guard!.warnings, []);
+  assert.match(
+    second.guard!.warnings.join(),
+    /An email to somebody else at this company is ready as well/,
+  );
+});
+
+test("a person erased while their draft is read a second time is let go without a word about them", async () => {
+  const { crm, q } = await load();
+  const { erasePerson } = await import("@/lib/server/growth/retention");
+  const k = await person(await company(), { full_name: "Quentin Testhuis" });
+  const other = await person(await company());
+  const { outreachRun, runLoop } = await load();
+  const settings = await settingsWith({ outreach: { llmReview: true } });
+  const body = BODY.replace("Hello Test,", "Hello Quentin,");
+  const model = scripted([
+    reply([draft(k, { body })]),
+    async () => {
+      await erasePerson(k.id, { suppress: true });
+      return verdict("pass");
+    },
+    (r) => {
+      assert.match(resultsIn(r)[0].content, /were erased in the meantime.*Go on with the next/);
+      return reply([
+        draft(k, { body }),
+        call("skip", { contact_id: k.id, reason: "x" }),
+        draft(other),
+      ]);
+    },
+    verdict("pass"),
+    reply("Done."),
+  ]);
+  const { onDone, ...options } = (await outreachRun(settings))!;
+  const result = await runLoop({
+    ...options,
+    trigger: "test",
+    deadline: Date.now() + 60_000,
+    client: model.client,
+  });
+  await onDone?.(result);
+  assert.equal(result.status, "ok", result.error);
+  const emails = await q<Email>("select * from growth.emails");
+  assert.deepEqual(
+    emails.map((e) => e.contact_id),
+    [other.id],
+  );
+  assert.doesNotMatch(
+    JSON.stringify(await q("select summary, data from growth.events")),
+    /quentin/i,
+  );
+  assert.ok((await crm.getContact(k.id))!.purged_at);
+});
+
+test("someone erased during a run the model declines is not named afterwards", async () => {
+  const { outreachRun, q } = await load();
+  const { erasePerson } = await import("@/lib/server/growth/retention");
+  await person(await company(), { full_name: "Quentin Testhuis" });
+  const { onDone } = (await outreachRun(await settingsWith()))!;
+  const [{ id }] = await q<{ id: number }>("select id from growth.contacts");
+  await erasePerson(id, { suppress: true });
+  await onDone!({ runId: 1, status: "refused", summary: "", stats: {}, costUsd: 1 });
+  assert.equal((await q("select 1 from growth.events where type = 'outreach.refused'")).length, 0);
+});
+
+test("no LinkedIn note is drafted at a company whose other record was stopped", async () => {
+  const { crm, outreachRun, q } = await load();
+  const settings = await settingsWith();
+  const c = await company({ domain: "acme-family.example", country: "DE" });
+  await person(c, {
+    email: null,
+    email_kind: null,
+    linkedin_url: "https://www.linkedin.com/in/test-family",
+  });
+  const asked = await company({ domain: "eu.acme-family.example", country: "DE" });
+  assert.equal(peopleIn((await outreachRun(settings))!.task).length, 1);
+  await crm.stopCompanyOutreach(asked.id, "They asked for it");
+  assert.equal(await outreachRun(settings), null);
+  await q("update growth.companies set outreach_stopped_at = null");
+  assert.ok(await outreachRun(settings));
+});
+
 test("someone skipped three times on the same research leaves the list until there is new research", async () => {
   const { crm, outreachRun, q } = await load();
   const settings = await settingsWith();
@@ -882,6 +1021,54 @@ test("one person the model declines to write to does not stop outreach for the o
     events.map((e) => e.type),
     ["outreach.refused", "outreach.refused", "contact.postponed"],
   );
+});
+
+/** One run whose model breaks off after some replies, as an API that fails in the middle of a run does. */
+async function brokenOff(settings: Settings, ...before: ModelMessage[]) {
+  const { outreachRun, runLoop } = await load();
+  const { onDone, ...options } = (await outreachRun(settings))!;
+  const result = await runLoop({
+    ...options,
+    trigger: "test",
+    deadline: Date.now() + 60_000,
+    client: scripted([
+      ...before,
+      () => {
+        throw new Error("The connection was lost");
+      },
+    ]).client,
+  });
+  assert.equal(result.status, "error");
+  await onDone?.(result);
+  return result;
+}
+
+const idsIn = (task: string) => peopleIn(task).map((p) => p.contact_id);
+
+test("someone whose own runs always break off is left out after the third, and an outage does not count", async () => {
+  const { outreachRun, q } = await load();
+  const settings = await settingsWith();
+  const bad = await person(await company({ fit_score: 95 }));
+  const other = await person(await company({ fit_score: 70 }));
+  // Before a refusal the run is everybody's, and a failure of it is nobody's.
+  await brokenOff(settings, reply([call("unknown", {})]));
+  await declined(settings);
+  // The API is down: no run reaches the model, none costs anything.
+  for (let i = 0; i < 4; i++) assert.equal((await brokenOff(settings)).costUsd, 0);
+  const broken = async () => (await brokenOff(settings, reply([call("unknown", {})]))).costUsd > 0;
+  for (let i = 1; i <= 3; i++) {
+    assert.deepEqual(idsIn((await outreachRun(settings))!.task), [bad.id], `before run ${i}`);
+    assert.ok(await broken());
+  }
+  assert.deepEqual(idsIn((await outreachRun(settings))!.task), [other.id]);
+  const events = await q<GrowthEvent>(
+    "select * from growth.events where type in ('outreach.broken_off', 'contact.postponed') order by id",
+  );
+  assert.deepEqual(
+    events.map((e) => [e.type, e.ref_id]),
+    [...Array(3).fill("outreach.broken_off"), "contact.postponed"].map((t) => [t, bad.id]),
+  );
+  assert.match(events[3].summary, /left out for 30 days, because 3 runs for them alone/);
 });
 
 test("a run of their own that decides nothing does not keep the others waiting either", async () => {

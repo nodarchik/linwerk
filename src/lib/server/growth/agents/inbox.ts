@@ -28,6 +28,7 @@ import {
   setEmailStatus,
 } from "../store/crm";
 import {
+  ErasedContact,
   cancelUnsent,
   classify as saveClass,
   closeHandoff,
@@ -114,7 +115,20 @@ async function whyNotResume(c: Case, settings: Settings): Promise<string | null>
       m.classification !== "out_of_office" &&
       m.classification !== "bounce",
   );
-  return spoke ? "they have answered before, so the conversation is not automated any more" : null;
+  if (spoke) return "they have answered before, so the conversation is not automated any more";
+  // Filing it also hid why the sequence had stopped. An answer of a colleague ends everybody's at the company (see
+  // stopColleagues), and a person decides what happens next. One that nobody has read yet may be such an answer.
+  const company = await getCompany(c.company.id);
+  if (company?.outreach_stopped_at) return "outreach to this company has been stopped";
+  const colleague = await one(
+    `select 1 from growth.emails
+     where company_id = $1 and contact_id is distinct from $2 and direction = 'in' and kind = 'inbound'
+       and coalesce(classification, '') not in ('out_of_office', 'bounce') limit 1`,
+    [c.company.id, c.contact.id],
+  );
+  return colleague
+    ? "somebody else at the company has answered, so a person decides what happens there"
+    : null;
 }
 
 function classifyTool(c: Case, settings: Settings): ToolDef {
@@ -496,6 +510,10 @@ function draftReplyTool(c: Case): ToolDef {
         status: unattended ? "approved" : "pending_approval",
         guard: verdict,
         in_reply_to: c.email.message_id,
+      }).catch((err: unknown) => {
+        // Erased since this run read them. The team is not told by an event either: it would name them again.
+        if (err instanceof ErasedContact) throw new ToolError(`${err.message}. Do not try again.`);
+        throw err;
       });
       c.answered = true;
       ctx.bump("replies_drafted");

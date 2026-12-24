@@ -18,6 +18,7 @@ import {
   type Company,
   type CompanyStage,
   type Contact,
+  type ContactStatus,
   type Email,
   type GrowthEvent,
   type Handoff,
@@ -38,6 +39,7 @@ import { erasePerson } from "../retention";
 import { importStarterProspects } from "../seed";
 import {
   clearCompanyStop,
+  CompanyChanged,
   domainCovered,
   getCompany,
   getContact,
@@ -45,9 +47,12 @@ import {
   listContacts,
   normalizeDomain,
   normalizeEmail,
+  relaxesCountry,
+  relaxesForm,
   requestResearch,
   setContactStatus,
   stopCompanyOutreach,
+  stoppedCompanyFor,
   suppress,
   unsuppress,
   upsertCompany,
@@ -273,6 +278,8 @@ export interface CompanyDetail {
   stageChange: StageChange | null;
   /** The people there who are not to be contacted, by what the page calls them. Asked, or decided by us. */
   objectors: Objector[];
+  /** Another record of the same company, by its domain, whose stop holds here as well. Null when there is none. */
+  relatedStop: Awaited<ReturnType<typeof stoppedCompanyFor>>;
 }
 
 export interface Objector {
@@ -287,7 +294,7 @@ export async function companyDetail(id: number): Promise<CompanyDetail | null> {
   if (!company) return null;
   const [contacts, emails] = await Promise.all([listContacts(id), companyEmails(id)]);
   const addresses = contacts.flatMap((k) => (k.email ? [k.email] : []));
-  const [handoffs, events, domainBlock, blocked, change] = await Promise.all([
+  const [handoffs, events, domainBlock, blocked, change, relatedStop] = await Promise.all([
     q<Handoff>(
       `select * from growth.handoffs
        where company_id = $1 or contact_id in (select id from growth.contacts where company_id = $1)
@@ -326,6 +333,7 @@ export async function companyDetail(id: number): Promise<CompanyDetail | null> {
        order by created_at desc, id desc limit 1`,
       [id],
     ),
+    stoppedCompanyFor([company.domain], id),
   ]);
   const here = links.company(id);
   return {
@@ -342,6 +350,7 @@ export async function companyDetail(id: number): Promise<CompanyDetail | null> {
     blocked: Object.fromEntries(blocked.map((r) => [r.email, r.reason])),
     stageChange: change,
     objectors: objectorsAmong(contacts),
+    relatedStop,
   };
 }
 
@@ -415,6 +424,19 @@ export async function endOutreach(
   return cancelled.length;
 }
 
+/**
+ * Clears the dates to come back to people at a company that a person has closed. On its date each would be put in
+ * To do, although nobody there is to be written to any more. Returns how many there were.
+ */
+export async function clearComeBacks(companyId: number, run: Runner = q): Promise<number> {
+  const cleared = await run(
+    `update growth.contacts set next_step_at = null, updated_at = now()
+     where company_id = $1 and status = 'replied' and next_step_at is not null returning id`,
+    [companyId],
+  );
+  return cleared.length;
+}
+
 /** SQL: the entry on the do-not-contact list that covers the domain of the company `c`. */
 const LISTED_AS = `(select s.value from growth.suppressions s
   where s.kind = 'domain' and ${domainCovered("s.value", "c.domain")} order by s.id limit 1)`;
@@ -432,6 +454,10 @@ export function qualifyProblem(
   if (company.outreach_stopped_at) return `Outreach to ${company.name} is stopped`;
   return usableChannel(company.country, settings) ? null : closedReason(company.country, settings);
 }
+
+/** The same for a stop on another record of the company, which holds for this one until it is lifted there. */
+export const relatedProblem = (stopped: { name: string; domain: string }) =>
+  `outreach to ${stopped.name} (${stopped.domain}), which shares its website address, is stopped`;
 
 /** What still keeps the outreach agent from writing to a company that was qualified, as a sentence, or "". */
 function notYet(company: Company, settings: Settings): string {
@@ -484,6 +510,10 @@ export async function moveStage(
     const listed = await coveringDomain(company.domain);
     const problem = qualifyProblem(company, listed?.value ?? null, settings);
     if (problem) throw new Refusal(`${company.name} cannot be qualified: ${problem}.`);
+    const related = await stoppedCompanyFor([company.domain], id);
+    if (related) {
+      throw new Refusal(`${company.name} cannot be qualified: ${relatedProblem(related)}.`);
+    }
   }
   const to: CompanyStage =
     move === "back"
@@ -526,15 +556,21 @@ export async function moveStage(
   }
   const cancelled = await endOutreach(id, `The company is marked ${to}`);
   if (move === "disqualify") {
+    const dates = datesCleared(await clearComeBacks(id));
     await record("company.disqualified", "is not a fit");
-    return `${company.name} is set aside as not a fit${withdrawn(cancelled)}`;
+    return `${company.name} is set aside as not a fit${withdrawn(cancelled)}${dates}`;
   }
+  // A customer's people stay worth coming back to.
+  const dates = move === "lost" ? datesCleared(await clearComeBacks(id)) : "";
   await record("company.stage", `marked ${label}`);
-  return `Marked ${label}${withdrawn(cancelled)}`;
+  return `Marked ${label}${withdrawn(cancelled)}${dates}`;
 }
 
 const withdrawn = (n: number) =>
   n ? `. ${plural(n, "unsent email", "unsent emails")} cancelled` : "";
+
+export const datesCleared = (n: number) =>
+  n ? `. ${plural(n, "date", "dates")} to come back to someone there cleared` : "";
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Not to be contacted
@@ -571,6 +607,13 @@ export const TOLD = "told to a person on the team";
 /** An entry says all there is to say, unless it holds our decision and the person has now asked for it themselves. */
 const final = (entry: Suppression | null, why: StopReason) =>
   entry !== null && (entry.reason !== "manual" || why === "ours");
+
+/**
+ * Whether somebody we stopped ourselves can still be noted as having asked for it. `listed` is why their address is on
+ * the list, or null: a bounce there is no objection, and gives way to one as our own decision does.
+ */
+export const mayStillObject = (status: ContactStatus, listed: string | null) =>
+  status === "do_not_contact" && listed !== "unsubscribed" && listed !== "complaint";
 
 /**
  * Stops everything to one person: no email, no follow-up, no LinkedIn note. When they asked for it, the company gets
@@ -715,12 +758,18 @@ export async function resumeOutreach(id: number, seen: string): Promise<string> 
 /** What a person types before someone's details are erased. */
 export const ERASE_PHRASE = "erase";
 
-/** Erases what is stored about a person, because they asked for it. The event about it is erasePerson's own. */
+/**
+ * Erases what is stored about a person, because they asked for it. The event about it is erasePerson's own. With `stop`
+ * they object as well, which speaks for their company as in stopPerson: the notes for LinkedIn go first, while it is
+ * still on record whom they are about.
+ */
 export async function eraseContact(contactId: number, stop: boolean): Promise<string> {
+  const contact = stop ? await getContact(contactId) : null;
+  if (contact && !contact.purged_at) await dismissNotes([contactId], [contact.company_id]);
   const { erased, why } = await erasePerson(contactId, { suppress: stop });
   if (!erased) throw new Refusal(why ?? "Their details could not be erased. Try again.");
   return stop
-    ? "Their details are erased, and they are not written to again"
+    ? "Their details are erased, and nobody at their company is written to any more"
     : "Their details are erased";
 }
 
@@ -809,19 +858,21 @@ export async function addSuppression(
 }
 
 /**
- * SQL: whether the entry `s` may be taken off the list by a person. Only a decision of ours: not an unsubscribe, a
- * bounce, a complaint, or an objection a person was told about. Entries from before the reason was asked for are all
- * "manual", so of those one that turned into an unsubscribe or a bounce afterwards is told apart by the person's
- * record, and one that the inbox agent made when someone wrote from another address by the note it left.
+ * SQL: whether the entry `s` may be taken off the list by a person. A decision of ours, and a bounce, which is a mail
+ * server's word and can be wrong; not an unsubscribe, a complaint, or an objection a person was told about. The list
+ * keeps the first reason, so an objection that came after it is told apart by the person's record, and one that the
+ * inbox agent noted when someone wrote from another address by the note it left. For a bounce our own no counts as
+ * well, because the entry is then all that holds it.
  */
-const REMOVABLE = `(s.reason = 'manual'
+const REMOVABLE = `(s.reason in ('manual', 'bounced')
   and coalesce(s.note, '') <> 'asked from this address not to be contacted'
   and not exists (
     select 1 from growth.contacts k
-    where s.kind = 'email' and k.email = s.value and k.status in ('unsubscribed', 'bounced')))`;
+    where s.kind = 'email' and k.email = s.value
+      and (k.status = 'unsubscribed' or (s.reason = 'bounced' and k.status = 'do_not_contact'))))`;
 
 const STAYS =
-  "This entry stays: it comes from an unsubscribe, a bounce, a complaint or a request to be left alone.";
+  "This entry stays: it comes from an unsubscribe, a complaint or a request to be left alone, or the person is marked Do not contact.";
 
 export async function removeSuppression(id: number): Promise<string> {
   const entry = await one<Suppression & { removable: boolean }>(
@@ -919,19 +970,61 @@ async function asPerson<T>(work: Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * What an entry by hand would relax on a company that is on record already, in words, or null. Whoever fills in "Add a
+ * company" does not know of the record, so nothing that keeps us from writing to somebody may give way to it unseen.
+ */
+function relaxed(known: Company, entry: CompanyEntry, settings: Settings): string | null {
+  const country = countryCode(entry.country);
+  if (
+    known.country &&
+    country &&
+    (relaxesCountry(known.country, country) ||
+      (!usableChannel(known.country, settings) && usableChannel(country, settings)))
+  ) {
+    return `the country is ${countryName(known.country)} there and not ${countryName(country)}`;
+  }
+  const form = entry.legal_form?.trim();
+  return known.legal_form && form && relaxesForm(known.legal_form, form)
+    ? `the legal form is "${known.legal_form}" there and not "${form}"`
+    : null;
+}
+
 /** Adds a company a person has found, or adds to the one with that domain, and returns its id for the page to open. */
 export async function addCompany(entry: CompanyEntry): Promise<number> {
   await refuseDuringDemo();
-  const { company, created } = await asPerson(recordCompany(entry, await getSettings()));
+  const settings = await getSettings();
+  const known = await one<Company>(`select * from growth.companies where domain = $1`, [
+    normalizeDomain(entry.domain),
+  ]);
+  const stricter = known && relaxed(known, entry, settings);
+  if (stricter) {
+    throw new Refusal(
+      `Nothing is saved: ${known.name} is on record with this website, and ${stricter}, which is stricter about who may be written to. If the record is wrong, find the company in Pipeline and correct it on its page, under "Correct the country or the legal form".`,
+    );
+  }
+  const { company, created } = await asPerson(recordCompany(entry, settings));
   await logEvent(
     created ? "company.added" : "company.edited",
     created
       ? `${company.name} added by hand`
-      : `${company.name} was on record already; what was entered by hand is added to it`,
-    { refType: "company", refId: company.id },
+      : `${company.name} was on record already; what was entered by hand replaces what stood there`,
+    {
+      refType: "company",
+      refId: company.id,
+      ...(known ? { data: whatChanged(known, company) } : {}),
+    },
   );
   return company.id;
 }
+
+/** The country and the legal form that a person has changed, each with what it was, for the event. */
+const whatChanged = (was: Company, now: Company) => ({
+  ...(now.country !== was.country ? { country: now.country, country_was: was.country } : {}),
+  ...(now.legal_form !== was.legal_form
+    ? { legal_form: now.legal_form, legal_form_was: was.legal_form }
+    : {}),
+});
 
 /** Adds a general mailbox, or a person while named people are switched on. */
 export async function addContact(entry: ContactEntry): Promise<string> {
@@ -945,16 +1038,22 @@ export async function addContact(entry: ContactEntry): Promise<string> {
   return `${created ? "Added" : "On record already; what was new is added"}${note ? `. ${note}` : ""}`;
 }
 
+/** What the form for corrections was filled from. The form sends it back, and is filled anew when it changes. */
+export const recordKey = (c: Pick<Company, "country" | "legal_form" | "legal_form_source">) =>
+  JSON.stringify([c.country, c.legal_form, c.legal_form_source]);
+
 /**
  * Corrects the country and the legal form, which decide whether anyone there may be emailed. An empty field keeps what
- * is on record. Both stand as entered, also where they allow more than before: a person has read the page.
+ * is on record. Both stand as entered, also where they allow more than before: a person has read the page. `seen` is
+ * what the form was filled from: with another record by now, its other fields would write old values back.
  */
 export async function correctRecord(
   id: number,
-  o: { country: string; legalForm: string; legalFormSource: string },
+  o: { country: string; legalForm: string; legalFormSource: string; seen: string },
 ): Promise<string> {
   const company = await getCompany(id);
   if (!company) throw new Refusal("This company is not on record any more.");
+  if (o.seen !== recordKey(company)) throw new Refusal(MOVED);
   // "UK" is what most people type, and stored as it is it would escape the rule about legal forms.
   const country = countryCode(o.country) ?? "";
   if (country && !/^[A-Z]{2}$/.test(country)) {
@@ -966,40 +1065,46 @@ export async function correctRecord(
   if (form && !/^https?:\/\/\S+\.\S+$/.test(source)) {
     throw new Refusal("The legal form needs the address of the page that states it (https://...).");
   }
-  if (
-    (!country || country === company.country) &&
-    (!form || (form === company.legal_form && source === company.legal_form_source))
-  ) {
-    throw new Refusal("Nothing is changed from what is on record.");
-  }
+  // Only what is changed is written, so saving one of the two never touches the other.
+  const moved = country !== "" && country !== company.country;
+  const formChanged =
+    form !== "" && (form !== company.legal_form || source !== company.legal_form_source);
+  if (!moved && !formChanged) throw new Refusal("Nothing is changed from what is on record.");
+  const { country: stored, legal_form, legal_form_source } = company;
   const { company: saved } = await upsertCompany(
     {
       name: company.name,
       domain: company.domain,
-      country: country || null,
-      legal_form: form || null,
-      legal_form_source: form ? source : null,
+      country: moved ? country : null,
+      legal_form: formChanged ? form : null,
+      legal_form_source: formChanged ? source : null,
     },
-    { byPerson: true },
-  );
-  if (form && saved.legal_form_source !== source) {
+    // Compared once more under the lock of the write: the scout may be saving the same company right now.
+    { byPerson: true, expected: { country: stored, legal_form, legal_form_source } },
+  ).catch((err: unknown) => {
+    throw err instanceof CompanyChanged ? new Refusal(MOVED) : err;
+  });
+  if (formChanged && saved.legal_form_source !== source) {
     // The same legal form read on a better page: the page is what is corrected.
-    await q(`update growth.companies set legal_form_source = $2 where id = $1`, [id, source]);
+    await q(
+      `update growth.companies set legal_form_source = $2 where id = $1 and legal_form = $3`,
+      [id, source, form],
+    );
   }
   await logEvent("company.edited", `The record of ${company.name} was corrected by hand`, {
     refType: "company",
     refId: id,
-    data: {
-      ...(country ? { country, country_was: company.country } : {}),
-      ...(form ? { legal_form: form, legal_form_was: company.legal_form } : {}),
-    },
+    data: whatChanged(company, saved),
   });
+  const done = moved
+    ? `Saved. Country changed from ${stored ? countryName(stored) : "unknown"} to ${countryName(country)}`
+    : "Saved";
   const settings = await getSettings();
   if (!usableChannel(saved.country, settings)) {
-    return `Saved. Nobody there may be written to: ${closedReason(saved.country, settings)}`;
+    return `${done}. Nobody there may be written to: ${closedReason(saved.country, settings)}`;
   }
   const missing = recipientRule(null, saved.country).corporateOnly && legalFormProblem(saved);
-  return missing ? `Saved. Nobody there may be emailed yet: ${missing}` : "Saved";
+  return missing ? `${done}. Nobody there may be emailed yet: ${missing}` : done;
 }
 
 export interface ResearchRequest {
@@ -1020,6 +1125,10 @@ export async function researchAgain(id: number): Promise<ResearchRequest> {
   if (listed) throw new Refusal(`${listed.value} is on the do-not-contact list.`);
   if (company.outreach_stopped_at) {
     throw new Refusal(`Outreach to ${company.name} is stopped. Lift the stop first.`);
+  }
+  const related = await stoppedCompanyFor([company.domain], id);
+  if (related) {
+    throw new Refusal(`Nothing is researched while ${relatedProblem(related)}.`);
   }
   if (company.country && !usableChannel(company.country, settings)) {
     throw new Refusal(`${closedReason(company.country, settings)}.`);

@@ -24,6 +24,7 @@ export const editClaimAction = adminAction(forms.editClaim);
 export const removeClaimAction = adminAction(forms.removeClaim);
 export const confirmClaimAction = adminAction(forms.confirmClaim);
 export const dismissWithdrawnAction = adminAction(forms.dismissWithdrawn);
+export const acceptClaimsAction = adminAction(forms.acceptClaims);
 export const offerAction = adminAction(forms.offer);
 export const aboutAction = adminAction(forms.about);
 export const vocabularyAction = adminAction(forms.vocabulary);

@@ -1060,12 +1060,25 @@ test("the overview names what stands still, and says nothing is waiting only whe
     `insert into growth.jobs (agent, kind, status, finished_at)
      values ('scout', 'prospect', 'failed', now()), ('scout', 'prospect', 'failed', now() - interval '2 days')`,
   );
-  await db.kvSet("mailbox:nika@outreach.example:trouble", {
+  // One that can neither send nor be read is stored once for each, and counted as the one mailbox it is.
+  const trouble = (side: "send" | "read", reason: string) => ({
     since: now,
-    reason: "535 authentication failed",
+    reason,
     nextTry: null,
-    side: "read",
+    side,
   });
+  await db.kvSet(
+    "mailbox:nika@outreach.example:trouble",
+    trouble("send", "535 authentication failed"),
+  );
+  await db.kvSet(
+    "mailbox:nika@outreach.example:trouble:read",
+    trouble("read", "The connection timed out"),
+  );
+  assert.deepEqual((await forms.goLivePlan(await settings())).also.slice(-2), [
+    "nika@outreach.example cannot send: 535 authentication failed",
+    "nika@outreach.example cannot be read: The connection timed out",
+  ]);
   const needs = await stoppages();
   assert.deepEqual(
     needs.map((n) => [n.key, n.count]),
@@ -1076,7 +1089,7 @@ test("the overview names what stands still, and says nothing is waiting only whe
     ],
   );
   assert.equal(needs[0].hint, why);
-  assert.equal(needs[1].hint, "nika@outreach.example: 535 authentication failed");
+  assert.equal(needs[1].hint, "nika@outreach.example cannot send: 535 authentication failed");
 
   // A person setting the mode has seen it, whichever mode they chose.
   await accepted(forms.sendingMode, { mode: "off" });
@@ -1151,4 +1164,119 @@ test("health says what is configured and never shows a secret", async () => {
   for (const secret of [...Object.values(SECRETS), process.env.TEST_DATABASE_URL!])
     assert.ok(!text.includes(secret), secret);
   assert.doesNotMatch(text, /47(?:1[1-9]|2[01])|authentication failed/);
+});
+
+test("a published piece that states a withdrawn claim is named until it is changed or accepted", async () => {
+  const { forms, db } = await load();
+  await db.q("truncate growth.content cascade");
+  const { createContent } = await import("@/lib/server/growth/store/content");
+  const { overview } = await import("@/lib/server/growth/admin/overview");
+  const { contentDetail } = await import("@/lib/server/growth/admin/content");
+  const { unpublishArticle } = await import("@/lib/server/growth/admin/content");
+  const claim = "We have 40 engineers on staff.";
+  await accepted(forms.addClaim, { text: claim });
+
+  const publish = (channel: "blog" | "linkedin", title: string, text: string, more = {}) =>
+    createContent({ channel, status: "published", title, body: [text], ...more });
+  const article = await publish("blog", "Who we are", claim, { slug: "who-we-are" });
+  const post = await publish("linkedin", "A post", `${claim} Ask us.`);
+  await publish("linkedin", "Another post", "Release on a quiet day.");
+  await publish("blog", "Demo", claim, { slug: "demo", author: "Demo data" });
+  // A post may repeat a figure of the article it was made from, also while that article is off the website.
+  const market = await publish("blog", "The market", "Hiring takes 61 days.", {
+    slug: "the-market",
+    guard: {
+      ok: true,
+      blocks: [],
+      warnings: ['Check the figure "61 days" against https://source.example/report'],
+    },
+  });
+  await publish("linkedin", "From the article", "Hiring takes 61 days.", {
+    sources: [{ title: "The market", url: "https://linwerk.example/blog/the-market" }],
+  });
+
+  const needs = async () =>
+    (await overview(await settings(), 7)).needs.find((n) => n.key === "claims");
+  assert.equal(await needs(), undefined, "everything passes while the claim is approved");
+  await unpublishArticle({ id: market.id, version: market.updated_at.toISOString() });
+
+  const removed = await send(forms.removeClaim, { claim });
+  assert.equal(removed.status, "ok", removed.message);
+  assert.match(removed.message, /2 published pieces say something the fact sheet does not carry/);
+  assert.match(removed.message, /“Who we are”/);
+  assert.match(removed.message, /“A post”/);
+  assert.match(removed.message, /not for every wording/);
+  assert.equal((await needs())!.count, 2);
+  assert.equal((await needs())!.href, "/admin/settings?section=facts#published");
+  const { publishedStating } = await import("@/lib/server/growth/publish/claims");
+  const listed = async () => publishedStating((await settings()).facts);
+  assert.deepEqual((await listed()).map((p) => p.id).sort(), [article.id, post.id]);
+  const onPage = (await contentDetail(post.id))!.stated!;
+  assert.match(onPage.claims.join(), /40 engineers/);
+  // Nothing is taken down by itself.
+  const published = await db.q<{ n: number }>(
+    "select count(*)::int as n from growth.content where status = 'published'",
+  );
+  assert.equal(published[0].n, 5);
+
+  const stale = await send(forms.acceptClaims, { id: post.id, mark: "another" });
+  assert.match(stale.message, /changed since this page was opened/);
+  const ok = await send(forms.acceptClaims, { id: post.id, mark: onPage.mark });
+  assert.equal(ok.status, "ok", ok.message);
+  assert.equal((await needs())!.count, 1);
+  assert.equal((await contentDetail(post.id))!.stated, null);
+
+  // A later change of the text, or of what it claims, asks again.
+  await db.q("update growth.content set body = $2::jsonb where id = $1", [
+    post.id,
+    JSON.stringify([`${claim} Write to us.`]),
+  ]);
+  assert.equal((await needs())!.count, 2);
+  await unpublishArticle({ id: article.id, version: article.updated_at.toISOString() });
+  assert.equal((await needs())!.count, 1, "what is off the website states nothing");
+  // And it goes when the claim is back.
+  await accepted(forms.addClaim, { text: claim });
+  assert.equal(await needs(), undefined);
+});
+
+test("a published piece that states a withdrawn claim in words alone is named too", async () => {
+  const { forms, db } = await load();
+  await db.q("truncate growth.content cascade");
+  await db.q("delete from growth.kv where key = 'claims:withdrawn'");
+  const { createContent } = await import("@/lib/server/growth/store/content");
+  const { publishedStating } = await import("@/lib/server/growth/publish/claims");
+  const fee = "There is no recruitment fee.";
+  const warranty = "Delivered projects carry a 90-day warranty after launch.";
+  const facts = (await settings()).facts;
+  for (const text of [fee, warranty]) assert.ok(facts.approvedClaims.includes(text), text);
+
+  const post = (title: string, text: string) =>
+    createContent({ channel: "linkedin", status: "published", title, body: [text] });
+  await post("Word for word", `Hiring is slow. ${fee}`);
+  await post("In other words", "We charge no recruitment fee.");
+  await post("The market", "Agencies charge a recruitment fee of a fifth of the first salary.");
+  await post("Warranty", "Every project we deliver carries a 90-day warranty.");
+  const listed = async () =>
+    (await publishedStating((await settings()).facts)).map((p) => p.title).sort();
+  assert.deepEqual(await listed(), [], "all of it is approved");
+
+  const removed = await send(forms.removeClaim, { claim: fee });
+  assert.match(removed.message, /2 published pieces say something the fact sheet does not carry/);
+  assert.deepEqual(await listed(), ["In other words", "Word for word"]);
+  // Leaving the offers as they are says nothing about what is published.
+  await accepted(forms.dismissWithdrawn, { claim: fee });
+  assert.deepEqual(await listed(), ["In other words", "Word for word"]);
+
+  // The same promise in better words leaves nothing to correct; a shorter one does.
+  const reworded = "Delivered projects come with a 90-day warranty after launch.";
+  await accepted(forms.editClaim, { claim: warranty, text: reworded });
+  assert.deepEqual(await listed(), ["In other words", "Word for word"]);
+  const shorter = "Delivered projects come with a 60-day warranty after launch.";
+  const edited = await send(forms.editClaim, { claim: reworded, text: shorter });
+  assert.match(edited.message, /“Warranty”/);
+  assert.deepEqual(await listed(), ["In other words", "Warranty", "Word for word"]);
+
+  await accepted(forms.editClaim, { claim: shorter, text: warranty });
+  await accepted(forms.addClaim, { text: fee });
+  assert.deepEqual(await listed(), [], "both are approved again");
 });

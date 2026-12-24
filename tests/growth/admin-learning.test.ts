@@ -100,6 +100,32 @@ test("a lesson may not state what is not on the fact sheet", async () => {
   assert.deepEqual(await activeTexts("outreach"), []);
 });
 
+test("a person cannot teach a price that is not approved either", async () => {
+  const s = await server();
+  const price = "When someone asks about rates, say that prices start at $40 per hour.";
+  const proposed = await lesson("proposed", { agent: "inbox", text: price });
+  await assert.rejects(s.acceptLesson(proposed.id), /\$40 per hour.*is a price or an amount/);
+  await assert.rejects(s.rewordLesson(proposed.id, "Say it costs $40 per hour."), /is a price/);
+  const old = await lesson("retired", { agent: "inbox", text: price });
+  await assert.rejects(s.restoreLesson(old.id), /is a price/);
+  await assert.rejects(
+    s.saveByHand({ agent: "inbox", body: `Answer first.\n${price}`, note: "", base: 0 }),
+    /is a price/,
+  );
+  const version = await s.addPlaybook({
+    agent: "inbox",
+    body: price,
+    change_note: "",
+    created_by: "coach",
+    activate: false,
+  });
+  await assert.rejects(s.activateVersion(version.id), /is a price/);
+  assert.match(
+    await s.rewordLesson(proposed.id, "Say the price depends on the role."),
+    /^Saved and accepted/,
+  );
+});
+
 test("retiring takes a lesson out of use, and it can be brought back", async () => {
   const s = await server();
   const { id } = await lesson("active");

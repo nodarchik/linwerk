@@ -598,6 +598,87 @@ test("a report whose email failed is sent again the same day, once", async () =>
   assert.match(failures[0].summary, /Resend answered 500: \[hidden\]/);
 });
 
+/** 23:00 on Tuesday, when the report on Monday is due, and the hours after it. */
+const LATE = { report: { hour: 23, recipients: ["owner@team.example"] } };
+const MONDAY = "2026-12-20T20:00:00.000Z";
+const wednesday = (time: string) => new Date(`2026-12-23T${time}:00+04:00`);
+const daysOf = (reports: { period_start: Date | null }[]) =>
+  reports.map((r) => r.period_start?.toISOString());
+
+test("with the report at 23:00, a chief that never writes is made up for after midnight", async () => {
+  const { tick, reports, db } = await load();
+  await chiefSince(LATE);
+  const box = team();
+  await db.q(
+    `insert into growth.jobs (agent, kind, status, attempts, dedupe_key, finished_at)
+     values ('chief', 'daily', 'failed', 2, 'slot:chief:daily:2026-12-22:1', now())`,
+  );
+  const at = (now: Date) => tick({ now, client: nobody().client, ...box });
+  await at(tuesday("23:05"));
+  await at(tuesday("23:55"));
+  assert.equal(box.mails.length, 0, "it still has time");
+  await at(wednesday("00:01"));
+  assert.deepEqual(
+    box.mails.map((m) => m.subject),
+    ["Linwerk growth: Key numbers for 2026-12-21 (no written summary)"],
+  );
+  await at(wednesday("00:06"));
+  await at(wednesday("12:00"));
+  assert.equal(box.mails.length, 1);
+  assert.deepEqual(daysOf(await reports.listReports()), [MONDAY]);
+});
+
+test("with the report at 23:00, an email that fails is tried again after midnight", async () => {
+  const { tick, reports } = await load();
+  await chiefSince(LATE);
+  const box = team(3);
+  for (const now of [tuesday("23:01"), tuesday("23:17"), tuesday("23:48")])
+    await tick({ now, ...box });
+  assert.deepEqual([box.tries(), box.mails.length], [3, 0]);
+  await tick({ now: wednesday("00:49"), ...box });
+  assert.equal(box.mails.length, 1);
+  assert.deepEqual(daysOf(await reports.listReports()), [MONDAY]);
+});
+
+test("a report job that gets its turn after midnight reports on the day of its slot, once", async () => {
+  const { tick, reports, db } = await load();
+  await chiefSince(LATE);
+  const box = team();
+  const written = (day: string) =>
+    scripted([
+      (req) => {
+        assert.match(
+          String(req.messages[0].content),
+          new RegExp(`morning report on .*\\(${day}\\)`),
+        );
+        return reply([call("submit_report", { title: "Monday", markdown: "Nothing." })]);
+      },
+      reply("Submitted."),
+    ]).client;
+  await db.q(
+    `insert into growth.jobs (agent, kind, status, priority, dedupe_key)
+     values ('chief', 'daily', 'queued', 6, 'slot:chief:daily:2026-12-22:1')`,
+  );
+  const first = await tick({ now: wednesday("00:10"), client: written("2026-12-21"), ...box });
+  assert.deepEqual(
+    first.jobs.map((j) => [j.kind, j.result]),
+    [["daily", "done"]],
+  );
+  assert.deepEqual(first.steps.report?.result, { plain: false, emailed: false });
+  assert.deepEqual(
+    box.mails.map((m) => m.subject),
+    ["Linwerk growth: Monday"],
+  );
+  assert.deepEqual(daysOf(await reports.listReports()), [MONDAY]);
+
+  // The slot of the next evening finds its own day without a report, and writes it.
+  await tick({ now: wednesday("23:01"), client: written("2026-12-22"), ...box });
+  assert.deepEqual(daysOf(await reports.listReports()).sort(), [
+    MONDAY,
+    "2026-12-21T20:00:00.000Z",
+  ]);
+});
+
 test("no report is made up by a chief that is off, or on the system's first day", async () => {
   const { tick, reports } = await load();
   await only(["chief"]);

@@ -357,8 +357,11 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
         continue;
       }
       retries = 0;
-      // The limit is for one turn that never ends, not for a run in which many turns pause once.
+      // These limits are for a run that does not get on, not for a long one that recovered from each fault: they count
+      // in a row. A run in which the faults take turns still has the limits above.
       if (msg.stop_reason !== "pause_turn") pauses = 0;
+      if (msg.stop_reason !== "max_tokens") cutOffs = 0;
+      if (msg.stop_reason !== "schema_enforcement_failed") schemaFailures = 0;
       container = msg.container?.id ?? container;
 
       totals.turns += 1;
@@ -379,7 +382,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
       if (msg.stop_reason === "schema_enforcement_failed") {
         // The output could not be held to a tool's schema: it is discarded, never run, and asked for again once.
         if (++schemaFailures > 1)
-          throw new Error("The model's output failed schema enforcement twice");
+          throw new Error("The model's output failed schema enforcement twice in a row");
         continue;
       }
 
@@ -390,7 +393,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
 
       if (msg.stop_reason === "max_tokens") {
         if (++cutOffs > 2) {
-          stop("The model's output was cut off by the length limit three times");
+          stop("The model's output was cut off by the length limit three times in a row");
           break;
         }
         if (openNow.size) {

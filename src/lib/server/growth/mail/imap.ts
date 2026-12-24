@@ -20,7 +20,10 @@ export interface Fetched {
   cursor: Cursor;
   /** More messages wait behind these. */
   more?: boolean;
-  /** Messages the server did not hand over, or that no parser can take apart, by UID. A person has to read them. */
+  /**
+   * Messages the server did not hand over, that no parser can take apart, or that name no sender, by UID. A person has
+   * to read them.
+   */
   unreadable?: number[];
   /** The spam folder, and the number its next message will get. */
   junk?: { path: string; uidNext: number };
@@ -112,6 +115,7 @@ export async function toRawMail(
     if (LIST_HEADERS.includes(key)) headers[key] = line.slice(key.length + 1).trim() || "yes";
   }
   const returned = returnedHeaders(mail);
+  const replyTo = mail.replyTo?.value[0]?.address?.trim().toLowerCase();
   return {
     messageId: mail.messageId ?? null,
     inReplyTo: mail.inReplyTo ?? null,
@@ -124,6 +128,7 @@ export async function toRawMail(
     headers,
     date: arrival(mail, received),
     ...(returned ? { returned } : {}),
+    ...(replyTo ? { replyTo } : {}),
   };
 }
 
@@ -226,6 +231,7 @@ export async function fetchNew(box: Mailbox, cursor: Cursor | null, limit = 40):
           try {
             const mail = await toRawMail(msg.source, box.address, received);
             if (mail) mails.push({ ...mail, uid: msg.uid });
+            else unreadable.push(msg.uid);
           } catch (err) {
             // A message that cannot be parsed never will be; stopping here would hide everything after it.
             unreadable.push(msg.uid);

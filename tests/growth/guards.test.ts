@@ -129,3 +129,39 @@ test("a stopped company gets no sequence email, and still an answer", async () =
   assert.match((await checkRecipient(now, 1, settings)).blocks.join(), /has been stopped/);
   assert.equal((await checkRecipient(now, 0, settings, { isReply: true })).ok, true);
 });
+
+test("the stop of a related company holds for its other record and for an address on its domain", async () => {
+  const { checkRecipient, crm } = await load();
+  const asked = await target("eu.acme.example");
+  const add = async (name: string, domain: string, email: string) => {
+    const { company } = await crm.upsertCompany({
+      name,
+      domain,
+      country: "US",
+      fit_score: 80,
+      qualify: true,
+    });
+    const { q } = await import("@/lib/server/growth/db");
+    // Filed before the stop, as an older record would be.
+    const [contact] = await q<Contact>(
+      `insert into growth.contacts (company_id, email, email_kind) values ($1, $2, 'role') returning *`,
+      [company.id, email],
+    );
+    return { company, contact };
+  };
+  const parent = await add("Acme Group", "acme.example", "hello@acme.example");
+  const byAddress = await add("Acme Trading", "trading.example", "sales@eu.acme.example");
+  const other = await add("Acmeland", "notacme.example", "info@notacme.example");
+  for (const t of [parent, byAddress, other])
+    assert.equal((await checkRecipient(t, 0, settings)).ok, true, t.company.name);
+
+  await crm.stopCompanyOutreach(asked.company.id, "They asked for it");
+  for (const t of [parent, byAddress]) {
+    for (const step of [0, 1]) {
+      const { blocks } = await checkRecipient(t, step, settings);
+      assert.match(blocks.join(), /Outreach to Acme has been stopped/, t.company.name);
+    }
+    assert.equal((await checkRecipient(t, 0, settings, { isReply: true })).ok, true);
+  }
+  assert.equal((await checkRecipient(other, 0, settings)).ok, true);
+});

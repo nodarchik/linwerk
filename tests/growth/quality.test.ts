@@ -5,6 +5,7 @@ import {
   connectionNoteProblems,
   foreignHosts,
   isEchoable,
+  isGreeting,
   linkHosts,
   lintBlog,
   lintEmail,
@@ -499,6 +500,166 @@ test("an email to somebody who has not answered is marked when it speaks of a me
   assert.match(warnings(0), /earlier meeting/);
   assert.match(warnings(1), /earlier meeting/);
   assert.doesNotMatch(warnings(null), /earlier meeting/);
+});
+
+test("a certificate, a partnership and an office may be denied by name, and only by a direct denial", () => {
+  const denials =
+    `No, we are not ISO 27001 certified, and we do not have an office in Dublin. We work from Tbilisi.
+We aren't SOC 2 certified.
+We are not yet ISO 27001 certified.
+We don’t have an office in Berlin.
+We are not based in Berlin.
+We are not a Microsoft Gold Partner.
+We hold no SOC 2 report and have no ISO 27001 certificate.
+We have never had an office in London.
+We are neither ISO 27001 certified nor SOC 2 certified.
+We work without ISO 27001 certification.`.split("\n");
+  for (const sentence of denials) {
+    assert.deepEqual(about(sentence), [], sentence);
+    assert.equal(blocks({ body: body(sentence), step: null }), "", sentence);
+  }
+  const stated = `We are not only ISO 27001 certified, we are fast.
+We are not just SOC 2 certified.
+There is no doubt: we are ISO 27001 certified.
+There is no doubt we are ISO 27001 certified.
+We have no office, but we are ISO 27001 certified.
+No, we have an office in Berlin.
+No problem, we are SOC 2 certified.
+We never lost our ISO 27001 certificate.
+We never start without ISO 27001.
+Nothing leaves our office without ISO 27001 certification.
+Is it a risk? No - ISO 27001 certified teams do this.
+Why not work with an ISO 27001 certified team?
+We are not ISO 27001 and we are SOC 2 certified.
+We are not a small ISO 27001 certified agency.`.split("\n");
+  // The end of a line ends the denial, in a list as well.
+  const lines = [
+    "Is it far? No\n\nISO 27001 is what we hold.",
+    "Recruitment fee: no\nISO 27001 certified: yes",
+    "- Lock-in: no\n- ISO 27001 certified: yes",
+  ];
+  for (const sentence of [...stated, ...lines]) assert.notDeepEqual(about(sentence), [], sentence);
+  // Names, numbers and superlatives are not of that kind.
+  for (const sentence of ["We are not Sephora's agency.", "We do not have 150 engineers."])
+    assert.notDeepEqual(about(sentence), [], sentence);
+});
+
+test("a denial among the approved claims approves the denial and not its opposite", () => {
+  const denial = "We are not ISO 27001 certified. We do not have 150 engineers.";
+  const facts = { ...sheet, approvedClaims: [denial] };
+  assert.deepEqual(claimProblems(denial, facts), []);
+  assert.match(claimProblems("We are ISO 27001 certified.", facts).join(), /iso 27001/);
+  // The same words stated in another claim are approved as before.
+  const both = { ...sheet, approvedClaims: [denial, "Our partner is ISO 27001 certified."] };
+  assert.deepEqual(claimProblems("Our partner is ISO 27001 certified.", both), []);
+});
+
+test("head counts in words and client names given as examples are caught when they are about us", () => {
+  const ours = `We can give you forty engineers.
+We can offer you a hundred developers.
+Linwerk could send you two hundred people.
+We'll give your team twenty senior engineers.
+We can give you dozens of engineers.
+We can give you access to forty engineers.
+You get forty engineers from us.
+Forty of our engineers know Kafka.
+A hundred engineers work at Linwerk.
+Dozens of companies trust us.
+We have fifteen years of building software behind us.
+We work with companies like Revolut.
+We work with companies such as Revolut and Wise.
+We work with fintech companies, such as Revolut.
+We have helped teams like Klarna.
+We work with the likes of Revolut.
+Our engineers have worked at companies like Klarna.
+We have clients like Revolut.
+Companies like Revolut trust us.
+Linwerk builds software for brands like Heineken.`.split("\n");
+  for (const sentence of ours) {
+    assert.notDeepEqual(about(sentence), [], sentence);
+    assert.notEqual(blocks({ body: body(sentence), step: 0 }), "", sentence);
+  }
+  const theirs = `I read that your forty engineers are moving the planner.
+Your forty engineers could work with us from January.
+Do you have forty people on the planner?
+We work with companies like yours.
+We help teams like yours.
+We could send you three senior developers within two weeks.
+We'd give you two engineers.
+We can offer you matched CVs within two business days.
+Two engineers from us could start with the audit.
+We could plan the first two years of the migration with you.
+Companies like Stripe publish their numbers.
+I read how companies like Stripe document their work.
+We read that companies like Klarna trust you.
+We can help you when companies like Google hire your people.
+We work with companies like European banks.`.split("\n");
+  for (const sentence of theirs) assert.deepEqual(about(sentence), [], sentence);
+  // The recipient may be told that we help companies like it, by its name; nobody else is.
+  const like = "We help companies like Example plan the work.";
+  assert.equal(blocks({ body: body(like), companyName: "Example Freight GmbH" }), "");
+  assert.match(blocks({ body: body(like), companyName: "Sample Ltd" }), /client name/);
+  for (const more of ["Example and Klarna", "Example, Klarna and Wise"]) {
+    const named = body(like.replace("Example", more));
+    assert.match(blocks({ body: named, companyName: "Example Freight GmbH" }), /client name/, more);
+  }
+});
+
+test("the playbooks the agents start with pass the claim check", async () => {
+  const agents = ["scout", "outreach", "inbox", "marketing", "coach", "chief"];
+  for (const agent of agents) {
+    const { seedPlaybook } = await import(`@/lib/server/growth/agents/${agent}`);
+    assert.ok(seedPlaybook.length > 500, agent);
+    assert.deepEqual(about(seedPlaybook), [], agent);
+  }
+});
+
+test("the reader's own money may stand beside a word like pricing, and a price of ours may not", () => {
+  const context = "Raised a $20 million Series B in October 2026.";
+  const problems = (sentence: string) => priceProblems(sentence, sheet, context);
+  for (const theirs of [
+    "You raised $20 million in October to rebuild the pricing engine.",
+    "The $20 million you raised should cover the new billing and pricing work.",
+    "You raised 20 million dollars for the pricing engine.",
+    "Your $20 million Series B is meant for the pricing engine.",
+    "Your Series B of $20 million pays for the new billing system.",
+  ])
+    assert.deepEqual(problems(theirs), [], theirs);
+  for (const ours of [
+    "It costs you $20 million.",
+    "Your price is $20 million.",
+    "Your rate for the round is $20 million.",
+    "The fee for you is $20 million.",
+    "With your funding the cost would be $20 million.",
+    "$20 million is what it costs, given your round.",
+    "The pilot costs, for your seed stage, $20 million.",
+    "For your seed stage $20 million buys the build, with all fees included.",
+    "Your round closed, so pricing starts for you at just under $20 million.",
+    "Our fee on your round is $20 million.",
+    "You raised €20 million for the pricing engine.",
+    "You raised $30 million for the pricing engine.",
+  ])
+    assert.match(problems(ours).join(), /is a price or an amount/, ours);
+  const rated = priceProblems(
+    "You raised a round and pay $40 per hour in rates.",
+    sheet,
+    "Pays $40 per hour.",
+  );
+  assert.notDeepEqual(rated, []);
+  // The word that made it a price is named, so that the writer can change the right thing.
+  assert.match(
+    problems("The pricing engine got $20 million.").join(),
+    /reads as our price because of the word "pricing"/,
+  );
+  assert.doesNotMatch(problems("It costs $30 million.").join(), /because of the word/);
+});
+
+test("only the name in the greeting is recognised as such", () => {
+  const { blocks: all } = lintEmail(
+    draft({ body: `Hi Other,\n\n${words(40)}\n\nWe are SOC 2 certified.` }),
+    sheet,
+  );
+  assert.deepEqual(all.map(isGreeting), [true, false]);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

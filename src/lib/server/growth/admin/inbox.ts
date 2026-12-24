@@ -2,7 +2,7 @@ import "server-only";
 import type { PoolClient } from "pg";
 import { plural, shortDate } from "@/lib/admin/format";
 import type { View } from "@/lib/admin/view";
-import { needsPerson, optsOut, type RawMail } from "@/lib/growth/inbound";
+import { needsPerson, onlyOptsOut, type RawMail } from "@/lib/growth/inbound";
 import type {
   CompanyStage,
   Contact,
@@ -14,10 +14,12 @@ import type {
 } from "@/lib/growth/types";
 import { one, q, tx } from "../db";
 import { withoutDisclosure } from "../mail/compose";
+import { mailboxTrouble } from "../mail/sender";
 import { stopAddress, stopCompany, stopContact } from "../mail/unsubscribe";
 import {
   advanceCompanyStage,
   domainCovered,
+  getCompany,
   getContact,
   isSuppressed,
   normalizeEmail,
@@ -29,7 +31,14 @@ import { cancelUnsent, classify, createHandoff, getEmail, type HandoffRow } from
 import { logEvent } from "../store/runs";
 import { getSettings } from "../store/settings";
 import { Refusal } from "./perform";
-import { endOutreach, TOLD, type StopReason } from "./pipeline";
+import {
+  clearComeBacks,
+  datesCleared,
+  endOutreach,
+  type Runner,
+  TOLD,
+  type StopReason,
+} from "./pipeline";
 
 /*
  * The inbox of the panel: what a person has to pick up, every reply, the people to come back to, and what was closed.
@@ -186,6 +195,21 @@ async function summaries(emailIds: number[]): Promise<Map<number, string>> {
   return out;
 }
 
+/**
+ * Where these messages asked for answers (Reply-To), when that is another address than the one they came from. Only to
+ * be shown: anybody can write that header, so an answer never goes there by itself.
+ */
+async function askedFor(emailIds: number[]): Promise<Map<number, string>> {
+  if (!emailIds.length) return new Map();
+  const rows = await q<{ ref_id: number; address: string }>(
+    `select distinct on (ref_id) ref_id, data->>'reply_to' as address from growth.events
+     where type = 'email.reply' and ref_type = 'email' and ref_id = any($1) and data->>'reply_to' <> ''
+     order by ref_id, id desc`,
+    [emailIds],
+  );
+  return new Map(rows.map((r) => [r.ref_id, r.address]));
+}
+
 /** The first words of a message, for when nobody has summed it up. */
 export function snippet(text: string, max = 160): string {
   const line = text.replace(/\s+/g, " ").trim();
@@ -214,7 +238,8 @@ export async function inboxCounts(now = new Date()): Promise<InboxCounts> {
     `select
        (select count(*)::int from growth.handoffs where status = 'open') as open,
        (select count(*)::int from growth.contacts k join growth.companies c on c.id = k.company_id
-          where k.status = 'replied' and k.next_step_at <= $1 and k.purged_at is null and not ${SUPPRESSED}
+          where k.status = 'replied' and k.next_step_at <= $1 and k.purged_at is null
+            and c.outreach_stopped_at is null and not ${SUPPRESSED}
             and not exists (select 1 from growth.handoffs h where h.contact_id = k.id and h.status = 'open')) as due,
        (select count(*)::int from growth.emails e
           where e.direction = 'in' and e.kind = 'inbound' and e.classification is null
@@ -224,6 +249,10 @@ export async function inboxCounts(now = new Date()): Promise<InboxCounts> {
   return row!;
 }
 
+/** The mailboxes whose replies are not read at the moment, so that an empty inbox is not taken for silence. */
+export const unreadableMailboxes = async () =>
+  (await mailboxTrouble()).filter((m) => m.side === "read");
+
 // ---------------------------------------------------------------------------------------------------------------------
 // To do
 
@@ -231,6 +260,8 @@ export interface Todo {
   handoff: HandoffRow;
   /** They asked not to be written to. */
   stopped: boolean;
+  /** Outreach to their company is stopped: since when and why. */
+  companyStop: { at: Date; reason: string | null } | null;
   /** For a LinkedIn note: why it must not be sent, or null. */
   noteProblem: string | null;
   /** It is about their personal data, and their details are still here to be erased. */
@@ -240,6 +271,8 @@ export interface Todo {
   colleagueAnswered: boolean;
   /** The message the to-do is about. */
   reply: Message | null;
+  /** Where that message asked for answers, when it is another address. */
+  replyTo: string | null;
   /** A message they sent after that one. */
   newer: Message | null;
   /** The answer drafted or sent, as it stands in Outreach. */
@@ -266,8 +299,16 @@ export async function listTodos(
   const params = [view.filters.kind ?? null, pattern(view.q)];
   const where = `where h.status = 'open' and ${HANDOFF_SEARCH}`;
   const [rows, total] = await Promise.all([
-    q<HandoffRow & { contact_status: ContactStatus | null; on_record: boolean }>(
-      `${HANDOFF_ROW}, k.status as contact_status, k.id is not null and k.purged_at is null as on_record
+    q<
+      HandoffRow & {
+        contact_status: ContactStatus | null;
+        on_record: boolean;
+        stopped_at: Date | null;
+        stopped_reason: string | null;
+      }
+    >(
+      `${HANDOFF_ROW}, k.status as contact_status, k.id is not null and k.purged_at is null as on_record,
+         c.outreach_stopped_at as stopped_at, c.outreach_stopped_reason as stopped_reason
        ${HANDOFF_FROM} ${where}
        order by case when h.kind in ('meeting', 'reply_needed') then 0 when h.kind = 'linkedin_touch' then 2 else 1 end,
          h.created_at, h.id
@@ -278,10 +319,11 @@ export async function listTodos(
   ]);
   const contactIds = [...new Set(rows.flatMap((h) => (h.contact_id ? [h.contact_id] : [])))];
   const companyIds = [...new Set(rows.flatMap((h) => (h.company_id ? [h.company_id] : [])))];
-  const [emails, stopped, problems, answered] = await Promise.all([
+  const [emails, stopped, problems, answers, answered] = await Promise.all([
     emailsOf(contactIds),
     askedToStop(contactIds),
     noteProblems(rows),
+    askedFor(rows.flatMap((h) => (h.email_id ? [h.email_id] : []))),
     companyIds.length
       ? q<{ company_id: number; contact_id: number | null }>(
           `select distinct company_id, contact_id from growth.emails
@@ -291,7 +333,8 @@ export async function listTodos(
       : [],
   ]);
 
-  const items = rows.map(({ contact_status, on_record, ...handoff }): Todo => {
+  const items = rows.map((row): Todo => {
+    const { contact_status, on_record, stopped_at, stopped_reason, ...handoff } = row;
     const theirs = emails.filter((e) => e.contact_id === handoff.contact_id);
     const reply = theirs.find((e) => e.id === handoff.email_id && e.direction === "in");
     const newer = reply
@@ -307,6 +350,7 @@ export async function listTodos(
       handoff,
       contactStatus: contact_status,
       stopped: handoff.contact_id !== null && stopped.has(handoff.contact_id),
+      companyStop: stopped_at && { at: stopped_at, reason: stopped_reason },
       noteProblem: problems.get(handoff.id) ?? null,
       erasable:
         on_record &&
@@ -316,6 +360,7 @@ export async function listTodos(
         (a) => a.company_id === handoff.company_id && a.contact_id !== handoff.contact_id,
       ),
       reply: reply ? toMessage(reply) : null,
+      replyTo: (reply && answers.get(reply.id)) ?? null,
       newer: newer ? toMessage(newer) : null,
       answer: answer ? toMessage(answer) : null,
       thread: theirs.filter(inThread).map(toMessage),
@@ -387,6 +432,8 @@ export async function listReplies(
 
 export interface ReplyDetail {
   message: Message;
+  /** Where it asked for answers, when that is another address. */
+  replyTo: string | null;
   kind: Email["kind"];
   summary: string | null;
   contact: Contact | null;
@@ -397,6 +444,8 @@ export interface ReplyDetail {
    * why. Null for everybody else.
    */
   optOut: { problem: string | null } | null;
+  /** The address someone who has opted out wrote from, when it is a new one that is not on the list yet. */
+  newAddress: string | null;
   thread: Message[];
   todos: { id: number; kind: Handoff["kind"]; title: string }[];
 }
@@ -413,9 +462,11 @@ export async function getReply(id: number): Promise<ReplyDetail | null> {
         )
       : null,
   ]);
-  const [emails, gists, stopped, todos] = await Promise.all([
+  const [emails, gists, answers, newAddress, stopped, todos] = await Promise.all([
     contact ? emailsOf([contact.id]) : [email],
     summaries([email.id]),
+    askedFor([email.id]),
+    contact ? unlisted(email, contact) : null,
     askedToStop(contact ? [contact.id] : []),
     q<ReplyDetail["todos"][number]>(
       `select id, kind, title from growth.handoffs
@@ -425,6 +476,7 @@ export async function getReply(id: number): Promise<ReplyDetail | null> {
   ]);
   return {
     message: toMessage(email),
+    replyTo: answers.get(email.id) ?? null,
     kind: email.kind,
     summary: gists.get(email.id) ?? null,
     contact,
@@ -432,9 +484,18 @@ export async function getReply(id: number): Promise<ReplyDetail | null> {
     stopped: contact !== null && stopped.has(contact.id),
     optOut:
       contact?.status === "unsubscribed" ? { problem: await optOutProblem(email, contact) } : null,
+    newAddress,
     thread: emails.filter(inThread).map(toMessage),
     todos,
   };
+}
+
+/** The address of a message from someone who has opted out, when nothing keeps us from writing to that one yet. */
+async function unlisted(email: Email, contact: Contact): Promise<string | null> {
+  if (contact.status !== "unsubscribed" || email.kind === "bounce" || !email.from_addr) return null;
+  const from = normalizeEmail(email.from_addr);
+  if (contact.email && normalizeEmail(contact.email) === from) return null;
+  return (await isSuppressed(from)) ? null : from;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -462,7 +523,9 @@ export async function listComeBacks(
   now = new Date(),
 ): Promise<{ rows: ComeBack[]; total: number }> {
   const from = `from growth.contacts k join growth.companies c on c.id = k.company_id`;
+  // A stopped company's people come back to the list once a person lifts the stop.
   const where = `where k.status = 'replied' and k.next_step_at is not null and k.purged_at is null
+    and c.outreach_stopped_at is null
     and ($1::text is null or k.full_name ilike $1 or k.email ilike $1 or c.name ilike $1)`;
   const search = pattern(view.q);
   const [rows, total] = await Promise.all([
@@ -707,11 +770,9 @@ async function setAside(db: PoolClient, handoff: Handoff): Promise<string> {
      where id = $1 and status in ('replied', 'interested')`,
     [handoff.contact_id],
   );
-  const cancelled = await endOutreach(
-    company.id,
-    "The company is not a fit",
-    async (sql, params) => (await db.query(sql, params)).rows,
-  );
+  const run: Runner = async (sql, params) => (await db.query(sql, params)).rows;
+  const cancelled = await endOutreach(company.id, "The company is not a fit", run);
+  const dates = await clearComeBacks(company.id, run);
   if (company.stage !== "disqualified" && company.stage !== "lost") {
     await db.query(
       `update growth.companies set stage = 'disqualified', updated_at = now() where id = $1`,
@@ -729,7 +790,7 @@ async function setAside(db: PoolClient, handoff: Handoff): Promise<string> {
   }
   return ` ${company.name} is set aside and its sequences are ended${
     cancelled ? `. ${plural(cancelled, "unsent email", "unsent emails")} cancelled` : ""
-  }.`;
+  }${datesCleared(dates)}.`;
 }
 
 /** Opens a to-do again that a person closed by mistake. What closing it did to the company is not undone. */
@@ -1006,7 +1067,7 @@ async function takeAsInterest(email: Email, contact: Contact): Promise<void> {
       email_id: email.id,
       title: `${contact.full_name ?? "Someone"} at ${company?.name ?? "a company"} is interested`,
       brief:
-        "The inbox agent had read this message differently, and a person corrected it. No answer has been drafted: read what they wrote and answer them.",
+        "This message had been read differently, and a person corrected it. No answer has been drafted: read what they wrote and answer them.",
     });
   }
   await corrected(email, contact, "marked as interested", { classification: "interested" });
@@ -1036,11 +1097,23 @@ export const NO_OPT_OUT_PHRASE = "this was no opt-out";
 const STOPPED_BY_REPLY = "Someone there asked not to be contacted (reply)";
 
 /**
- * SQL: whether the entry `s` can come from reading the message $1. One that is older was made for something else, such
- * as an earlier opt-out from the same address that nobody on record could be found for.
+ * SQL: from when on what is on record can come from reading the message $1 as an opt-out. The inbox agent reads a
+ * message that is stored; the rule for opt-outs acts first and stores the message as its last step, moments later.
  */
-const BY_THIS_READING = `(s.reason = 'unsubscribed' and s.note = 'reply'
-  and s.created_at >= (select m.created_at from growth.emails m where m.id = $1))`;
+const READ_FROM = `(select m.created_at - case when exists (
+    select 1 from growth.events v where v.type = 'reply.classified' and v.ref_type = 'email' and v.ref_id = m.id)
+  then interval '0' else interval '1 minute' end from growth.emails m where m.id = $1)`;
+
+/**
+ * SQL: whether the entry `s` can come from that reading. One that is older was made for something else, such as an
+ * earlier opt-out from the same address that nobody on record could be found for. When that one came only moments
+ * before, the event about it tells.
+ */
+const BY_THIS_READING = `(s.reason = 'unsubscribed' and s.note = 'reply' and s.created_at >= ${READ_FROM}
+  and not exists (
+    select 1 from growth.events v join growth.emails m on m.id = $1
+    where v.type = 'address.unsubscribed' and v.created_at >= ${READ_FROM} and v.created_at < m.created_at
+      and v.data->>'domain' = split_part(s.value, '@', 2)))`;
 
 /** The addresses that the reading of this message as an opt-out put on the list. */
 const addressesOf = (email: Email, contact: Contact) => [
@@ -1048,9 +1121,10 @@ const addressesOf = (email: Email, contact: Contact) => [
 ];
 
 /**
- * Why an opt-out stands, or null when it rests on nothing but how the inbox agent read this one message. Everything
- * else is a real one or may be: words that the mail reader itself takes for an opt-out, a click on the link, a second
- * message, a complaint, a request about their data, or somebody here who was told. In doubt it stands.
+ * Why an opt-out stands, or null when it rests on nothing but how this one message was read, by the inbox agent or by
+ * the rule that looks for the words of an opt-out. The rule obeys in doubt, so "Don't send me a deck, call me" stops
+ * somebody who is interested. Everything else is a real one or may be: a message that says nothing but that, a click
+ * on the link, a second message, a complaint, a request about their data, or somebody here who was told.
  */
 async function optOutProblem(email: Email, contact: Contact): Promise<string | null> {
   if (contact.status !== "unsubscribed") return "they have not opted out";
@@ -1069,10 +1143,9 @@ async function optOutProblem(email: Email, contact: Contact): Promise<string | n
     headers: {},
     date: email.received_at ?? email.created_at,
   };
-  if (optsOut(raw)) return "their own words ask for it";
-  if (needsPerson(raw)) return "their message is about their data or a complaint";
+  if (onlyOptsOut(raw)) return "their own words ask for it";
+  if (needsPerson(raw) === "data") return "their message is about their data or a complaint";
   const seen = await one<{
-    read: boolean;
     stops: number;
     by_reply: number;
     others: number;
@@ -1080,8 +1153,6 @@ async function optOutProblem(email: Email, contact: Contact): Promise<string | n
     shared: boolean;
   }>(
     `select
-       exists (select 1 from growth.events where type = 'reply.classified' and agent = 'inbox' and ref_type = 'email'
-         and ref_id = $1 and data->>'classification' = 'unsubscribe') as read,
        (select count(*)::int from growth.events where ref_type = 'contact' and ref_id = $2
           and type in ('contact.unsubscribed', 'contact.complaint', 'contact.manual', 'contact.do_not_contact')) as stops,
        (select count(*)::int from growth.events where ref_type = 'contact' and ref_id = $2
@@ -1094,7 +1165,6 @@ async function optOutProblem(email: Email, contact: Contact): Promise<string | n
        exists (select 1 from growth.contacts where id <> $2 and lower(email) = any($3)) as shared`,
     [email.id, contact.id, addressesOf(email, contact)],
   );
-  if (!seen!.read) return "it was not the inbox agent that read it as one";
   if (seen!.shared) return "the address they wrote from belongs to somebody else on record";
   if (seen!.stops !== 1 || seen!.by_reply !== 1 || seen!.others > 0 || seen!.listed > 0) {
     return "there is more on record than this message";
@@ -1103,7 +1173,7 @@ async function optOutProblem(email: Email, contact: Contact): Promise<string | n
 }
 
 /**
- * Takes back an opt-out that the inbox agent read into a message which was none. Only while nothing else points to
+ * Takes back an opt-out that was read into a message which was none. Only while nothing else points to
  * one (optOutProblem). Sequences do not start again; the person who takes the to-do answers.
  */
 export async function correctOptOut(emailId: number): Promise<string> {
@@ -1123,13 +1193,21 @@ export async function correctOptOut(emailId: number): Promise<string> {
       [email.id, addressesOf(email, contact)],
     );
     // The stop on the company goes with it, unless it is older, has another reason or somebody else there has objected.
+    // Someone who is not on record can have done so too, even in the same minute: that shows in the event about their
+    // stop or, when the company was stopped already, in the address on the list.
     const { rowCount } = await db.query(
       `update growth.companies c set outreach_stopped_at = null, outreach_stopped_reason = null, updated_at = now()
-       where c.id = $1 and c.outreach_stopped_reason = $2
-         and c.outreach_stopped_at >= (select m.created_at from growth.emails m where m.id = $5)
+       where c.id = $2 and c.outreach_stopped_reason = $3 and c.outreach_stopped_at >= ${READ_FROM}
          and not exists (
-           select 1 from growth.contacts k where k.company_id = c.id and k.id <> $3 and k.status = any($4))`,
-      [contact.company_id, STOPPED_BY_REPLY, contact.id, STOPPED, email.id],
+           select 1 from growth.contacts k where k.company_id = c.id and k.id <> $4 and k.status = any($5))
+         and not exists (
+           select 1 from growth.events v where v.type = 'company.sequences_stopped' and v.ref_type = 'company'
+             and v.ref_id = c.id and v.created_at >= ${READ_FROM}
+             and v.data ? 'asked_by' and v.data->>'asked_by' is distinct from $4::int::text)
+         and not exists (
+           select 1 from growth.suppressions s where s.kind = 'email' and s.reason in ('unsubscribed', 'complaint')
+             and s.created_at >= ${READ_FROM} and ${domainCovered("c.domain", "split_part(s.value, '@', 2)")})`,
+      [email.id, contact.company_id, STOPPED_BY_REPLY, contact.id, STOPPED],
     );
     const { rows: company } = await db.query<{ stopped: boolean }>(
       `select outreach_stopped_at is not null as stopped from growth.companies where id = $1`,
@@ -1137,6 +1215,12 @@ export async function correctOptOut(emailId: number): Promise<string> {
     );
     return rowCount === 1 || !company[0]?.stopped;
   });
+  // The rule for opt-outs asked somebody to read the message (askAboutData in mail/inbound.ts). That is done now.
+  await q(
+    `update growth.handoffs set status = 'dismissed', closed_at = now()
+     where email_id = $1 and kind = 'review' and status = 'open' and run_id is null`,
+    [email.id],
+  );
   await takeAsInterest(email, contact);
   return `Corrected. Their message is in To do for a person to answer; nothing was sent.${
     lifted ? "" : " Outreach to their company stays stopped: see its page."
@@ -1162,9 +1246,12 @@ export async function raiseComeBack(contactId: number, now = new Date()): Promis
   if (contact.next_step_at.getTime() > now.getTime()) {
     throw new Refusal("Their date has not arrived yet.");
   }
-  const company = await one<{ name: string }>(`select name from growth.companies where id = $1`, [
-    contact.company_id,
-  ]);
+  const company = await getCompany(contact.company_id);
+  if (company?.outreach_stopped_at) {
+    throw new Refusal(
+      `Outreach to ${company.name} is stopped, so there is nothing to write. Their page says why.`,
+    );
+  }
   const reply = await one<Email>(
     `select * from growth.emails where contact_id = $1 and direction = 'in' and kind = 'inbound'
      order by (classification = 'not_now') desc nulls last, received_at desc, id desc limit 1`,

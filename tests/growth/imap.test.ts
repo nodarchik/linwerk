@@ -244,6 +244,24 @@ test("a message that cannot be read is named, and the ones after it still come",
   assert.deepEqual([uids(r), r.unreadable, r.cursor.lastUid], [[3], [1, 2], 3]);
 });
 
+test("a message that names no sender is listed for a person, not dropped", async (t) => {
+  const { read } = await serve(t, {
+    messages: [
+      { uid: 1, source: "Subject: Undelivered\r\nMessage-ID: <x@mx.example>\r\n\r\nunsubscribe" },
+      ...messages(2),
+    ],
+  });
+  const r = await read(at(0));
+  assert.deepEqual([uids(r), r.unreadable, r.cursor.lastUid], [[2], [1], 2]);
+});
+
+test("the address somebody asks to be answered at is passed on, without its name", async () => {
+  const to = "a@outreach.example";
+  const m = await toRawMail(message(1, "x", "Reply-To: Test <Other@Elsewhere.example>\r\n"), to);
+  assert.equal(m!.replyTo, "other@elsewhere.example");
+  assert.equal((await toRawMail(message(2), to))!.replyTo, undefined);
+});
+
 test("the spam folder is looked up, not read", async (t) => {
   const { inbox, read } = await serve(t, { messages: messages(1), junk: 12 });
   assert.deepEqual((await read(at(0))).junk, { path: "Spam", uidNext: 12 });

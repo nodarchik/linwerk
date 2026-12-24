@@ -347,11 +347,14 @@ test("an address or a domain can be added by hand, and a manual entry removed", 
   await assert.rejects(admin.removeSuppression(entry.id), refusal(/removed already/));
 });
 
-test("an unsubscribe, a bounce or a complaint cannot be taken off the list", async () => {
+test("an unsubscribe or a complaint cannot be taken off the list", async () => {
   const c = await company("Acme");
   const ann = await person(c.id, "ann@acme.com");
   await stopContact(ann.id, "ann@acme.com", "unsubscribed", "link");
-  await crm.suppress("email", "b@x.com", "bounced");
+  // It bounced first; the list keeps that reason, although they asked to be left alone afterwards.
+  const bea = await person(c.id, "bea@acme.com", "Bea Orr");
+  await stopContact(bea.id, "bea@acme.com", "bounced", "delivery failed");
+  await stopContact(bea.id, "bea@acme.com", "unsubscribed", "link");
   await crm.suppress("email", "c@x.com", "complaint");
   await crm.suppress("email", "d@x.com", "manual", "asked from this address not to be contacted");
   // Added by hand first, unsubscribed afterwards: what they asked for counts from then on.
@@ -367,6 +370,37 @@ test("an unsubscribe, a bounce or a complaint cannot be taken off the list", asy
   }
   assert.equal((await list()).total, 5);
   await assert.rejects(admin.stopPerson(ann.id, "ours"), refusal(/Nothing more is sent/));
+});
+
+test("an address that bounced can be taken off the list and is unchecked again", async () => {
+  const c = await company("Acme", { country: "US" });
+  const ann = await person(c.id, "ann@acme.com");
+  await stopContact(ann.id, "ann@acme.com", "bounced", "delivery failed");
+  await crm.setEmailStatus(ann.id, "bounced");
+  const [row] = (await list({ q: "ann@" })).rows;
+  assert.deepEqual([row.reason, row.removable], ["bounced", true]);
+  assert.match(await admin.removeSuppression(row.id), /removed from the list/);
+  assert.equal(await crm.isSuppressed("ann@acme.com"), null);
+  assert.equal((await crm.getContact(ann.id))!.email_status, "unverified");
+
+  // What we decided about the person ourselves is not undone by the way.
+  await stopContact(ann.id, "ann@acme.com", "bounced", "delivery failed");
+  await crm.setContactStatus(ann.id, "do_not_contact");
+  const [again] = (await list({ q: "ann@" })).rows;
+  assert.equal(again.removable, false);
+  await assert.rejects(admin.removeSuppression(again.id), refusal(/This entry stays/));
+
+  // Should they ask for it themselves, the row still offers to say so, and the entry becomes theirs.
+  assert.ok(admin.mayStillObject("do_not_contact", again.reason));
+  await admin.stopPerson(ann.id, "asked");
+  assert.equal(await crm.isSuppressed("ann@acme.com"), "unsubscribed");
+  assert.equal(await contactStatus(ann.id), "unsubscribed");
+  assert.ok(
+    admin.mayStillObject("do_not_contact", null) &&
+      admin.mayStillObject("do_not_contact", "manual"),
+  );
+  assert.ok(!admin.mayStillObject("do_not_contact", "unsubscribed"));
+  assert.ok(!admin.mayStillObject("unsubscribed", null));
 });
 
 test("whoever asked not to be contacted stays on the list, and our own decision can be taken back", async () => {
@@ -481,6 +515,57 @@ test("setting a company aside ends its outreach, and a company that is further o
   await assert.rejects(admin.moveStage(talking.id, "disqualify", "x"), refusal(/Mark it lost/));
 });
 
+test("closing a company clears the dates to come back to its people, but not those at a customer", async () => {
+  const waiting = async (name: string) => {
+    const c = await company(name, { country: "US", fit_score: 80, stage: "contacted" });
+    const k = await person(c.id, `ann@${name.toLowerCase()}.com`);
+    await crm.setContactStatus(k.id, "replied");
+    await crm.setComeBackDate(k.id, 30);
+    return { c, k };
+  };
+  const dateOf = async (id: number) => (await crm.getContact(id))!.next_step_at;
+
+  const lost = await waiting("Lost");
+  assert.match(
+    await admin.moveStage(lost.c.id, "lost", "They hired"),
+    /1 date to come back to someone there cleared/,
+  );
+  assert.equal(await dateOf(lost.k.id), null);
+  assert.equal(await contactStatus(lost.k.id), "replied", "what they said stays on record");
+
+  const unfit = await waiting("Unfit");
+  await crm.setCompanyStage(unfit.c.id, "qualified");
+  assert.match(await admin.moveStage(unfit.c.id, "disqualify", "Too small"), /1 date to come back/);
+  assert.equal(await dateOf(unfit.k.id), null);
+
+  const won = await waiting("Won");
+  assert.equal(await admin.moveStage(won.c.id, "won", "Signed"), "Marked won");
+  assert.ok(await dateOf(won.k.id));
+  // A pause is lifted again, so it takes no dates away.
+  const paused = await waiting("Paused");
+  await admin.stopOutreach(paused.c.id, "They are merging");
+  assert.ok(await dateOf(paused.k.id));
+});
+
+test("a company whose other record said no is named, and nothing is begun with it here", async () => {
+  const eu = await company("Acme EU", { domain: "eu.acme.com", country: "US" });
+  const c = await company("Acme", { country: "US", fit_score: 80 });
+  assert.equal((await admin.companyDetail(c.id))!.relatedStop, null);
+  await crm.stopCompanyOutreach(eu.id, "Someone there asked not to be contacted (reply)");
+  assert.deepEqual((await admin.companyDetail(c.id))!.relatedStop, {
+    id: eu.id,
+    name: "Acme EU",
+    domain: "eu.acme.com",
+    reason: "Someone there asked not to be contacted (reply)",
+  });
+  assert.equal((await admin.companyDetail(eu.id))!.relatedStop, null, "its own stop is its own");
+  await assert.rejects(admin.moveStage(c.id, "qualify", ""), refusal(/Acme EU \(eu\.acme\.com\)/));
+
+  await crm.clearCompanyStop(eu.id);
+  assert.equal((await admin.companyDetail(c.id))!.relatedStop, null);
+  assert.match(await admin.moveStage(c.id, "qualify", ""), /ready for outreach/);
+});
+
 test("a stopped, listed or closed company cannot be qualified, and a stale page decides nothing", async () => {
   const listed = await company("Listed", { country: "US", fit_score: 80 });
   await crm.suppress("domain", "listed.com", "manual");
@@ -565,6 +650,34 @@ test("a person's details are erased on request, and nothing about it names them"
   assert.equal((await crm.getContact(cy.id))!.full_name, "Cy Roe");
 });
 
+test("erased and never to be written to again: the company is left alone, notes for LinkedIn included", async () => {
+  const c = await company("Acme", { country: "US" });
+  const ann = await person(c.id, "ann@acme.com");
+  const bob = await person(c.id, null, "Bob Stone");
+  const far = await company("Far", { country: "US" });
+  const cy = await person(far.id, null, "Cy Roe");
+  for (const k of [ann, bob, cy]) {
+    await emails.createHandoff({
+      kind: "linkedin_touch",
+      contact_id: k.id,
+      company_id: k.company_id,
+      title: "Send a note",
+      brief: "Why",
+    });
+  }
+  const notes = async () =>
+    (
+      await q<{ contact_id: number }>(
+        `select contact_id from growth.handoffs where status = 'open' order by id`,
+      )
+    ).map((h) => h.contact_id);
+
+  await admin.eraseContact(cy.id, false);
+  assert.ok((await notes()).includes(bob.id), "an erasure alone says nothing about colleagues");
+  assert.match(await admin.eraseContact(ann.id, true), /nobody at their company/);
+  assert.ok(!(await notes()).includes(ann.id) && !(await notes()).includes(bob.id));
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // By hand
 
@@ -613,6 +726,47 @@ test("a company added by hand passes the scout's checks, and what they refuse is
   assert.equal((await admin.findCompanies(view())).total, 1);
 });
 
+test("an entry by hand does not relax a company on record without a word", async () => {
+  const german = await company("Hand Found GmbH", { domain: "handfound.com", country: "DE" });
+  await assert.rejects(
+    admin.addCompany(entry()),
+    refusal(/Hand Found GmbH is on record .* country is Germany there and not United States/),
+  );
+  const still = (await crm.getCompany(german.id))!;
+  assert.deepEqual([still.name, still.country, still.stage], ["Hand Found GmbH", "DE", "new"]);
+
+  // Two countries with the same rule, one of them in a region that is switched off.
+  await settings.saveSettings({ regions: { US: false } });
+  await company("Off", { domain: "off.com", country: "US" });
+  await assert.rejects(
+    admin.addCompany(entry({ domain: "off.com", country: "GB" })),
+    refusal(/United States there/),
+  );
+  await settings.saveSettings({ regions: { US: true } });
+
+  const trader = {
+    domain: "brit.co.uk",
+    country: "GB",
+    legal_form_source: "https://brit.co.uk/legal",
+  };
+  const brit = await admin.addCompany(entry({ ...trader, legal_form: "Sole trader" }));
+  await assert.rejects(
+    admin.addCompany(entry({ ...trader, legal_form: "Ltd" })),
+    refusal(/legal form is "Sole trader" there and not "Ltd"/),
+  );
+  // As strict as the record, or stricter: it goes through, and the event keeps what was replaced.
+  assert.equal(await admin.addCompany(entry({ ...trader, legal_form: "Sole trader" })), brit);
+  const us = await admin.addCompany(entry({ domain: "tighter.com" }));
+  assert.equal(await admin.addCompany(entry({ domain: "tighter.com", country: "GB" })), us);
+  const events = await q<{ data: unknown }>(
+    `select data from growth.events where type = 'company.edited' order by id`,
+  );
+  assert.deepEqual(
+    events.map((e) => e.data),
+    [{}, { country: "GB", country_was: "US" }],
+  );
+});
+
 test("a mailbox is added by hand with its page; a person only while named people are switched on", async () => {
   const c = await company("Acme", { country: "US" });
   const add = (o: Partial<Parameters<Admin["addContact"]>[0]> = {}) =>
@@ -640,8 +794,14 @@ test("a mailbox is added by hand with its page; a person only while named people
 
 test("a person corrects the country and the legal form, with the page that states it", async () => {
   const c = await company("Acme", { country: "GB" });
-  const fix = (o: Partial<Parameters<Admin["correctRecord"]>[1]>) =>
-    admin.correctRecord(c.id, { country: "", legalForm: "", legalFormSource: "", ...o });
+  const fix = async (o: Partial<Parameters<Admin["correctRecord"]>[1]>) =>
+    admin.correctRecord(c.id, {
+      country: "",
+      legalForm: "",
+      legalFormSource: "",
+      seen: admin.recordKey((await crm.getCompany(c.id))!),
+      ...o,
+    });
   await assert.rejects(fix({}), refusal(/Nothing is changed/));
   await assert.rejects(fix({ country: "gb" }), refusal(/Nothing is changed/));
   await assert.rejects(fix({ country: "UK" }), refusal(/Nothing is changed/));
@@ -654,17 +814,93 @@ test("a person corrects the country and the legal form, with the page that state
     [now.country, now.legal_form, now.legal_form_source, now.name],
     ["GB", "Ltd", "https://register.example/acme", "Acme"],
   );
-  assert.match(await fix({ country: "de" }), /Nobody there may be written to: Germany/);
+  assert.match(
+    await fix({ country: "de" }),
+    /^Saved\. Country changed from United Kingdom to Germany\. Nobody there may be written to: Germany/,
+  );
   assert.equal((await crm.getCompany(c.id))!.country, "DE");
 
   // As "UK" it would be a country nobody has checked, and the rule about British legal forms would not hold.
   const british = await company("Brit", { country: "US" });
   assert.match(
-    await admin.correctRecord(british.id, { country: "uk", legalForm: "", legalFormSource: "" }),
+    await admin.correctRecord(british.id, {
+      country: "uk",
+      legalForm: "",
+      legalFormSource: "",
+      seen: admin.recordKey(british),
+    }),
     /Nobody there may be emailed yet: the company's legal form/,
   );
   assert.equal((await crm.getCompany(british.id))!.country, "GB");
 });
+
+test("a correction from an old page never writes the old country back", async () => {
+  const c = await company("Acme", { country: "US" });
+  // The form sends all its fields, as they were when the page was opened.
+  const old = { country: "US", legalForm: "Inc.", legalFormSource: "https://acme.com/legal" };
+  const seen = admin.recordKey(c);
+  assert.match(
+    await admin.correctRecord(c.id, {
+      ...old,
+      legalForm: "",
+      legalFormSource: "",
+      country: "DE",
+      seen,
+    }),
+    /from United States to Germany/,
+  );
+  await assert.rejects(
+    admin.correctRecord(c.id, { ...old, seen }),
+    refusal(/changed in the meantime/),
+  );
+  const now = (await crm.getCompany(c.id))!;
+  assert.deepEqual([now.country, now.legal_form], ["DE", null]);
+
+  // The scout saves a stricter country between the check and the write: it is compared once more under the lock.
+  const d = await company("Beta", { country: "US" });
+  const { getPool } = await import("@/lib/server/db");
+  const other = await getPool().connect();
+  try {
+    await other.query("begin");
+    await other.query("select pg_advisory_xact_lock(hashtext($1))", [
+      "linwerk.growth.company.beta.com",
+    ]);
+    const saving = admin.correctRecord(d.id, { ...old, seen: admin.recordKey(d) });
+    const refused = assert.rejects(saving, refusal(/changed in the meantime/));
+    await waitForLock();
+    await other.query("update growth.companies set country = 'DE' where id = $1", [d.id]);
+    await other.query("commit");
+    await refused;
+  } finally {
+    other.release();
+  }
+  assert.equal((await crm.getCompany(d.id))!.country, "DE");
+
+  // Only the legal form is typed over an unchanged record: saved at once, and the country's source stays.
+  const e = await company("Gamma", {
+    country: "US",
+    country_source: "https://gamma.com/about",
+    legal_form: "Unknown",
+  });
+  assert.equal(await admin.correctRecord(e.id, { ...old, seen: admin.recordKey(e) }), "Saved");
+  const saved = (await crm.getCompany(e.id))!;
+  assert.deepEqual(
+    [saved.country, saved.country_source, saved.legal_form],
+    ["US", "https://gamma.com/about", "Inc."],
+  );
+});
+
+/** Until somebody waits for an advisory lock: the statement under test has then got as far as its write. */
+async function waitForLock() {
+  for (let i = 0; i < 200; i += 1) {
+    const row = await one(
+      `select 1 from pg_stat_activity where datname = current_database() and wait_event = 'advisory'`,
+    );
+    if (row) return;
+    await new Promise((done) => setTimeout(done, 25));
+  }
+  throw new Error("Nobody waited for the lock");
+}
 
 test("research is asked for once more, once, and not where it leads nowhere", async (t) => {
   // Without a key no run is queued. Nothing here starts one, so nothing is ever called with it.
@@ -691,6 +927,10 @@ test("research is asked for once more, once, and not where it leads nowhere", as
 
   const closed = await company("Closed", { country: "DE" });
   await assert.rejects(admin.researchAgain(closed.id), refusal(/Germany is closed/));
+  const eu = await company("Acme EU", { domain: "eu.acme.com", country: "US" });
+  await crm.stopCompanyOutreach(eu.id, "They said no");
+  await assert.rejects(admin.researchAgain(c.id), refusal(/outreach to Acme EU .* is stopped/));
+  await crm.clearCompanyStop(eu.id);
   await admin.stopOutreach(c.id, "Pause");
   await assert.rejects(admin.researchAgain(c.id), refusal(/Lift the stop first/));
   await settings.saveSettings({ killSwitch: true });

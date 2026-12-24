@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { choice, flag, optionalText, text } from "@/lib/admin/fields";
+import { choice, flag, id, optionalText, text } from "@/lib/admin/fields";
 import { plural, usd } from "@/lib/admin/format";
 import { links } from "@/lib/admin/links";
 import { statusOf } from "@/lib/admin/status";
@@ -15,7 +15,7 @@ import {
   type Email,
   type GuardVerdict,
 } from "@/lib/growth/types";
-import { kvGet, one, q, tx } from "../db";
+import { one, q, tx } from "../db";
 import { hasDemoData } from "../demo";
 import { judgeStoredCopy } from "../guards";
 import { pausedWork, planHold } from "../mail/holds";
@@ -25,11 +25,22 @@ import { hasSecret } from "../mail/unsubscribe";
 import { hasCronSecret, lastTick, schedulePreview, type TickReport } from "../orchestrator/api";
 import { health, type Health } from "../orchestrator/health";
 import { standstill } from "../orchestrator/runner";
+import {
+  acceptStated,
+  publishedStating,
+  says,
+  statedBy,
+  WITHDRAWN,
+  withdrawnList,
+  type Withdrawn,
+} from "../publish/claims";
+import { allPublished, getContent } from "../store/content";
 import { getCompany, getContact } from "../store/crm";
 import { logEvent } from "../store/runs";
 import { getSettings, saveSettings, type SettingsPatch } from "../store/settings";
 import { explain, Refusal, refuseWhileStopped, type ActionSpec } from "./perform";
 import { budgetState, tickIsLate } from "./scheduler";
+import { TROUBLE_SIDE } from "./shell";
 
 /* What the settings screen changes. Each form is one ActionSpec below: its schema, and a save that touches only the
    keys the form shows. The page's actions.ts wraps them with the sign-in check. */
@@ -351,7 +362,11 @@ export async function goLivePlan(settings: Settings, now = new Date()): Promise<
       (a) => hasAutonomy(a) && settings.agents[a].enabled && settings.agents[a].autonomy === "auto",
     ),
     named: settings.outreach.namedContacts,
-    also: [...missing, ...unread, ...trouble.map((t) => `${t.address}: ${t.reason}`)],
+    also: [
+      ...missing,
+      ...unread,
+      ...trouble.map((t) => `${t.address} ${TROUBLE_SIDE[t.side]}: ${t.reason}`),
+    ],
     bounces: bounces.over ? { ...bounces, accepted: !onceLive.over } : null,
   };
 }
@@ -883,60 +898,6 @@ export interface Place {
   href: string;
 }
 
-const NUMBERS = "zero one two three four five six seven eight nine ten eleven twelve".split(" ");
-const STOPWORDS = new Set(
-  "a an the and or of to in on at for with within is are be there no not its their that this as by from after before each every it your our we you they has have can will set out which who during under into than more linwerk client".split(
-    " ",
-  ),
-);
-/** Words that many different promises share: alone they do not make two sentences say the same. */
-const WEAK = new Set("day week month year hour busines".split(" "));
-
-/** Roughly the stem, the same for "delivers" and "delivered", "fees" and "fee". */
-function stem(word: string): string {
-  const n = NUMBERS.indexOf(word);
-  if (n >= 0) return String(n);
-  const short = word.replace(/ies$/, "y").replace(/(?:ing|ed|es|s)$/, "");
-  return (short.length >= 2 ? short : word).replace(/e$/, "");
-}
-
-const words = (sentence: string) =>
-  sentence
-    .toLowerCase()
-    .replace(/['’]s\b/g, "")
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((w) => w && !STOPWORDS.has(w))
-    .map(stem);
-
-/** Names of places and things, such as Tbilisi: capitalised inside a sentence. */
-const names = (sentence: string) =>
-  new Set(
-    [...sentence.matchAll(/(?<=[^.!?]\s|\()\p{Lu}[\p{L}]+/gu)]
-      .map((m) => m[0])
-      .filter((w) => w !== "Linwerk"),
-  );
-
-/** "90 day", "2 week": a figure with what it counts. */
-const figures = (list: string[]) =>
-  list.flatMap((w, i) => (/^\d+$/.test(w) && list[i + 1] ? [`${w} ${list[i + 1]}`] : []));
-
-/**
- * Whether a sentence says what a claim says. Generous on purpose: a place named for nothing costs the owner a look,
- * one that is missed leaves a withdrawn promise going out.
- */
-function says(sentence: string, claim: string): boolean {
-  const of = words(claim);
-  const own = new Set(of);
-  const there = words(sentence);
-  const shared = [...own].filter((w) => there.includes(w));
-  const telling = shared.filter((w) => !/^\d+$/.test(w) && !WEAK.has(w));
-  if (!telling.length) return false;
-  if (figures(of).some((f) => figures(there).includes(f))) return true;
-  if (shared.length >= 2 && shared.length * 2 >= own.size) return true;
-  const named = names(sentence);
-  return [...names(claim)].filter((n) => named.has(n)).length >= 2;
-}
-
 /** Where the texts the agents read still say what `claim` says. `except` is the wording that took its place. */
 export function statedElsewhere(settings: Settings, claim: string, except?: string): Place[] {
   const { facts, segments } = settings;
@@ -970,14 +931,6 @@ export function statedElsewhere(settings: Settings, claim: string, except?: stri
 const namesOf = (places: Place[]) =>
   new Intl.ListFormat("en-GB").format(places.map((p) => p.label));
 
-/** The claims that were taken off the list, kept so that the page can go on showing where they are still said. */
-const WITHDRAWN = "claims:withdrawn";
-interface Withdrawn {
-  claim: string;
-  replacedBy?: string;
-}
-const withdrawnList = async () => (await kvGet<Withdrawn[]>(WITHDRAWN)) ?? [];
-
 /** Reads the list and writes what `change` makes of it, one caller at a time, or one claim would push out another. */
 const changeWithdrawn = (change: (list: Withdrawn[]) => Withdrawn[]) =>
   tx(async (client) => {
@@ -1001,16 +954,18 @@ export async function stillStated(
   settings: Settings,
 ): Promise<{ claim: string; places: Place[] }[]> {
   return (await withdrawnList())
-    .filter((w) => !has(settings.facts.approvedClaims, w.claim))
+    .filter((w) => !w.settled && !has(settings.facts.approvedClaims, w.claim))
     .map((w) => ({ claim: w.claim, places: statedElsewhere(settings, w.claim, w.replacedBy) }))
     .filter((w) => w.places.length);
 }
 
-/** The owner has looked and the texts are right as they are. */
+/** The owner has looked and the texts are right as they are. What is published is accepted piece by piece. */
 export const dismissWithdrawn = spec({
   input: z.object({ claim }),
   run: async ({ claim }) => {
-    await changeWithdrawn((list) => list.filter((w) => w.claim !== claim));
+    await changeWithdrawn((list) =>
+      list.map((w) => (w.claim === claim ? { ...w, settled: true } : w)),
+    );
     return "Taken off this list";
   },
 });
@@ -1065,28 +1020,68 @@ export const addClaim = spec({
   },
 });
 
-/** Changes the fact sheet and then holds every email that still waits against it. */
-async function narrow(note: string, patch: (s: Settings) => SettingsPatch): Promise<string> {
+/** What is out already and says something the fact sheet does not carry, for the message after a change to it. */
+async function alreadyOut(): Promise<string> {
+  const stated = await publishedStating((await getSettings()).facts);
+  if (!stated.length) return "";
+  const named = stated.slice(0, 3).map((p) => `“${p.title}”`);
+  if (stated.length > named.length) named.push(`${stated.length - named.length} more`);
+  return ` ${plural(stated.length, "published piece says", "published pieces say")} something the fact sheet does not carry: ${new Intl.ListFormat("en-GB").format(named)}. Nothing is taken down by itself: edit, take down or accept each under Published on this page.`;
+}
+
+/** Changes the fact sheet and then holds every email that waits, and everything published, against it. */
+async function narrow(
+  note: string,
+  patch: (s: Settings) => SettingsPatch,
+  withdrawn?: Withdrawn,
+): Promise<string> {
   await save(note, patch);
+  if (withdrawn) await rememberWithdrawn(withdrawn);
   const { blocked } = await recheckWaiting();
-  return blocked
+  const emails = blocked
     ? ` ${plural(blocked, "waiting email no longer passes", "waiting emails no longer pass")} the checks and ${blocked === 1 ? "is" : "are"} now Blocked.`
     : "";
+  return `${emails}${await alreadyOut()}`;
 }
+
+/** A person has looked at a published piece and it stays as it is. That holds for what they were shown, and no more. */
+export const acceptClaims = spec({
+  input: z.object({ id, mark: z.string().max(40) }),
+  run: async ({ id, mark }) => {
+    const item = await getContent(id);
+    if (item?.status !== "published") throw new Refusal("This piece is not published any more.");
+    const stated = await statedBy(item, (await getSettings()).facts);
+    if (!stated) return "Nothing on it waits for you any more";
+    if (stated.mark !== mark)
+      throw new Refusal(
+        "The piece or the fact sheet has changed since this page was opened. Read what it says now, then decide.",
+      );
+    await acceptStated(stated);
+    await logEvent("content.claims_accepted", `Left published as it is: "${item.title}"`, {
+      refType: "content",
+      refId: id,
+    });
+    return "Accepted. You are asked again if the piece or what it claims changes";
+  },
+});
 
 export const editClaim = spec({
   input: z.object({ claim, text: claimText }),
   run: async ({ claim, text }) => {
-    const note = await narrow(`Approved claim changed: ${text}`, (s) => {
-      mustBeApproved(s, claim);
-      mustBeNew(s, text, claim);
-      return {
-        facts: { approvedClaims: s.facts.approvedClaims.map((c) => (c === claim ? text : c)) },
-      };
-    });
     // A full stop or a capital changes nothing that another text could still say.
-    if (plain(claim) === plain(text)) return `Claim saved.${note}`;
-    await rememberWithdrawn({ claim, replacedBy: text });
+    const same = plain(claim) === plain(text);
+    const note = await narrow(
+      `Approved claim changed: ${text}`,
+      (s) => {
+        mustBeApproved(s, claim);
+        mustBeNew(s, text, claim);
+        return {
+          facts: { approvedClaims: s.facts.approvedClaims.map((c) => (c === claim ? text : c)) },
+        };
+      },
+      same ? undefined : { claim, replacedBy: text },
+    );
+    if (same) return `Claim saved.${note}`;
     const places = statedElsewhere(await getSettings(), claim, text);
     return `Claim saved.${note}${places.length ? ` The old wording is still said in ${namesOf(places)}. Change it there too.` : ""}`;
   },
@@ -1095,15 +1090,22 @@ export const editClaim = spec({
 export const removeClaim = spec({
   input: z.object({ claim }),
   run: async ({ claim }) => {
-    const note = await narrow(`Approved claim removed: ${claim}`, (s) => {
-      mustBeApproved(s, claim);
-      return { facts: { approvedClaims: s.facts.approvedClaims.filter((c) => c !== claim) } };
-    });
-    await rememberWithdrawn({ claim });
+    const note = await narrow(
+      `Approved claim removed: ${claim}`,
+      (s) => {
+        mustBeApproved(s, claim);
+        return { facts: { approvedClaims: s.facts.approvedClaims.filter((c) => c !== claim) } };
+      },
+      { claim },
+    );
     const places = statedElsewhere(await getSettings(), claim);
+    // The same can be said in words that share none with the claim, so silence about a piece is no all-clear.
+    const read = (await allPublished(1)).length
+      ? " Published pieces are searched for it, but not for every wording: read them if in doubt."
+      : "";
     return places.length
-      ? `Removed from the approved list.${note} The same is still said in ${namesOf(places)}. Change it there, or the agents go on saying it.`
-      : `Removed from the approved list.${note} The agents also read the offers, the one-line description and the segments: check them if in doubt.`;
+      ? `Removed from the approved list.${note} The same is still said in ${namesOf(places)}. Change it there, or the agents go on saying it.${read}`
+      : `Removed from the approved list.${note} The agents also read the offers, the one-line description and the segments: check them if in doubt.${read}`;
   },
 });
 

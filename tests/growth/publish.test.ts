@@ -235,27 +235,52 @@ test("a due article is published once and its pages are refreshed", async () => 
   assert.equal((await row(later.id)).status, "published");
 });
 
-test("an article's pages are refreshed again for an hour, in case a function was cut off", async () => {
+test("the run after a publication refreshes the article's pages once more, and then nobody does", async () => {
   const { q } = await import("@/lib/server/growth/db");
-  const refreshed = async () => {
+  const refreshed = async (report?: { errors: string[] }) => {
     const paths: string[] = [];
-    const report = await publish({ revalidate: (p) => paths.push(p) });
-    assert.deepEqual(report, { blog: 0, linkedin: 0, waiting: 0, errors: [] });
+    const done = await publish({
+      revalidate: (p) => {
+        paths.push(p);
+        if (report) throw new Error("no cache");
+      },
+    });
+    report?.errors.push(...done.errors);
     return paths;
   };
-  const item = await add("blog", { status: "pending_approval" });
+  const pages = (slug: string) => [`/blog/${slug}`, "/blog", "/"];
+  await add("blog");
+  await add("blog", { slug: "second-article" });
   await add("blog", { slug: "of-the-demo", status: "published", author: "Demo data" });
-  await q("update growth.content set published_at = now()");
+  const both = [...pages("test-article"), ...pages("second-article")];
+  assert.deepEqual(await refreshed(), both, "as they go out");
+  assert.deepEqual(await refreshed(), both, "in case the function was cut off before it answered");
+  // An expired page has no copy to show while the database is down, so it must not be expired without need.
+  for (let i = 0; i < 3; i++) assert.deepEqual(await refreshed(), []);
+
+  // One that goes out while another is owed does not push it off the list, and a failure is not repeated for ever.
+  await add("blog", { slug: "third-article" });
+  await refreshed();
+  await add("blog", { slug: "fourth-article" });
+  assert.deepEqual(await refreshed(), [...pages("third-article"), ...pages("fourth-article")]);
+  const report = { errors: [] as string[] };
+  await refreshed(report);
+  assert.match(report.errors[0], /^fourth-article: published, but \/blog\/fourth-article was not/);
   assert.deepEqual(await refreshed(), []);
 
-  // As a tick leaves it that was killed right after it had marked the article.
-  await q("update growth.content set status = 'published' where id = $1", [item.id]);
-  const all = ["/blog/test-article", "/blog", "/"];
-  assert.deepEqual(await refreshed(), all);
-  await q("update growth.content set published_at = now() - interval '50 minutes'");
-  assert.deepEqual(await refreshed(), all);
-  await q("update growth.content set published_at = now() - interval '61 minutes'");
-  assert.deepEqual(await refreshed(), []);
+  // The list cannot be cleared: the database is in trouble, and nothing is expired.
+  await add("blog", { slug: "fifth-article" });
+  await refreshed();
+  await q(`create function growth.refuse() returns trigger language plpgsql as
+    $$ begin raise exception 'read-only'; end $$`);
+  await q(`create trigger refuse before update on growth.kv for each row
+    when (old.key = 'publish:refresh') execute function growth.refuse()`);
+  try {
+    assert.deepEqual(await refreshed(), []);
+  } finally {
+    await q("drop function growth.refuse() cascade");
+  }
+  assert.deepEqual(await refreshed(), pages("fifth-article"));
 });
 
 test("publishing works outside a Next request", async () => {

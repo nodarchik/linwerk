@@ -199,6 +199,9 @@ test("credentials in a server's words reach neither the store nor the activity f
   assert.doesNotMatch(JSON.stringify(await events("mailbox.error")), /abcdefghij/);
 });
 
+const reasonOf = async (e: Email, t: ReturnType<typeof fake>) =>
+  `${(await email(e)).error ?? (await mailboxTrouble())[0]?.reason ?? "no reason"} (${t.calls.length})`;
+
 test("whose fault a refusal is decides who pays for it", async () => {
   for (const [t, attempts, resting] of [
     [failing(421, "RCPT TO", "421 4.7.0 Too many connections"), 0, 1],
@@ -207,30 +210,65 @@ test("whose fault a refusal is decides who pays for it", async () => {
     [failing(550, "MAIL FROM", "550 5.7.1 Sender rejected"), 0, 1],
     [failing(550, "RCPT TO", "550 5.1.8 Access denied, bad outbound sender"), 0, 1],
     [failing(550, "DATA", "550 5.1.8 Access denied, bad outbound sender"), 0, 1],
+    [failing(450, "RCPT TO", "450 4.7.1 Rate limit exceeded, too much mail from a@x"), 0, 1],
+    [failing(554, "RCPT TO", "554 5.7.1 Relay access denied"), 0, 1],
+    [failing(550, "RCPT TO", "550 x.example has exceeded the max emails per hour (30/30)"), 0, 1],
+    [failing(550, "RCPT TO", "550 Please turn on SMTP Authentication in your client"), 0, 1],
+    [failing(550, "DATA", "550 5.1.90 You've reached your daily limit for recipients"), 0, 1],
+    [failing(550, "DATA", "550 5.7.501 Access denied, spam abuse detected"), 0, 1],
+    [failing(554, "DATA", "554 5.7.1 Outgoing mail from this account is suspended"), 0, 1],
+    [failing(550, "DATA", "550 5.4.6 Unusual sending activity detected"), 0, 1],
     [failing(451, "RCPT TO", "451 4.7.1 Greylisted"), 1, 0],
+    [failing(552, "RCPT TO", "552 5.2.2 Mailbox full, try later"), 1, 0],
+    [failing(554, "RCPT TO", "554 5.7.1 Rejected by policy"), 1, 0],
+    [failing(550, "RCPT TO", "550 Refused"), 1, 0],
   ] as const) {
-    const e = await draft(await person());
+    const p = await person();
+    const e = await draft(p);
     await send(t);
-    const what = t.calls.length ? String(attempts) + resting : "not tried";
+    const what = `${t.calls.length}: ${await reasonOf(e, t)}`;
+    assert.equal(await crm.isSuppressed(p.contact.email!), null, what);
     const { status, attempts: counted, message_id } = await email(e);
     assert.deepEqual([status, counted, message_id], ["approved", attempts, null], what);
     assert.equal((await mailboxTrouble()).length, resting, what);
     await clearMailTables();
   }
+  for (const words of ["550 5.1.1 Not here", "550 No such user", "553 5.1.3 Bad address"]) {
+    const p = await person();
+    await draft(p);
+    await send(failing(Number(words.slice(0, 3)), "RCPT TO", words));
+    assert.equal(await crm.isSuppressed(p.contact.email!), "bounced", words);
+    assert.deepEqual(await mailboxTrouble(), [], words);
+  }
 });
 
-test("trouble with reading does not stop sending, and sending does not declare it over", async () => {
+test("trouble with reading does not stop sending, and neither side hides or ends the other's", async () => {
   const known = {
     since: new Date().toISOString(),
     reason: "Mail cannot be read",
     nextTry: new Date(Date.now() + DAY).toISOString(),
     side: "read",
   };
-  await kvSet(`mailbox:${A.address}:trouble`, known);
+  const sides = async () => (await mailboxTrouble()).map((b) => [b.address, b.side, b.reason]);
+  const unread = [A.address, "read", "Mail cannot be read"];
+  // As it is stored now, and as it was before the two sides had a key each.
+  for (const key of [`mailbox:${A.address}:trouble:read`, `mailbox:${A.address}:trouble`]) {
+    await clearMailTables();
+    await kvSet(key, known);
+    await draft(await person());
+    assert.equal((await send(fake())).sent, 1);
+    assert.deepEqual(await kvGet(key), known);
+    assert.deepEqual(await sides(), [unread]);
+  }
+
+  await clearMailTables();
+  await kvSet(`mailbox:${A.address}:trouble:read`, known);
   await draft(await person());
-  assert.equal((await send(fake())).sent, 1);
-  assert.deepEqual(await kvGet(`mailbox:${A.address}:trouble`), known);
-  assert.equal((await mailboxTrouble())[0].reason, "Mail cannot be read");
+  await send(failing(535, "AUTH PLAIN", "535 Bad credentials", { code: "EAUTH" }));
+  assert.deepEqual(await sides(), [[A.address, "send", "535 Bad credentials"], unread]);
+  await q(`update growth.emails set send_after = now()`);
+  await send(fake(), settings(), { now: new Date(Date.now() + 16 * MINUTE) });
+  assert.deepEqual(await sides(), [unread]);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -322,6 +360,25 @@ test("a company that was stopped or whose domain is listed gets no more, whereve
   assert.equal((await send(t)).cancelled, 2);
   assert.equal(t.calls.length, 0);
   for (const e of list) assert.equal((await email(e)).status, "cancelled");
+});
+
+test("the stop of a company holds for its other records too, but not for an answer", async () => {
+  const stopped = await person({ domain: "eu.acme.example" });
+  await crm.stopCompanyOutreach(stopped.company.id, "Asked us to");
+  const parent = await person({ domain: "acme.example" });
+  // On the stopped company's own domain, and filed under another record.
+  await q(`update growth.contacts set email = 'sales@eu.acme.example' where id = $1`, [
+    parent.contact.id,
+  ]);
+  const cold = await draft(parent);
+  const warm = await answerTo(await person({ domain: "shop.eu.acme.example" }));
+  const free = await draft(await person({ domain: "notacme.example" }));
+  const t = fake();
+  const r = await send(t);
+  assert.deepEqual([r.sent, r.cancelled], [2, 1]);
+  assert.equal((await email(cold)).status, "cancelled");
+  assert.match((await email(cold)).reject_reason!, new RegExp(stopped.company.name));
+  for (const e of [warm, free]) assert.equal((await email(e)).status, "sent");
 });
 
 test("an objection or a stop in the very moment of sending still counts", async () => {
@@ -472,11 +529,20 @@ test("what an agent approved goes back to a person when the agent or the country
   }
   assert.equal((await events("email.returned")).length, 2);
 
-  // France asks for a person's approval, whatever the agent may do.
-  const french = await draft(await person({ country: "FR" }));
+  // France asks for a person's approval, whatever the agent may do. Approving it with others unread is not that.
+  const french = [];
+  for (const by of ["auto", "bulk", "person"] as const) {
+    const e = await draft(await person({ country: "FR" }), { status: "pending_approval" });
+    await emails.approveEmail(e.id, null, by);
+    french.push(e);
+  }
   await send(t);
-  assert.equal((await email(french)).status, "pending_approval");
-  assert.match((await email(french)).guard!.warnings[0], /country asks for a person/);
+  const [auto, bulk, read_] = await Promise.all(french.map(email));
+  assert.equal(read_.status, "sent");
+  for (const back of [auto, bulk]) {
+    assert.equal(back.status, "pending_approval");
+    assert.match(back.guard!.warnings[0], /country asks for a person/);
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

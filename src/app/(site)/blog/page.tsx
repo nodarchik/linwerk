@@ -12,8 +12,9 @@ export const metadata: Metadata = {
     "News from Linwerk and practical articles on building software and working with an engineering team.",
 };
 
-// The publisher refreshes this page when an article goes out; the hourly refresh is the safety net. While the database
-// is down the refresh fails, and visitors keep getting the page as it was.
+// The publisher expires this page when an article goes out; the hourly refresh is the safety net. While the database is
+// down the hourly refresh fails, and visitors keep getting the page as it was. Only a page that was expired and not
+// visited since has no copy to show: it answers with an error until the database is back.
 export const revalidate = 3600;
 
 const TRAILS = ["get-started", "hero"] as const;

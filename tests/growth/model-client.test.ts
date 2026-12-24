@@ -320,12 +320,32 @@ test("output that failed schema enforcement is asked for once more", async () =>
   assert.equal(api.requests[1].body.messages.length, 1);
 });
 
+test("a long run may be cut off or miss a schema now and then, but not over and over", async () => {
+  const cut = { content: [text("On and on")], stop: "max_tokens" };
+  const missed = { content: [text("{")], stop: "schema_enforcement_failed" };
+  const good = (i: number) => calling(note(`n${i}`, `t${i}`));
+  const done = { content: [text("Done.")] };
+  for (const fault of [cut, missed]) {
+    api.answers(fault, good(1), fault, good(2), good(3), fault, good(4), fault, good(5), done);
+    const { result, saved } = await run();
+    assert.equal(result.status, "ok", `${fault.stop}: ${result.error}`);
+    assert.equal(saved.length, 5);
+  }
+  api.answers(good(1), missed, missed, done);
+  const lost = (await run()).result;
+  assert.equal(lost.status, "error");
+  assert.match(lost.error!, /schema enforcement twice in a row/);
+  // Faults that take turns are never three in a row; the cap on the turns ends such a run.
+  api.answers(...Array.from({ length: 12 }, (_, i) => (i % 2 ? cut : missed)));
+  assert.match((await run({ maxTurns: 6 })).result.error!, /limit of 6 turns/);
+});
+
 test("a run the model did not end itself is not a success", async () => {
   const cut = { content: [text("On and on")], stop: "max_tokens" };
   api.answers(cut, cut, cut);
   const long = (await run()).result;
   assert.equal(long.status, "stopped");
-  assert.match(long.error!, /length limit three times/);
+  assert.match(long.error!, /length limit three times in a row/);
 
   api.answers({ content: [text("Full.")], stop: "model_context_window_exceeded" });
   const full = (await run()).result;
@@ -391,7 +411,7 @@ test("when two models give up one after the other, both marks go back in their p
 // Failures
 
 test("a stream that breaks off is asked for again, and what had arrived is paid for", async () => {
-  const usage = { input_tokens: 2000, output_tokens: 10 };
+  const usage = { input_tokens: 2000 };
   for (const cut of ["drop", "end", { type: "overloaded_error", message: "Overloaded" }] as const) {
     api.answers(
       { content: [text("Half a sen"), note("half", "t0")], cut, usage },
@@ -407,10 +427,52 @@ test("a stream that breaks off is asked for again, and what had arrived is paid 
       steps.map((s) => s.type),
       ["error", "model", "tool", "model"],
     );
-    // Twice 1,000 and 200 tokens, and the 2,000 and 10 of the reply that broke off.
-    near(stored.cost_usd, 0.016 + 0.0082);
+    // Twice 1,000 and 200 tokens, and of the reply that broke off 2,000 and the 36 characters that came, as 12.
+    near(stored.cost_usd, 0.016 + 0.00824);
     assert.equal(stored.input_tokens, 4000);
   }
+});
+
+test("a reply that broke off is charged for the output that came, though the API has not counted it yet", async () => {
+  const { anthropicModel, receivedBefore, spendOf, settings } = await load();
+  const { prices } = await settings.getSettings();
+  const tokensOf = async (reply: StubReply) => {
+    api.answers(reply);
+    const err = await anthropicModel
+      .send({
+        model: "claude-opus-5-6",
+        system: "s",
+        messages: [{ role: "user", content: "x" }],
+        maxTokens: 16_000,
+        effort: "low",
+      })
+      .then(
+        () => assert.fail("the reply is not whole"),
+        (e: unknown) => e,
+      );
+    const spend = spendOf(receivedBefore(err)!, prices, 10);
+    const price = prices["claude-opus-5-6"];
+    near(spend.costUsd, (1000 * price.input + spend.outputTokens * price.output) / 1e6);
+    return spend.outputTokens;
+  };
+  const long = text("word ".repeat(6000));
+  assert.equal(await tokensOf({ content: [long], cut: "end" }), 10_000);
+  const thought = { type: "thinking", thinking: "x".repeat(300), signature: "s" };
+  assert.equal(await tokensOf({ content: [thought, long], cut: "end" }), 10_100);
+  // The SDK gives up at the end of the block and keeps nothing of the input.
+  const brokenJson = `{"text": "${"x".repeat(3000)}", "tag": nul}`;
+  assert.equal(
+    await tokensOf({ content: [note("", "t1")], stop: "tool_use", brokenJson }),
+    Math.ceil(brokenJson.length / 3),
+  );
+  // A list of passes, which is priced in place of the total, does not hide the estimate.
+  const iterations = [
+    { type: "message", model: "claude-opus-5-6", input_tokens: 1000, output_tokens: 1 },
+  ];
+  assert.equal(await tokensOf({ content: [long], cut: "end", usage: { iterations } }), 10_000);
+  // Nothing but the start came: no more than the API says. And once it has counted, its count stands.
+  assert.equal(await tokensOf({ content: [], cut: "end" }), 1);
+  assert.equal(await tokensOf({ content: [long], cut: "last" }), 200);
 });
 
 test("broken tool input is asked for again", async () => {
@@ -431,7 +493,7 @@ test("a stream that breaks off three times ends the run", async () => {
   assert.equal(result.status, "error");
   assert.match(result.error!, /^The model API answered an error: /);
   assert.equal(api.requests.length, 3);
-  near(stored.cost_usd, 0.024);
+  near(stored.cost_usd, 3 * 0.00404);
 });
 
 test("no request is repeated once the time or the money is used up", async () => {
@@ -444,7 +506,7 @@ test("no request is repeated once the time or the money is used up", async () =>
   assert.match(late.error!, /out of time/);
   assert.equal(api.requests.length, 1);
 
-  const poor = await settings.saveSettings({ dailyBudgetUsd: 0.02 });
+  const poor = await settings.saveSettings({ dailyBudgetUsd: 0.01 });
   api.answers(half, half, half);
   const broke = (await run({ settings: poor })).result;
   assert.equal(broke.status, "stopped");
@@ -626,8 +688,8 @@ test("what other runs spend meanwhile counts, and a tool's own calls to the mode
     deadline: Date.now() + 60_000,
     settings: s,
   });
-  near(askedAt, 0.016);
-  near(result.costUsd, 0.016);
+  near(askedAt, 0.01204);
+  near(result.costUsd, 0.01204);
   assert.equal(result.status, "stopped");
   assert.match(result.error!, /budget of \$1/);
   assert.equal(api.requests.length, 2);

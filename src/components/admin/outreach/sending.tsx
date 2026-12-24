@@ -15,6 +15,7 @@ import {
   RESULT_DAYS,
   type SendingState,
 } from "@/lib/server/growth/admin/emails";
+import { TROUBLE_SIDE } from "@/lib/server/growth/admin/shell";
 import type { Breakdown } from "@/lib/server/growth/store/metrics";
 
 const SENDING_ID = "sending";
@@ -38,20 +39,25 @@ export function SendingBanners({ state }: { state: SendingState }) {
 
 /** Mailboxes that cannot send or cannot be read. Emails are not lost by it: they wait and are tried again. */
 function MailboxTrouble({ trouble }: { trouble: SendingState["trouble"] }) {
+  // One that can neither send nor be read is in the list twice.
+  const addresses = new Set(trouble.map((t) => t.address)).size;
   return (
     <Banner
       tone="danger"
       title={
-        trouble.length === 1
+        addresses === 1
           ? `The mailbox ${trouble[0].address} does not work`
-          : `${count(trouble.length)} mailboxes do not work`
+          : `${count(addresses)} mailboxes do not work`
       }
       actions={<TextLink href={links.settingsSection("health")}>Check the setup</TextLink>}
     >
       <ul className="flex flex-col gap-1">
         {trouble.map((t) => (
-          <li key={t.address}>
-            {trouble.length > 1 && <span className="font-medium">{t.address}: </span>}
+          <li key={`${t.address} ${t.side}`}>
+            <span className="font-medium">
+              {addresses > 1 && `${t.address} `}
+              {addresses > 1 ? TROUBLE_SIDE[t.side] : capital(TROUBLE_SIDE[t.side])}:{" "}
+            </span>
             {t.reason.replace(/[.\s]+$/, "")}. Since <Time at={t.since} />
             {t.nextTry && (
               <>
@@ -66,6 +72,8 @@ function MailboxTrouble({ trouble }: { trouble: SendingState["trouble"] }) {
     </Banner>
   );
 }
+
+const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 
 /** What stops sending although it is on, or that it switched itself off. Nothing when all is as the owner set it. */
 function SendingStopped({ state }: { state: SendingState }) {
@@ -160,8 +168,12 @@ function SendingTiles({ state, settings }: { state: SendingState; settings: Sett
 /** When the next approved email leaves, or why none will. */
 function nextEmail(state: SendingState): { value: ReactNode; hint: string; held?: string } {
   const { waiting, mailboxes, trouble } = state;
+  // Trouble with reading does not stop a mailbox from sending: what that holds back is in `unread`.
   const broken = (address: string) =>
-    trouble.some((t) => t.address === address && t.nextTry !== null && t.nextTry > new Date());
+    trouble.some(
+      (t) =>
+        t.address === address && t.side === "send" && t.nextTry !== null && t.nextTry > new Date(),
+    );
   const queue = [
     `${count(waiting.total)} scheduled`,
     waiting.due > 0 && `${count(waiting.due)} due now`,
@@ -179,7 +191,10 @@ function nextEmail(state: SendingState): { value: ReactNode; hint: string; held?
           ? "No mailbox works at the moment"
           : mailboxes.length > 0 && mailboxes.every((m) => m.sent >= m.cap)
             ? "The daily limit is used up"
-            : state.heldByPlan;
+            : // Unread mail holds no answer back: one that is due goes, whatever waits behind it.
+              state.unread && waiting.cold > 0 && !waiting.answersDue
+              ? state.unread
+              : state.heldByPlan;
   if (!waiting.total)
     return {
       value: "None",

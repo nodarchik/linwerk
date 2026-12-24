@@ -8,7 +8,10 @@ import {
   isBulk,
   isDoubtfulAuto,
   MAX_HEADER,
+  mayOptOut,
+  namedIn,
   needsPerson,
+  onlyOptsOut,
   optsOut,
   rawKind,
   returnedIds,
@@ -16,6 +19,7 @@ import {
   tokensIn,
   type RawMail,
 } from "@/lib/growth/inbound";
+import type { RefusalCause } from "@/lib/growth/refusals";
 import type { Contact, ContactStatus, Email, Handoff } from "@/lib/growth/types";
 import { kvGet, kvSet, one, q } from "../db";
 import { clip, redact } from "../redact";
@@ -25,7 +29,6 @@ import {
   getCompany,
   getContact,
   getContactByEmail,
-  isSuppressed,
   normalizeEmail,
   postponeContact,
   setContactStatus,
@@ -41,8 +44,10 @@ import {
   hasOpenHandoff,
   markBounced,
   postponeUnsent,
+  reopenAnswerTasks,
   saveInbound,
   thread,
+  updateHandoff,
 } from "../store/emails";
 import { acquireLease, enqueueJob, logEvent, releaseLease } from "../store/runs";
 import { fetchNew, type Cursor, type Fetched } from "./imap";
@@ -84,23 +89,34 @@ const MAX_REFERENCES = 20;
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 32);
 
+type Mail = RawMail & {
+  messageId: string;
+  /** What a to-do about the message is remembered by, so that a second read of it asks nobody twice. */
+  askedKey: string;
+};
+
+const askedKey = (id: string) => `asked:${hash(id)}`;
+
 /**
  * The message with every value made fit for the database: Postgres refuses the NUL character, and one header holding
  * it, or one of unusual length, would stop its mailbox. A message without a Message-ID gets one made from its own
- * content, so that a second read is still recognised as the same message.
+ * content, so that a second read is still recognised as the same message. `place` is where it lies: the mailbox and
+ * its number there.
  */
-function filable(m: RawMail): RawMail & { messageId: string } {
+function filable(m: RawMail, place?: string): Mail {
   const line = (s: string) => clip(s, MAX_HEADER);
   // A cut id would match nothing, so an over-long one that is only looked up is dropped.
   const known = (id: string | null) => (id && id.length <= MAX_ID ? line(id) || null : null);
   const own = line(m.messageId ?? "");
+  const messageId =
+    own.length > MAX_ID
+      ? `<long-${hash(m.messageId!)}@linwerk.invalid>`
+      : own ||
+        `<missing-${hash([m.from, m.date.toISOString(), m.subject, m.text].join("\n"))}@linwerk.invalid>`;
   return {
     ...m,
-    messageId:
-      own.length > MAX_ID
-        ? `<long-${hash(m.messageId!)}@linwerk.invalid>`
-        : own ||
-          `<missing-${hash([m.from, m.date.toISOString(), m.subject, m.text].join("\n"))}@linwerk.invalid>`,
+    messageId,
+    askedKey: askedKey(own ? messageId : (place ?? messageId)),
     inReplyTo: known(m.inReplyTo),
     references: m.references
       .slice(-MAX_REFERENCES)
@@ -112,6 +128,7 @@ function filable(m: RawMail): RawMail & { messageId: string } {
     text: m.text.replaceAll("\0", "").toWellFormed(),
     headers: Object.fromEntries(Object.entries(m.headers).map(([k, v]) => [k, line(v)])),
     ...(m.returned ? { returned: m.returned.replaceAll("\0", "").toWellFormed() } : {}),
+    ...(m.replyTo ? { replyTo: clip(m.replyTo, 320) } : {}),
   };
 }
 
@@ -122,6 +139,8 @@ interface Match {
   /** Null when only the company is known. Without an address when their details were erased. */
   contact: Contact | null;
   companyId: number;
+  /** The sender only writes from a domain at which we wrote to this company, and which is not its own. */
+  unsure?: boolean;
 }
 
 /** SQL: whether the email `e` left a mailbox. A rehearsal and the demo data did not. */
@@ -144,12 +163,11 @@ async function threadContact(ids: string[]): Promise<Contact | null> {
 const IN_CONVERSATION: ContactStatus[] = ["replied", "interested", "not_interested"];
 
 /**
- * The company a sender's domain belongs to, if we have written to it, and the person there the message can be taken to
- * answer. A provider of mailboxes for everybody says nothing about the sender's company, and neither does a domain
- * that fits several companies equally well.
+ * The company a domain belongs to, if we have written to it, and the person there the message can be taken to answer.
+ * A provider of mailboxes for everybody says nothing about the sender's company, and neither does a domain that fits
+ * several companies equally well. `named` is for a domain in a person's words: only a company's own counts then.
  */
-async function matchDomain(address: string, optOut: boolean): Promise<Match | null> {
-  const domain = emailDomain(address);
+async function matchDomain(domain: string, optOut: boolean, named = false): Promise<Match | null> {
   if (!domain || FREE_MAIL.has(domain)) return null;
   const fits = await q<{ id: number; rank: number }>(
     `select c.id, case when c.domain = $1 then 0 when exact.yes then 1 else 2 end as rank
@@ -164,8 +182,11 @@ async function matchDomain(address: string, optOut: boolean): Promise<Match | nu
      order by rank, c.id limit 2`,
     [domain],
   );
-  if (!fits.length || fits[1]?.rank === fits[0].rank) return null;
+  if (!fits.length || fits[1]?.rank === fits[0].rank || (named && fits[0].rank > 0)) return null;
   const companyId = fits[0].id;
+  // They may write from a provider that is missing in FREE_MAIL, and belong to somebody else we wrote to.
+  const unsure = fits[0].rank === 1;
+  if (unsure && !optOut) return { contact: null, companyId, unsure };
   const people = await q<Contact>(
     `select k.* from growth.contacts k
      join (select e.contact_id, max(e.sent_at) as at from growth.emails e where e.company_id = $1 and ${LEFT}
@@ -178,22 +199,65 @@ async function matchDomain(address: string, optOut: boolean): Promise<Match | nu
     : people.length === 1
       ? people[0]
       : undefined;
-  return { contact: contact ?? null, companyId };
+  return { contact: contact ?? null, companyId, unsure };
+}
+
+/**
+ * Whom the words of a message name: the person or the company behind an address or a domain in them. Somebody who asks
+ * us to stop from another mailbox than the one we wrote to says so ("please remove info@example.com"). It counts only
+ * for such a request: that a message mentions an address does not make it theirs.
+ */
+async function matchNamed(m: RawMail, optOut: boolean): Promise<Match[]> {
+  const ours = new Set(
+    [m.to, ...readMailboxes().mailboxes.map((b) => b.address)].map(normalizeEmail),
+  );
+  const known = new Set([...ours].map(emailDomain));
+  const { addresses, domains } = namedIn(m);
+  const found: Match[] = [];
+  for (const address of addresses) {
+    if (ours.has(address) || address === m.from) continue;
+    const contact =
+      (await getContactByEmail(address)) ??
+      (await one<Contact>(
+        `select k.* from growth.contacts k join growth.emails e on e.contact_id = k.id
+         where lower(e.to_addr) = $1 and ${LEFT} order by e.sent_at desc nulls last limit 1`,
+        [address],
+      ));
+    if (contact) found.push({ contact, companyId: contact.company_id });
+  }
+  const others = domains.filter((d) => !known.has(d) && !FREE_MAIL.has(d));
+  const companies = others.length
+    ? await q<{ domain: string }>(`select domain from growth.companies where domain = any($1)`, [
+        others,
+      ])
+    : [];
+  for (const { domain } of companies) {
+    const at = await matchDomain(domain, optOut, true);
+    if (at) found.push(at);
+  }
+  // A person before the domain they are at.
+  return found.filter((at, i) => found.findIndex((f) => f.companyId === at.companyId) === i);
 }
 
 /**
  * Who a message is about. Best is a link of ours in it, which names the person whatever address the answer comes from;
- * then the message it answers; then the sender's address; and last the sender's company.
+ * then the message it answers; then the sender's address; then whom a request names; and last the sender's company.
  */
-async function match(m: RawMail, owner: TokenOwner | null, optOut: boolean): Promise<Match | null> {
+async function match(
+  m: RawMail,
+  owner: TokenOwner | null,
+  optOut: boolean,
+  named: Match[],
+): Promise<Match | null> {
   const byThread =
     (owner && (await getContact(owner.contactId))) ??
     (await threadContact([m.inReplyTo, ...m.references.toReversed()].filter((id) => id !== null)));
   // Someone whose details were erased may be on record again under the address they write from.
   const contact = byThread?.email ? byThread : ((await getContactByEmail(m.from)) ?? byThread);
   if (contact) return { contact, companyId: contact.company_id };
-  // A newsletter from a company we wrote to is no answer.
-  return isBulk(m) && !optOut ? null : matchDomain(m.from, optOut);
+  // A newsletter from a company we wrote to is no answer, and one that begins with "Unsubscribe" is no request.
+  if (isBulk(m) && !(optOut && onlyOptsOut(m))) return null;
+  return named[0] ?? matchDomain(emailDomain(m.from), optOut);
 }
 
 async function ownerIn(m: RawMail): Promise<TokenOwner | null> {
@@ -227,35 +291,62 @@ async function whoIs({ contact, companyId }: Match): Promise<string> {
   return `${contact?.full_name ?? "Someone"} at ${company?.name ?? "a company"}`;
 }
 
+type Question = Omit<Parameters<typeof createHandoff>[0], "kind">;
+
 /**
- * Asks a person, once: a message that is read a second time after a failure finds the first request, which was made
- * before the message was filed. The same words about the same person mean the same message, since they hold its date.
+ * The person a to-do is tied to. Not one whose details were erased: a to-do about them is stored without its words, and
+ * what they write to us after that, such as a request about their data, would be lost.
  */
-async function ask(h: Parameters<typeof createHandoff>[0]): Promise<number> {
-  const same = await one<{ id: number }>(
-    `select id from growth.handoffs where title = $1 and brief = $2 and contact_id is not distinct from $3
-       and company_id is not distinct from $4 limit 1`,
-    [h.title.slice(0, 200), h.brief, h.contact_id ?? null, h.company_id ?? null],
+const onRecord = (at: Match | null | undefined): number | null =>
+  at?.contact && !at.contact.purged_at ? at.contact.id : null;
+
+const askedBefore = async (keys: string[]) =>
+  (
+    await q<{ key: string; value: { handoff: number } }>(
+      `select key, value from growth.kv where key = any($1)`,
+      [keys],
+    )
+  ).map((r) => ({ key: r.key, handoff: r.value.handoff }));
+
+async function rememberAsked(keys: string[], handoff: number) {
+  await q(
+    `insert into growth.kv (key, value) select unnest($1::text[]), $2::jsonb
+     on conflict (key) do update set value = excluded.value, updated_at = now()`,
+    [keys, JSON.stringify({ handoff })],
   );
-  return same?.id ?? (await createHandoff(h)).id;
+}
+
+/**
+ * Asks a person, once a message: one that is read a second time after a failure finds the first request by its key,
+ * whether it was closed since or not. Two people may write the same words on the same day, so the words decide nothing.
+ * A stop between the to-do and its key makes a second to-do, and never none. `about` tells two questions about one
+ * message apart.
+ */
+async function ask(m: Mail, h: Question, about = ""): Promise<number> {
+  const key = about ? `${m.askedKey}:${about}` : m.askedKey;
+  const [asked] = await askedBefore([key]);
+  if (asked) return asked.handoff;
+  const { id } = await createHandoff({ ...h, kind: "review" });
+  await rememberAsked([key], id);
+  return id;
 }
 
 const received = (m: RawMail) => `It came to ${m.to} on ${longDate(m.date)}`;
 
 /** The request about someone's data, or the words behind an opt-out, that would otherwise be read by nobody. */
 async function askAboutData(
-  m: RawMail,
+  m: Mail,
   who: string,
   why: "data" | "more",
   optedOut: boolean,
   at: Partial<Handoff>,
+  also = "",
 ) {
   const by = longDate(answerBy(m.date));
   const stopped = optedOut
     ? "They opted out, and that is done: nothing more is sent to them. "
     : "";
-  return ask({
-    kind: "review",
+  return ask(m, {
     contact_id: at.contact_id,
     company_id: at.company_id,
     title:
@@ -264,8 +355,8 @@ async function askAboutData(
         : `${who} opted out and wrote more than that`,
     brief:
       why === "data"
-        ? `${stopped}Their message mentions their personal data, the law or a complaint. ${received(m)}. If they ask what is stored about them, to have it corrected or to have it erased, the law gives one month for the answer: until ${by}. Nothing has been erased. To erase their details, use the button on their page.`
-        : `${stopped}Their message says more, which no agent reads. ${received(m)}. If it is a request about their personal data, answer it by ${by}.`,
+        ? `${stopped}Their message mentions their personal data, the law or a complaint. ${received(m)}. If they ask what is stored about them, to have it corrected or to have it erased, the law gives one month for the answer: until ${by}. Nothing has been erased. To erase their details, use the button on their page.${also}`
+        : `${stopped}Their message says more, which no agent reads, so read it. ${received(m)}. If it is a request about their personal data, answer it by ${by}. If they did not mean to opt out at all, ${at.contact_id ? "open their message in the Inbox and correct the reading there" : "lift the stop on the company's page"}.${also}`,
   });
 }
 
@@ -285,7 +376,7 @@ const queueTriage = (emailId: number) =>
 type Filed = Pick<Email, "kind" | "classification">;
 
 /** Stores the message. Null when another read has filed it in the meantime. */
-const store = (m: RawMail & { messageId: string }, at: Match, as: Filed) =>
+const store = (m: Mail, at: Match, as: Filed) =>
   saveInbound({
     contact_id: at.contact?.email ? at.contact.id : null,
     company_id: at.companyId,
@@ -336,14 +427,37 @@ async function holdContact(contact: Contact, why: string) {
   if (!KEPT.includes(contact.status)) await setContactStatus(contact.id, "replied");
 }
 
-type Mail = RawMail & { messageId: string };
+/** Whether an address had been stopped before this message came, by an earlier one. */
+const askedEarlier = async (m: Mail) =>
+  (await one(
+    `select 1 from growth.suppressions where kind = 'email' and value = $1 and reason in ('unsubscribed', 'complaint')
+       and created_at < $2`,
+    [normalizeEmail(m.from), m.date],
+  )) !== null;
+
+/** What an opt-out leaves running at a company where everybody we wrote to is in a conversation with us. */
+async function stillRunning(companyId: number): Promise<string> {
+  const row = await one<{ answers: number }>(
+    `select count(*)::int as answers from growth.emails where company_id = $1 and direction = 'out' and kind = 'reply'
+       and status in ('draft', 'blocked', 'pending_approval', 'approved')`,
+    [companyId],
+  );
+  return row?.answers
+    ? `An answer to somebody else there, who wrote to us, is waiting and still leaves once it is approved. If it should not, reject or withdraw it in Outreach.`
+    : `Somebody else there is in a conversation with us, which this does not end: decide whether you still answer them.`;
+}
 
 /**
- * An opt-out. It holds for the address it was sent from, whoever that is; for the address we wrote to, when a link or
- * the thread names it; and for the company, when there is one.
+ * An opt-out. It holds for the address it was sent from, whoever that is; for the address we wrote to, when a link,
+ * the thread or their words name it; and for the company, when there is one.
  */
-async function fileOptOut(m: Mail, owner: TokenOwner | null, at: Match | null, r: InboundReport) {
-  const listed = await isSuppressed(m.from);
+async function fileOptOut(
+  m: Mail,
+  owner: TokenOwner | null,
+  at: Match | null,
+  named: Match[],
+  r: InboundReport,
+) {
   // The addresses first: they are certain, and whatever fails after them is made good by the next read.
   for (const address of new Set([m.from, owner?.email, owner?.other])) {
     if (address && address !== at?.contact?.email) await stopAddress(address, "reply");
@@ -359,26 +473,58 @@ async function fileOptOut(m: Mail, owner: TokenOwner | null, at: Match | null, r
       return;
     }
     r.unmatched += 1;
-    if (!listed) {
-      await logEvent(
-        "address.unsubscribed",
-        `${masked(m.from)} asked not to be contacted and is on the do-not-contact list. Nobody on record has this address`,
-        { agent: "system", data: { mailbox: m.to, domain: emailDomain(m.from) } },
-      );
-    }
-    if (why === "data") await askAboutData(m, who, why, true, {});
-    else if (!listed && !isBulk(m)) await askWhom(m);
+    const earlier = await askedEarlier(m);
+    // A newsletter that goes on coming asks for nothing new.
+    if ((isBulk(m) && earlier) || (await askedBefore([m.askedKey, whoKey(m)])).length) return;
+    await logEvent(
+      "address.unsubscribed",
+      `${masked(m.from)} asked ${earlier ? "again " : ""}not to be contacted and is on the do-not-contact list. Nobody on record has this address`,
+      { agent: "system", data: { mailbox: m.to, domain: emailDomain(m.from) } },
+    );
+    if (why === "data")
+      await askAboutData(m, who, why, true, {}, earlier ? ` ${ASKED_EARLIER}.` : "");
+    else if (!isBulk(m)) await askWhom(m, STRANGER_STOPPED, earlier ? ASKED_EARLIER : "");
     return;
   }
 
+  const who = await whoIs(at);
   if (at.contact) await companyOptOut(at.contact, "reply");
   else await stopCompany(at.companyId, null, "reply");
-  const handoff =
-    why &&
-    (await askAboutData(m, await whoIs(at), why, true, {
-      contact_id: at.contact?.id,
-      company_id: at.companyId,
-    }));
+  let handoff: number | null = null;
+  if (at.contact) {
+    const target = { contact_id: onRecord(at), company_id: at.companyId };
+    if (why) handoff = await askAboutData(m, who, why, true, target);
+  } else {
+    const running = await stillRunning(at.companyId);
+    if (why) await askAboutData(m, who, why, true, { company_id: at.companyId }, ` ${running}`);
+    else
+      await ask(m, {
+        company_id: at.companyId,
+        title: `${who} asked us not to write any more`,
+        brief: `They wrote from ${masked(m.from)}, an address we never wrote to. ${received(m)}, and it is only in that mailbox. Nobody at the company gets a first email or a follow-up any more. ${running}`,
+      });
+  }
+  if (at.unsure) {
+    const company = await getCompany(at.companyId);
+    await askWhom(
+      m,
+      STRANGER_STOPPED,
+      `We stopped ${company?.name ?? "a company"}, because we wrote to it at an address with the same ending, but they may belong to another company`,
+    );
+  }
+  for (const other of named.filter((n) => n.companyId !== at.companyId)) {
+    const company = (await getCompany(other.companyId))?.name ?? "a company";
+    await ask(
+      m,
+      {
+        contact_id: onRecord(other),
+        company_id: other.companyId,
+        title: `An opt-out from ${who} also names ${company}`,
+        brief: `${received(m)}. It is applied to the one who sent it. If they meant ${company} as well, stop the emails to them on their page: nothing has changed there.`,
+      },
+      `company-${other.companyId}`,
+    );
+  }
   // Without a person on record the message would be kept for good, since erasing goes by person. It is not needed.
   if (!at.contact?.email) return;
   const saved = await store(m, at, { kind: "inbound", classification: "unsubscribe" });
@@ -387,23 +533,107 @@ async function fileOptOut(m: Mail, owner: TokenOwner | null, at: Match | null, r
   }
 }
 
-const WHOM = "Someone we cannot place asked not to be contacted";
+const ASKED_EARLIER =
+  "They had asked before, so they have probably been written to again at another address";
+
+interface StrangerList {
+  title: string;
+  brief: string;
+}
+
+const STRANGER_STOPPED: StrangerList = {
+  title: "Someone we cannot place asked not to be contacted",
+  brief:
+    "The address gets nothing from us any more, but it belongs to nobody on record. Look in the mailbox who it is. If we wrote to them at another address, or to their company, stop that as well.",
+};
+
+const STRANGER_MAYBE: StrangerList = {
+  title: "Someone we cannot place may have asked not to be contacted",
+  brief:
+    "Nothing has been stopped: the address belongs to nobody on record, and the words are not clear enough for a rule. Read it in the mailbox. If they ask us to stop, put the address on the do-not-contact list, and whoever we wrote to in their place as well.",
+};
+
+const whoKey = (m: Mail) => `${m.askedKey}:who`;
+
+/** A to-do names no more messages than this, the latest ones. */
+const MAX_LINES = 40;
 
 /**
- * The address is stopped, but the person may be on record under another one, which would be written to again. One
- * open request is enough: whoever takes it looks through the mailbox.
+ * Asks who somebody is whom nobody on record matches: they may be on record under another address, which would be
+ * written to again. There is one open to-do, which gets a line for every further message. Whoever closes it has seen
+ * them all, and the next message opens another.
  */
-async function askWhom(m: RawMail) {
-  if (
-    await one(`select 1 from growth.handoffs where title = $1 and status = 'open' limit 1`, [WHOM])
-  )
-    return;
-  await createHandoff({
-    kind: "review",
-    title: WHOM,
-    brief: `The message is from ${masked(m.from)}. ${received(m)}. That address gets nothing from us any more, but it belongs to nobody on record. Look in the mailbox who it is. If we wrote to them at another address, or to their company, stop that as well.`,
-  });
+async function askWhom(m: Mail, list: StrangerList, note = "") {
+  const key = whoKey(m);
+  if ((await askedBefore([key])).length) return;
+  const open = await one<Pick<Handoff, "id" | "brief">>(
+    `select id, brief from growth.handoffs where title = $1 and status = 'open' order by id desc limit 1`,
+    [list.title],
+  );
+  const lines = open?.brief.split("\n").filter((l) => l.startsWith("- ")) ?? [];
+  lines.push(`- From ${masked(m.from)}. ${received(m)}.${note ? ` ${note}.` : ""}`);
+  const count = (open ? Number(/^(\d+) messages/.exec(open.brief)?.[1] ?? 1) : 0) + 1;
+  const brief = [
+    count === 1 ? "One message:" : `${count} messages, each from an address we do not know:`,
+    ...lines.slice(-MAX_LINES),
+    "",
+    list.brief,
+  ].join("\n");
+  if (open) await updateHandoff(open.id, { brief });
+  const id = open?.id ?? (await createHandoff({ kind: "review", title: list.title, brief })).id;
+  await rememberAsked([key], id);
 }
+
+/** A message nobody was found for. It is not stored, but one that asks for something is put before a person. */
+async function fileUnplaced(m: Mail, r: InboundReport) {
+  r.unmatched += 1;
+  if (isBulk(m)) return;
+  if (needsPerson(m) === "data")
+    await askAboutData(m, `Someone at ${masked(m.from)}`, "data", false, {});
+  else if (mayOptOut(m)) await askWhom(m, STRANGER_MAYBE);
+}
+
+/** How long the next email waits when a server refused one for a reason that is not the address. */
+const REFUSED_DAYS = 7;
+
+/**
+ * An email came back, but not because the address is wrong: our sending limit, a filter, a full mailbox. The person is
+ * not suppressed, which would be for good. Their sequence is held back, since the next one would be refused as well.
+ */
+async function noteRefusal(m: Mail, contact: Contact, to: string, cause: RefusalCause) {
+  // An answer may have gone to another address than the one on record, about which this says nothing.
+  const onRecord = normalizeEmail(to) === contact.email;
+  if (onRecord) {
+    if (!["bounced", "invalid"].includes(contact.email_status))
+      await setEmailStatus(contact.id, "risky");
+    await postponeContact(contact.id, REFUSED_DAYS);
+    await postponeUnsent(contact.id, new Date(Date.now() + REFUSED_DAYS * DAY));
+  }
+  const why =
+    cause === "account"
+      ? `because of our own mailbox ${m.to}: its provider limits or blocks what it sends`
+      : "but not because of the address: a filter, a rule or a full mailbox there";
+  const next = onRecord ? `, and the next email to them waits ${REFUSED_DAYS} days` : "";
+  await logEvent(
+    "contact.refused",
+    `An email to ${masked(to)} came back, ${why}. The address stays in use${next}`,
+    {
+      agent: "system",
+      refType: "contact",
+      refId: contact.id,
+      data: { cause, mailbox: m.to, domain: emailDomain(to) },
+    },
+  );
+}
+
+/** Whether somebody wrote to us from an address after a moment, which proves that it works. */
+const wroteSince = async (address: string, at: Date | null) =>
+  at !== null &&
+  (await one(
+    `select 1 from growth.emails where direction = 'in' and kind = 'inbound' and lower(from_addr) = $1
+       and received_at > $2 limit 1`,
+    [normalizeEmail(address), at],
+  )) !== null;
 
 /** How long after an email a notice that names only the address is taken to be about it. */
 const NOTICE_DAYS = 7;
@@ -413,9 +643,13 @@ const NOTICE_DAYS = 7;
  * push up the bounce rate that switches sending off. So it counts in full only when it refers to a message of ours.
  * A mail system that returns nothing but the address is believed about an email we sent there in the last days, which
  * ends the sequence and no more. Anything else is for a person.
+ *
+ * Only a refusal of the address itself says that it does not work, and not even that when somebody has written from it
+ * since: a general mailbox passes mail on, and a notice about one of those it goes to may come days later. The email
+ * is marked as bounced in every case, so that the rate which switches sending off sees it.
  */
 async function fileBounce(m: Mail, owner: TokenOwner | null, r: InboundReport) {
-  const { addresses, permanent } = bounceDetails(m);
+  const { addresses, permanent, cause } = bounceDetails(m);
   const sent = await one<Email>(
     `select e.* from growth.emails e where e.message_id = any($1) and e.direction = 'out'
        and e.contact_id is not null and e.status <> 'cancelled' limit 1`,
@@ -440,7 +674,16 @@ async function fileBounce(m: Mail, owner: TokenOwner | null, r: InboundReport) {
           .filter((e) => !elsewhere || e.to_addr === elsewhere)
           .pop();
       if (failed) await markBounced(failed.id);
-      if (elsewhere) await suppress("email", elsewhere, "bounced", "delivery failure notice");
+      // An answer that came back leaves somebody waiting whose task was closed when it was approved.
+      if (failed?.kind === "reply") await reopenAnswerTasks([failed.id]);
+      if (to && failed && (await wroteSince(to, failed.sent_at))) {
+        await logEvent(
+          "contact.late_bounce",
+          `A notice says that an email to ${masked(to)} did not arrive, but they have written to us from that address since. Only that email is marked`,
+          { agent: "system", refType: "contact", refId: proven.id },
+        );
+      } else if (cause !== "address") await noteRefusal(m, proven, to ?? "", cause);
+      else if (elsewhere) await suppress("email", elsewhere, "bounced", "delivery failure notice");
       else {
         await setEmailStatus(proven.id, "bounced");
         await stopContact(proven.id, proven.email, "bounced", "delivery failure notice");
@@ -474,18 +717,30 @@ async function fileBounce(m: Mail, owner: TokenOwner | null, r: InboundReport) {
   const at = { contact, companyId: contact.company_id };
   const recent =
     fromMailSystem(m) &&
-    (await one(
-      `select 1 from growth.emails e where e.contact_id = $1 and ${LEFT} and lower(e.to_addr) = $2 and e.from_addr = $3
-         and e.sent_at > $4::timestamptz - make_interval(days => $5) limit 1`,
+    (await one<{ sent_at: Date }>(
+      `select e.sent_at from growth.emails e where e.contact_id = $1 and ${LEFT} and lower(e.to_addr) = $2
+         and e.from_addr = $3 and e.sent_at > $4::timestamptz - make_interval(days => $5)
+       order by e.sent_at desc limit 1`,
       [contact.id, contact.email.toLowerCase(), m.to, m.date, NOTICE_DAYS],
     ));
-  if (recent && permanent) {
+  const works = recent && permanent ? await wroteSince(contact.email, recent.sent_at) : false;
+  if (works) {
+    await logEvent(
+      "contact.late_bounce",
+      `A notice says that ${masked(contact.email)} does not work, but they have written to us from that address since. Nothing is changed`,
+      { agent: "system", refType: "contact", refId: contact.id },
+    );
+  } else if (recent && permanent && cause !== "address") {
+    await noteRefusal(m, contact, contact.email, cause);
+  } else if (recent && permanent) {
     await setEmailStatus(contact.id, "bounced");
-    await cancelUnsent(contact.id, "A notice says that their address does not work");
+    // Whoever still waits for an answer has to be reached in another way.
+    await cancelUnsent(contact.id, "A notice says that their address does not work", {
+      reopen: true,
+    });
     if (!KEPT.includes(contact.status)) await setContactStatus(contact.id, "bounced");
   } else if (!recent && !(await hasOpenHandoff(contact.id, "review"))) {
-    await ask({
-      kind: "review",
+    await ask(m, {
       contact_id: contact.id,
       company_id: contact.company_id,
       title: `Delivery failure notice about ${await whoIs(at)} that matches no email`,
@@ -494,7 +749,7 @@ async function fileBounce(m: Mail, owner: TokenOwner | null, r: InboundReport) {
   }
   r.bounces += 1;
   const saved = await store(m, at, { kind: "bounce", classification: "bounce" });
-  if (saved && recent && permanent) {
+  if (saved && recent && permanent && !works && cause === "address") {
     await logEvent(
       "contact.address_failed",
       `A notice says that ${masked(contact.email)} does not work. It does not name the email, so it is not counted as a bounce`,
@@ -510,7 +765,8 @@ const AWAY_DAYS = 5;
 async function fileAuto(m: Mail, at: Match | null, r: InboundReport) {
   const contact = at?.contact?.email ? at.contact : null;
   const doubtful = isDoubtfulAuto(m);
-  if (!at || (!contact && !doubtful)) {
+  if (!at) return fileUnplaced(m, r);
+  if (!contact && !doubtful) {
     r.unmatched += 1;
     return;
   }
@@ -519,8 +775,7 @@ async function fileAuto(m: Mail, at: Match | null, r: InboundReport) {
     // Several people there were written to, and it may be a no from any of them.
     const who = await whoIs(at);
     await pauseColleagues(at, who);
-    await ask({
-      kind: "review",
+    await ask(m, {
       company_id: at.companyId,
       title: `Read the automatic answer from ${who}`,
       brief: `It came from ${masked(m.from)} and is marked as automatic, but it is no plain absence note: it may be a no, an opt-out or news that someone has left. ${received(m)}, and it is only in that mailbox. Nobody at the company gets another email from the system until you decide.`,
@@ -535,9 +790,8 @@ async function fileAuto(m: Mail, at: Match | null, r: InboundReport) {
     const handoff =
       why === "data"
         ? await askAboutData(m, who, why, false, target)
-        : await ask({
+        : await ask(m, {
             ...target,
-            kind: "review",
             title: `Read the automatic answer from ${who}`,
             brief: `It is marked as automatic, but it is no plain absence note: it may be a no, an opt-out or news that someone has left. ${received(m)}. Their sequence is stopped until you decide: stop writing to them, or note when to come back.`,
           });
@@ -560,12 +814,8 @@ async function fileAuto(m: Mail, at: Match | null, r: InboundReport) {
 }
 
 async function fileReply(m: Mail, at: Match | null, r: InboundReport) {
+  if (!at) return fileUnplaced(m, r);
   const aboutData = needsPerson(m) === "data" && !isBulk(m);
-  if (!at) {
-    r.unmatched += 1;
-    if (aboutData) await askAboutData(m, `Someone at ${masked(m.from)}`, "data", false, {});
-    return;
-  }
   const contact = at.contact?.email ? at.contact : null;
   const who = await whoIs(at);
   if (contact) await holdContact(contact, "They replied");
@@ -574,7 +824,7 @@ async function fileReply(m: Mail, at: Match | null, r: InboundReport) {
   // Not tied to the message: the inbox agent dismisses what is, and the deadline must outlast its reading.
   if (aboutData)
     await askAboutData(m, who, "data", false, {
-      contact_id: at.contact?.id,
+      contact_id: onRecord(at),
       company_id: at.companyId,
     });
 
@@ -585,6 +835,9 @@ async function fileReply(m: Mail, at: Match | null, r: InboundReport) {
     agent: "inbox",
     refType: "email",
     refId: saved.id,
+    // Shown to whoever approves the answer. It goes to the address they wrote from all the same: a forged header would
+    // otherwise send it to somebody else.
+    ...(m.replyTo && m.replyTo !== m.from ? { data: { reply_to: m.replyTo } } : {}),
   });
   if (contact) {
     await queueTriage(saved.id);
@@ -608,10 +861,11 @@ async function fileReply(m: Mail, at: Match | null, r: InboundReport) {
  * here by rule.
  *
  * What follows is applied before the message is filed, so a failure in between is repaired by the next read: a
- * filed message is never acted on again, and an opt-out must not be lost.
+ * filed message is never acted on again, and an opt-out must not be lost. `place` names a message that has no
+ * Message-ID: its mailbox and its number there.
  */
-export async function ingest(raw: RawMail, report: InboundReport): Promise<void> {
-  const m = filable(raw);
+export async function ingest(raw: RawMail, report: InboundReport, place?: string): Promise<void> {
+  const m = filable(raw, place);
   const filed = await findByMessageId(m.messageId);
   if (filed) {
     // Only the job can be missing after a cut-off read; its key keeps it from being added twice.
@@ -629,8 +883,10 @@ export async function ingest(raw: RawMail, report: InboundReport): Promise<void>
   const kind = rawKind(m);
   const owner = await ownerIn(m);
   if (kind === "bounce") return fileBounce(m, owner, report);
-  const at = await match(m, owner, kind === "unsubscribe");
-  if (kind === "unsubscribe") return fileOptOut(m, owner, at, report);
+  const optOut = kind === "unsubscribe";
+  const named = optOut || needsPerson(m) === "data" ? await matchNamed(m, optOut) : [];
+  const at = await match(m, owner, optOut, named);
+  if (optOut) return fileOptOut(m, owner, at, named, report);
   return kind === "auto" ? fileAuto(m, at, report) : fileReply(m, at, report);
 }
 
@@ -687,22 +943,58 @@ export async function mailboxReadAt(address: string): Promise<Date | null> {
 const reasonOf = (err: unknown) =>
   clip(redact(err instanceof Error ? err.message : String(err)), 300);
 
-const skipped = (box: Mailbox, summary: string, data: Record<string, unknown>) =>
-  logEvent("mailbox.skipped", summary, { agent: "inbox", data: { mailbox: box.address, ...data } });
+/** A message by where it lies. The numbers start again when the server gives the mailbox a new uidValidity. */
+const placeOf = (box: Mailbox, cursor: Cursor, uid: number | string) =>
+  `${box.address} ${cursor.uidValidity} ${uid}`;
 
-/** The one thing in a message that cannot be filed that must not wait for a person: an opt-out. */
-async function stopIfAsked(m: RawMail): Promise<boolean> {
-  if (!optsOut(m)) return false;
+/**
+ * Messages the system passes over for good: a person has to read them, because one may be an opt-out. The mailbox is
+ * not held until then, or one broken message would stop every email.
+ */
+async function skipped(
+  box: Mailbox,
+  places: string[],
+  o: { summary: string; data: Record<string, unknown>; brief: string; at?: Match | null },
+) {
+  const keys = places.map((place) => `${askedKey(place)}:skipped`);
+  if ((await askedBefore(keys)).length === keys.length) return;
+  await logEvent("mailbox.skipped", o.summary, {
+    agent: "inbox",
+    data: { mailbox: box.address, ...o.data },
+  });
+  const { id } = await createHandoff({
+    kind: "review",
+    contact_id: onRecord(o.at),
+    company_id: o.at?.companyId,
+    title: `Read ${places.length === 1 ? "a message" : `${places.length} messages`} in ${box.address} that the system could not read`,
+    brief: o.brief,
+  });
+  await rememberAsked(keys, id);
+}
+
+/**
+ * What must not wait for a person in a message that cannot be filed. An opt-out is applied; when it is none, or cannot
+ * be told, whoever it is from gets nothing more by itself until somebody has read it.
+ */
+async function settleUnfiled(m: RawMail): Promise<{ stopped: boolean; at: Match | null }> {
   const safe = filable({ ...m, messageId: m.messageId ?? "<unknown@linwerk.invalid>" });
-  await stopAddress(safe.from, "reply");
+  const stopped = optsOut(m);
+  if (stopped) await stopAddress(safe.from, "reply");
   const owner = await ownerIn(safe).catch(() => null);
-  for (const address of [owner?.email, owner?.other]) {
-    if (address) await stopAddress(address, "reply");
+  if (stopped) {
+    for (const address of [owner?.email, owner?.other]) {
+      if (address) await stopAddress(address, "reply");
+    }
   }
-  const at = await match(safe, owner, true).catch(() => null);
-  if (at?.contact) await companyOptOut(at.contact, "reply");
-  else if (at) await stopCompany(at.companyId, null, "reply");
-  return true;
+  const named = stopped ? await matchNamed(safe, true).catch(() => []) : [];
+  const at = await match(safe, owner, stopped, named).catch(() => null);
+  if (stopped) {
+    if (at?.contact) await companyOptOut(at.contact, "reply");
+    else if (at) await stopCompany(at.companyId, null, "reply");
+  } else if (at?.contact?.email) {
+    await holdContact(at.contact, "A message from them could not be read");
+  }
+  return { stopped, at };
 }
 
 /**
@@ -720,7 +1012,11 @@ async function fileAll(box: Mailbox, found: Fetched, report: InboundReport): Pro
   for (const mail of mails) {
     report.read += 1;
     try {
-      await ingest(mail, report);
+      await ingest(
+        mail,
+        report,
+        mail.uid === undefined ? undefined : placeOf(box, cursor, mail.uid),
+      );
     } catch (err) {
       // The messages after a failed one are still filed: one of them may be an opt-out.
       const id = String(mail.uid ?? mail.messageId ?? `${mail.from} ${mail.subject}`);
@@ -728,16 +1024,21 @@ async function fileAll(box: Mailbox, found: Fetched, report: InboundReport): Pro
       if (reads[id] < MAX_READS) holding ??= err;
       if (reads[id] !== MAX_READS) continue;
       console.error(`[growth] message ${id} in ${box.address} is skipped`, err);
-      const stopped = await stopIfAsked(mail).catch(() => false);
-      await skipped(
-        box,
-        `A message in ${box.address} (UID ${mail.uid ?? "unknown"}) could not be filed ${MAX_READS} times and is skipped. ${stopped ? "It is an opt-out, and its sender is on the do-not-contact list. Read the rest in the mailbox" : "Read it in the mailbox: it may be a reply or an opt-out"}`,
-        {
+      const { stopped, at } = await settleUnfiled(mail).catch((e: unknown) => {
+        console.error(`[growth] message ${id} in ${box.address} could not be settled`, e);
+        return { stopped: false, at: null };
+      });
+      const held = !stopped && at?.contact?.email;
+      await skipped(box, [placeOf(box, cursor, id)], {
+        summary: `A message in ${box.address} (UID ${mail.uid ?? "unknown"}) could not be filed ${MAX_READS} times and is skipped. ${stopped ? "It is an opt-out, and its sender is on the do-not-contact list. Read the rest in the mailbox" : "Read it in the mailbox: it may be a reply or an opt-out"}`,
+        data: {
           uid: mail.uid ?? null,
           message_id: clip(mail.messageId ?? "", MAX_ID) || null,
           error: reasonOf(err),
         },
-      );
+        brief: `It is from ${masked(mail.from)} (UID ${mail.uid ?? "unknown"}), was found on ${longDate(new Date())} and could not be filed. ${stopped ? "It is an opt-out, and that is done: nothing more is sent to them. Read whether it says more" : `Read it in the mailbox: it may be an answer or an opt-out.${held ? " Until you decide, the person gets nothing more from the system" : ""}`}.`,
+        at,
+      });
     }
   }
   if (stored || Object.keys(reads).length) {
@@ -752,21 +1053,26 @@ async function fileAll(box: Mailbox, found: Fetched, report: InboundReport): Pro
     const uids = found.unreadable.slice(0, 20).join(", ");
     await skipped(
       box,
-      `${found.unreadable.length} message(s) in ${box.address} (UID ${uids}) could not be read and are skipped. Read them in the mailbox: one may be a reply or an opt-out`,
-      { uids: found.unreadable.slice(0, 100) },
+      found.unreadable.map((uid) => placeOf(box, cursor, uid)),
+      {
+        summary: `${found.unreadable.length} message(s) in ${box.address} (UID ${uids}) could not be read and are skipped. Read them in the mailbox: one may be a reply or an opt-out`,
+        data: { uids: found.unreadable.slice(0, 100) },
+        brief: `On ${longDate(new Date())} the system found ${found.unreadable.length} new message(s) that it cannot read or that name no sender (UID ${uids}). Look through what came into that mailbox around then: one may be an answer, a delivery failure or an opt-out. Automated emails go on meanwhile, so if somebody asks us to stop, stop them on their page.`,
+      },
     );
   }
   // Saved after the messages are filed: a crash in between re-reads them, and filing is idempotent.
   await kvSet(key, cursor);
 }
 
+/** Trouble with sending has an entry of its own (sender.ts), so that neither hides the other. */
+const readTroubleKey = (address: string) => `mailbox:${address}:trouble:read`;
+
 /** Notes that a mailbox cannot be read, and says so once, not on every tick. */
 async function troubled(box: Mailbox, reason: string) {
-  const key = `mailbox:${box.address}:trouble`;
+  const key = readTroubleKey(box.address);
   const known = await kvGet<Trouble>(key);
   const now = Date.now();
-  // One the sender noted holds the time of its next try, and mostly the same reason. It is told already.
-  if (known?.side === "send") return;
   const trouble: Trouble = {
     since: known ? known.since : new Date(now).toISOString(),
     reason,
@@ -783,10 +1089,10 @@ async function troubled(box: Mailbox, reason: string) {
 }
 
 async function recovered(box: Mailbox) {
-  // Reading says nothing about whether sending works, so only trouble with reading ends here.
+  // Both sides once shared the second key. Reading says nothing about sending, so only trouble with reading ends here.
   const gone = await q<{ value: Trouble }>(
-    `delete from growth.kv where key = $1 and value->>'side' = 'read' returning value`,
-    [`mailbox:${box.address}:trouble`],
+    `delete from growth.kv where key = $1 or (key = $2 and value->>'side' = 'read') returning value`,
+    [readTroubleKey(box.address), `mailbox:${box.address}:trouble`],
   );
   if (!gone.length) return;
   await logEvent("mailbox.recovered", `${box.address} can be read again`, {

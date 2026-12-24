@@ -16,6 +16,7 @@ import {
   slugTaken,
 } from "../store/content";
 import { logEvent } from "../store/runs";
+import { reviewArticle } from "./review";
 import {
   CLOSING,
   enabledSegments,
@@ -196,9 +197,12 @@ function onFactSheet(text: string, f: Figure, facts: FactSheet): boolean {
 const ABOUT_US = /\b(?:[Ll]inwerk|LINWERK|[Ww]e|[Oo]urs?|us)\b/;
 const NUMBER_WORD_PERCENT =
   /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\s+per\s?cent\b/gi;
-/** Phrases that introduce a client story. None is confirmed, so each one would be invented. */
+/**
+ * Phrases that introduce a client story. None is confirmed, so each one would be invented. Each speaks of us: "our last
+ * project", and not "the last project" of the reader.
+ */
 const CLIENT_STORY =
-  /\b(?:one of our (?:clients|customers|projects)|(?:clients?|customers?) of ours|(?:a|another|our) (?:recent|former|past) (?:client|customer|project)|(?:we|linwerk) (?:recently|just|once|previously) (?:helped|worked|built|delivered|completed|migrated|shipped)|(?:we|linwerk) (?:helped|worked with) (?:a|an|one|another)\b)/gi;
+  /\b(?:one of our (?:clients|customers|projects)|(?:clients?|customers?) of ours|(?:a|another|our) (?:recent|former|past) (?:client|customer|project)|(?:we|linwerk) (?:recently|just|once|previously) (?:helped|worked|built|delivered|completed|migrated|shipped)|(?:we|linwerk) (?:helped|worked with) (?:a|an|one|another)|our (?:last|latest|previous) (?:client|customer|project)|our (?:clients|customers) (?:usually|often|typically|always|see|saw|tell|told|say|said|report|reported)|a (?:client|customer) in [\w-]+(?: [\w-]+)? (?:asked|told|came to|hired) us|last (?:year|month|quarter|spring|summer|autumn|winter),? (?:we|linwerk) (?:built|rebuilt|moved|migrated|replaced|helped|delivered|shipped))\b/gi;
 
 /** Everything in a text that is stated without support. `cited` holds the figures that come with a source. */
 function supportProblems(text: string, facts: FactSheet, cited: ReadonlySet<string>): string[] {
@@ -527,7 +531,19 @@ const saveArticle = defineTool({
     problems.push(...supportProblems([title, summary, text].join("\n"), settings.facts, cited));
     refuse(problems);
 
-    const auto = settings.agents.marketing.autonomy === "auto" && !unread;
+    let auto = settings.agents.marketing.autonomy === "auto" && !unread;
+    const doubts: string[] = [];
+    if (auto) {
+      const review = await reviewArticle(ctx, { title, summary, text, sources: links });
+      if (review?.verdict !== "pass") {
+        auto = false;
+        if (!review)
+          doubts.push("The second reading could not run, so a person has to read this article");
+        else if (!review.issues.length)
+          doubts.push("The second reading did not let this article pass");
+        else doubts.push(...review.issues.map((issue) => `Second reading: ${issue}`));
+      }
+    }
     const scheduledAt = auto ? await nextArticleSlot(settings.timezone) : null;
     const article = await createContent({
       run_id: ctx.runId,
@@ -543,7 +559,10 @@ const saveArticle = defineTool({
       minutes: Math.max(1, Math.round(words / 220)),
       author: settings.sender.company,
       sources: links,
-      guard: { ...passed([...lint.warnings, ...checks]), ...(unread ? { needsReview: true } : {}) },
+      guard: {
+        ...passed([...doubts, ...lint.warnings, ...checks]),
+        ...(unread || doubts.length ? { needsReview: true } : {}),
+      },
       scheduled_at: scheduledAt,
     });
     await closeIdea(input.idea_id);

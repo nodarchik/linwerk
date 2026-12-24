@@ -48,26 +48,3 @@ export function PostField({ defaultValue }: { defaultValue: string }) {
     />
   );
 }
-
-/**
- * The version of the piece that the typed text is based on. Coming back to the tab reads the page again: the version
- * then moves on but the text in the fields does not, and it must not silently replace what is newer. So a new version is
- * taken over only after this form has had an answer of its own.
- */
-export function VersionField({ value }: { value: string }) {
-  const { state } = useActionForm();
-  const [held, setHeld] = useState(value);
-  const [answer, setAnswer] = useState(state);
-  const [due, setDue] = useState(false);
-  if (state !== answer) {
-    setAnswer(state);
-    // A save, or a refusal of the whole form ("this was changed"): the action reads the page again after both.
-    if (state.status === "ok" || (state.status === "error" && !state.fields)) setDue(true);
-  }
-  // The new page may arrive with the answer or just after it.
-  if (due && value !== held) {
-    setHeld(value);
-    setDue(false);
-  }
-  return <input type="hidden" name="version" value={held} />;
-}

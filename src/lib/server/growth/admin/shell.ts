@@ -14,6 +14,9 @@ export const panelSettings: () => Promise<Settings> = cache(getSettings);
 /** What waits for a person, read once per request. */
 export const panelPending: () => Promise<Pending> = cache(pending);
 
+/** How a mailbox in mailboxTrouble() is in trouble: one that can neither send nor be read is in that list twice. */
+export const TROUBLE_SIDE = { send: "cannot send", read: "cannot be read" } as const;
+
 export interface PanelState {
   /** missing: DATABASE_URL is not set. down: it is set, but the database does not answer. */
   database: "ok" | "missing" | "down";
@@ -58,7 +61,7 @@ export async function panelState(): Promise<PanelState> {
         outreach: p.emails,
         inbox: p.handoffs,
         content: p.content,
-        learning: p.lessons + p.playbooks,
+        learning: p.lessons + p.playbooks + p.experiments,
         messages: unread,
       },
     };

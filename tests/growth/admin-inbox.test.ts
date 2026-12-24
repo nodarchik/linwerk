@@ -207,6 +207,14 @@ test("closing as not a fit ends the outreach to the company, and is no opt-out",
     email: `info@${who.company.domain}`,
   });
   await setContactStatus(colleague.id, "in_sequence");
+  const { contact: later } = await upsertContact({
+    company_id: who.company.id,
+    email: `sales@${who.company.domain}`,
+  });
+  await q(
+    `update growth.contacts set status = 'replied', next_step_at = now() + interval '9 days' where id = $1`,
+    [later.id],
+  );
   const next = await createOutbound({
     contact_id: colleague.id,
     company_id: who.company.id,
@@ -219,7 +227,11 @@ test("closing as not a fit ends the outreach to the company, and is no opt-out",
   });
 
   const said = await finishHandoff((await todo(who)).id, "not_a_fit");
-  assert.match(said, /set aside and its sequences are ended\. 1 unsent email cancelled/);
+  assert.match(
+    said,
+    /set aside and its sequences are ended\. 1 unsent email cancelled\. 1 date to/,
+  );
+  assert.equal((await contactOf(later.id)).next_step_at, null, "nobody comes back to them");
   assert.equal(await stageOf(who.company.id), "disqualified");
   assert.equal((await contactOf(who.contact.id)).status, "finished");
   assert.equal((await contactOf(colleague.id)).status, "finished");
@@ -526,6 +538,11 @@ test("correction: stop contacting puts them on the list for good", async () => {
   assert.equal(await isSuppressed(ours.contact.email!), "manual");
   assert.equal((await getCompany(ours.company.id))!.outreach_stopped_at, null);
   await assert.rejects(stopWriting(ours.reply!.id, "ours"), /already/);
+  // They ask for it themselves afterwards: the reply page offers that, and our own decision gives way to it.
+  await stopWriting(ours.reply!.id, "asked");
+  assert.equal((await contactOf(ours.contact.id)).status, "unsubscribed");
+  assert.equal(await isSuppressed(ours.contact.email!), "unsubscribed");
+  assert.ok((await getCompany(ours.company.id))!.outreach_stopped_at);
 
   const who = await lead();
   await todo(who);
@@ -542,6 +559,27 @@ test("correction: stop contacting puts them on the list for good", async () => {
   await assert.rejects(comeBackIn(who.reply!.id, 5), /asked not to be contacted/);
   await assert.rejects(markNotInterested(who.reply!.id), /do-not-contact/);
   await assert.rejects(stopWriting(12345, "ours"), /no longer exists/);
+});
+
+test("whoever opted out and writes from a new address can have that one listed as well", async () => {
+  const { getReply } = await inbox();
+  const { addSuppression } = await import("@/lib/server/growth/admin/pipeline");
+  const { isSuppressed } = await import("@/lib/server/growth/store/crm");
+  const { q } = await db();
+  const who = await lead({ status: "unsubscribed" });
+  const offered = async () => (await getReply(who.reply!.id))!.newAddress;
+  assert.equal(await offered(), null, "the address on record is stopped with the person");
+  await q(`update growth.emails set from_addr = 'Dana@Private.example' where id = $1`, [
+    who.reply!.id,
+  ]);
+  assert.equal(await offered(), "dana@private.example");
+  await addSuppression((await offered())!, "", "asked");
+  assert.equal(await isSuppressed("dana@private.example"), "unsubscribed");
+  assert.equal(await offered(), null);
+  // Not for somebody who may be written to: there the ordinary way to stop them covers both addresses.
+  await q(`update growth.contacts set status = 'replied' where id = $1`, [who.contact.id]);
+  await q(`delete from growth.suppressions`);
+  assert.equal(await offered(), null);
 });
 
 /** Whatever would leave by itself: an email that is approved or on its way. */
@@ -692,11 +730,212 @@ test("correction: a message misread as an opt-out is put right, and nothing is s
   assert.ok((await getCompany(objected.company.id))!.outreach_stopped_at);
 });
 
+/** The same for a message that the rule for opt-outs filed, which acts first and stores the message last. */
+async function filedAsOptOut(
+  text: string,
+  o: Parameters<typeof readAsOptOut>[1] & { subject?: string } = {},
+) {
+  const { companyOptOut, stopAddress } = await import("@/lib/server/growth/mail/unsubscribe");
+  const { getContact } = await import("@/lib/server/growth/store/crm");
+  const { q } = await db();
+  const who = await lead({ classification: "unsubscribe", text });
+  await o.before?.(who);
+  if (o.from) await stopAddress(o.from, "reply");
+  await companyOptOut((await getContact(who.contact.id))!, "reply");
+  await q(
+    `update growth.emails set created_at = clock_timestamp(), from_addr = coalesce($2, from_addr),
+       subject = coalesce($3, subject) where id = $1`,
+    [who.reply!.id, o.from ?? null, o.subject ?? null],
+  );
+  return who;
+}
+
+test("correction: an opt-out that a rule read wrongly is put right", async () => {
+  const { correctOptOut, getReply } = await inbox();
+  const { getCompany, isSuppressed } = await import("@/lib/server/growth/store/crm");
+  for (const [text, from] of [
+    ["Don't send me a deck yet, call me on Tuesday instead.", undefined],
+    ["Please delete my last email, the right number is +49 30 1234. Thursday works.", undefined],
+    ["Please don't send me emails about this, call me on Tuesday instead.", "dana@rule.example"],
+  ] as const) {
+    const who = await filedAsOptOut(text, { from });
+    assert.deepEqual((await getReply(who.reply!.id))!.optOut, { problem: null }, text);
+    assert.match(await correctOptOut(who.reply!.id), /nothing was sent\.$/);
+    assert.equal((await contactOf(who.contact.id)).status, "interested");
+    for (const address of [who.contact.email!, from ?? who.contact.email!])
+      assert.equal(await isSuppressed(address), null, address);
+    assert.equal((await getCompany(who.company.id))!.outreach_stopped_at, null);
+  }
+  assert.equal((await openHandoffs()).length, 3);
+  assert.equal(await leaving(), 0);
+});
+
+test("correction: what the rule files from a mailbox is put right, with the to-do it made", async () => {
+  const { correctOptOut, getReply } = await inbox();
+  const { ingest } = await import("@/lib/server/growth/mail/inbound");
+  const { getCompany, isSuppressed } = await import("@/lib/server/growth/store/crm");
+  const { q } = await db();
+  const arrives = async (text: string, from?: string) => {
+    const who = await lead({ stage: "contacted", status: "in_sequence" });
+    const first = `<first-${who.contact.id}@outreach.example>`;
+    await q(
+      `update growth.emails set message_id = $2 where contact_id = $1 and direction = 'out'`,
+      [who.contact.id, first],
+    );
+    await ingest(
+      {
+        messageId: `<rule-${who.contact.id}@rule.example>`,
+        inReplyTo: null,
+        references: [first],
+        from: from ?? who.contact.email!,
+        fromName: "Dana",
+        to: "nika@outreach.example",
+        subject: "Re: your open roles",
+        text,
+        headers: {},
+        date: new Date(),
+      },
+      {
+        read: 0,
+        replies: 0,
+        bounces: 0,
+        autoReplies: 0,
+        unsubscribes: 0,
+        unmatched: 0,
+        errors: [],
+      },
+    );
+    assert.equal((await contactOf(who.contact.id)).status, "unsubscribed", text);
+    const reply = await get<{ id: number }>(
+      `select id from growth.emails where contact_id = $1 and direction = 'in' order by id desc limit 1`,
+      who.contact.id,
+    );
+    return { who, id: reply.id };
+  };
+
+  const alias = "dana@private-rule.example";
+  const yes = await arrives(
+    "Please don't send me emails about this, call me on Tuesday instead. We need four engineers by spring.",
+    alias,
+  );
+  const open = async () => (await openHandoffs()).map((h) => h.kind);
+  assert.deepEqual(await open(), ["review"]);
+  assert.deepEqual((await getReply(yes.id))!.optOut, { problem: null });
+  await correctOptOut(yes.id);
+  assert.deepEqual(
+    await open(),
+    ["reply_needed"],
+    "the question whether they opted out is settled",
+  );
+  assert.equal((await contactOf(yes.who.contact.id)).status, "interested");
+  assert.equal(await isSuppressed(yes.who.contact.email!), null);
+  assert.equal(await isSuppressed(alias), null);
+  assert.equal((await getCompany(yes.who.company.id))!.outreach_stopped_at, null);
+
+  await q(`delete from growth.handoffs`);
+  const no = await arrives("Please unsubscribe me.\n\nThanks\nDana");
+  await assert.rejects(correctOptOut(no.id), /own words/);
+  assert.ok(await isSuppressed(no.who.contact.email!));
+});
+
+test("correction: an opt-out filed by rule stands when it says only that, or when more is on record", async () => {
+  const { correctOptOut } = await inbox();
+  const { stopContact } = await import("@/lib/server/growth/mail/unsubscribe");
+  const { suppress, isSuppressed } = await import("@/lib/server/growth/store/crm");
+  const { logEvent } = await import("@/lib/server/growth/store/runs");
+  const { q } = await db();
+  const unclear = "Don't send me a deck yet, call me on Tuesday instead.";
+  const old = "old@rule.example";
+  const cases: [string, RegExp, () => ReturnType<typeof filedAsOptOut>][] = [
+    ["a bare opt-out", /own words/, () => filedAsOptOut("Please unsubscribe me.\n\nThanks\nDana")],
+    [
+      "a bare opt-out in the subject",
+      /own words/,
+      () => filedAsOptOut("", { subject: "Unsubscribe" }),
+    ],
+    [
+      "a click on the link before it",
+      /more on record/,
+      () =>
+        filedAsOptOut(unclear, {
+          before: (w) => stopContact(w.contact.id, w.contact.email, "unsubscribed", "link"),
+        }),
+    ],
+    [
+      "an entry by a person",
+      /more on record/,
+      async () => {
+        const who = await filedAsOptOut(unclear);
+        await suppress("domain", who.company.domain, "unsubscribed", "told");
+        return who;
+      },
+    ],
+    [
+      "an old opt-out from the address they wrote from",
+      /more on record/,
+      () =>
+        filedAsOptOut(unclear, {
+          from: old,
+          before: async () => {
+            await suppress("email", old, "unsubscribed", "reply");
+            await q(`update growth.suppressions set created_at = now() - interval '1 hour'`);
+          },
+        }),
+    ],
+    [
+      "one from that address only moments before, by somebody nobody could place",
+      /more on record/,
+      () =>
+        filedAsOptOut(unclear, {
+          from: old,
+          before: async () => {
+            await suppress("email", old, "unsubscribed", "reply");
+            await logEvent("address.unsubscribed", "***@rule.example asked", {
+              agent: "system",
+              data: { domain: "rule.example" },
+            });
+          },
+        }),
+    ],
+  ];
+  for (const [name, why, make] of cases) {
+    const who = await make();
+    await assert.rejects(correctOptOut(who.reply!.id), why, name);
+    assert.equal((await contactOf(who.contact.id)).status, "unsubscribed", name);
+    assert.ok(await isSuppressed(who.contact.email!), name);
+    await q(`delete from growth.suppressions`);
+  }
+});
+
+test("correction: the no of somebody at the company who is not on record keeps it stopped", async () => {
+  const { correctOptOut } = await inbox();
+  const { stopAddress, stopCompany } = await import("@/lib/server/growth/mail/unsubscribe");
+  const { getCompany, isSuppressed } = await import("@/lib/server/growth/store/crm");
+  const unclear = "Don't send me a deck yet, call me on Tuesday instead.";
+  type Lead = Awaited<ReturnType<typeof lead>>;
+  // Both messages are read in the same tick, moments apart.
+  const strangerAsks = async (w: Lead, address = `bob@${w.company.domain}`) => {
+    await stopAddress(address, "reply");
+    await stopCompany(w.company.id, null, "reply");
+  };
+  const first = await filedAsOptOut(unclear, { before: (w) => strangerAsks(w) });
+  const elsewhere = await filedAsOptOut(unclear, {
+    before: (w) => strangerAsks(w, "bob@parent.example"),
+  });
+  const second = await filedAsOptOut(unclear);
+  await strangerAsks(second);
+  for (const who of [first, elsewhere, second]) {
+    assert.match(await correctOptOut(who.reply!.id), /stays stopped/);
+    assert.equal((await contactOf(who.contact.id)).status, "interested");
+    assert.equal(await isSuppressed(who.contact.email!), null);
+    assert.ok((await getCompany(who.company.id))!.outreach_stopped_at);
+  }
+});
+
 test("correction: an opt-out that may be real stands", async () => {
   const { correctOptOut, stopWriting } = await inbox();
   const { stopContact } = await import("@/lib/server/growth/mail/unsubscribe");
   const { suppress, isSuppressed } = await import("@/lib/server/growth/store/crm");
-  const { q } = await db();
   const cases: [string, RegExp, () => ReturnType<typeof readAsOptOut>][] = [
     ["their own words", /own words ask for it/, () => readAsOptOut("Unsubscribe")],
     [
@@ -710,15 +949,6 @@ test("correction: an opt-out that may be real stands", async () => {
       async () => {
         const who = await readAsOptOut();
         await stopContact(who.contact.id, who.contact.email, "unsubscribed", "link");
-        return who;
-      },
-    ],
-    [
-      "the mail reader's own judgement, not the agent's",
-      /not the inbox agent/,
-      async () => {
-        const who = await readAsOptOut();
-        await q(`delete from growth.events where type = 'reply.classified'`);
         return who;
       },
     ],
@@ -838,4 +1068,76 @@ test("a person is not added to To do early, over an open to-do, or after asking 
   await suppress("email", gone.contact.email!, "unsubscribed");
   await assert.rejects(raiseComeBack(gone.contact.id), /do-not-contact/);
   assert.equal((await openHandoffs()).length, 1);
+});
+
+test("whoever said not now at a company that is stopped since is nobody to come back to", async () => {
+  const { raiseComeBack, listComeBacks, inboxCounts, listTodos } = await inbox();
+  const { stopCompanyOutreach, clearCompanyStop } = await import("@/lib/server/growth/store/crm");
+  const who = await lead({ comeBack: new Date(Date.now() - DAY) });
+  const listed = async () => (await listComeBacks(view({}, { view: null }))).total;
+  assert.deepEqual([(await inboxCounts()).due, await listed()], [1, 1]);
+
+  await stopCompanyOutreach(who.company.id, "Someone there asked not to be contacted (reply)");
+  assert.deepEqual([(await inboxCounts()).due, await listed()], [0, 0]);
+  await assert.rejects(raiseComeBack(who.contact.id), /Outreach to Firm \d+ is stopped/);
+  assert.ok((await contactOf(who.contact.id)).next_step_at, "the date is kept");
+
+  // A to-do that was there before shows the stop, whatever it is about.
+  await todo(who);
+  await todo(who, "review");
+  await todo(await lead());
+  const { items } = await listTodos(view({}, { view: null, kind: null }));
+  assert.deepEqual(
+    items.map((t) => [t.handoff.kind, t.companyStop?.reason ?? null]),
+    [
+      ["reply_needed", "Someone there asked not to be contacted (reply)"],
+      ["reply_needed", null],
+      ["review", "Someone there asked not to be contacted (reply)"],
+    ],
+  );
+  await clearCompanyStop(who.company.id);
+  assert.equal(await listed(), 1);
+});
+
+test("another address they asked for answers at is shown with the reply and its to-do", async () => {
+  const { getReply, listTodos } = await inbox();
+  const { logEvent } = await import("@/lib/server/growth/store/runs");
+  const [who, plain] = [await lead(), await lead()];
+  await todo(who);
+  await todo(plain);
+  await logEvent("email.reply", "A reply came in", {
+    refType: "email",
+    refId: who.reply!.id,
+    data: { reply_to: "office@elsewhere.example" },
+  });
+  await logEvent("email.reply", "A reply came in", { refType: "email", refId: plain.reply!.id });
+  assert.equal((await getReply(who.reply!.id))!.replyTo, "office@elsewhere.example");
+  assert.equal((await getReply(plain.reply!.id))!.replyTo, null);
+  const { items } = await listTodos(view({}, { view: null, kind: null }));
+  assert.deepEqual(
+    items.map((t) => t.replyTo),
+    ["office@elsewhere.example", null],
+  );
+});
+
+test("the Inbox names a mailbox that cannot be read, and not one that only cannot send", async () => {
+  const { unreadableMailboxes } = await inbox();
+  const { kvSet } = await import("@/lib/server/growth/db");
+  assert.deepEqual(await unreadableMailboxes(), []);
+  const trouble = { since: new Date().toISOString(), nextTry: null };
+  await kvSet("mailbox:one@box.example:trouble", {
+    ...trouble,
+    reason: "Sending was refused",
+    side: "send",
+  });
+  assert.deepEqual(await unreadableMailboxes(), []);
+  await kvSet("mailbox:two@box.example:trouble:read", {
+    ...trouble,
+    reason: "The sign-in was refused",
+    side: "read",
+  });
+  assert.deepEqual(
+    (await unreadableMailboxes()).map((m) => [m.address, m.reason]),
+    [["two@box.example", "The sign-in was refused"]],
+  );
 });

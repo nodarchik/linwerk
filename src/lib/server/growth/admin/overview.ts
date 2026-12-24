@@ -8,6 +8,7 @@ import { mailboxTrouble } from "../mail/sender";
 import { clip } from "../redact";
 import { lastTick, schedulePreview } from "../orchestrator/api";
 import { standstill } from "../orchestrator/runner";
+import { publishedStating, type StatedClaims } from "../publish/claims";
 import {
   daily,
   dryRunSent,
@@ -21,8 +22,9 @@ import {
 import { lastDailyReport } from "../store/reports";
 import { lastRuns } from "../store/runs";
 import { recentActivity, type Activity } from "./activity";
+import { unreadHold } from "./emails";
 import { budgetState, pausedItself, tickIsLate, type BudgetState } from "./scheduler";
-import { panelPending } from "./shell";
+import { panelPending, TROUBLE_SIDE } from "./shell";
 import { countUnread } from "./messages";
 
 /** One thing on the "Needs you today" list. */
@@ -45,8 +47,12 @@ const SILENT_MS = 30 * 60_000;
 export interface Stoppages {
   /** Why sending switched itself off, while nobody has set the mode since. */
   paused?: string | null;
-  /** Mailboxes that cannot send or cannot be read. */
-  mailboxes?: { address: string; reason: string }[];
+  /** Mailboxes that cannot send or cannot be read; one that can do neither is in the list twice. */
+  mailboxes?: { address: string; side: keyof typeof TROUBLE_SIDE; reason: string }[];
+  /** Why first emails and follow-ups wait although sending is live: mail has not been read. */
+  unread?: string | null;
+  /** Published pieces that say something the fact sheet does not carry, and that nobody has accepted. */
+  claims?: Pick<StatedClaims, "title" | "claims">[];
   /** "never": the scheduler has not called yet. "silent": not for half an hour. */
   scheduler?: "never" | "silent" | null;
   /** Agent jobs that used up their attempts in the last 24 hours. */
@@ -57,6 +63,8 @@ export interface Stoppages {
 export function needsFrom(
   p: Pending & { failedRuns: number; messages: number } & Stoppages,
 ): Need[] {
+  const trouble = p.mailboxes?.[0];
+  const stated = p.claims?.[0];
   const all: Need[] = [
     {
       key: "paused",
@@ -69,13 +77,22 @@ export function needsFrom(
     },
     {
       key: "mailboxes",
-      count: p.mailboxes?.length ?? 0,
+      count: new Set(p.mailboxes?.map((m) => m.address)).size,
       label: "Mailboxes with trouble",
-      hint: p.mailboxes?.length
-        ? clip(`${p.mailboxes[0].address}: ${p.mailboxes[0].reason}`, 160)
+      hint: trouble
+        ? clip(`${trouble.address} ${TROUBLE_SIDE[trouble.side]}: ${trouble.reason}`, 160)
         : "",
       href: links.settingsSection("health"),
       problem: true,
+    },
+    {
+      key: "unread",
+      count: p.unread ? 1 : 0,
+      label: "Cold email is on hold",
+      hint: clip(p.unread ?? "", 240),
+      href: links.settingsSection("health"),
+      problem: true,
+      state: true,
     },
     {
       key: "scheduler",
@@ -119,6 +136,14 @@ export function needsFrom(
       href: links.content,
     },
     {
+      key: "claims",
+      count: p.claims?.length ?? 0,
+      label: "Published pieces to look at again",
+      hint: stated ? clip(`“${stated.title}”: ${stated.claims[0]}`, 160) : "",
+      href: `${links.settingsSection("facts")}#published`,
+      problem: true,
+    },
+    {
       key: "messages",
       count: p.messages,
       label: "Unread website messages",
@@ -127,10 +152,13 @@ export function needsFrom(
     },
     {
       key: "learning",
-      count: p.lessons + p.playbooks,
-      label: "Lessons and playbooks to accept",
+      count: p.lessons + p.playbooks + p.experiments,
+      label: "Lessons, playbooks and experiments to decide",
       hint: "What the coach wants to change",
-      href: p.lessons ? links.learning : links.learningView("playbooks"),
+      // The first tab that has something on it.
+      href: p.lessons
+        ? links.learning
+        : links.learningView(p.playbooks ? "playbooks" : "experiments"),
     },
     {
       key: "blocked",
@@ -226,6 +254,7 @@ export async function overview(settings: Settings, days: number): Promise<Overvi
     paused,
     failedJobs,
     mailboxes,
+    claims,
   ] = await Promise.all([
     panelPending(),
     countUnread(),
@@ -250,6 +279,7 @@ export async function overview(settings: Settings, days: number): Promise<Overvi
        where status = 'failed' and finished_at > now() - interval '24 hours'`,
     ),
     mailboxTrouble(),
+    publishedStating(settings.facts),
   ]);
   const next = schedulePreview(settings);
   return {
@@ -260,6 +290,8 @@ export async function overview(settings: Settings, days: number): Promise<Overvi
       failedJobs: failedJobs?.n ?? 0,
       paused: paused?.why ?? null,
       mailboxes,
+      claims,
+      unread: await unreadHold(settings, mailboxes),
       scheduler: tickIsLate(tick, new Date(), SILENT_MS) ? (tick ? "silent" : "never") : null,
     }),
     now,

@@ -114,6 +114,21 @@ test("a job for one company researches that one, unless nobody there may be writ
   assert.match(String(await researched({ companyId: known.id })), /has been stopped/);
 });
 
+test("the morning report is on the day before its slot, also when the job is late", async () => {
+  const { planFor, settings } = await load();
+  const inForce = await settings.saveSettings({ report: { hour: 23 } as never });
+  const day = async (now: string, dedupe_key?: string) => {
+    const daily = { ...job("chief", "daily"), dedupe_key } as Job;
+    const plan = await planFor(daily, inForce, { now: new Date(now) });
+    return "skip" in plan ? plan.skip : plan.input!.day;
+  };
+  const slot = "slot:chief:daily:2026-12-22:1";
+  assert.equal(await day("2026-12-22T23:10:00+04:00", slot), "2026-12-21");
+  assert.equal(await day("2026-12-23T00:10:00+04:00", slot), "2026-12-21");
+  // A person who asks after midnight gets the day that has just ended.
+  assert.equal(await day("2026-12-23T00:10:00+04:00"), "2026-12-22");
+});
+
 test("the content runs count in the week of the moment they are given", async () => {
   const { planFor, settings, db } = await load();
   const inForce = await settings.saveSettings({ marketing: { blogPerWeek: 1 } as never });

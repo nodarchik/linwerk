@@ -4,6 +4,7 @@ import { after, before, beforeEach, test } from "node:test";
 import type { ReactElement, ReactNode } from "react";
 import { mergeSettings, type Settings } from "@/lib/growth/settings";
 import type { RawMail } from "@/lib/growth/inbound";
+import { FREE_MAIL } from "@/lib/growth/compliance-rules";
 import { kvSet, q } from "@/lib/server/growth/db";
 import { sendTeamEmail } from "@/lib/server/mail";
 import { fetchNew, toRawMail } from "@/lib/server/growth/mail/imap";
@@ -21,6 +22,7 @@ import {
 } from "@/lib/server/growth/mail/unsubscribe";
 import * as crm from "@/lib/server/growth/store/crm";
 import * as emails from "@/lib/server/growth/store/emails";
+import { erasePerson } from "@/lib/server/growth/retention";
 import { releaseLease } from "@/lib/server/growth/store/runs";
 import { getSettings, saveSettings } from "@/lib/server/growth/store/settings";
 import {
@@ -561,6 +563,7 @@ test("other refusals say nothing about the address and suppress nobody", async (
     { mail: "550 5.7.1 Sender rejected" },
     { rcpt: "451 4.7.1 Greylisted, try again later" },
     { rcpt: "554 5.7.1 Relay access denied" },
+    { rcpt: "550 Requested action not taken" },
     { rcpt: "550 5.4.5 Daily sending limit exceeded" },
     { end: "550 5.4.5 Daily sending limit exceeded" },
     { end: "451 4.3.0 Try again later" },
@@ -696,6 +699,121 @@ test("a hard bounce of a message we sent suppresses; a delay does not", async ()
   assert.equal((await email(p.first)).status, "bounced");
   assert.equal((await email(p.next)).status, "cancelled");
   assert.equal((await jobs()).length, 0);
+});
+
+test("a notice about our limit, a filter or a full mailbox suppresses nobody and holds the sequence", async () => {
+  for (const [status, said, why] of [
+    ["5.4.5", "550 5.4.5 Daily user sending limit exceeded", /our own mailbox a@outreach/],
+    ["5.7.1", "554 5.7.1 Message rejected as spam by policy", /not because of the address/],
+    ["5.2.2", "552 5.2.2 The email account is over quota", /not because of the address/],
+  ] as const) {
+    for (const named of [true, false]) {
+      await clearMailTables();
+      const p = await inSequence();
+      const text = `Final-Recipient: rfc822; ${p.contact.email}\nStatus: ${status}\nDiagnostic-Code: smtp; ${said}`;
+      const over = named ? { returned: `Message-ID: ${p.first.message_id}` } : {};
+      await ingest(dsn(p.contact.email!, { text, ...over }), report());
+      assert.equal(await crm.isSuppressed(p.contact.email!), null, status);
+      const contact = await contactOf(p);
+      assert.deepEqual([contact.status, contact.email_status], ["in_sequence", "risky"]);
+      const next = await email(p.next);
+      assert.equal(next.status, "approved");
+      assert.ok(next.send_after!.getTime() > Date.now() + 6.9 * DAY);
+      assert.match((await events("contact.refused"))[0].summary, why);
+      // Only a notice that names the email counts towards the pause, whatever it was refused for.
+      assert.equal((await emails.bounceRate(7)).bounced, named ? 1 : 0);
+    }
+  }
+});
+
+test("a late notice does not silence somebody who has written to us since", async () => {
+  const p = await inSequence();
+  await ingest(incoming(p.contact.email!, { inReplyTo: p.first.message_id }), report());
+  const answer = await draft(p, { kind: "reply", step: null, status: "approved" });
+  const returned = `Message-ID: ${p.first.message_id}`;
+  await ingest(dsn("colleague@other.example", { returned }), report());
+  assert.equal((await email(p.first)).status, "bounced");
+  assert.equal((await email(answer)).status, "approved");
+  assert.equal((await contactOf(p)).status, "replied");
+  assert.equal(await crm.isSuppressed(p.contact.email!), null);
+  assert.equal((await events("contact.late_bounce")).length, 1);
+
+  // The same when the notice names the address and not the email.
+  const later = await inSequence();
+  await ingest(incoming(later.contact.email!, { inReplyTo: later.first.message_id }), report());
+  const waiting = await draft(later, { kind: "reply", step: null, status: "approved" });
+  await ingest(dsn(later.contact.email!), report());
+  assert.equal((await email(waiting)).status, "approved");
+  assert.equal((await contactOf(later)).email_status, later.contact.email_status);
+  assert.equal((await events("contact.address_failed")).length, 0);
+  assert.equal((await events("contact.late_bounce")).length, 2);
+});
+
+test("when an answer bounces, or is withdrawn because the address does, its task is open again", async () => {
+  const closedTask = async (p: { contact: { id: number } }, answerId: number) => {
+    const { id } = await emails.createHandoff({
+      kind: "reply_needed",
+      contact_id: p.contact.id,
+      title: "Answer them",
+      brief: "x",
+    });
+    await emails.closeHandoff(id, "done");
+    await q(
+      `insert into growth.events (type, summary, ref_type, ref_id, data) values ('handoff.closed', 'x', 'handoff', $1, $2)`,
+      [id, { answer_id: answerId }],
+    );
+    return async () =>
+      (await emails.listHandoffs({ status: "open" })).some((handoff) => handoff.id === id);
+  };
+  const p = await inSequence();
+  const answer = await draft(p, { kind: "reply", step: null });
+  const id = "<answer@outreach.example>";
+  await q(
+    `update growth.emails set status = 'sent', sent_at = now(), transport = 'smtp', message_id = $2 where id = $1`,
+    [answer.id, id],
+  );
+  const bounced = await closedTask(p, answer.id);
+  await ingest(dsn(p.contact.email!, { returned: `Message-ID: ${id}` }), report());
+  assert.equal(await bounced(), true);
+
+  const other = await inSequence();
+  const waiting = await draft(other, { kind: "reply", step: null, status: "approved" });
+  const withdrawn = await closedTask(other, waiting.id);
+  await ingest(
+    dsn(other.contact.email!, { returned: `Message-ID: ${other.first.message_id}` }),
+    report(),
+  );
+  assert.equal((await email(waiting)).status, "cancelled");
+  assert.equal(await withdrawn(), true);
+
+  // A notice that names no email of ours ends the waiting answer in the same way.
+  const unnamed = await inSequence();
+  const held = await draft(unnamed, { kind: "reply", step: null, status: "approved" });
+  const dropped = await closedTask(unnamed, held.id);
+  await ingest(dsn(unnamed.contact.email!), report());
+  assert.equal((await email(held)).status, "cancelled");
+  assert.equal(await dropped(), true);
+
+  // After an opt-out nobody waits for an answer.
+  const gone = await inSequence();
+  const last = await draft(gone, { kind: "reply", step: null, status: "approved" });
+  const stopped = await closedTask(gone, last.id);
+  await ingest(incoming(gone.contact.email!, { text: "unsubscribe" }), report());
+  assert.equal((await email(last)).status, "cancelled");
+  assert.equal(await stopped(), false);
+});
+
+test("where somebody asked for the answer is noted with their message, and only when it is elsewhere", async () => {
+  const p = await inSequence();
+  const from = p.contact.email!;
+  await ingest(incoming(from, { replyTo: "other@elsewhere.example" }), report());
+  await ingest(incoming(from, { replyTo: from }), report());
+  const noted = await events("email.reply");
+  assert.deepEqual(
+    noted.map((e) => e.data),
+    [{ reply_to: "other@elsewhere.example" }, {}],
+  );
+  assert.ok(!noted.some((e) => e.summary.includes("elsewhere")));
 });
 
 test("a notice that returns only our link proves the same", async () => {
@@ -898,8 +1016,16 @@ test("an opt-out from an unknown address stops that address, and a person is ask
   const [asked, ...more] = await emails.listHandoffs({ status: "open" });
   assert.equal(more.length, 0);
   assert.match(asked.brief, /\*\*\*@unknown\.example/);
-  await ingest(incoming("second@unknown.example", { text: "unsubscribe" }), r);
-  assert.equal((await emails.listHandoffs({ status: "open" })).length, 1);
+  const second = incoming("second@other.example", { text: "unsubscribe" });
+  await ingest(second, r);
+  await ingest(second, r);
+  // One to-do, which names everyone it is about, and a second read adds nobody.
+  const [both, ...others] = await emails.listHandoffs({ status: "open" });
+  assert.equal(others.length, 0);
+  assert.match(both.brief, /^2 messages/);
+  assert.match(both.brief, /\*\*\*@unknown\.example[^]*\*\*\*@other\.example/);
+  assert.equal(both.brief.match(/^- /gm)!.length, 2);
+  assert.equal((await events("address.unsubscribed")).length, 2);
   // Nothing the stranger wrote is kept, and their address only on the list.
   const kept = JSON.stringify([
     await emails.listHandoffs(),
@@ -907,6 +1033,221 @@ test("an opt-out from an unknown address stops that address, and a person is ask
     await q(`select * from growth.jobs`),
   ]);
   assert.ok(!kept.includes("secret") && !kept.includes(from));
+});
+
+test("a second no from an address we cannot place is put before a person again", async () => {
+  const from = "test.reader@icloud.com";
+  const first = incoming(from, { text: "Please unsubscribe me." });
+  await ingest(first, report());
+  await ingest(first, report());
+  assert.equal((await events("address.unsubscribed")).length, 1);
+  await q(`update growth.handoffs set status = 'done'`);
+  await ingest(first, report());
+  assert.equal((await emails.listHandoffs({ status: "open" })).length, 0, "the same message again");
+
+  await ingest(incoming(from, { text: "I asked you before. Please unsubscribe me." }), report());
+  const [asked, ...more] = await emails.listHandoffs({ status: "open" });
+  assert.equal(more.length, 0);
+  assert.match(asked.brief, /They had asked before/);
+  assert.match((await events("address.unsubscribed"))[1].summary, /asked again/);
+});
+
+const followUpsSent = async () => {
+  await q(
+    `update growth.emails set send_after = now() - interval '1 hour' where status = 'approved'`,
+  );
+  await backdate(5);
+  await mailboxRead();
+  const t = fake();
+  await sendDue(settings(), { transport: t.transport, mailboxes: [A] });
+  return t.calls.map((c) => c.mail.to);
+};
+
+test("a no that names the address we wrote to stops that person, whoever sends it", async () => {
+  for (const over of [
+    (a: string) => ({ text: `Please remove ${a} from your mailing list.\n\nThanks` }),
+    (a: string) => ({ text: `Guten Tag,\n\nbitte nehmen Sie ${a} aus Ihrem Verteiler.` }),
+    (a: string) => ({ subject: `Unsubscribe ${a}`, text: "" }),
+    // The company by its domain, as a signature has it.
+    (a: string) => ({ text: `Please unsubscribe us.\n\nTest\nwww.${a.split("@")[1]}` }),
+  ]) {
+    const p = await inSequence();
+    const r = report();
+    await ingest(
+      incoming("test.private@gmail.com", { subject: "Hello", ...over(p.contact.email!) }),
+      r,
+    );
+    assert.deepEqual([r.unsubscribes, r.unmatched], [1, 0]);
+    assert.equal((await contactOf(p)).status, "unsubscribed");
+    assert.equal(await crm.isSuppressed(p.contact.email!), "unsubscribed");
+    assert.ok((await crm.getCompany(p.company.id))!.outreach_stopped_at);
+    assert.deepEqual(await followUpsSent(), []);
+  }
+  assert.equal((await emails.listHandoffs()).length, 0, "an ordinary opt-out is no to-do");
+});
+
+test("an address in a message decides nothing when the message is no request, is ours or is quoted", async () => {
+  const p = await inSequence();
+  const r = report();
+  const stranger = "test.private@gmail.com";
+  await ingest(incoming(stranger, { text: `Do you know ${p.contact.email}? Buy our things.` }), r);
+  await ingest(
+    incoming(stranger, {
+      text: `Please unsubscribe me.\n\nOn Wed, 23 Dec 2026, Test Sender <a@outreach.example> wrote:\n> To: ${p.contact.email}`,
+    }),
+    r,
+  );
+  await ingest(incoming(stranger, { text: `Please remove ${stranger} from ${A.address}.` }), r);
+  assert.equal(r.unmatched, 3);
+  assert.equal((await contactOf(p)).status, "in_sequence");
+  assert.equal((await inbound()).length, 0);
+});
+
+test("a request about data names whom it is about, and an opt-out that names another company is shown", async () => {
+  const p = await inSequence();
+  await ingest(
+    incoming("test.private@gmail.com", {
+      subject: "Your email",
+      text: `Which data do you hold about ${p.contact.email}?`,
+    }),
+    report(),
+  );
+  const [asked] = await emails.listHandoffs({ status: "open" });
+  assert.equal(asked.contact_id, p.contact.id);
+  assert.equal((await email(p.next)).status, "cancelled");
+
+  const [one, two] = [await inSequence(), await inSequence()];
+  await ingest(
+    incoming(one.contact.email!, { text: `Please remove us and ${two.contact.email} too.` }),
+    report(),
+  );
+  assert.equal((await contactOf(one)).status, "unsubscribed");
+  assert.equal((await contactOf(two)).status, "in_sequence");
+  const other = (await emails.listHandoffs({ status: "open" })).find(
+    (h) => h.contact_id === two.contact.id,
+  );
+  assert.match(other!.title, /also names Test Company/);
+});
+
+test("words from a stranger that may be a no are for a person, automatic answers included", async () => {
+  const from = "test.private@gmail.com";
+  const desk = { "auto-submitted": "auto-generated" };
+  await ingest(incoming(from, { text: "Ich möchte keine weiteren E-Mails erhalten." }), report());
+  await ingest(
+    incoming("desk@help.example", {
+      text: "Hello,\n\nThanks for reaching out. Please take us off your mailing list.",
+      headers: desk,
+    }),
+    report(),
+  );
+  const [asked, ...more] = await emails.listHandoffs({ status: "open" });
+  assert.equal(more.length, 0);
+  assert.match(asked.title, /may have asked not to be contacted/);
+  assert.match(asked.brief, /^2 messages[^]*@gmail\.com[^]*@help\.example/);
+  assert.equal((await crm.listSuppressions()).length, 0);
+
+  await ingest(
+    incoming("desk@help.example", {
+      text: "Under the GDPR I ask for a copy of my data.",
+      headers: desk,
+    }),
+    report(),
+  );
+  assert.match((await emails.listHandoffs())[0].title, /request about their data/);
+  // What a sales email from another firm ends with is no request.
+  const before = (await emails.listHandoffs()).length;
+  await ingest(
+    incoming("sales@firm.example", {
+      text: "We build apps.\n\nIf you do not want to hear from me, reply unsubscribe.",
+    }),
+    report(),
+  );
+  assert.equal((await emails.listHandoffs()).length, before);
+});
+
+test("two requests about data on one day are two to-dos, and one read twice is one", async () => {
+  const text = "Which data do you hold about me?";
+  const first = incoming("one@gmail.com", { text, subject: "x" });
+  await ingest(first, report());
+  await q(`update growth.handoffs set status = 'done'`);
+  await ingest(first, report());
+  assert.equal((await emails.listHandoffs()).length, 1);
+  await ingest(incoming("two@gmail.com", { text, subject: "x" }), report());
+  assert.equal((await emails.listHandoffs()).length, 2);
+
+  // Without a Message-ID the place in the mailbox tells them apart, also when the words and the second are the same.
+  const bare = { ...first, messageId: null };
+  await ingest(bare, report(), "a 1 7");
+  await ingest(bare, report(), "a 1 7");
+  assert.equal((await emails.listHandoffs()).length, 3);
+  await ingest(bare, report(), "a 1 8");
+  assert.equal((await emails.listHandoffs()).length, 4);
+});
+
+test("an interested answer that counts as an opt-out in doubt is put before a person", async () => {
+  const p = await inSequence();
+  await ingest(
+    incoming(p.contact.email!, {
+      text: "Stop, this is exactly what we need! Can we talk tomorrow?",
+    }),
+    report(),
+  );
+  assert.equal((await contactOf(p)).status, "unsubscribed");
+  const [asked] = await emails.listHandoffs({ status: "open" });
+  assert.match(asked.title, /opted out and wrote more/);
+  assert.equal(asked.email_id, (await inbound())[0].id);
+});
+
+test("a newsletter that opens with an unsubscribe link stops nobody at the company it comes from", async () => {
+  const p = await inSequence();
+  const newsletter = (text: string) =>
+    incoming(`news@${p.company.domain}`, { text, headers: { "list-id": "<n>" } });
+  await ingest(newsletter("Unsubscribe | View in browser\n\nHello, this is our news."), report());
+  assert.equal((await contactOf(p)).status, "in_sequence");
+  assert.equal((await crm.getCompany(p.company.id))!.outreach_stopped_at, null);
+  await ingest(newsletter("Unsubscribe"), report());
+  assert.equal((await contactOf(p)).status, "unsubscribed");
+});
+
+test("a stranger at a provider we wrote to stops the company we know, and a person is told of the doubt", async () => {
+  for (const known of ["eircom.net", "emirates.net.ae"]) assert.ok(FREE_MAIL.has(known), known);
+  // The provider is not on the list of free mail, and a company publishes an address there.
+  const p = await person({ domain: "brand.example" });
+  await q(`update growth.contacts set email = 'info@provider.example' where id = $1`, [
+    p.contact.id,
+  ]);
+  await draft(p, { to_addr: "info@provider.example" });
+  await q(
+    `update growth.emails set status = 'sent', sent_at = now() - interval '1 day', transport = 'smtp'`,
+  );
+  await ingest(incoming("other.reader@provider.example", { text: "What do you offer?" }), report());
+  const [saved] = await inbound();
+  assert.deepEqual([saved.contact_id, saved.company_id], [null, p.company.id]);
+  const r = report();
+  await ingest(incoming("third.reader@provider.example", { text: "Please unsubscribe us." }), r);
+  assert.equal((await contactOf(p)).status, "unsubscribed");
+  const asked = (await emails.listHandoffs({ status: "open" })).find((h) =>
+    /cannot place asked/.test(h.title),
+  );
+  assert.match(asked!.brief, /may belong to another company/);
+});
+
+test("a colleague's no while we talk to the company is told to a person, with the answer that still waits", async () => {
+  const p = await inSequence();
+  await ingest(incoming(p.contact.email!, { text: "What do you charge?" }), report());
+  await draft(p, { kind: "reply", step: null, status: "approved" });
+  await ingest(
+    incoming(`anna@${p.company.domain}`, { text: "Please remove us from your mailing list." }),
+    report(),
+  );
+  const [asked, ...more] = await emails.listHandoffs({ status: "open" });
+  assert.equal(more.length, 0);
+  assert.equal(asked.company_id, p.company.id);
+  assert.match(asked.title, /^Someone at Test Company \d+ asked us not to write/);
+  assert.match(asked.brief, /An answer to somebody else there.*is waiting/);
+  assert.ok(!asked.brief.includes("anna@"));
+  const stops = await events("company.sequences_stopped");
+  assert.match(stops.at(-1)!.summary, /asked not to be contacted/);
 });
 
 test("mail from strangers that asks for nothing is counted and not stored", async () => {
@@ -1039,6 +1380,24 @@ test("a request about personal data is not lost when only the link says whose it
   const [asked, ...more] = await emails.listHandoffs({ status: "open" });
   assert.equal(more.length, 0);
   assert.match(asked.title, /request about their data/);
+});
+
+test("a request about personal data is not lost when the details of whoever writes were erased", async () => {
+  for (const text of [
+    "Under the GDPR I ask for a copy of my data.",
+    "Unsubscribe. Under the GDPR I ask for a copy of my data.",
+  ]) {
+    const p = await inSequence();
+    await erasePerson(p.contact.id, { suppress: false });
+    await ingest(incoming(p.contact.email!, { inReplyTo: p.first.message_id, text }), report());
+    const about = (await emails.listHandoffs({ status: "open" })).filter(
+      (h) => h.company_id === p.company.id && /request about their data/.test(h.title),
+    );
+    assert.equal(about.length, 1, text);
+    assert.equal(about[0].contact_id, null);
+    assert.match(about[0].title, /^Someone at .+, answer by \d+ \w+ \d{4}$/);
+    assert.match(about[0].brief, /the law gives one month/);
+  }
 });
 
 test("a month after the last day of January is the last day of February", () => {
@@ -1201,6 +1560,37 @@ test("out of time, or with a message held back, a mailbox does not count as read
   const skipped = await events("mailbox.skipped");
   assert.match(skipped[0].summary, /UID 8\).*It is an opt-out/);
   assert.match(skipped[2].summary, /2 message\(s\).*UID 5, 6/);
+  const read = (await emails.listHandoffs({ status: "open" })).filter((h) =>
+    /could not read$/.test(h.title),
+  );
+  assert.equal(read.length, 3);
+  assert.match(read[0].title, /^Read 2 messages in a@outreach\.example/);
+  assert.match(read[0].brief, /UID 5, 6/);
+});
+
+test("a message set aside is a to-do, once, and whoever it is from is held", async () => {
+  const p = await inSequence();
+  const other = await inSequence();
+  const fetch: typeof fetchNew = async () => ({
+    mails: [{ ...incoming(p.contact.email!, { date: new Date("nonsense") }), uid: 8 }],
+    cursor: { uidValidity: "1", lastUid: 9 },
+    unreadable: [9],
+  });
+  for (let i = 0; i < 2; i += 1) await pollInboxes({ mailboxes: [A], fetch });
+  assert.equal((await email(p.next)).status, "cancelled");
+  assert.equal((await contactOf(p)).status, "replied");
+  assert.equal((await email(other.next)).status, "approved", "the mailbox itself is not held");
+  assert.ok(await mailboxReadAt(A.address));
+  const asked = await emails.listHandoffs({ status: "open" });
+  assert.deepEqual(
+    asked.map((h) => h.contact_id),
+    [null, p.contact.id],
+  );
+  // The same messages after a stop before the cursor was saved.
+  await q(`update growth.handoffs set status = 'done'`);
+  for (let i = 0; i < 2; i += 1) await pollInboxes({ mailboxes: [A], fetch });
+  assert.equal((await emails.listHandoffs()).length, 2);
+  assert.equal((await events("mailbox.skipped")).length, 2);
 });
 
 test("a mailbox that cannot be read is reported when it starts and when it is over", async () => {
@@ -1213,7 +1603,8 @@ test("a mailbox that cannot be read is reported when it starts and when it is ov
     if (broken) throw new Error(`Refused the sign-in with ${pass}`);
     return { mails: [], cursor: { uidValidity: "1", lastUid: 1 } };
   };
-  const key = `mailbox:${A.address}:trouble`;
+  const shared = `mailbox:${A.address}:trouble`;
+  const key = `${shared}:read`;
   try {
     for (let i = 0; i < 3; i += 1) await pollInboxes({ mailboxes: boxes, fetch });
     const [started, ...again] = await events("mailbox.error");
@@ -1230,10 +1621,21 @@ test("a mailbox that cannot be read is reported when it starts and when it is ov
     assert.equal((await events("mailbox.recovered")).length, 1);
     assert.equal(await kv(key), undefined);
 
-    // What the sender has noted is not the reader's to clear.
-    await kvSet(key, { since: trouble.since, reason: "x", nextTry: trouble.nextTry, side: "send" });
+    // Trouble with sending has its own entry: it neither hides trouble with reading nor ends with it.
+    const known = { since: trouble.since, reason: "x", nextTry: trouble.nextTry };
+    await kvSet(shared, { ...known, side: "send" });
+    broken = true;
     await pollInboxes({ mailboxes: boxes, fetch });
-    assert.equal(((await kv(key)) as Record<string, string>).side, "send");
+    assert.equal((await events("mailbox.error")).length, 2);
+    assert.equal(((await kv(key)) as Record<string, string>).side, "read");
+    broken = false;
+    await pollInboxes({ mailboxes: boxes, fetch });
+    assert.equal(await kv(key), undefined);
+    assert.equal(((await kv(shared)) as Record<string, string>).side, "send");
+    // One that reading left under the shared key, before it had its own, goes as well.
+    await kvSet(shared, { ...known, side: "read" });
+    await pollInboxes({ mailboxes: boxes, fetch });
+    assert.equal(await kv(shared), undefined);
   } finally {
     delete process.env.OUTREACH_MAILBOXES;
   }
@@ -1303,7 +1705,11 @@ test("a real delivery failure report is read as one", async () => {
   assert.ok(!Number.isNaN(undated!.date.getTime()));
   const { rawKind, bounceDetails } = await import("@/lib/growth/inbound");
   assert.equal(rawKind(m), "bounce");
-  assert.deepEqual(bounceDetails(m), { addresses: ["gone@company.example"], permanent: true });
+  assert.deepEqual(bounceDetails(m), {
+    addresses: ["gone@company.example"],
+    permanent: true,
+    cause: "address",
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

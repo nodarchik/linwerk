@@ -5,8 +5,10 @@ import { ensureSeedPlaybooks, PARALLEL_KINDS } from "../agents/registry";
 import { ensureSchema, kvGet, kvSet, one, q } from "../db";
 import { pollInboxes, type InboundReport } from "../mail/inbound";
 import { sendDue, type SendReport } from "../mail/sender";
+import { masked } from "../mail/unsubscribe";
 import { publishDue, type PublishReport } from "../publish";
 import { comeBacksDaily, purgeDaily, type ComeBackReport, type PurgeReport } from "../retention";
+import { getCompany, getContact } from "../store/crm";
 import { createHandoff, unreadReplies } from "../store/emails";
 import { abandonedQuestions, fillReport } from "../store/reports";
 import { claimRunnable, dropStaleJobs, jobCounts, recoverStuck, spendToday } from "../store/runs";
@@ -241,12 +243,16 @@ async function settleLeftovers(settings: Settings): Promise<Steps["leftovers"]> 
     ? "The inbox agent has not been able to read this reply."
     : "The inbox agent is switched off.";
   for (const reply of replies) {
+    const contact = reply.contact_id ? await getContact(reply.contact_id) : null;
+    const company = reply.company_id ? await getCompany(reply.company_id) : null;
+    // Never the address: whoever wrote from it may be on record nowhere, and a title is kept.
+    const at = company?.name ?? (reply.from_addr ? masked(reply.from_addr) : "a company");
     await createHandoff({
       kind: "review",
       contact_id: reply.contact_id,
       company_id: reply.company_id,
       email_id: reply.id,
-      title: `Read the reply from ${reply.from_addr ?? "a contact"}`,
+      title: `Read the reply from ${contact?.full_name ?? "Someone"} at ${at}`,
       brief: `${why} Their sequence is stopped; nothing has been sent.`,
     });
   }

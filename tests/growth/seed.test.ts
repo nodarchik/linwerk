@@ -250,6 +250,29 @@ test("importing again updates what is still unresearched and leaves researched c
   assert.equal(researched.signals.length, 1, "the same signal is not added twice");
 });
 
+test("the starter list brings no other record of a company that was stopped", async () => {
+  await wipe();
+  const crm = await import("@/lib/server/growth/store/crm");
+  const { importStarterProspects } = await seed();
+  const { company } = await crm.upsertCompany({ name: "Acme Europe", domain: "eu.acme.example" });
+  await crm.upsertCompany({ name: "Old", domain: "shop.eu.acme.example" });
+  await crm.stopCompanyOutreach(company.id, "asked");
+  const list = ["acme", "eu.acme", "shop.eu.acme", "us.acme"].map((d) => record(`${d}.example`));
+  assert.deepEqual(await importStarterProspects(list), {
+    added: 1,
+    updated: 0,
+    skipped: 3,
+    closed: {},
+  });
+  assert.equal(await count("growth.companies where domain = 'us.acme.example'"), 1);
+  await crm.clearCompanyStop(company.id);
+  assert.equal(
+    (await importStarterProspects(list)).added,
+    1,
+    "acme.example, once the stop is lifted",
+  );
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Demo data
 

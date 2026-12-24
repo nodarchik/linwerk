@@ -65,6 +65,14 @@ export function TodoCard({ todo }: { todo: Todo }) {
       {!note && todo.stopped && (
         <Notice>They asked not to be contacted. Write only to answer what they asked.</Notice>
       )}
+      {/* A note that must not be sent says why above, and somebody who asked not to be contacted counts for more. */}
+      {todo.companyStop && !todo.noteProblem && !todo.stopped && (
+        <Notice>
+          Outreach to {h.company_name} has been stopped since <Time at={todo.companyStop.at} />
+          {todo.companyStop.reason && `: ${todo.companyStop.reason}`}. Write only to answer what
+          they asked.
+        </Notice>
+      )}
       {note && !todo.noteProblem && todo.colleagueAnswered && (
         <Notice>
           Someone else at {h.company_name} has already written back. Check the company before
@@ -98,6 +106,11 @@ export function TodoCard({ todo }: { todo: Todo }) {
                 label={`What ${who} wrote`}
                 className="border-l-2 border-foreground pl-3"
               />
+              {todo.replyTo && (
+                <p className="text-sm wrap-anywhere text-muted-foreground">
+                  They asked for answers at {todo.replyTo}.
+                </p>
+              )}
             </section>
           )}
           {/* What must not be sent is not shown to be copied either. */}
@@ -168,8 +181,8 @@ export function TodoCard({ todo }: { todo: Todo }) {
                   <p>
                     If you booked a meeting, {h.company_name ?? "the company"} moves to the Meeting
                     stage. Not a fit sets {h.company_name ?? "the company"} aside: sequences to
-                    everyone there end and unsent emails are cancelled. The other outcomes are only
-                    recorded.
+                    everyone there end, unsent emails are cancelled and dates to come back to them
+                    are cleared. The other outcomes are only recorded.
                   </p>
                   {waiting && (
                     <p className="mt-2 text-warning">

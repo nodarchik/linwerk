@@ -9,9 +9,10 @@ import { publishedPost, publishedPosts } from "./store/content";
  * What the public blog shows: the articles built into the site plus the ones published from the growth database.
  *
  * The database is optional: without one the built-in articles are all there is. One that is set but fails is another
- * matter. Next keeps the last good copy of a page when a refresh throws, and replaces it when the refresh succeeds, so
- * a list without the published articles would take them off the site for an hour. The readers here therefore throw;
- * only articlesInAnyCase() does not, for pages that must open whatever happens.
+ * matter. Next keeps the last good copy of a page when its hourly refresh throws, and replaces it when the refresh
+ * succeeds, so a list without the published articles would take them off the site for an hour. The readers here
+ * therefore throw; only articlesInAnyCase() does not, for pages that must open whatever happens. A page that was
+ * expired with revalidatePath has no copy to keep: see publish/index.ts, which expires the blog's as rarely as it can.
  */
 
 const COVERS = ["/blog/agency-launch.webp", "/blog/going-digital.webp"];

@@ -115,7 +115,8 @@ export async function stopContact(
   how: string,
 ) {
   if (email) await suppress("email", email, reason, how);
-  const cancelled = await cancelUnsent(contactId, reason);
+  // Whoever still waits for an answer has to be reached in another way when the address does not work.
+  const cancelled = await cancelUnsent(contactId, reason, { reopen: reason === "bounced" });
   await setContactStatus(
     contactId,
     reason === "bounced" ? "bounced" : reason === "manual" ? "do_not_contact" : "unsubscribed",
@@ -136,17 +137,21 @@ export async function stopContact(
  * wrote to us is not outreach and still goes out. `exceptContactId` is who asked, when they are on record.
  */
 export async function stopCompany(companyId: number, exceptContactId: number | null, how: string) {
-  await stopCompanyOutreach(companyId, `Someone there asked not to be contacted (${how})`);
+  const isNew = await stopCompanyOutreach(
+    companyId,
+    `Someone there asked not to be contacted (${how})`,
+  );
   const stopped = await stopColleagues(
     companyId,
     exceptContactId ?? 0,
     "Someone at the company asked not to be contacted",
   );
-  if (!stopped.contacts.length && !stopped.emails) return;
+  const ended = stopped.contacts.length > 0 || stopped.emails > 0;
+  if (!isNew && !ended) return;
   const company = await getCompany(companyId);
   await logEvent(
     "company.sequences_stopped",
-    `Someone at ${company?.name ?? "a company"} asked not to be contacted, so the system writes to nobody else there: ${stopped.contacts.length} sequence(s) stopped, ${stopped.emails} unsent email(s) withdrawn`,
+    `Someone at ${company?.name ?? "a company"} asked not to be contacted, so the system writes to nobody else there${ended ? `: ${stopped.contacts.length} sequence(s) stopped, ${stopped.emails} unsent email(s) withdrawn` : ""}`,
     {
       agent: "system",
       refType: "company",

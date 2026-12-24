@@ -4,14 +4,7 @@ import { getArticle } from "@/data/articles";
 import type { Settings } from "@/lib/growth/settings";
 import type { ContentItem } from "@/lib/growth/types";
 import { kvGet, kvSet } from "../db";
-import {
-  articlesPublishedSince,
-  DEMO_AUTHOR,
-  dueBy,
-  getContent,
-  holdFailedPublish,
-  markPublished,
-} from "../store/content";
+import { DEMO_AUTHOR, dueBy, getContent, holdFailedPublish, markPublished } from "../store/content";
 import { acquireLease, logEvent, releaseLease } from "../store/runs";
 import { getSettings, isKilled } from "../store/settings";
 import { claimsOf } from "./claims";
@@ -23,8 +16,8 @@ import { hasLinkedIn, LinkedInError, publishLinkedInPost } from "./linkedin";
 const LEASE_SECONDS = 300;
 /** A backlog goes out over several runs, not in one burst and not past the function's time limit. */
 const MAX_LINKEDIN_PER_RUN = 5;
-/** How long after its publication an article's pages are refreshed again on every tick. */
-const REFRESH_AGAIN_MS = 60 * 60_000;
+/** The slugs of articles that went out and whose pages the next run refreshes a second time. */
+const REFRESH_OWED = "publish:refresh";
 
 export interface PublishReport {
   blog: number;
@@ -73,15 +66,19 @@ function refreshArticle(slug: string, title: string, report: PublishReport, o: O
   }
 }
 
+const owedRefreshes = async () => (await kvGet<string[]>(REFRESH_OWED)) ?? [];
+
 /**
  * Next carries a refresh out only when the request that asked for it returns. A function that was cut off before that
- * leaves an article that is published and does not show, and nothing records it, so the next ticks simply ask again.
+ * leaves an article that is published and does not show, so the next run asks a second time. Once, and no more: an
+ * expired page has no copy to fall back on, and with the database down at its next visit it is an error page. For the
+ * same reason the list is cleared first: when that fails, the database is in trouble, and nothing is expired.
  */
 async function refreshAgain(report: PublishReport, o: Options) {
-  for (const { slug, title } of await articlesPublishedSince(
-    new Date(Date.now() - REFRESH_AGAIN_MS),
-  ))
-    refreshArticle(slug, title, report, o);
+  const slugs = await owedRefreshes();
+  if (!slugs.length) return;
+  await kvSet(REFRESH_OWED, []);
+  for (const slug of slugs) refreshArticle(slug, slug, report, o);
 }
 
 async function publishArticle(item: ContentItem, report: PublishReport, o: Options) {
@@ -91,6 +88,8 @@ async function publishArticle(item: ContentItem, report: PublishReport, o: Optio
   if (getArticle(slug)) {
     return hold(item, `The slug "${slug}" belongs to an article built into the site.`, report);
   }
+  // Before it is marked: a run that is cut off right after that must leave the note behind.
+  await kvSet(REFRESH_OWED, [...new Set([...(await owedRefreshes()), slug])]);
   if (!(await markPublished(item.id))) return;
   report.blog++;
   refreshArticle(slug, item.title, report, o);

@@ -34,7 +34,7 @@ export function CompanyForm({
             name="domain"
             label="Website"
             placeholder="company.com"
-            hint="If this website is on record already, what you enter is added to that company."
+            hint="If this website is on record already, what you enter replaces what stands there."
             maxLength={254}
             autoComplete="off"
             required

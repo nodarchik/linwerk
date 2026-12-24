@@ -326,14 +326,18 @@ async function weekSoFar(settings: Settings, now: Date): Promise<PlanState["week
 /**
  * Whether the next scout slot goes to companies on record instead of looking for new ones. Imported ones take every
  * slot until they are done. Those worth a second look (after a setting changed, or to fill a gap in the record) take
- * turns with the search, since there may be hundreds of them.
+ * turns with the search, since there may be hundreds of them. With no segment to search in there is nothing to take
+ * turns with, and they get every slot.
  */
 async function researchIsDue(settings: Settings): Promise<boolean> {
   if ((await companiesLeftToEnrich(1, { settings })).length) return true;
-  const last = await one<{ kind: string }>(
-    `select kind from growth.jobs where agent = 'scout' and trigger = 'schedule' order by id desc limit 1`,
-  );
-  return last?.kind !== "enrich" && (await companiesToResearchAgain(settings, 1)).length > 0;
+  if (nextSegment(settings, null)) {
+    const last = await one<{ kind: string }>(
+      `select kind from growth.jobs where agent = 'scout' and trigger = 'schedule' order by id desc limit 1`,
+    );
+    if (last?.kind === "enrich") return false;
+  }
+  return (await companiesToResearchAgain(settings, 1)).length > 0;
 }
 
 /** Queues the jobs that are due and returns those that were not queued before. */

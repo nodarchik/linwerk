@@ -17,7 +17,7 @@ import {
 } from "@/lib/server/growth/admin/pipeline";
 import { AddForm } from "./add-suppression";
 
-/** Only what the team decided itself can be taken back. The others are what someone asked for, or a fact. */
+/** What the team decided and a bounce can be taken back; what someone asked for cannot. */
 const REASONS: Record<string, string> = {
   manual: "Our decision",
   unsubscribed: "Asked not to be contacted",
@@ -83,7 +83,9 @@ export function DoNotContact({
             confirm={{
               title: `Remove ${s.value} from the list?`,
               description:
-                "It may be written to again. People already marked Do not contact stay marked, and cancelled emails are not restored.",
+                s.reason === "bounced"
+                  ? "A mail server said that this address does not work. Off the list, it counts as unchecked and is tried again with the next email to it. The sequence that ended with the bounce does not start again. If an email comes back once more, the address returns to the list and counts as another bounce."
+                  : "It may be written to again. People already marked Do not contact stay marked, and cancelled emails are not restored.",
               label: "Remove entry",
             }}
           />
@@ -135,7 +137,7 @@ export function DoNotContact({
               <EmptyState
                 icon={ShieldCheck}
                 title="Nobody is on the list yet"
-                description="Addresses that unsubscribe, bounce or complain are added by themselves. You can also add one above. Only entries that were our own decision can be removed again."
+                description="Addresses that unsubscribe, bounce or complain are added by themselves. You can also add one above. Only our own decisions and bounces can be removed again."
               />
             )
           }

@@ -386,6 +386,10 @@ export const FREE_MAIL = new Set(
       "hotmail.co.uk live.co.uk outlook.ie btinternet.com btopenworld.com talktalk.net blueyonder.co.uk ntlworld.com yahoo.ie yahoo.fr yahoo.de yahoo.it yahoo.es hotmail.fr hotmail.de hotmail.it hotmail.es live.fr live.nl live.it live.se outlook.fr outlook.de outlook.es outlook.it ymail.com rocketmail.com mac.com pm.me tutanota.com tuta.io gmx.at gmx.ch laposte.net sfr.fr comcast.net verizon.net att.net sbcglobal.net cox.net".split(
         " ",
       ),
+      // Internet providers whose customers write from the provider's domain. Small companies among them do too.
+      "eircom.net indigo.ie sky.com virginmedia.com virgin.net tiscali.co.uk tesco.net freeserve.co.uk lineone.net bellsouth.net charter.net earthlink.net mindspring.com optonline.net windstream.net frontiernet.net rr.com juno.com netzero.net ameritech.net pacbell.net swbell.net sympatico.ca telus.net yahoo.ca hotmail.ca telenet.be skynet.be outlook.be live.be hotmail.be ziggo.nl kpnmail.nl xs4all.nl hetnet.nl planet.nl home.nl upcmail.nl chello.nl hotmail.nl bluewin.ch hispeed.ch aon.at chello.at arcor.de freenet.de yahoo.at neuf.fr bbox.fr numericable.fr aliceadsl.fr club-internet.fr voila.fr tin.it alice.it virgilio.it tiscali.it inwind.it iol.it email.it telefonica.net terra.es sapo.pt wp.pl o2.pl onet.pl interia.pl seznam.cz centrum.cz abv.bg online.no mail.dk yahoo.se walla.co.il walla.com netvision.net.il bezeqint.net eim.ae emirates.net.ae".split(
+        " ",
+      ),
     ),
 );
 

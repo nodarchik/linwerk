@@ -61,15 +61,26 @@ export const anthropicModel: ModelClient = {
     );
     // Kept here because the SDK forgets the message when a stream ends without its last event.
     let partial: ModelMessage | undefined;
-    stream.on("streamEvent", (_event, snapshot) => {
+    // Counted from the events, because the message holds nothing of a tool input that did not arrive whole. Thinking
+    // that the API withholds comes without its text, so it is not in the count.
+    let characters = 0;
+    let counted = false;
+    stream.on("streamEvent", (event, snapshot) => {
       partial = snapshot;
+      if (event.type === "message_delta") counted = true;
+      if (event.type !== "content_block_delta") return;
+      const { delta } = event;
+      if (delta.type === "text_delta") characters += delta.text.length;
+      else if (delta.type === "input_json_delta") characters += delta.partial_json.length;
+      else if (delta.type === "thinking_delta") characters += delta.thinking.length;
     });
     try {
       return await stream.finalMessage();
     } catch (err) {
       // After broken tool input the API would go on writing, at our cost, a reply nobody reads.
       stream.abort();
-      throw partial ? failedAfter(err, partial) : err;
+      if (!partial) throw err;
+      throw failedAfter(err, counted ? partial : withEstimate(partial, characters));
     }
   },
 };
@@ -78,6 +89,20 @@ export const anthropicModel: ModelClient = {
 // Failures
 
 const received = new WeakMap<object, ModelMessage>();
+
+/**
+ * A reply that broke off, with its output estimated from what arrived. The API gives the real count only in its last
+ * event; before that the usage says a token or so, although all that was written is billed. Three characters to a token
+ * is on the high side for English. The list of passes is left out, or spendOf would price that and not the estimate.
+ */
+const withEstimate = (msg: ModelMessage, characters: number): ModelMessage => ({
+  ...msg,
+  usage: {
+    ...msg.usage,
+    output_tokens: Math.max(msg.usage.output_tokens ?? 0, Math.ceil(characters / 3)),
+    iterations: null,
+  },
+});
 
 /** Notes on an error how much of the reply had arrived when it happened. */
 export function failedAfter(err: unknown, msg: ModelMessage): Error {

@@ -1,3 +1,4 @@
+import { priceProblems } from "./quality";
 import type { FactSheet } from "./settings";
 
 /**
@@ -100,4 +101,21 @@ export function teachingProblems(text: string, facts: FactSheet): TeachingProble
     if (AFTER_A_NO.test(sentence)) doubt.push(`${quote} is about someone who has said no`);
   }
   return { refuse, doubt };
+}
+
+/** What a company raised or earned, which is what scout and outreach go by. */
+const FUNDING =
+  /\b(?:rais(?:e|ed|es|ing)|funding|funded|rounds?|series [a-h]|revenue|turnover|valuation)\b/i;
+const BY_THE_HOUR = /(?:\b(?:per|an?|each|every)\s|\/)\s*(?:hour|hr|h|day|month|mo)\b/i;
+
+/**
+ * Prices in a lesson or a playbook, by the same check as in an email. "Prefer companies that raised more than $5 million"
+ * speaks of the companies' money: such a sentence is read as a figure of theirs, and stays a price beside a word like
+ * "costs" or with an amount by the hour, day or month.
+ */
+export function taughtPrices(text: string, facts: FactSheet): string[] {
+  const found = text
+    .split(/\n+|(?<=[.!?])\s+/)
+    .flatMap((s) => priceProblems(s, facts, FUNDING.test(s) && !BY_THE_HOUR.test(s) ? s : ""));
+  return [...new Set(found)];
 }

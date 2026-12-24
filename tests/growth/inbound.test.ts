@@ -5,7 +5,10 @@ import {
   bounceDetails,
   capText,
   isDoubtfulAuto,
+  mayOptOut,
+  namedIn,
   needsPerson,
+  onlyOptsOut,
   optsOut,
   rawKind,
   returnedIds,
@@ -159,21 +162,53 @@ test("a bounce names the failed address and tells permanent from temporary", () 
   assert.deepEqual(bounceDetails(report("5.1.1")), {
     addresses: ["gone@acme.example"],
     permanent: true,
+    cause: "address",
   });
   assert.deepEqual(bounceDetails(report("4.4.1")), {
     addresses: ["gone@acme.example"],
     permanent: false,
+    cause: "other",
   });
   const plain = mail({
     from: "mailer-daemon@mx.acme.example",
     text: "Delivery to nika@outreach.example's recipient gone@acme.example failed: user unknown",
   });
-  assert.deepEqual(bounceDetails(plain), { addresses: ["gone@acme.example"], permanent: true });
+  assert.deepEqual(bounceDetails(plain), {
+    addresses: ["gone@acme.example"],
+    permanent: true,
+    cause: "address",
+  });
   const header = mail({
     headers: { "x-failed-recipients": "gone@acme.example" },
     text: "450 4.2.0 try later",
   });
-  assert.deepEqual(bounceDetails(header), { addresses: ["gone@acme.example"], permanent: false });
+  assert.deepEqual(bounceDetails(header), {
+    addresses: ["gone@acme.example"],
+    permanent: false,
+    cause: "other",
+  });
+});
+
+test("a notice says whether the address failed, our own mailbox or something else", () => {
+  const cause = (text: string) => {
+    const { permanent, cause } = bounceDetails(mail({ from: "mailer-daemon@mx.example", text }));
+    assert.equal(permanent, true, text);
+    return cause;
+  };
+  const report = (status: string, said: string) =>
+    `Your message to gone@acme.example could not be delivered.\n\nFinal-Recipient: rfc822; gone@acme.example\nAction: failed\nStatus: ${status}\nDiagnostic-Code: smtp; ${said}\n`;
+  assert.equal(cause(report("5.0.0", "550 No such user\n    here")), "address");
+  assert.equal(cause(report("5.1.1", "550 5.1.1 user unknown")), "address");
+  assert.equal(cause(report("5.4.5", "550 5.4.5 Daily user sending limit exceeded")), "account");
+  assert.equal(cause(report("5.7.1", "554 5.7.1 Message rejected as spam by policy")), "other");
+  assert.equal(cause(report("5.2.2", "552 5.2.2 The email account is over quota")), "other");
+  assert.equal(
+    cause(
+      "<gone@acme.example>: 550 no such user\n\n--- Below this line is a copy of the message.\n\nWe answer up to 200 emails per hour.",
+    ),
+    "address",
+    "our own words below it do not count",
+  );
 });
 
 test("an opt-out counts in front of every other kind, in the words people use", () => {
@@ -231,6 +266,167 @@ test("an opt-out after a few polite words counts, and an answer that only sounds
     "Yes. Stop by on Tuesday.",
   ])
     assert.equal(rawKind(mail({ text })), "reply", text);
+});
+
+test("an opt-out may name the address or the domain it is about", () => {
+  for (const text of [
+    "Please remove info@acme.example from your mailing list.",
+    "Hello,\n\nplease take info@acme.example off your list.",
+    "Please unsubscribe info@acme.example",
+    "Remove info@acme.example.",
+    "Please remove acme.example from your database",
+    "Do not send any more emails to info@acme.example",
+    "Thank you, but please delete the address info@acme.example from your list.",
+    "Bitte nehmen Sie info@acme.example aus Ihrem Verteiler.",
+    "Bitte streichen Sie die Adresse info@acme.example aus Ihrem Verteiler.",
+    "Merci de supprimer l'adresse info@acme.example de votre liste.",
+    "Por favor, eliminen info@acme.example de su lista.",
+    "Cancellate l'indirizzo info@acme.example",
+    "Verwijder info@acme.example uit uw lijst",
+  ]) {
+    assert.equal(rawKind(mail({ text })), "unsubscribe", text);
+    assert.equal(needsPerson(mail({ text })), null, text);
+  }
+  assert.equal(
+    rawKind(mail({ subject: "Unsubscribe info@acme.example", text: "" })),
+    "unsubscribe",
+  );
+  for (const text of [
+    "Please remove tom@acme.example from the thread and add anna@acme.example, she is keen.",
+    "Remove Node.js from the scope and send the offer to info@acme.example.",
+    "We would like to talk. Write to info@acme.example",
+  ])
+    assert.equal(rawKind(mail({ text })), "reply", text);
+  assert.deepEqual(
+    namedIn(
+      mail({
+        subject: "Unsubscribe X@Other.example",
+        text: "Please remove info@acme.example.\n\nTest\nwww.brand.example\n\n> to you@quoted.example",
+      }),
+    ),
+    {
+      addresses: ["x@other.example", "info@acme.example"],
+      domains: ["other.example", "acme.example", "brand.example"],
+    },
+  );
+});
+
+test("an interested answer is no opt-out, or is shown to a person when it counts as one in doubt", () => {
+  for (const text of [
+    "Klingt interessant. Bitte nehmen Sie meine Kollegin aus dem Einkauf in Kopie.",
+    "Bitte nehmen Sie meine Kollegin aus der Technik mit in den Verteiler.",
+    "Klingt gut. Melden Sie uns bitte die Preise von allen Paketen.",
+    "Keine Mail nötig, rufen Sie mich einfach morgen an.",
+    "Please delete my last email, the right number is +49 30 1234. Thursday works.",
+    "Don't send me a deck yet, call me on Tuesday instead.",
+    "Perfecto, no me envíen el contrato todavía. Hablamos el martes.",
+  ])
+    assert.equal(rawKind(mail({ text })), "reply", text);
+  for (const text of [
+    "Stop, this is exactly what we need! Can we talk tomorrow?",
+    "No more emails needed, let's just talk. Tuesday 10:00?",
+    "Do not contact Anna, contact me directly: +44 20 1234.",
+    "Don't write to me here, use anna@acme.example, we do need two engineers.",
+    "Unsubscribe flows and email preferences are what we need",
+    "Klingt gut, schreiben Sie mir bitte nicht mehr vor Januar, dann gerne.",
+    "Me interesa. No me escriba a esta dirección, mejor a ana@acme.example",
+    "Sounds good. Please remove tom@acme.example from the list and add me.",
+    "Take me off your list and call me on Tuesday",
+  ]) {
+    assert.equal(rawKind(mail({ text })), "unsubscribe", text);
+    assert.equal(needsPerson(mail({ text })), "more", text);
+    assert.equal(onlyOptsOut({ subject: "Re: your open roles", text }), false, text);
+  }
+});
+
+test("a message that says nothing but the opt-out needs no person, whatever stands around it", () => {
+  for (const text of [
+    "unsubscribe",
+    "Stop writing to info@acme.example.",
+    "Please don't send me any more emails.",
+    "Don't send us emails",
+    "Stop sending me your newsletter please",
+    "Nehmen Sie uns bitte aus dem Verteiler!",
+    "Bitte keine E-Mails mehr.",
+    "No nos envíen más correos, por favor.",
+    "Hi Nika,\n\nI am not the right person.\n\nUnsubscribe me please\n\nTest",
+    "Thank you, but we are not interested. Please remove us from your list.",
+    "I never signed up for this. Unsubscribe me.",
+    "Please remove us from your list.\n\nTest van der Person\nHead of Purchasing\nTest Company Ltd",
+    "Bitte entfernen Sie uns umgehend aus Ihrem Verteiler.\n\nMfG\nTest Person, Leiter Einkauf",
+    "Bonjour,\n\nMerci de ne plus nous contacter.\n\nCordialement\nTest Person",
+    "Please remove us and all our colleagues from your list and confirm.",
+    "Unsubscribe\n\nGet Outlook for iOS<https://outlook.example>",
+    "Bitte abmelden\n\nVon meinem iPhone gesendet",
+    "unsubscribe\n\nTest Person | Head of Purchasing | Test Company Ltd\nT +49 30 1234",
+    // Recognised before the patterns were narrowed, and still.
+    "Don't send me cold emails",
+    "Do not send us any proposals.",
+    "Do not send me unsolicited commercial offers.",
+    "Don't send me an email again",
+    "Never send me another message",
+    "Don't send me any of this.",
+    "Please delete my previous email address from your list.",
+    "Nehmen Sie uns aus Ihrer Kundendatei.",
+    "Nehmen Sie uns, bitte, aus dem Verteiler.",
+    "Bitte nehmen Sie unsere Adresse aus Ihren Unterlagen.",
+    "Keine E-Mails dieser Art mehr, bitte.",
+    "Bitte keine Werbung per Mail.",
+    "Bitte keine Mails zuschicken.",
+    "Keine Werbung erwünscht.",
+    "No nos envíen ofertas.",
+    "No me envíe su publicidad.",
+    "No nos envíe ningún correo.",
+  ]) {
+    assert.equal(rawKind(mail({ text })), "unsubscribe", text);
+    assert.equal(needsPerson(mail({ text })), null, text);
+    assert.equal(onlyOptsOut({ subject: "Re: your open roles", text }), true, text);
+  }
+  assert.equal(onlyOptsOut({ subject: "Re: unsubscribe", text: "Call me" }), true);
+  assert.equal(onlyOptsOut({ subject: "Hello", text: "Tell me more." }), false);
+});
+
+test("words that may be a no are for a person, and what sales emails say about unsubscribing is not", () => {
+  for (const text of [
+    "Ich möchte keine weiteren E-Mails erhalten.",
+    "No thanks. Please don't email again.",
+    "Je ne souhaite plus recevoir vos emails.",
+    "No quiero recibir más correos.",
+    "How do I unsubscribe?",
+    "Leave us alone.",
+    "We are not interested.",
+    "Ich möchte keine E-Mails mehr von Ihnen.",
+    "Bitte senden Sie uns keine E-Mails mehr.",
+    "Hören Sie auf, uns zu schreiben.",
+    "I don't want to receive your emails.",
+    "I asked you to stop.",
+    "Why do you keep emailing us?",
+    "I would appreciate it if you would remove us from your list.",
+    "I will report you if you don't stop emailing me.",
+    "Your unsubscribe link does not work.",
+    "I clicked the unsubscribe link and still get your emails.",
+    "Ne m'écrivez plus.",
+    "Quítenme de su lista",
+    "Toglietemi dalla lista",
+    "Haal mij van de lijst",
+  ]) {
+    assert.equal(rawKind(mail({ text })), "reply", text);
+    assert.equal(mayOptOut(mail({ text })), true, text);
+  }
+  for (const text of [
+    "We build apps. Open to a call?\n\nIf you do not want to hear from me, reply unsubscribe.",
+    'Leads for you.\n\nNot interested? Just reply "no" and I won\'t email again.',
+    "Great offer.\n\nTo opt out, reply STOP.",
+    "I totally understand if you're not interested.",
+    "Our offer.\n\nClick here to unsubscribe.",
+    "Kein Interesse? Einfach kurz antworten.",
+    "We remove the noise from your inbox.",
+    "Don't want to receive these emails? Let me know.",
+    "Let me know if you would like me to stop emailing.",
+  ])
+    assert.equal(mayOptOut(mail({ text })), false, text);
+  const bulk = { text: "We are not interested.", headers: { "list-id": "<n.acme.example>" } };
+  assert.equal(mayOptOut(mail(bulk)), false);
 });
 
 test("our own footer opts nobody out, quoted or copied without marks", () => {
@@ -316,6 +512,22 @@ test("no message can hold the process: every pattern's work grows with the lengt
       "please remove us from ",
       "nehmen sie uns ",
       ", ",
+      "remove a@a.a.",
+      "remove a.a.a ",
+      "nehmen sie a@a.aa ",
+      "take my a a ",
+      "Aa ",
+      "A\n",
+      "Status: 5\n ",
+      "not a ",
+      "don't send me a ",
+      "unsubscribe me and ",
+      "do not want link ",
+      "keine mails ",
+      "no me envie a ",
+      "a, ",
+      "ab.",
+      "do not send any more ",
     ].map((s) => ({ text: long(s, 390_000) })),
     { headers: { "x-failed-recipients": long("a", 390_000), "content-type": long("a.", 390_000) } },
     { subject: long("re: ", 390_000), fromName: long("delivery ", 390_000) },
@@ -328,6 +540,10 @@ test("no message can hold the process: every pattern's work grows with the lengt
     bounceDetails(m);
     returnedIds(m);
     tokensIn(m);
+    needsPerson(m);
+    onlyOptsOut(m);
+    mayOptOut(m);
+    namedIn(m);
     isDoubtfulAuto(m);
     awayUntil(m);
     const ms = performance.now() - from;

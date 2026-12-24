@@ -179,15 +179,20 @@ export function publishedPost(slug: string) {
   );
 }
 
-/** The addresses and titles of the articles that went out since a moment, without the demo's. */
-export function articlesPublishedSince(since: Date) {
-  return q<{ slug: string; title: string }>(
-    `select slug, title from growth.content
-     where channel = 'blog' and status = 'published' and slug is not null and published_at >= $1
-       and author is distinct from $2
-     order by published_at, id`,
-    [since, DEMO_AUTHOR],
+/** Everything that went out, on the website or on LinkedIn, newest first, without the demo's. */
+export function allPublished(limit = 1000) {
+  return q<ContentItem>(
+    `select * from growth.content where status = 'published' and author is distinct from $2
+     order by published_at desc nulls last, id desc limit $1`,
+    [limit, DEMO_AUTHOR],
   );
+}
+
+/** The article at an address, whether or not it is on the website at the moment. */
+export function articleBySlug(slug: string) {
+  return one<ContentItem>(`select * from growth.content where channel = 'blog' and slug = $1`, [
+    slug,
+  ]);
 }
 
 export async function setMetrics(id: number, metrics: Record<string, number>) {

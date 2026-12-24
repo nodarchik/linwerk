@@ -15,6 +15,7 @@ import { Time } from "@/components/admin/time";
 import { links } from "@/lib/admin/links";
 import type { Settings } from "@/lib/growth/settings";
 import type { Company, Signal } from "@/lib/growth/types";
+import { recordKey } from "@/lib/server/growth/admin/pipeline";
 import { countryName, segmentName, signalDate, sourceLabel } from "./labels";
 
 /** A signal as research saved it. Its fields were written by a model, so none of them is taken for granted. */
@@ -157,7 +158,13 @@ export function FactsPanel({ company, settings }: { company: Company; settings: 
       />
       <div className="mt-3 border-t pt-2">
         <Disclosure strong label="Correct the country or the legal form">
-          <ActionForm action={correctRecordAction} hidden={{ id: company.id }} className="gap-3">
+          {/* A refresh leaves what stands in the fields, so without the key they would hold the old record. */}
+          <ActionForm
+            key={recordKey(company)}
+            action={correctRecordAction}
+            hidden={{ id: company.id, seen: recordKey(company) }}
+            className="gap-3"
+          >
             <TextField
               name="country"
               label="Country"

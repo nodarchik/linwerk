@@ -29,7 +29,7 @@ export function EraseButton({ contactId, name }: { contactId: number; name: stri
       <SwitchField
         name="suppress"
         label="Never write to them again"
-        hint="Keeps their address on the do-not-contact list and nothing else, so that nobody adds them again later. Switch it off only when they want that gone too."
+        hint="Keeps their address on the do-not-contact list and nothing else, so that nobody adds them again later. Nobody else at their company is written to either, until a person lifts that stop. Switch it off only when they want none of this."
         defaultChecked
       />
       <TextField

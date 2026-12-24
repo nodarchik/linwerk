@@ -39,8 +39,8 @@ const MEANING: Record<AgentId, { review: string; auto: string }> = {
     auto: "Articles are published on the website without a person reading them. LinkedIn posts still wait, because LinkedIn's terms forbid automated posting.",
   },
   coach: {
-    review: "The lessons and playbooks it writes wait for a person.",
-    auto: "Its lessons and playbooks change how the other agents work from the next run, without a person reading them.",
+    review: "The lessons, playbooks and experiments it writes wait for a person.",
+    auto: "Its lessons, playbooks and experiments change how the other agents work from the next run, without a person reading them.",
   },
   chief: { review: "", auto: "" },
 };

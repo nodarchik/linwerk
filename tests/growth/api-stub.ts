@@ -12,13 +12,17 @@ type Block = Json & { type: string };
 export interface StubReply {
   content: Block[];
   stop?: string;
+  /** The usage of the reply. As with the API, its output count comes only with the last event. */
   usage?: Json;
   /** The usage of the last event, when it says more than the first one did. */
   finalUsage?: Json;
   model?: string;
   container?: string;
-  /** Breaks off after the content: the connection drops, the stream just ends, or the API sends an error. */
-  cut?: "drop" | "end" | { type: string; message: string };
+  /**
+   * Breaks off after the content: the connection drops, the stream just ends, or the API sends an error. "last" ends it
+   * one event later, with the usage of the whole reply sent and only the closing word missing.
+   */
+  cut?: "drop" | "end" | "last" | { type: string; message: string };
   /** Sends this in place of the JSON of the last tool call. */
   brokenJson?: string;
 }
@@ -87,7 +91,7 @@ function stream(res: ServerResponse, r: StubReply, asked: string) {
       stop_reason: null,
       stop_sequence: null,
       container: null,
-      usage: { ...USAGE, ...r.usage },
+      usage: { ...USAGE, ...r.usage, output_tokens: 1 },
     },
   });
   r.content.forEach((block, index) => {
@@ -104,14 +108,21 @@ function stream(res: ServerResponse, r: StubReply, asked: string) {
           index,
           delta: { type: "input_json_delta", partial_json: part },
         });
+    } else if (block.type === "thinking") {
+      send("content_block_start", { index, content_block: { ...block, thinking: "" } });
+      if (block.thinking)
+        send("content_block_delta", {
+          index,
+          delta: { type: "thinking_delta", thinking: block.thinking },
+        });
     } else {
       send("content_block_start", { index, content_block: block });
     }
-    if (!(last && r.cut)) send("content_block_stop", { index });
+    if (!(last && r.cut && r.cut !== "last")) send("content_block_stop", { index });
   });
   if (r.cut === "drop") return setTimeout(() => res.destroy(), 20);
   if (r.cut === "end") return res.end();
-  if (r.cut) {
+  if (r.cut && r.cut !== "last") {
     send("error", { error: r.cut });
     return res.end();
   }
@@ -125,7 +136,7 @@ function stream(res: ServerResponse, r: StubReply, asked: string) {
     },
     usage: { ...USAGE, ...r.usage, ...r.finalUsage },
   });
-  send("message_stop", {});
+  if (r.cut !== "last") send("message_stop", {});
   res.end();
 }
 

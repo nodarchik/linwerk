@@ -1,10 +1,11 @@
 import { ActionForm, SubmitButton } from "@/components/admin/action-form";
 import { TextField } from "@/components/admin/form-fields";
 import { Panel } from "@/components/admin/panel";
+import { VersionField } from "@/components/admin/version-field";
 import { saveArticleAction, savePostAction } from "@/app/(admin)/admin/(panel)/content/actions";
 import { blocksToText } from "@/lib/growth/article-text";
 import { postText, type ContentDetail } from "@/lib/server/growth/admin/content";
-import { FormProblems, PostField, VersionField } from "./form-parts";
+import { FormProblems, PostField } from "./form-parts";
 
 const SYNTAX: [string, string][] = [
   ["A blank line", "ends a paragraph"],
@@ -18,7 +19,7 @@ export function Editor({ detail }: { detail: ContentDetail }) {
   const hidden = { id: item.id };
   const save = (
     <>
-      <VersionField value={item.updated_at.toISOString()} />
+      <VersionField name="version" value={item.updated_at.toISOString()} />
       <FormProblems />
       <SubmitButton className="self-start">Save</SubmitButton>
     </>

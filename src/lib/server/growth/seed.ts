@@ -5,7 +5,7 @@ import { usableChannel } from "@/lib/growth/compliance";
 import { FREE_MAIL } from "@/lib/growth/compliance-rules";
 import { DEFAULT_SEGMENTS, type Settings } from "@/lib/growth/settings";
 import { q } from "./db";
-import { knownDomains, normalizeDomain, upsertCompany } from "./store/crm";
+import { knownDomains, normalizeDomain, relatedToStopped, upsertCompany } from "./store/crm";
 import { logEvent } from "./store/runs";
 import { getSettings } from "./store/settings";
 
@@ -78,7 +78,7 @@ interface Sorted {
   known: { prospect: Prospect; open: boolean }[];
   /** How many are left out because nobody in their country may be written to, by country code. */
   closed: Record<string, number>;
-  /** Invalid, listed twice, or on the do-not-contact list. */
+  /** Invalid, listed twice, on the do-not-contact list, or another domain of a company that was stopped. */
   refused: number;
 }
 
@@ -93,19 +93,20 @@ async function sortProspects(records: readonly unknown[], settings: Settings): P
   }
 
   const domains = [...valid.keys()];
-  const [{ suppressed }, onRecord] = await Promise.all([
+  const [{ suppressed }, related, onRecord] = await Promise.all([
     knownDomains(domains),
+    relatedToStopped(domains),
     q<{ domain: string; open: boolean }>(
       `select domain, fit_score is null and stage = 'new' and outreach_stopped_at is null as open
        from growth.companies where domain = any($1)`,
       [domains],
     ),
   ]);
-  const listed = new Set(suppressed);
+  const refused = new Set([...suppressed, ...related]);
   const record = new Map(onRecord.map((r) => [r.domain, r.open]));
   for (const p of valid.values()) {
     const open = record.get(p.domain);
-    if (listed.has(p.domain)) out.refused += 1;
+    if (refused.has(p.domain)) out.refused += 1;
     else if (open !== undefined) out.known.push({ prospect: p, open });
     else if (usableChannel(p.country, settings)) out.take.push(p);
     else out.closed[p.country] = (out.closed[p.country] ?? 0) + 1;

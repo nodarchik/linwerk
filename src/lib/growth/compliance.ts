@@ -71,6 +71,8 @@ export interface RecipientFacts {
     /** When somebody there, or a person of the team, ended all outreach to the company. */
     outreach_stopped_at?: Date | string | null;
   };
+  /** The name of a company on record under the same domain, one above or one below, to which outreach was stopped. */
+  relatedStop?: string | null;
   /** The touch being written: 0 is the first email. */
   step: number;
   /** Why the address or its domain is on the suppression list, or null. */
@@ -150,6 +152,11 @@ export function judgeRecipient(f: RecipientFacts, settings: Settings): GuardVerd
   if (STOPPED[f.contact.status]) blocks.push(STOPPED[f.contact.status]);
   // Someone there who writes to us still gets an answer, which is why this stands below the case of a reply.
   if (f.company.outreach_stopped_at) blocks.push("Outreach to this company has been stopped");
+  if (f.relatedStop) {
+    blocks.push(
+      `Outreach to ${f.relatedStop} has been stopped, and by its web address this is the same company`,
+    );
+  }
 
   const regions = [f.contact.country || f.company.country, f.company.country].map(regionOf);
   for (const region of new Set(regions)) {

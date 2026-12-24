@@ -28,16 +28,32 @@ export interface Person {
 const escape = (s: string) => s.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
 const letters = (words: string[]) => words.join("").replace(/[^\p{L}]/gu, "").length;
 
-/** A word of a name that cannot be told from another word in a text about more than this person: "Li", "May", "April". */
-const isAmbiguous = (word: string) =>
-  letters([word]) < 4 || /^(?:march|april|june|july|august|sunny|will)$/i.test(word);
+/** Names that a text about companies has as words or places, with a capital at the start of a sentence or in a title. */
+const ORDINARY = new Set(
+  `april august austin bank banks bell berlin best bishop black blue bond brook brooks brown bush case chance charity
+   church clay close cook cross dallas dean early english faith field fields ford forest fox french georgia glass gold
+   good grace grant gray green grey hall hamburg hand hill holland home hope house houston hunter ireland israel jordan
+   july june justice king knight lane little london long love major march mark marks marsh mill mills moon north page
+   paris park parks patience pearl pool pope porter post pound power powers price prince reach read reading rich rivers
+   rock rose sales sharp short singer small smart snow south spring star steel stone storm street strong summer summers
+   sunny swift temple victoria vienna wall ward washington waters wells west white will wise wolf wood woods york young`.split(
+    /\s+/,
+  ),
+);
+
+/** A word of a name that cannot be told from another word in a text about more than this person: "Li", "May", "Price". */
+const isAmbiguous = (word: string) => letters([word]) < 4 || ORDINARY.has(word.toLowerCase());
 
 const HONORIFIC = /^(?:mr|mrs|ms|mx|dr|prof|ing|dipl|sir)\.?$/i;
 
+/** What is written before a last name on its own, in the languages of the countries we look at. */
+const TITLE =
+  "(?:Mr|Mrs|Ms|Mx|Miss|Dr|Prof|Professor|Sir|Herrn?|Frau|Monsieur|Madame|Mme|Dhr|Mevr|Sig|Signora?|Sra?|Señora?)";
+
 /** The words of a name, without titles: "Dr. Robin J. Testname" is written "Robin J. Testname" elsewhere. */
 const wordsOf = (name: string | null) =>
-  (name?.match(/[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N}'’.-]*/gu) ?? [])
-    .map((w) => w.replace(/[.'’-]+$/, ""))
+  (name?.match(/[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N}'’‘ʼ`´.\u2010\u2011-]*/gu) ?? [])
+    .map((w) => w.replace(/[.'’‘ʼ`´\u2010\u2011-]+$/, ""))
     .filter((w) => w && !HONORIFIC.test(w));
 
 /** A word of a name in all its spellings: as it is, without accents, and with the German letters written out. */
@@ -51,6 +67,47 @@ function ways(word: string): string[] {
   return [...new Set([nfc, word.normalize("NFD"), plain(nfc), plain(spelled)])];
 }
 
+// The patterns below are read by two engines. Postgres' \s leaves out the spaces that do not break a line, which web
+// pages and models write between the parts of a name, so they are spelled out for it.
+const SPACES = "\\s\u00a0\u2007\u202f\ufeff";
+const HYPHENS = "\u2010\u2011-";
+
+/**
+ * One word of a name as a pattern, for both engines. An apostrophe is typed in several ways or left out, and so is the
+ * hyphen of a double name: "O'Brien", "O’Brien" and "OBrien", "Jean-Pierre" and "Jean Pierre".
+ */
+const wordPattern = (spellings: string[]) =>
+  `(?:${spellings
+    .map((w) =>
+      escape(w).replace(/['’‘ʼ`´]|[\u2010\u2011-]/g, (c) =>
+        /['’‘ʼ`´]/.test(c) ? "['’‘ʼ`´-]?" : `[ \u00a0\u202f${HYPHENS}]?`,
+      ),
+    )
+    .join("|")})`;
+
+/** "J" and "J.-P": what a full stop follows without ending a sentence. */
+const isInitial = (word: string) => /(?:^|[^\p{L}\p{M}])\p{L}\p{M}*$/u.test(word);
+
+/**
+ * What may stand between two words of a name. A full stop with a space after it ends a sentence, and what follows is
+ * another word ("Leave a check mark. Price comes later"), unless it belongs to an initial. With `middle` there may be
+ * an initial or a nickname as well: "Robin J. Testname", "Robin (Bob) Testname".
+ */
+function between(before: string, min: 0 | 1, middle: boolean): string {
+  const one = (initial: boolean) => `(?:[\\s_+,${HYPHENS}]|%20|\\.${initial ? "" : "(?!\\s)"})`;
+  const next = one(isInitial(before));
+  const plain = `${next}{${min},3}`;
+  if (!middle) return plain;
+  const nickname = `[("'“”„‘’«][\\p{L}\\p{M}-]{1,15}[)"'“”‘’»]`;
+  return `(?:${plain}|${next}{1,3}(?:\\p{Lu}${one(true)}{1,3}|${nickname}${one(false)}{1,3}))`;
+}
+
+/** The same for Postgres, and wider. In the text of a JSON value a line break is a backslash and an n. */
+function betweenWide(middle: boolean): string {
+  const one = `(?:[${SPACES}._+,${HYPHENS}]|%20|\\\\[nrt])`;
+  return middle ? `(?:${one}{0,3}|${one}{1,3}\\S+${one}{1,3})` : `${one}{0,3}`;
+}
+
 /**
  * How a person is found. `certain` are the forms that mean this person wherever they stand: the whole name, also as part
  * of an address ("robin-testname"), the email address and the profile. A single word of the name can be anybody's, or an
@@ -60,18 +117,30 @@ interface Traces {
   /** For Postgres, which only has to find the rows: wider than `certain`, never narrower. */
   search: string[];
   certain: RegExp[];
+  /** Forms of a short or ordinary name that can be other words ("mark-price"): for a text about them or their company. */
+  own: RegExp[];
   parts: RegExp[];
   /** Those of the `parts` that say enough in a text that names the person and is about others too. */
   clear: RegExp[];
-  /** The last name, for a text about the company: "Ms Testname runs the team". Null when it is ambiguous. */
-  surname: RegExp | null;
+  /** The last name after a title, for a text about the company or one that names the person: "Ms Price runs the team". */
+  titled: RegExp[];
+  /** The last name alone, for a text about the company that names the person. Not when it is ambiguous. */
+  surname: RegExp[];
 }
 
 const START = "(?<![\\p{L}\\p{M}\\p{N}])";
 const END = "(?![\\p{L}\\p{M}\\p{N}])";
 
 function tracesOf(p: Person): Traces {
-  const out: Traces = { search: [], certain: [], parts: [], clear: [], surname: null };
+  const out: Traces = {
+    search: [],
+    certain: [],
+    own: [],
+    parts: [],
+    clear: [],
+    titled: [],
+    surname: [],
+  };
 
   if (p.email) {
     const address = escape(p.email);
@@ -102,37 +171,52 @@ function tracesOf(p: Person): Traces {
   const first = full[0] ?? wordsOf(p.first_name)[0];
   const last = full.length > 1 ? full[full.length - 1] : undefined;
   if (first && last && letters([first]) > 1 && letters([last]) > 1 && letters([first, last]) >= 4) {
-    // A short name is close to ordinary words ("Al Do"), so it counts only as it is written, and in separate words.
-    const short = letters([first, last]) < 8;
-    const between = (max: string) => `(?:[\\s._+,-]|%20)${max}`;
+    // A short name is close to ordinary words ("Al Do"), and one made of them is no different ("Mark Price"). They
+    // count only as they are written, or in capitals, and in separate words.
+    const ordinary = full.every(isAmbiguous);
+    const strict = ordinary || letters([first, last]) < 8;
+    const exact = (w: string) => wordPattern([...new Set([...ways(w), ...ways(w.toUpperCase())])]);
     const seen = new Set<string>();
     for (const words of [full, [first, last], [last, first]]) {
       if (seen.has(words.join(" "))) continue;
       seen.add(words.join(" "));
-      const parts = words.map((w) => `(?:${ways(w).map(escape).join("|")})`);
-      // In the text of a JSON value a line break is a backslash and an n.
-      out.search.push(parts.join("(?:[\\s._+,-]|%20|\\\\[nrt]){0,3}"));
-      out.certain.push(
-        new RegExp(
-          START + parts.join(between(short ? "{1,3}" : "{0,3}")) + END,
-          short ? "gu" : "giu",
-        ),
-      );
+      const middle = words.length === 2 && words[0] === first;
+      // The other way round, one ordinary word is enough: "Anna Smith will join" is not about Will Smith.
+      const asWritten = strict || (words[0] === last && full.some(isAmbiguous));
+      const pattern = asWritten ? exact : (w: string) => wordPattern(ways(w));
+      out.search.push(words.map((w) => wordPattern(ways(w))).join(betweenWide(middle)));
+      const name = words
+        .map((w, i) => (i ? between(words[i - 1], asWritten ? 1 : 0, middle) : "") + pattern(w))
+        .join("");
+      const form = new RegExp(START + name + END, asWritten ? "gu" : "giu");
+      // "In May, Will and Ann left" is not about Will May.
+      (ordinary && words[0] === last ? out.own : out.certain).push(form);
     }
+    // As part of an address: "mark-price", "testname.will".
+    const joined = (a: string, b: string) =>
+      new RegExp(`${START}${exact(a)}(?:[._+-]|%20)${exact(b)}${END}`, "giu");
+    if (strict) out.own.push(joined(first, last));
+    else if (full.some(isAmbiguous)) out.own.push(joined(last, first));
+    out.titled.push(new RegExp(`(?<=${START}${TITLE}\\.?\\s{1,2})${exact(last)}${END}`, "gu"));
   }
 
   // A word that is also in the company's name stands for the company.
-  const company = new Set(wordsOf(p.company_name).map((w) => w.toLowerCase()));
+  const bare = (w: string) =>
+    w
+      .normalize("NFD")
+      .replace(/[^\p{L}\p{N}]|ʼ/gu, "")
+      .toLowerCase();
+  const company = new Set(wordsOf(p.company_name).map(bare));
   const single = new Set([...full, ...wordsOf(p.first_name)]);
   for (const word of single) {
     // "van" and "de" are written small, and initials are everywhere.
     if (letters([word]) < 2 || word[0] !== word[0].toUpperCase()) continue;
-    if (company.has(word.toLowerCase())) continue;
-    const form = new RegExp(`${START}(?:${ways(word).map(escape).join("|")})${END}`, "gu");
+    if (company.has(bare(word))) continue;
+    const form = new RegExp(START + wordPattern(ways(word)) + END, "gu");
     out.parts.push(form);
     if (isAmbiguous(word)) continue;
     out.clear.push(form);
-    if (word === last) out.surname = form;
+    if (word === last) out.surname.push(form);
   }
   return out;
 }
@@ -171,17 +255,21 @@ export class Group {
   /**
    * One row without these people. `about` are the ids of those the row is known to be about. A row that names somebody
    * with certainty may go on with one of their names alone, but may be about others too. In a row about their `company`
-   * only the last name counts by itself.
+   * only the last name counts by itself, and only after a title or when the row names them as well: "Price engine in
+   * Java" is about the product.
    */
   clean<T extends Record<string, Json>>(row: T, about: number[] = [], company = false): T {
     let out: Json = row;
     for (const { person, traces } of this.people) {
       const before = JSON.stringify(out);
-      out = mapTexts(out, (text) => replaceAll(text, traces.certain));
       const known = about.includes(person.id);
-      if (!known && JSON.stringify(out) === before) continue;
-      const surname = traces.surname ? [traces.surname] : [];
-      const parts = company ? surname : known ? traces.parts : traces.clear;
+      const whole = known ? [...traces.certain, ...traces.own] : traces.certain;
+      out = mapTexts(out, (text) => replaceAll(text, whole));
+      const named = JSON.stringify(out) !== before;
+      if (!known && !named) continue;
+      const inCompany = named ? [...traces.titled, ...traces.surname] : traces.titled;
+      const elsewhere = [...traces.clear, ...traces.titled];
+      const parts = company ? inCompany : known ? traces.parts : elsewhere;
       out = mapTexts(out, (text) => replaceAll(text, parts));
     }
     return out as T;
@@ -201,6 +289,10 @@ interface Table {
   company?: true;
   /** Changes a row that is about somebody before the names are looked for. */
   first?: (row: Record<string, Json>) => Record<string, Json>;
+  /** SQL: which rows `t` are searched, when not all of them. */
+  where?: string;
+  /** SQL run on the rows that were changed, whose ids are $1. $2 is the mark that stands for a name now. */
+  then?: string;
 }
 
 const CONTACT_OF_EVENT = `case t.ref_type
@@ -265,7 +357,27 @@ const TABLES: Table[] = [
       "array(select k.id from growth.contacts k where k.company_id = t.company_id and k.id = any($3))",
     company: true,
   },
-  { name: "lessons", text: ["lesson", "evidence", "retire_proposed"], json: [] },
+  {
+    name: "lessons",
+    text: ["lesson", "evidence", "retire_proposed"],
+    json: [],
+    // A rule with a hole in it may say something else now. A person decides whether it still holds.
+    then: `update growth.lessons set status = 'proposed', retire_proposed = null, updated_at = now()
+      where id = any($1) and status = 'active' and strpos(lesson, $2) > 0`,
+  },
+  // Every version is kept, and the one in force is part of each prompt of its agent. It stays in force: without one
+  // the agent would work by none.
+  { name: "playbooks", text: ["body", "change_note"], json: [] },
+  {
+    name: "content",
+    text: ["title", "summary", "reject_reason"],
+    json: ["body", "original_body", "guard"],
+    // What is online is changed by a person, who sees the sentence around the name.
+    where: "t.status <> 'published'",
+    then: `update growth.content set status = 'pending_approval', updated_at = now(),
+        reject_reason = 'It named a person whose details were erased. Rewrite the sentence with ' || $2 || ' in it'
+      where id = any($1) and status = 'approved' and strpos(concat_ws(' ', title, summary, body::text), $2) > 0`,
+  },
   { name: "experiments", text: ["name", "hypothesis", "result", "proposed_result"], json: [] },
   { name: "jobs", text: ["last_error"], json: [] },
   // The address or domain on the list stays; only what somebody noted beside it is searched.
@@ -273,14 +385,16 @@ const TABLES: Table[] = [
 ];
 
 async function cleanTable(db: PoolClient, group: Group, table: Table) {
-  const { name, text, json, about, company, first } = table;
+  const { name, text, json, about, company, first, where, then } = table;
   const columns = [...text, ...json];
   const concerned = about ?? "'{}'::int[]";
   const all = `concat_ws(' ', ${columns.map((c) => `t.${c}::text`).join(", ")})`;
+  const changed: number[] = [];
   for (let after = 0; ;) {
     const { rows } = await db.query<{ id: number; about: (number | null)[] }>(
       `select t.id, ${concerned} as about, ${columns.map((c) => `t.${c}`).join(", ")} from growth.${name} t
        where t.id > $1 and (($2::text is not null and ${all} ~* $2) or ${concerned} && $3::int[])
+         and ${where ?? "true"}
        order by t.id limit ${PORTION}`,
       [after, group.search, group.ids],
     );
@@ -297,10 +411,12 @@ async function cleanTable(db: PoolClient, group: Group, table: Table) {
           .join(", ")} where id = $1`,
         [id, ...columns.map((c) => (json.includes(c) ? jsonParam(clean[c]) : clean[c]))],
       );
+      changed.push(id);
     }
-    if (rows.length < PORTION) return;
+    if (rows.length < PORTION) break;
     after = rows[rows.length - 1].id;
   }
+  if (then && changed.length) await db.query(then, [changed, ERASED]);
 }
 
 const jsonParam = (value: Json) =>
@@ -399,6 +515,28 @@ async function cleanTraces(db: PoolClient, group: Group) {
 
 const UNSENT = `('draft', 'blocked', 'pending_approval', 'approved')`;
 
+/** SQL: what matches an address in a text. One of which only the provider is shown ("***@") says nothing. */
+export const ADDRESS = `[^[:space:]<>"*]+@[^[:space:]<>"]+`;
+
+/**
+ * SQL: what an update of growth.emails sets to empty a message. Nothing that waits may still go out, and no text is
+ * kept, whether it was sent, received or never left.
+ */
+export const EMPTY_EMAIL = `
+  reject_reason = case when status in ${UNSENT} then 'The details of this person were erased' else reject_reason end,
+  status = case when status in ${UNSENT} then 'cancelled' else status end,
+  -- A mail server's refusal quotes the address.
+  error = regexp_replace(error, '${ADDRESS}', '${ERASED}', 'g'),
+  -- Nothing is left to look at or to send again.
+  settled_at = case when status = 'failed' then coalesce(settled_at, now()) else settled_at end,
+  -- Nobody is to be asked to read an answer that is not there any more.
+  classification = case when kind = 'inbound' then coalesce(classification, 'other') else classification end,
+  subject = '', original_subject = null, body_text = '', original_body = null, approved_body = null, guard = null,
+  to_addr = case when direction = 'out' then null else to_addr end,
+  from_addr = case when direction = 'in' then null else from_addr end,
+  -- The coach reads what changed lately: a draft that was turned down long ago is not a new objection.
+  updated_at = case when status in ${UNSENT} then now() else updated_at end`;
+
 /**
  * Erases these people. The caller holds the locks on their contacts and emails and has made sure that no email to one
  * of them is on its way. All of it happens in the caller's transaction, because the names that are searched for are
@@ -421,25 +559,19 @@ export async function erasePeople(db: PoolClient, people: Person[], now: Date): 
     ids,
   );
 
-  // Nothing that waits may still go out, and no text is kept, whether it was sent, received or never left.
-  await db.query(
-    `update growth.emails set
-       reject_reason = case when status in ${UNSENT} then 'The details of this person were erased' else reject_reason end,
-       status = case when status in ${UNSENT} then 'cancelled' else status end,
-       -- A mail server's refusal quotes the address.
-       error = regexp_replace(error, '[^[:space:]<>"]+@[^[:space:]<>"]+', '${ERASED}', 'g'),
-       -- Nothing is left to look at or to send again.
-       settled_at = case when status = 'failed' then coalesce(settled_at, now()) else settled_at end,
-       -- Nobody is to be asked to read an answer that is not there any more.
-       classification = case when kind = 'inbound' then coalesce(classification, 'other') else classification end,
-       subject = '', original_subject = null, body_text = '', original_body = null, approved_body = null, guard = null,
-       to_addr = case when direction = 'out' then null else to_addr end,
-       from_addr = case when direction = 'in' then null else from_addr end,
-       updated_at = now()
+  const { rows: emptied } = await db.query<{ id: number }>(
+    `update growth.emails set ${EMPTY_EMAIL}
      where contact_id = any($1)
        -- Their answer could not be tied to them, for example because they wrote from another conversation.
-       or (contact_id is null and direction = 'in' and lower(btrim(from_addr)) = any($2))`,
+       or (contact_id is null and direction = 'in' and lower(btrim(from_addr)) = any($2))
+     returning id`,
     [group.ids, people.flatMap((p) => (p.email ? [p.email.trim().toLowerCase()] : []))],
+  );
+  // Where they asked for answers can be an address that is on record nowhere else.
+  await db.query(
+    `update growth.events set data = data - 'reply_to'
+     where type = 'email.reply' and ref_type = 'email' and ref_id = any($1) and data ? 'reply_to'`,
+    [emptied.map((e) => e.id)],
   );
   // A task about somebody who is no longer known cannot be done.
   await db.query(

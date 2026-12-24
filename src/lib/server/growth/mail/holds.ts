@@ -22,6 +22,8 @@ export async function pausedWork(settings: Settings) {
       stopped.set(s.key, CAMPAIGN_PAUSED);
   }
   return {
+    /** Nothing is paused, so there is no need to look at a single email. */
+    none: !ids.size && !stopped.size,
     company: (c: Pick<Company, "segment">): string | null =>
       (c.segment !== null && stopped.get(c.segment)) || null,
     campaign: (id: number | null | undefined): string | null =>
@@ -36,7 +38,7 @@ export async function planHold(
   { email, company }: { email: Email; company: Company },
   paused: Paused,
 ): Promise<string | null> {
-  if (email.kind === "reply") return null;
+  if (paused.none || email.kind === "reply") return null;
   const why = paused.company(company) ?? paused.campaign(email.campaign_id);
   if (why || !email.step || email.contact_id === null) return why;
   return paused.campaign((await firstLeft(email.contact_id))?.campaign_id);

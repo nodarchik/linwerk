@@ -30,6 +30,8 @@ export interface SendError extends Error {
   responseCode?: number;
   /** The content was handed over and no answer to it came: the message may have been delivered. */
   mayHaveLeft?: boolean;
+  /** The mailbox had signed in by then, so the next sign-in that works does not show that the trouble is over. */
+  signedIn?: boolean;
 }
 
 /** To connect, sign in and name the recipient. Nothing has been handed over by then, so giving up costs nothing. */
@@ -132,6 +134,7 @@ export async function sendSmtp(
     },
   });
   let slow: NodeJS.Timeout | undefined;
+  let signedIn = false;
 
   try {
     const info = await new Promise<SMTPConnection.SentMessageInfo>((resolve, reject) => {
@@ -144,6 +147,7 @@ export async function sendSmtp(
         if (failed) return reject(failed);
         connection.login({ user: box.user, pass: box.pass }, (refused) => {
           if (refused) return reject(refused);
+          signedIn = true;
           connection.send(envelope, message, (err, sent) => (err ? reject(err) : resolve(sent)));
         });
       });
@@ -153,7 +157,36 @@ export async function sendSmtp(
     const error = err as SendError;
     // An answer of 4xx or 5xx is a refusal, and the server keeps nothing of the message. Anything else is silence.
     if (offered && !((error.responseCode ?? 0) >= 400)) error.mayHaveLeft = true;
+    if (signedIn) error.signedIn = true;
     throw error;
+  } finally {
+    clearTimeout(slow);
+    connection.close();
+  }
+}
+
+/**
+ * Whether a mailbox can sign in: connects, signs in and takes its leave without naming a recipient. Throws what
+ * sendSmtp would. The sender asks this of a mailbox that failed, because the next email may be days away.
+ */
+export async function verifySmtp(box: Mailbox, limitMs = 30_000): Promise<void> {
+  const connection = new SMTPConnection(smtpOptions(box, limitMs));
+  let slow: NodeJS.Timeout | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      slow = setTimeout(() => {
+        const late: SendError = new Error("The mail server did not answer in time");
+        reject(Object.assign(late, { code: "ETIMEDOUT", command: "CONN" }));
+      }, limitMs);
+      connection.on("error", reject);
+      connection.connect((failed) => {
+        if (failed) return reject(failed);
+        connection.login({ user: box.user, pass: box.pass }, (refused) =>
+          refused ? reject(refused) : resolve(),
+        );
+      });
+    });
+    connection.quit();
   } finally {
     clearTimeout(slow);
     connection.close();

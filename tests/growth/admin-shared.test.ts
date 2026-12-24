@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { linkTarget } from "@/lib/admin/link-target";
 import { refusalWatch } from "@/lib/admin/refusal";
@@ -117,5 +119,29 @@ test("a credential in an older record or in an error does not reach the page", a
     );
   } finally {
     delete process.env.TEST_VENDOR_PASS;
+  }
+});
+
+test("an editor holds the version its text is based on until its own answer brings another", () => {
+  const run = spawnSync(
+    process.execPath,
+    ["--import", "tsx", "tests/growth/held-version-probe.ts"],
+    { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "" }, timeout: 60_000 },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout), [
+    "4",
+    "4", // the page was read again; the text was not
+    "5", // after the refusal, saving again replaces what is newer
+    "6", // its own save
+    "6", // refused for its words, which moves no version
+    "6", // what a colleague activated meanwhile, read on coming back to the tab, is not this form's answer
+  ]);
+  for (const [file, field] of [
+    ["learning/playbooks.tsx", 'name="base"'],
+    ["content/editor.tsx", 'name="version"'],
+  ]) {
+    const source = readFileSync(`src/components/admin/${file}`, "utf8");
+    assert.ok(source.includes(`<VersionField ${field}`), `${file} holds its version with its text`);
   }
 });

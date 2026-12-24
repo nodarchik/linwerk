@@ -4,7 +4,13 @@ import { after, before, beforeEach, test } from "node:test";
 import { q } from "@/lib/server/growth/db";
 import { neverLeft, reopenFailed } from "@/lib/server/growth/admin/emails";
 import { sendDue } from "@/lib/server/growth/mail/sender";
-import { MAX_SEND_MS, sendSmtp, smtpOptions, type SendError } from "@/lib/server/growth/mail/smtp";
+import {
+  MAX_SEND_MS,
+  sendSmtp,
+  smtpOptions,
+  verifySmtp,
+  type SendError,
+} from "@/lib/server/growth/mail/smtp";
 import * as emails from "@/lib/server/growth/store/emails";
 import { listEvents } from "@/lib/server/growth/store/runs";
 import {
@@ -92,6 +98,38 @@ test("the connection is encrypted and the server's certificate is checked, whate
   for (const o of [at(465), at(587), at(1, "127.0.0.1")])
     assert.equal(o.tls.rejectUnauthorized, true);
   assert.equal(at(2525, "127.0.0.1").requireTLS, false, "nothing leaves this machine");
+});
+
+test("a mailbox is tried by signing in and leaving again, without an email", async () => {
+  const s = await server();
+  await verifySmtp(box("a", s.port));
+  await new Promise((done) => setTimeout(done, 50));
+  assert.deepEqual(
+    s.said.map((line) => line.split(" ")[0]),
+    ["EHLO", "AUTH", "QUIT"],
+  );
+  await s.close();
+  await assert.rejects(verifySmtp(box("a", s.port)), { command: "CONN" }); // nobody is there any more
+
+  const refusing = await server({ hangUpAt: "AUTH" });
+  await assert.rejects(verifySmtp(box("a", refusing.port)));
+  await refusing.close();
+  const silent = createServer(() => {});
+  await new Promise<void>((done) => silent.listen(0, "127.0.0.1", done));
+  const { port } = silent.address() as { port: number };
+  await assert.rejects(verifySmtp(box("a", port), 100), { code: "ETIMEDOUT" });
+  silent.close();
+});
+
+test("an error says whether the mailbox had signed in", async () => {
+  for (const [hangUpAt, signedIn] of [
+    ["AUTH", undefined],
+    ["RCPT", true],
+  ] as const) {
+    const s = await server({ hangUpAt });
+    assert.equal((await failure(sendSmtp(box("a", s.port), MAIL))).signedIn, signedIn, hangUpAt);
+    await s.close();
+  }
 });
 
 test("a server that offers no encryption is not sent the password", async () => {

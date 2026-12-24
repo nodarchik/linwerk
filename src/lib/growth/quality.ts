@@ -48,6 +48,9 @@ function valueOfWords(text: string): number | null {
  */
 const OURS = String.raw`(?<=\b(?:we|our|linwerk)\b(?:(?!\b(?:you|your|yours|they|their|its|where|that|which|who|whose|when|if|teams|companies|read|saw|see|seen|noticed|heard|understand|know)\b)[^.!?\n]){0,60})`;
 
+/** The same for a pattern that tells a name by its capitals, and so cannot ignore the case. */
+const OURS_IN_CASE = OURS.replace("we|our|linwerk", "[Ww]e|[Oo]ur|[Ll]inwerk");
+
 const TRADE = String.raw`(?:(?:senior|junior|software|full[- ]stack|back[- ]?end|front[- ]?end|mobile|in[- ]house|vetted|skilled|experienced|happy|enterprise|successful|completed|delivered|qualified|permanent|platform|cloud|data|web|devops|qa|ai|ml|go|java|kotlin|swift|python|react|node(?:\.js)?|typescript)\s+){0,3}`;
 const COUNTED = "(?:engineers|specialists|developers|experts|clients|customers|projects|countries)";
 const BADGE = String.raw`(?:ISO|SOC|HIPAA|GDPR|PCI(?:[\s-]?DSS)?)`;
@@ -55,6 +58,13 @@ const VENDOR = "(?:AWS|Amazon|Google Cloud|Google|GCP|Microsoft|Azure|Shopify)";
 const YEARS = String.raw`(?:\d{1,2}\s?\+?|${IN_WORDS})[\s-]?years?['’]?`;
 /** One or more words that start with a capital: a company's name, or a product's. */
 const NAME = String.raw`(?<name>[A-Z][\w&’'-]*(?:\.\w+)*(?:\s+[A-Z][\w&’'-]*(?:\.\w+)*)*)`;
+
+/** From ten upwards: "two engineers from us" is the size of an offer, "forty of our engineers" is a head count. */
+const MANY_IN_WORDS = String.raw`\b(?!(?:${ONES.slice(0, 9).join("|")})\b(?!\s+(?:hundred|dozen|thousand|million|billion)\b))${IN_WORDS.slice(2)}`;
+/** Behind "we can give you": the "you" there does not make the number theirs. */
+const GIVEN_TO_YOU = String.raw`(?<=\b(?:we|linwerk)\b[^.!?\n,;:]{0,40}\b(?:give|get|offer|send|bring|lend|find|provide|supply|assign|place|promise|show)s?\s+(?:you|your\s+(?:[\w-]+\s+){0,2}(?:team|company|project|side))\s+(?:(?:with|access to|up to|over|more than|at least|about|around|another|as many as)\s+){0,2})`;
+/** Companies named as examples: "companies like Example", "the likes of Example". "Teams like yours" has no name. */
+const SUCH_AS = String.raw`\b(?:(?:[Cc]ompanies|[Cc]lients|[Cc]ustomers|[Tt]eams|[Bb]rands|[Bb]usinesses|[Ff]irms|[Oo]rgani[sz]ations|[Ee]nterprises|[Ss]tartups|[Ss]tart-ups|[Ss]cale-ups|[Ss]caleups|[Aa]gencies|[Bb]anks|[Rr]etailers|[Nn]ames),?\s+(?:like|such as)|[Tt]he likes of)\s+${NAME}`;
 
 interface ClaimPattern {
   re: RegExp;
@@ -135,6 +145,17 @@ const CLAIMS: ClaimPattern[] = [
     { flags: "g" },
   ),
   claim(
+    // What we do stands in front of it. "We read how companies like Example do it" names no client of ours.
+    String.raw`(?<=${OURS_IN_CASE}\b(?:work(?:s|ed|ing)?|help(?:s|ed|ing)?|serv(?:e|es|ed|ing)|support(?:s|ed|ing)?|bui(?:ld|lds|lt|lding)|rebuilt|deliver(?:s|ed|ing)?|ship(?:s|ped|ping)?|partner(?:s|ed|ing)?|place(?:s|d)?|provide(?:s|d)?|advis(?:e|es|ed|ing)|join(?:s|ed)?|migrated|trusted|clients|customers|have|has|had|count)\b(?:(?!\b(?:when|while|whether|if|than|where|because|since|unless|how|the way|seen|read|noticed)\b)[^.!?\n]){0,50})${SUCH_AS}`,
+    "a client name",
+    { flags: "g" },
+  ),
+  claim(
+    String.raw`${SUCH_AS}(?=[^.!?\n]{0,40}\b(?:trust|use|choose|chose|hire|hired|rely on|work with|worked with|come to|came to|turn to|turned to)\s+(?:us|our|Linwerk)\b)`,
+    "a client name",
+    { flags: "g" },
+  ),
+  claim(
     String.raw`(?<=\b(?:[Ww]e|[Oo]ur|Linwerk)\b(?:(?!\byour?\b)[^.!?\n]){0,40})\b(?:offices?|branch|branches|subsidiary|subsidiaries|entity|headquartered|based)\s+in\s+${NAME}`,
     "a location",
     { flags: "g" },
@@ -145,6 +166,23 @@ const CLAIMS: ClaimPattern[] = [
   claim(String.raw`\b\d[\d,.]*(?:${MAGNITUDE})?\s?\+?\s?${TRADE}${COUNTED}\b`, "a company figure"),
   // In words a small number is ordinary advice ("a team of two engineers"), so it counts only when it is about us.
   claim(String.raw`${OURS}${IN_WORDS}\s+${TRADE}${COUNTED}\b`, "a company figure", { ours: true }),
+  claim(
+    String.raw`${GIVEN_TO_YOU}${IN_WORDS}\s+${TRADE}(?:${COUNTED}|people|staff)\b`,
+    "a company figure",
+    { ours: true },
+  ),
+  claim(
+    String.raw`${MANY_IN_WORDS}\s+of\s+our\s+${TRADE}(?:${COUNTED}|people)\b`,
+    "a company figure",
+    {
+      ours: true,
+    },
+  ),
+  claim(
+    String.raw`(?<!\byour\s+)${MANY_IN_WORDS}\s+${TRADE}(?:${COUNTED}|companies|people|teams)\b(?=(?:(?!\b(?:your?|they|their)\b)[^.!?\n]){0,30}\b(?:(?:at|with|for|behind|trust|chose|choose)\s+(?:us|linwerk)|on\s+our\s+(?:team|bench|side))\b|\s+from\s+(?:us|linwerk)\b)`,
+    "a company figure",
+    { ours: true },
+  ),
   claim(
     String.raw`${OURS}(?:\b\d[\d,.]*\s?\+?|${IN_WORDS})\s+(?:people|staff|employees|colleagues|offices)\b`,
     "a company figure",
@@ -178,6 +216,11 @@ const CLAIMS: ClaimPattern[] = [
   ),
   claim(
     String.raw`${OURS}(?:in business|on the market|around|working|building|doing (?:this|it)|(?:built|shipped|delivered)\s+(?:[\w-]+\s+){0,2})\s*for\s+(?:over |more than |nearly |almost |about )?(?:${YEARS}|(?:a|two|three)\s+decades?)`,
+    "a figure for years in business",
+    { ours: true },
+  ),
+  claim(
+    String.raw`${OURS}(?:\b\d{1,2}\s?\+?|${IN_WORDS})[\s-]?years?['’]?\s+(?:behind\s+(?:us|it)|of\s+(?:building|shipping|delivering|developing|writing|making|running|practice|history))\b`,
     "a figure for years in business",
     { ours: true },
   ),
@@ -354,14 +397,16 @@ export const wordCount = (s: string) => s.trim().split(/\s+/).filter(Boolean).le
 const unfilled = (s: string) => PLACEHOLDER.test(s) || MARKERS.test(s);
 
 /** The phrase as whole words: "50 engineers" on the approved list does not approve "0 engineers" or the reverse. */
-const hasPhrase = (text: string, phrase: string) =>
+const phraseRe = (phrase: string) =>
   new RegExp(
     `(?<![\\p{L}\\p{N}]|\\p{N}[.,])${escapeRe(phrase)}(?![\\p{L}\\p{N}]|[.,]\\p{N})`,
-    "u",
-  ).test(text);
+    "gu",
+  );
+const hasPhrase = (text: string, phrase: string) => phraseRe(phrase).test(text);
 
-const approvedText = (facts: FactSheet) =>
-  norm(facts.approvedClaims.join(" \n ") + " \n " + facts.offers.map((o) => o.pitch).join(" \n "));
+const approvedStatements = (facts: FactSheet) =>
+  [...facts.approvedClaims, ...facts.offers.map((o) => o.pitch)].map(norm);
+const approvedText = (facts: FactSheet) => approvedStatements(facts).join(" \n ");
 
 const CURRENCIES: [RegExp, string][] = [
   [/^(?:[a-z]{0,3}\$|usd|dollars?)$/i, "$"],
@@ -473,17 +518,89 @@ interface Claim {
   ours: boolean;
 }
 
+/** The kinds of claim that an honest answer may have to deny by name: a certificate, a partnership, an office. */
+const DENIABLE = new Set(["a certification", "a compliance claim", "a partnership", "a location"]);
+
+/**
+ * The only words that may stand between a "not" and what it denies: having, being and working, articles, and the names
+ * of other badges. Any other word may turn the sentence round ("no doubt we are", "not only", "never lost"), so that
+ * the claim is stated after all.
+ */
+const BETWEEN =
+  `have has had hold holds held be been being is are am carry carries maintain keep claim claims own get got
+  obtained achieved completed passed undergone work act as a an any the such either or yet currently now presently
+  formally officially actually ourselves at present moment to for under by against with of from in current valid formal
+  official external independent local physical separate registered permanent legal certified certification certifications
+  certificate certificates accredited accreditation audited audit audits report reports compliant compliance comply
+  partner partners partnership member entity company office offices branch branches subsidiary based
+  iso iec soc cyber essentials type ii gdpr hipaa pci dss aws amazon google cloud gcp microsoft azure shopify
+  \\d[\\d-]*`
+    .split(/\s+/)
+    .join("|");
+const DENIED = new RegExp(
+  `(?:(?<!\\bwhy )\\b(?:not|never|no|neither|nor|cannot)|n['’]t|(?<!\\b(?:not|never|no|nobody|nothing|none|neither|nor|cannot|rarely|seldom|hardly)\\b[^,.;:!?\\n]*|n['’]t\\b[^,.;:!?\\n]*)\\bwithout)(?: (?:${BETWEEN})){0,5} ?$`,
+  "i",
+);
+
+/**
+ * Whether what stands at `at` is denied directly before it, in the same clause: "we are not ISO 27001 certified", "we
+ * have no office in Dublin". Used both ways: a denial is no claim, and a denial on the fact sheet approves none. A
+ * line ends the clause: "Lock-in: no" says nothing about the certificate in the next line of a list.
+ */
+const isDenied = (text: string, at: number) =>
+  DENIED.test(
+    text
+      .slice(Math.max(0, at - 120), at)
+      .split("\n")
+      .at(-1)!
+      .replace(/\s+/g, " "),
+  );
+
+/** Whether one of the approved statements says this, and does not deny it. */
+const isStated = (statements: string[], phrase: string) =>
+  statements.some((s) => [...s.matchAll(phraseRe(phrase))].some((m) => !isDenied(s, m.index)));
+
+const NAMED_AS_EXAMPLE = /^(?:the likes of|[\w-]+,? (?:like|such as)) /;
+/** A second name behind the first one: "companies like Example and Sample". */
+const AND_ANOTHER = /^(?:,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)(?!(?:I|We|Our)\b)[A-Z]/;
+
+/** Whether a company named as an example is the recipient itself, who may read "we help companies like Example". */
+function isRecipient(name: string, recipient: string): boolean {
+  const [said, theirs] = [name, recipient].map(
+    (n) =>
+      `${norm(n)
+        .trim()
+        .replace(/['’]s$/, "")} `,
+  );
+  return theirs !== " " && (theirs.startsWith(said) || said.startsWith(theirs));
+}
+
 /** Every claim in the text that the approved list does not carry, with its kind. */
-function findClaims(text: string, facts: FactSheet, context = ""): Map<string, Claim> {
-  const approved = approvedText(facts);
+function findClaims(
+  text: string,
+  facts: FactSheet,
+  context = "",
+  recipient = "",
+): Map<string, Claim> {
+  const statements = approvedStatements(facts);
   const figures = figuresIn(context);
   const found = new Map<string, Claim>();
   for (const { re, what, ours = false } of CLAIMS) {
     for (const m of text.matchAll(re)) {
       const hit = norm(m[0]).trim();
-      if (hasPhrase(approved, hit)) continue;
+      const denied = isDenied(text, m.index);
+      if (denied && DENIABLE.has(what)) continue;
+      // A denial on the fact sheet approves the denial and never its opposite.
+      if (denied ? statements.some((s) => hasPhrase(s, hit)) : isStated(statements, hit)) continue;
       if (what === "a company figure" && isProposal(text, m.index, hit)) continue;
       if (m.groups?.name && harmlessName(m.groups.name, what, facts)) continue;
+      if (
+        m.groups?.name &&
+        NAMED_AS_EXAMPLE.test(hit) &&
+        isRecipient(m.groups.name, recipient) &&
+        !AND_ANOTHER.test(text.slice(m.index + m[0].length))
+      )
+        continue;
       if (isTheirs(hit, what, figures) && !saidOfUs(text, m.index)) continue;
       found.set(hit, { what, ours: ours || (found.get(hit)?.ours ?? false) });
     }
@@ -501,6 +618,9 @@ const claimMessages = (found: Map<string, Claim>) =>
 export const isEchoable = (block: string): boolean =>
   / is a (?:company figure|percentage) that /.test(block);
 
+/** Whether a block of checkEmailCopy is about the name in the greeting. It reads the wording in lintEmail. */
+export const isGreeting = (block: string): boolean => /^Greets "/.test(block);
+
 function forbiddenProblems(text: string, facts: FactSheet): string[] {
   const approved = approvedText(facts);
   return facts.forbiddenTerms.flatMap((term) => {
@@ -517,10 +637,19 @@ function forbiddenProblems(text: string, facts: FactSheet): string[] {
 
 /**
  * Statements about Linwerk that are not on the approved list. `context` is what is known about the other party
- * (their funding, their open roles): a figure that comes from there is theirs, not a claim of ours.
+ * (their funding, their open roles): a figure that comes from there is theirs, not a claim of ours. `recipient` is the
+ * name of the company the text goes to, which is no client name in "we help companies like Example".
  */
-export function claimProblems(text: string, facts: FactSheet, context = ""): string[] {
-  return [...claimMessages(findClaims(text, facts, context)), ...forbiddenProblems(text, facts)];
+export function claimProblems(
+  text: string,
+  facts: FactSheet,
+  context = "",
+  recipient = "",
+): string[] {
+  return [
+    ...claimMessages(findClaims(text, facts, context, recipient)),
+    ...forbiddenProblems(text, facts),
+  ];
 }
 
 const PER = String.raw`(?:\s+(?:per|an?|each|every)\s+(?:[\w-]+\s+){0,2}?(?:(?:per|an?|each|every)\s+)?|\s?/\s?(?:[a-z]+\s?/\s?)?)`;
@@ -537,16 +666,58 @@ const PRICE_IN_WORDS = new RegExp(
 const COSTS =
   /\b(?:charg(?:e|es|ed|ing)|rates?|costs?|pric(?:e|es|ed|ing)|fees?|quot(?:e|es|ed)|bill(?:s|ed)?)\b/i;
 
+const MONEY_IN =
+  "(?:round|series [a-h]|seed|funding|investment|grant|revenue|turnover|valuation|acquisition)";
+const GOT_MONEY = "(?:rais(?:e|ed|es|ing)|secured|closed|invested|received)";
+/** The reader's own money, told by the words right at the amount: "raised $20 million", "a round of", "the $20 million you raised". */
+const RAISED_BEFORE = new RegExp(
+  `\\b(?:${GOT_MONEY}|${MONEY_IN}\\s+(?:of|worth))(?:\\s+(?:an?|the|your|another|further|about|around|over|more than|nearly|almost|roughly|some))*\\s*$`,
+  "i",
+);
+const RAISED_AFTER = new RegExp(
+  `^(?:(?:\\s+(?:in|of))?(?:\\s+(?:new|fresh|recent|growth|seed))?\\s+${MONEY_IN}|\\s+(?:that\\s+)?(?:you|your\\s+(?:team|company))\\s+(?:(?:have|just|recently)\\s+)*${GOT_MONEY})\\b`,
+  "i",
+);
+/** In front of the amount or behind it: what makes it a price for the reader all the same ("a fee of", "is the rate"). */
+const PRICED_BEFORE = new RegExp(`${COSTS.source}(?:\\s+[\\w'’-]+){0,3}\\s*[:(]?\\s*$`, "i");
+const PRICED_AFTER =
+  /^\s*(?:(?:is|was|are|would|will|as|per|each)\b[^.!?\n]*|(?:in|of)\s+(?:fees|costs|charges)\b)/i;
+
+/** Whether an amount from their record, in a sentence that also has a word like "pricing", is still said of them. */
+function isTheirMoney(sentence: string, at: number, hit: string): boolean {
+  const after = sentence.slice(at + hit.length);
+  return (
+    // Nobody raised an amount by the hour.
+    !/\/|\b(?:hour|hr|day|month)s?\b/i.test(hit) &&
+    /\byour?\b/i.test(sentence) &&
+    (RAISED_BEFORE.test(sentence.slice(0, at)) || RAISED_AFTER.test(after)) &&
+    !/\b(?:we|us|our|ours|linwerk)\b/i.test(sentence) &&
+    !/\byour\s+(?:[\w-]+\s+)?(?:rate|price|fee|cost|quote|bill|charge)s?\b/i.test(sentence) &&
+    !PRICED_BEFORE.test(sentence.slice(0, at)) &&
+    !COSTS.test(PRICED_AFTER.exec(after)?.[0] ?? "")
+  );
+}
+
 /**
  * Prices and rates: an amount in a currency, or a number per hour, day or month. A price is a commitment only a
  * person makes, so each one has to stand on the fact sheet in the same words. An amount from the research record (a
- * funding round) is the other party's own and may be quoted back, except in a sentence about costs.
+ * funding round) is the other party's own and may be quoted back. In a sentence about costs it reads as a price of
+ * ours, unless the sentence is plainly about them and their money.
  */
 export function priceProblems(text: string, facts: FactSheet, context = ""): string[] {
   const approved = approvedText(facts);
   const record = norm(context);
   const theirs = figuresIn(context).filter((f) => f.kind === "money");
-  const found = new Set<string>();
+  /** Each refused amount, with the word that makes a figure of theirs read as a price. */
+  const found = new Map<string, string>();
+  const judge = (sentence: string, at: number, hit: string, onRecord: boolean) => {
+    const word = COSTS.exec(sentence)?.[0];
+    if (onRecord && (!word || isTheirMoney(sentence, at, hit))) return;
+    found.set(
+      hit,
+      onRecord && word ? `; it reads as our price because of the word "${word.toLowerCase()}"` : "",
+    );
+  };
   for (const sentence of text.split(/\n+|(?<=[.!?])\s+/)) {
     for (const m of sentence.matchAll(PRICE)) {
       const g = m.groups ?? {};
@@ -554,25 +725,24 @@ export function priceProblems(text: string, facts: FactSheet, context = ""): str
       if (figure && figure.kind !== "money" && (figure.kind === "percent" || !g.rate)) continue;
       const hit = norm(m[0]).trim();
       if (hasPhrase(approved, hit)) continue;
-      const quoted =
-        !COSTS.test(sentence) &&
-        (g.rate || !figure
+      const onRecord =
+        g.rate || !figure
           ? hasPhrase(record, hit)
-          : theirs.some((f) => f.value === figure.value && f.currency === figure.currency));
-      if (!quoted) found.add(hit);
+          : theirs.some((f) => f.value === figure.value && f.currency === figure.currency);
+      judge(sentence, m.index, hit, onRecord);
     }
     for (const m of sentence.matchAll(PRICE_IN_WORDS)) {
       const hit = norm(m[0]).trim();
+      if (hasPhrase(approved, hit)) continue;
       const figure = figureInWords(m.groups ?? {});
-      const quoted =
-        !COSTS.test(sentence) &&
+      const onRecord =
         !m.groups?.rate &&
         theirs.some((f) => f.value === figure?.value && f.currency === figure.currency);
-      if (!hasPhrase(approved, hit) && !quoted) found.add(hit);
+      judge(sentence, m.index, hit, onRecord);
     }
   }
   return [...found].map(
-    (hit) => `"${hit}" is a price or an amount that is not on the approved fact sheet`,
+    ([hit, why]) => `"${hit}" is a price or an amount that is not on the approved fact sheet${why}`,
   );
 }
 
@@ -725,7 +895,10 @@ export function lintEmail(
       ? body.slice(greeting[0].length - greeting[1].length + d.firstName!.length)
       : body;
   const all = `${subject}\n${claimed}`;
-  blocks.push(...claimProblems(all, facts, d.context), ...priceProblems(all, facts, d.context));
+  blocks.push(
+    ...claimProblems(all, facts, d.context, d.companyName),
+    ...priceProblems(all, facts, d.context),
+  );
   return { blocks, warnings };
 }
 

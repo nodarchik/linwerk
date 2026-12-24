@@ -25,6 +25,11 @@ export interface ReportSettled {
 
 /** How long after its hour the chief may take, queue and second try included. */
 const PATIENCE_MS = 60 * 60_000;
+/**
+ * How long after its hour a report is still made up for or emailed: past midnight when the hour is a late one, and long
+ * enough for the waits between the tries of an email.
+ */
+const OWED_MS = 16 * 60 * 60_000;
 
 export async function settleReport(o: {
   now?: Date;
@@ -37,15 +42,19 @@ export async function settleReport(o: {
   const now = o.now ?? new Date();
   const tz = settings.timezone;
   const today = dayIn(tz, now);
-  const late = now.getTime() - momentAt(today, settings.report.hour * 60, tz).getTime();
-  if (late < 0) return settled;
+  const hourOn = (day: string) => momentAt(day, settings.report.hour * 60, tz);
+  // The last report hour that has passed, which until today's comes is yesterday's: a report due at 23:00 is still owed
+  // after midnight, and it is still the one on the day before its hour.
+  const due = hourOn(today) <= now ? today : addDays(today, -1);
+  const late = now.getTime() - hourOn(due).getTime();
+  if (late >= OWED_MS) return settled;
   // The chief is at it: what it has stored may still change, and it sends the email itself.
   const writing = await one(
     `select 1 from growth.jobs where agent = 'chief' and kind = 'daily' and status = 'running' limit 1`,
   );
   if (writing) return settled;
 
-  const day = addDays(today, -1);
+  const day = addDays(due, -1);
   const { from, to } = await localPeriod(day, day, tz);
   let reports = await dailyReportsFor(from);
   if (!reports.length) {
@@ -64,7 +73,9 @@ export async function settleReport(o: {
       reports = await dailyReportsFor(from);
       if (!reports.length) {
         const reason = why ?? "The chief of staff did not finish it in time";
-        reports = [await storePlainReport(settings, now, `${reason}.`)];
+        // It reports on the day before the moment it is given.
+        const from = due === today ? now : hourOn(due);
+        reports = [await storePlainReport(settings, from, `${reason}.`)];
         settled.plain = true;
       }
     } finally {

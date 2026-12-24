@@ -64,6 +64,12 @@ const PAGES = [
   ...opened("https://guide.example/trials", "Synthetic contract guide\n\nHow trials are agreed."),
 ];
 
+/** What the second reading of an article answers in a test, and what it was given. */
+const reader = {
+  answer: () => reply(JSON.stringify({ verdict: "pass", issues: [] })),
+  seen: [] as string[],
+};
+
 /** Runs a plan with one scripted turn per entry (the tool calls of that turn) and a closing sentence. */
 const drive = (plan: RunPlan | null, ...turns: [string, unknown][][]) =>
   driveWith(PAGES, plan, ...turns);
@@ -84,7 +90,14 @@ async function driveWith(web: unknown[], plan: RunPlan | null, ...turns: [string
     ...plan,
     deadline: Date.now() + 60_000,
     trigger: "test",
-    client: model.client,
+    client: {
+      // The second reading asks for a fixed form; everything else is the writer's own conversation.
+      async send(req) {
+        if (!req.format) return model.client.send(req);
+        reader.seen.push(`${req.system}\n${req.messages[0].content}`);
+        return reader.answer();
+      },
+    },
   });
   assert.equal(result.status, "ok", result.error);
   const results = turns.flatMap((_, i) => {
@@ -622,6 +635,78 @@ test("a source is a page that was opened in this run, and a quote stands on it",
     ["save_post", post({ text: `${POST}\n\nA survey found 42%.`, sources: [SOURCE] })],
   ]);
   assert.match(posts[0].content, /was not opened/);
+});
+
+test("in auto mode an article is scheduled only when the second reading lets it pass", async () => {
+  const { marketing, store } = await load();
+  const pass = reader.answer;
+  const readings: [string, () => ReturnType<typeof reply>, RegExp][] = [
+    [
+      "revise",
+      () => reply(JSON.stringify({ verdict: "revise", issues: ["It tells of a retailer."] })),
+      /Second reading: It tells of a retailer\./,
+    ],
+    ["no reason", () => reply('{"verdict":"reject","issues":[]}'), /did not let this article pass/],
+    ["not json", () => reply("no form"), /could not run/],
+    [
+      "failed",
+      () => {
+        throw new Error("overloaded");
+      },
+      /could not run/,
+    ],
+  ];
+  try {
+    for (const [i, [name, answer, warning]] of readings.entries()) {
+      const settings = await settingsWith({ ...auto, marketing: { blogPerWeek: 9 } });
+      reader.answer = answer;
+      reader.seen = [];
+      const slug = `trial-number-${"abcd"[i]}`;
+      const { results } = await drive(await marketing.blogRun(settings), [
+        ["save_article", article({ slug })],
+      ]);
+      assert.ok(!results[0].is_error, results[0].content);
+      assert.equal(reader.seen.length, 1, name);
+      assert.match(reader.seen[0], /onto Linwerk's public website without a person reading it/);
+      assert.match(reader.seen[0], /What you may state as fact about Linwerk/);
+      assert.match(reader.seen[0], /A trial tells you more than an interview/);
+      const saved = (await store.listContent({ channel: "blog" })).find((c) => c.slug === slug)!;
+      assert.equal(saved.status, "pending_approval", name);
+      assert.equal(saved.scheduled_at, null, name);
+      assert.equal(saved.guard?.needsReview, true, name);
+      assert.match(saved.guard!.warnings.join("\n"), warning, name);
+    }
+  } finally {
+    reader.answer = pass;
+  }
+  // A person reads it anyway in review mode, so it is not paid for.
+  reader.seen = [];
+  const { saveSettings } = await import("@/lib/server/growth/store/settings");
+  await saveSettings({ agents: { marketing: { autonomy: "review" } } } as unknown as SettingsPatch);
+  await drive(await marketing.blogRun(await settingsWith()), [
+    ["save_article", article({ slug: "trial-in-review" })],
+  ]);
+  assert.equal(reader.seen.length, 0);
+});
+
+test("a client story told as ours is refused, and the reader's own project is not", async () => {
+  const { marketing } = await load();
+  const settings = await settingsWith();
+  const stories = [
+    "Last year we rebuilt a warehouse system for a retailer.",
+    "In our last project the discovery took a week.",
+    "A client in insurance asked us for a second opinion.",
+    "Our clients usually see the first release early.",
+  ];
+  const fine =
+    "Think of the last project your team finished, and of what your customers usually see of it.";
+  const { results } = await drive(await marketing.blogRun(settings), [
+    ...stories.map((line): [string, unknown] => ["save_article", withLine(line)]),
+    ["save_article", withLine(fine)],
+  ]);
+  for (const [i, line] of stories.entries())
+    assert.match(results[i].content, /introduces a client story/, line);
+  assert.match(results[4].content, /"status":"pending_approval"/);
 });
 
 test("when an opened page came without text, a person checks the article even in auto mode", async () => {

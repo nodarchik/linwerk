@@ -410,6 +410,74 @@ test("a missed out-of-office note resumes the sequence, unless they have answere
   assert.notEqual((await state(finished)).contact.status, "in_sequence");
 });
 
+test("an absence note does not restart a sequence that somebody else at the company had ended", async () => {
+  const { crm, db } = await modules();
+  const away = [blocks(classification("out_of_office", { days: 3 }))];
+  /** A colleague at the same company who has had a first email as well. */
+  const colleague = async (s: Scene) => {
+    const address = `second.person@${s.address.split("@")[1]}`;
+    const { contact } = await crm.upsertContact({
+      company_id: s.company,
+      full_name: "Second Person",
+      email: address,
+      email_kind: "named",
+    });
+    await db.q(
+      "update growth.contacts set status = 'in_sequence', sequence_step = 1, next_step_at = now() where id = $1",
+      [contact.id],
+    );
+    return { id: contact.id, address };
+  };
+  const statusOf = async (id: number) => (await crm.getContact(id))!.status;
+
+  // A says no, which ends B's sequence. B's absence note does not bring it back.
+  const a = await scene("No thank you, we are not looking for this.");
+  await db.q("update growth.contacts set status = 'in_sequence' where id = $1", [a.contact]);
+  const b = await colleague(a);
+  await receive(a.contact, a.address, "No thank you, really not.");
+  assert.equal(await statusOf(b.id), "finished");
+  const note = await receive(b.id, b.address, "I am travelling this week, back on Monday.");
+  const { results } = await triage(note, away);
+  assert.match(results[0].content, /somebody else at the company has answered/);
+  assert.equal(await statusOf(b.id), "replied");
+
+  // A company that was stopped, whoever stopped it.
+  const c = await scene("I am travelling this week, back on Monday.");
+  await crm.stopCompanyOutreach(c.company, "Asked by telephone");
+  assert.match((await triage(c.email, away)).results[0].content, /has been stopped/);
+  assert.equal(await statusOf(c.contact), "replied");
+
+  // A colleague's own absence note is no answer: both go on.
+  const d = await scene("I am travelling this week, back on Monday.");
+  const e = await colleague(d);
+  await triage(d.email, away);
+  assert.equal(await statusOf(d.contact), "in_sequence");
+  const second = await receive(e.id, e.address, "On holiday until Monday, reading mail then.");
+  await triage(second, away);
+  assert.equal(await statusOf(e.id), "in_sequence");
+});
+
+test("an answer to somebody who was erased meanwhile is not stored", async () => {
+  const s = await scene("Where are you based?");
+  const { erasePerson } = await import("@/lib/server/growth/retention");
+  const { results } = await triage(
+    s.email,
+    [
+      blocks(classification("question")),
+      blocks(answer(SAFE)),
+      async () => {
+        const erased = await erasePerson(s.contact, { suppress: false });
+        assert.equal(erased.erased, true, "during the second reading");
+        return reply(JSON.stringify({ verdict: "pass", issues: [] }));
+      },
+    ],
+    "auto",
+  );
+  assert.equal(results[1].is_error, true);
+  assert.match(results[1].content, /^The details of this person were erased.*Do not try again/);
+  assert.equal((await state(s)).drafts.length, 0);
+});
+
 test("a missed bounce retires the address and marks the email that bounced", async () => {
   const s = await scene("Your message could not be delivered: no such mailbox.");
   await triage(s.email, [blocks(classification("bounce"))]);
@@ -511,13 +579,20 @@ test("an answer goes to the address they wrote from, greets whoever signed, and 
   );
   assert.match(now.handoffs[0].brief, /They wrote from anna\.example@prospect-direct\.example/);
 
-  // The check before approval and before sending lets the same greeting pass, and only that one.
+  // The check before approval and before sending lets the same greeting pass. Another one a person has chosen.
   const { judgeStoredCopy } = await import("@/lib/server/growth/guards");
   const target = { contact: now.contact, company: now.company };
   const inForce = await (await modules()).settings.getSettings();
   assert.deepEqual((await judgeStoredCopy(draft, target, inForce)).blocks, []);
   const wrong = { ...draft, body_text: draft.body_text.replace("Anna", "Berta") };
-  assert.match((await judgeStoredCopy(wrong, target, inForce)).blocks.join(), /Greets "Berta"/);
+  const edited = await judgeStoredCopy(wrong, target, inForce);
+  assert.deepEqual(edited.blocks, []);
+  assert.match(edited.warnings.join(), /Greets "Berta"[\s\S]*Make sure that it is the name/);
+  const claim = { ...wrong, body_text: `${wrong.body_text}\n\nWe are SOC 2 certified.` };
+  assert.match((await judgeStoredCopy(claim, target, inForce)).blocks.join(), /soc 2/);
+  // A first email is still held to the name on record.
+  const first = { ...wrong, kind: "sequence" as const, step: 0, in_reply_to: null };
+  assert.match((await judgeStoredCopy(first, target, inForce)).blocks.join(), /Greets "Berta"/);
 });
 
 test("the name a message is signed with is found where people put it, and nothing else is taken for one", async () => {
@@ -533,6 +608,33 @@ test("the name a message is signed with is found where people put it, and nothin
     ["Noted.\n\nThanks\nThe Example Team", null],
     ["Best way to reach us is email.", null],
     ["Call me.\n\nSent from my iPhone", null],
+    ["Fine.\n\nBest,\nAnna Example | CTO | Northwind", "Anna"],
+    ["Fine.\n\nAnna Example | CTO | Northwind", "Anna"],
+    ["Fine.\n\nBest regards,\nAnna Example, CTO", "Anna"],
+    ["Fine.\n\nBest,\nAnna Example – Northwind GmbH", "Anna"],
+    ["Fine.\n\nBest,\nAnna // Northwind", "Anna"],
+    ["Fine.\n\nKind regards,\nAnna Example (she/her)", "Anna"],
+    ["Fine.\n\nCheers\nAnna, Head of Product", "Anna"],
+    ["Fine.\n\nBest,\n*Anna Example*\nCTO", "Anna"],
+    ["Fine.\n\nBest,\nAnna \u{1F642}", "Anna"],
+    ["Fine.\n\n--\nAnna Example\nCTO | Northwind", "Anna"],
+    ["Fine.\n\nBest,\nAnna\n\n--\nNorthwind GmbH", "Anna"],
+    ["Fine.\n\nBest,\nCiro", "Ciro"],
+    ["Fine.\n\nBest,\nNorthwind Team", null],
+    ["Fine.\n\nRegards,\nCustomer Service", null],
+    ["Fine.\n\nKind regards,\nReception", null],
+    ["Fine.\n\nCheers", null],
+    ["Fine.\n\nRegards,\nCTO", null],
+    ["Thanks!\n\nHowever, we need more.", null],
+    ["Fine.\n\nTuesday, around noon", null],
+    ["Fine.\n\nThanks,\nTuesday, noon works", null],
+    ["Fine.\n\nBest,\nHR, Northwind", null],
+    // They thank us by name, and sign below.
+    ["Thanks Nika, sounds good\n\nAnna Example", "Anna"],
+    ["Thanks Nika,\n\nWhere are you based?\n\nAnna", "Anna"],
+    ["Thank you Nika - very interesting", null],
+    ["Fine.\n\nMany thanks, Anna", "Anna"],
+    ["Fine.\n\nMany thanks, Anna\nCTO", "Anna"],
   ] as const) {
     assert.equal(signedName(text), name, text);
   }

@@ -3,6 +3,7 @@ import { plural } from "@/lib/admin/format";
 import type { View } from "@/lib/admin/view";
 import { claimProblems } from "@/lib/growth/quality";
 import { AGENT_LABELS } from "@/lib/growth/settings";
+import { taughtPrices } from "@/lib/growth/teaching";
 import {
   AGENT_IDS,
   type AgentId,
@@ -43,7 +44,7 @@ const whom = (agent: AgentId | "all") =>
 /** A person's words go into an agent's prompt like the coach's do, so they pass the same check. */
 async function refuseClaims(text: string): Promise<void> {
   const { facts } = await getSettings();
-  const problems = claimProblems(text, facts);
+  const problems = [...claimProblems(text, facts), ...taughtPrices(text, facts)];
   if (problems.length)
     throw new Refusal(
       `Not saved: ${problems.join("; ")}. An agent repeats what it is taught. Change the wording, or add the fact to the approved facts in Settings.`,
@@ -122,10 +123,16 @@ async function moveLesson(
   return row;
 }
 
-async function note(type: string, what: string, lesson: Lesson) {
+async function note(
+  type: string,
+  what: string,
+  lesson: Lesson,
+  data: Record<string, unknown> = {},
+) {
   await logEvent(type, `${what} for ${whom(lesson.agent).toLowerCase()}: ${lesson.lesson}`, {
     refType: "lesson",
     refId: lesson.id,
+    data,
   });
 }
 
@@ -190,6 +197,8 @@ export async function answerRetire(id: number, accept: boolean): Promise<string>
     accept ? "lesson.retired" : "lesson.kept",
     accept ? "Lesson retired" : "Lesson kept",
     lesson,
+    // The answer clears the proposal; the coach is told later what was declined.
+    accept ? {} : { proposal: lesson.retire_proposed },
   );
   return accept ? "Retired. It is out of use from the next run." : "Kept. It stays in force.";
 }
@@ -360,8 +369,12 @@ async function experimentById(id: number): Promise<Experiment> {
   return experiment;
 }
 
-const logExperiment = (type: string, summary: string, e: Experiment) =>
-  logEvent(type, `${summary}: ${e.name}`, { refType: "experiment", refId: e.id });
+const logExperiment = (
+  type: string,
+  summary: string,
+  e: Experiment,
+  data: Record<string, unknown> = {},
+) => logEvent(type, `${summary}: ${e.name}`, { refType: "experiment", refId: e.id, data });
 
 const EXPERIMENT_DECIDED =
   "This has been decided already. The page shows where the experiment stands now.";
@@ -391,6 +404,7 @@ export async function answerConclusion(id: number, accept: boolean): Promise<str
       "experiment.goes_on",
       "Conclusion rejected, the experiment goes on",
       experiment,
+      { proposal: experiment.proposed_result },
     );
     return "Rejected. The experiment goes on";
   }

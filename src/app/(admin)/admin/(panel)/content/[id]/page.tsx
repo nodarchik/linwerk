@@ -11,6 +11,7 @@ import { IdeaButtons } from "@/components/admin/content/idea-list";
 import { CHANNEL_LABELS, VIEW_LABELS, Written } from "@/components/admin/content/labels";
 import { ArticlePreview, PostPreview } from "@/components/admin/content/preview";
 import { ResultsPanel } from "@/components/admin/content/results-panel";
+import { AcceptClaims, ClaimList, howToChange } from "@/components/admin/content/stated-claims";
 import { DefinitionList } from "@/components/admin/definition-list";
 import { PageHeader } from "@/components/admin/page-header";
 import { Panel } from "@/components/admin/panel";
@@ -110,6 +111,16 @@ export default async function ContentItemPage({
       {item.status === "pending_approval" && item.reject_reason && (
         <Banner tone="warning" title="This is not published">
           {item.reject_reason}
+        </Banner>
+      )}
+      {detail.stated && (
+        <Banner
+          tone="warning"
+          title="It says something the fact sheet does not carry"
+          actions={<AcceptClaims piece={detail.stated} />}
+        >
+          <ClaimList claims={detail.stated.claims} />
+          <p className="mt-1">{howToChange(item.channel)}</p>
         </Banner>
       )}
       {item.status === "rejected" && item.reject_reason && (

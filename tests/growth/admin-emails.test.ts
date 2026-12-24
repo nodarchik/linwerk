@@ -656,6 +656,13 @@ test("an approved answer that is turned down after it was blocked or failed open
   assert.match(await panel.setAside(aside.answer.id), /open again in the Inbox/);
   assert.equal(await aside.taskIs(), "open");
 
+  // By the function the store has for it, which writes the event with the change, in one statement.
+  const why = await db.q<{ summary: string }>(
+    `select summary from growth.events where type = 'handoff.reopened'`,
+  );
+  assert.equal(why.length, 3);
+  for (const { summary } of why) assert.match(summary, /because the answer did not reach them/);
+
   // Nobody is to answer whom a person has just stopped.
   const stopped = await failed();
   await panel.reopenFailed(stopped.answer.id);
@@ -887,6 +894,7 @@ test("a mailbox that does not work is named with its reason, without a credentia
     });
     const [trouble] = (await panel.sendingState(DEFAULT_SETTINGS)).trouble;
     assert.equal(trouble.address, "a@out.example");
+    assert.equal(trouble.side, "send");
     assert.equal(trouble.reason, "535 sign-in failed for [hidden]");
     assert.equal(trouble.nextTry!.toISOString(), "2026-12-20T09:00:00.000Z");
 
@@ -990,4 +998,96 @@ test("sending that paused itself is said until something real was sent again", a
     null,
     "a person has set the mode since, as the Overview says too",
   );
+});
+
+const box = (address: string, read = true) => ({
+  address,
+  pass: "hunter2-secret",
+  smtp: { host: "h", port: 465 },
+  ...(read ? { imap: { host: "h", port: 993 } } : {}),
+});
+/** Runs with these mailboxes, and takes them and what is known about them away again. */
+async function withMailboxes(boxes: ReturnType<typeof box>[], work: () => Promise<void>) {
+  process.env.OUTREACH_MAILBOXES = JSON.stringify(boxes);
+  try {
+    await work();
+  } finally {
+    delete process.env.OUTREACH_MAILBOXES;
+    await db.q(`delete from growth.kv where key like 'mailbox:%' or key like 'imap:%'`);
+  }
+}
+const goLive = async () => {
+  await saveSettings({ sending: { ...DEFAULT_SETTINGS.sending, mode: "live" } });
+  const { getSettings } = await import("@/lib/server/growth/store/settings");
+  return getSettings();
+};
+
+test("while mail goes unread Outreach and Overview say why cold email waits, naming no mailbox twice", async () => {
+  const { overview } = await import("@/lib/server/growth/admin/overview");
+  await withMailboxes([box("a@out.example"), box("b@out.example", false)], async () => {
+    const settings = await goLive();
+    await db.kvSet("imap:a@out.example:read_at", new Date().toISOString());
+    await draft(await prospect(), { status: "approved" });
+
+    const state = await panel.sendingState(settings);
+    assert.match(state.unread!, /^First emails and follow-ups wait, .*b@out\.example has no imap/);
+    assert.doesNotMatch(state.unread!, /a@out/);
+    assert.deepEqual([state.waiting.cold, state.waiting.answersDue], [1, 0]);
+    const need = async () => (await overview(settings, 7)).needs.find((n) => n.key === "unread");
+    assert.match((await need())!.hint, /b@out\.example has no imap/);
+
+    // That it cannot send either does not say why cold email waits.
+    const trouble = { since: new Date().toISOString(), reason: "535 failed", nextTry: null };
+    await db.kvSet("mailbox:b@out.example:trouble", { ...trouble, side: "send" });
+    assert.match((await panel.sendingState(settings)).unread!, /b@out\.example has no imap/);
+    assert.match((await need())!.hint, /b@out\.example has no imap/);
+
+    // The list of troubles says now that it cannot be read, so the reason for the hold does not name it again.
+    await db.kvSet("mailbox:b@out.example:trouble:read", { ...trouble, side: "read" });
+    const said = "First emails and follow-ups wait, because an opt-out may be lying unread";
+    assert.equal((await panel.sendingState(settings)).unread, said);
+    assert.equal((await need())!.hint, said);
+
+    // Only live sending is held by it.
+    const rehearsal = { ...settings, sending: { ...settings.sending, mode: "dry_run" as const } };
+    assert.equal((await panel.sendingState(rehearsal)).unread, null);
+    assert.equal((await panel.sendingState(DEFAULT_SETTINGS)).unread, null);
+  });
+});
+
+test("an approval says how many are ahead when the day's limit cannot take them all", async () => {
+  await withMailboxes([box("a@out.example")], async () => {
+    await goLive();
+    const cap = DEFAULT_SETTINGS.sending.warmupStartCap;
+    for (let i = 0; i < cap; i++) await draft(await prospect(), { status: "approved" });
+    // As many ahead as a day takes: its turn comes with the time that is named.
+    assert.doesNotMatch(await approve(await draft(await prospect())), /daily limit/);
+    const late = await draft(await prospect());
+    assert.match(
+      await approve(late),
+      new RegExp(
+        `^Approved\\. It goes out from .+, as the daily limit allows; ${cap + 1} are ahead of it\\.$`,
+      ),
+    );
+    // An answer goes before all of them.
+    const answered = await conversation();
+    assert.doesNotMatch(await approve(answered.answer), /daily limit/);
+  });
+});
+
+test("approving together looks past any number of drafts that may not go now", async () => {
+  // Clean when they were written, and refused by the fact sheet as it stands.
+  const stale = `${BODY}\n\nWe have delivered 300 projects.`;
+  for (let i = 0; i < 101; i++) await draft(await prospect(), { body: stale });
+  await draft(await prospect(), {
+    guard: { ...CLEAN, policy: "DE: review", needsReview: true },
+  });
+  const good = [await draft(await prospect()), await draft(await prospect())];
+
+  const together = await panel.togetherDrafts(queue(), DEFAULT_SETTINGS);
+  assert.deepEqual(
+    together.drafts.map((d) => d.id),
+    good.map((e) => e.id),
+  );
+  assert.equal(together.toRead, 1);
 });

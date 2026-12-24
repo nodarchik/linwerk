@@ -477,6 +477,51 @@ test("the frame's state counts what waits and never throws", async () => {
   process.env.DATABASE_URL = url;
 });
 
+test("a proposed experiment waits on Overview and in the menu like a lesson", async () => {
+  const { needsFrom } = await import("@/lib/server/growth/admin/overview");
+  const { panelState } = await import("@/lib/server/growth/admin/shell");
+  const { pending } = await import("@/lib/server/growth/store/metrics");
+  const { q } = await import("@/lib/server/growth/db");
+  const before = (await panelState()).waiting.learning!;
+  await q(
+    `insert into growth.experiments (name, hypothesis, status)
+     values ('Fact or problem first', 'h', 'proposed')`,
+  );
+  try {
+    assert.equal((await panelState()).waiting.learning, before + 1);
+    const none = { ...(await pending()), lessons: 0, playbooks: 0, failedRuns: 0, messages: 0 };
+    const learning = (p: Parameters<typeof needsFrom>[0]) =>
+      needsFrom(p).find((n) => n.key === "learning")!;
+    assert.deepEqual(
+      [learning(none).count, learning(none).href],
+      [1, "/admin/learning?view=experiments"],
+    );
+    assert.equal(learning(none).label, "Lessons, playbooks and experiments to decide");
+    // The first tab that has something waiting.
+    assert.equal(learning({ ...none, playbooks: 1 }).href, "/admin/learning?view=playbooks");
+    assert.equal(learning({ ...none, lessons: 1, playbooks: 1 }).count, 3);
+    assert.equal(learning({ ...none, lessons: 1 }).href, "/admin/learning");
+  } finally {
+    await q(`delete from growth.experiments`);
+  }
+});
+
+test("a mailbox in trouble on both sides is counted once, and the hint says which side", async () => {
+  const { needsFrom } = await import("@/lib/server/growth/admin/overview");
+  const { pending } = await import("@/lib/server/growth/store/metrics");
+  const need = needsFrom({
+    ...(await pending()),
+    failedRuns: 0,
+    messages: 0,
+    mailboxes: [
+      { address: "a@out.example", side: "send", reason: "535 sign-in failed" },
+      { address: "a@out.example", side: "read", reason: "The connection timed out" },
+    ],
+  }).find((n) => n.key === "mailboxes")!;
+  assert.equal(need.count, 1);
+  assert.equal(need.hint, "a@out.example cannot send: 535 sign-in failed");
+});
+
 test("the period before ends at the same time of day", async () => {
   const { periods } = await import("@/lib/server/growth/admin/overview");
   const p = await periods(7, "Asia/Tbilisi", new Date("2026-12-24T06:00:00Z"));

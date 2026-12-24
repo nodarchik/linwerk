@@ -11,6 +11,7 @@ import { Pager } from "@/components/admin/pager";
 import { Panel } from "@/components/admin/panel";
 import { StatusBadge, ToneBadge } from "@/components/admin/status-badge";
 import { Time } from "@/components/admin/time";
+import { VersionField } from "@/components/admin/version-field";
 import { Button } from "@/components/ui/button";
 import {
   activatePlaybookAction,
@@ -275,11 +276,8 @@ function Editor({
       title={`Write the ${name} playbook by hand`}
       description={`Saving stores it as version ${next} and puts it in force.`}
     >
-      <ActionForm
-        action={savePlaybookAction}
-        hidden={{ agent, base: active?.version ?? 0 }}
-        key={agent}
-      >
+      <ActionForm action={savePlaybookAction} hidden={{ agent }} key={agent}>
+        <VersionField name="base" value={String(active?.version ?? 0)} />
         <TextField
           name="body"
           label="Playbook"

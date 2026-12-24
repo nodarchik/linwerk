@@ -1,11 +1,11 @@
 import "server-only";
 import { judgeRecipient } from "@/lib/growth/compliance";
 import { mailboxKind } from "@/lib/growth/compliance-rules";
-import { isEchoable, lintEmail } from "@/lib/growth/quality";
+import { isEchoable, isGreeting, lintEmail } from "@/lib/growth/quality";
 import type { Settings } from "@/lib/growth/settings";
 import { signedName } from "@/lib/growth/sign-off";
 import type { Company, Contact, Email, GuardVerdict } from "@/lib/growth/types";
-import { contactedAtCompany, isSuppressed, normalizeEmail } from "./store/crm";
+import { contactedAtCompany, isSuppressed, normalizeEmail, stoppedCompanyFor } from "./store/crm";
 import { findByMessageId } from "./store/emails";
 
 /**
@@ -21,18 +21,35 @@ export async function checkRecipient(
   o: { isReply?: boolean } = {},
 ): Promise<GuardVerdict> {
   const { contact, company } = target;
-  const [suppressed, othersContacted] = await Promise.all([
+  const [suppressed, othersContacted, related] = await Promise.all([
     // The company's domain too: "never write to acme.com" covers an address that acme.com publishes on another domain.
     contact.email ? isSuppressed(contact.email, company.domain) : null,
     // Only a first email opens a new conversation at the company, so only that one counts against the limit. Drafts
     // that wait for approval count too, or a run would write to more people there than may be written to.
     step === 0 && !o.isReply ? contactedAtCompany(company.id, contact.id, { drafts: true }) : 0,
+    // Their other record may be the one that was stopped: acme.com after eu.acme.com asked to be left alone.
+    o.isReply ? null : stoppedFamily(contact, company),
   ]);
   return judgeRecipient(
-    { contact, company, step, suppressed, othersContacted, isReply: o.isReply },
+    {
+      contact,
+      company,
+      step,
+      suppressed,
+      othersContacted,
+      relatedStop: related?.name ?? null,
+      isReply: o.isReply,
+    },
     settings,
   );
 }
+
+/**
+ * The other record of the same company, by its web address or that of the person, to which outreach has been stopped.
+ * A stop on the company's own record is on `company` itself.
+ */
+export const stoppedFamily = (contact: Contact, company: Company) =>
+  stoppedCompanyFor([company.domain, contact.email?.split("@")[1]], company.id);
 
 /**
  * Whether an address is read by whoever is on duty and not by one known person, so that it is greeted without a name.
@@ -108,6 +125,9 @@ export function checkEmailCopy(
  *
  * An answer may repeat a figure from the message it answers. The inbox agent lets that through with a warning
  * (judgeReply in agents/inbox.ts), so neither correcting a word next to it nor approving it may be refused here.
+ *
+ * The same goes for the name in the greeting of an answer. The agent is held to the name their message is signed with;
+ * what comes here a person has written or read, and they can see who signed it where signedName cannot.
  */
 export async function judgeStoredCopy(
   email: Email,
@@ -123,21 +143,26 @@ export async function judgeStoredCopy(
     draft.step === null && email.in_reply_to ? await findByMessageId(email.in_reply_to) : null;
   const names = theirs ? namesToGreet(target.contact, theirs) : undefined;
   const copy = checkEmailCopy(draft, target, settings, names);
-  if (copy.ok || !theirs) return copy;
-  const { company } = target;
-  const summary = `${company.summary ?? ""}\n${theirs.subject}\n${theirs.body_text}`;
-  const known = checkEmailCopy(
-    draft,
-    { ...target, company: { ...company, summary } },
-    settings,
-    names,
-  ).blocks;
-  const echoed = copy.blocks.filter((b) => isEchoable(b) && !known.includes(b));
-  const blocks = copy.blocks.filter((b) => !echoed.includes(b));
+  if (copy.ok || draft.step !== null) return copy;
+  let echoed: string[] = [];
+  if (theirs) {
+    const { company } = target;
+    const summary = `${company.summary ?? ""}\n${theirs.subject}\n${theirs.body_text}`;
+    const known = checkEmailCopy(
+      draft,
+      { ...target, company: { ...company, summary } },
+      settings,
+      names,
+    ).blocks;
+    echoed = copy.blocks.filter((b) => isEchoable(b) && !known.includes(b));
+  }
+  const greeting = copy.blocks.filter(isGreeting);
+  const blocks = copy.blocks.filter((b) => !echoed.includes(b) && !greeting.includes(b));
   return {
     ok: !blocks.length,
     blocks,
     warnings: [
+      ...greeting.map((b) => `${b}. Make sure that it is the name of whoever wrote to us`),
       ...echoed.map(
         (b) =>
           `${b}; it repeats a figure from their message, check that it is not a claim about us`,

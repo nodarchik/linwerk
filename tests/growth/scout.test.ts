@@ -14,7 +14,7 @@ after(async () => {
 beforeEach(async () => {
   const { q } = await import("@/lib/server/growth/db");
   await q(
-    `truncate growth.companies, growth.contacts, growth.suppressions, growth.events, growth.runs, growth.steps, growth.settings
+    `truncate growth.companies, growth.contacts, growth.suppressions, growth.events, growth.runs, growth.steps, growth.settings, growth.kv
        restart identity cascade`,
   );
 });
@@ -424,6 +424,8 @@ test("the first research on an imported company does not put off the second look
   const { crm } = await load();
   const off = await settingsWith(false, { autonomy: "auto" });
   const batch = [await imported("one.example"), await imported("gb.example", "GB")];
+  for (const c of batch)
+    await crm.upsertContact({ company_id: c.id, email: `info@${c.domain}`, email_kind: "role" });
   await run(off, [[company("one.example", "US"), company("gb.example", "GB")]], batch);
   // The British company's form was looked for a moment ago; it does not come straight back.
   assert.deepEqual(await crm.companiesToResearchAgain(off, 6), []);
@@ -437,13 +439,15 @@ test("the first research on an imported company does not put off the second look
 });
 
 test("a run cut short leaves the companies it did not reach for the next one", async () => {
-  const { enrichRun, q } = await load();
+  const { crm, enrichRun, q } = await load();
   const settings = await settingsWith(false);
   const seen = { fit_score: 80 };
   const batch = [
     await imported("one.example", "US", seen),
     await imported("two.example", "US", seen),
   ];
+  for (const c of batch)
+    await crm.upsertContact({ company_id: c.id, email: `info@${c.domain}`, email_kind: "role" });
   const marked = async () =>
     (await q("select 1 from growth.companies where researched_again_at is not null")).length;
   const end = async (status: "stopped" | "error", stats: Record<string, number>, costUsd: number) =>
@@ -454,6 +458,96 @@ test("a run cut short leaves the companies it did not reach for the next one", a
   // Nothing came of it and it cost money: the same companies must not take the next run as well.
   await end("error", {}, 0.5);
   assert.equal(await marked(), 2);
+});
+
+/** Runs the scout until the model fails, as in an outage, and does what follows the run. */
+async function cutOff(settings: Settings, turns: ReturnType<typeof call>[][], batch?: Company[]) {
+  const { prospectRun, enrichRun, runLoop } = await load();
+  const { onDone, ...plan } = batch
+    ? await enrichRun(settings, batch)
+    : await prospectRun(settings, settings.segments[0]);
+  const model = scripted([
+    ...turns.map((t) => reply(t)),
+    () => {
+      throw Object.assign(new Error("overloaded"), { status: 529 });
+    },
+  ]);
+  const result = await runLoop({
+    ...plan,
+    trigger: "test",
+    deadline: Date.now() + 60_000,
+    client: model.client,
+    retryWaitsMs: [],
+  });
+  assert.equal(result.status, "error");
+  await onDone?.(result);
+}
+
+test("a company whose mailbox was not saved, because the run was cut off, is looked at again", async () => {
+  const { crm } = await load();
+  const settings = await settingsWith(false, { autonomy: "auto" });
+  const due = () => crm.companiesToResearchAgain(settings, 6);
+  const names = async () => (await due()).map((c) => c.domain).sort();
+  await cutOff(settings, [[company("one.example", "US")]]);
+  const imports = [await imported("two.example")];
+  await cutOff(settings, [[company("two.example", "US")]], imports);
+  assert.deepEqual(await names(), ["one.example", "two.example"]);
+
+  // The second look breaks off in the same place: the chance is not used up.
+  const batch = await due();
+  const save = batch.map((c) => company(c.domain, "US"));
+  await cutOff(settings, [save], batch);
+  assert.deepEqual(await names(), ["one.example", "two.example"]);
+
+  // It breaks off once more, but the mailbox of one of them was saved before.
+  const one = batch.find((c) => c.domain === "one.example")!;
+  await cutOff(settings, [save, [box(one.id, "info@one.example")]], await due());
+  assert.deepEqual(await names(), ["two.example"]);
+  // The third try is the last, however it ends.
+  await cutOff(settings, [[company("two.example", "US")]], await due());
+  assert.deepEqual(await names(), []);
+});
+
+test("a second look that saves nothing is tried three times, and an outage is no try", async () => {
+  const { crm, enrichRun } = await load();
+  const settings = await settingsWith(false);
+  const batch = [await imported("one.example", "US", { fit_score: 80 })];
+  const end = async (status: "stopped" | "error" | "refused", costUsd: number) => {
+    await (
+      await enrichRun(settings, batch)
+    ).onDone!({
+      runId: 1,
+      status,
+      summary: "",
+      stats: {},
+      costUsd,
+    });
+    return (await crm.getCompany(batch[0].id))!.researched_again_at !== null;
+  };
+  for (let i = 0; i < 4; i++) assert.equal(await end("error", 0), false);
+  assert.equal(await end("error", 0.5), false);
+  assert.equal(await end("refused", 0.1), false);
+  assert.equal(await end("stopped", 0.5), true);
+});
+
+test("a company that publishes no mailbox is looked at once more and then left alone", async () => {
+  const { crm, q } = await load();
+  const settings = await settingsWith(false, { autonomy: "auto" });
+  const due = () => crm.companiesToResearchAgain(settings, 6);
+  const form = { legal_form: "Ltd", legal_form_source: "https://two.example/legal" };
+  const find = [[company("one.example", "US"), company("two.example", "GB", form)]];
+  await run(settings, find, [await imported("two.example", "GB")]);
+  const batch = await due();
+  assert.deepEqual(batch.map((c) => c.domain).sort(), ["one.example", "two.example"]);
+  const out = await run(settings, find, batch);
+  assert.match(out.plan.task, /No general mailbox is on record/);
+  assert.deepEqual(await due(), []);
+  await q("update growth.companies set researched_again_at = now() - interval '40 days'");
+  assert.deepEqual(await due(), []);
+  // A person can still ask, and the count of tries starts afresh.
+  await crm.requestResearch(batch[0].id);
+  await cutOff(settings, [[company(batch[0].domain, batch[0].country!, form)]], await due());
+  assert.equal((await due()).length, 1);
 });
 
 test("a better verdict brings back a company that had been set aside, but no stop is undone", async () => {
@@ -483,6 +577,47 @@ test("a better verdict brings back a company that had been set aside, but no sto
   ]);
   assert.match(out.results[0][0].content, /has been stopped/);
   assert.match(out.results[1][0].content, /has been stopped/);
+});
+
+test("another domain of a stopped company is refused, and so is an address on it", async () => {
+  const { crm } = await load();
+  const eu = await imported("eu.acme.example", "US", { name: "Acme Europe", fit_score: 80 });
+  const known = await imported("shop.eu.acme.example", "US", { fit_score: 80 });
+  await crm.stopCompanyOutreach(eu.id, "They asked for it");
+  const settings = await settingsWith(false);
+  const out = await run(settings, [
+    [
+      call("known_companies", {
+        domains: ["acme.example", "eu.acme.example", "us.acme.example", "beta.example"],
+      }),
+      company("acme.example", "US"),
+      company("shop.eu.acme.example", "US"),
+      company("us.acme.example", "US"),
+      box(known.id, "info@shop.eu.acme.example"),
+    ],
+    [box(known.id + 1, "info@acme.example"), box(known.id + 1, "info@us.acme.example")],
+  ]);
+  const [first, second] = out.results;
+  assert.deepEqual(JSON.parse(first[0].content), {
+    already_in_pipeline: ["eu.acme.example"],
+    do_not_contact: ["acme.example"],
+  });
+  assert.deepEqual(
+    first.map((r) => Boolean(r.is_error)),
+    [false, true, true, false, true],
+  );
+  for (const r of [first[1], first[2], first[4]])
+    assert.match(r.content, /Acme Europe \(eu\.acme\.example\) has been stopped.*same company/);
+  // us.acme.example is no relation by its own domain, but an address at acme.example is one of the stopped company.
+  assert.deepEqual(
+    second.map((r) => Boolean(r.is_error)),
+    [true, false],
+  );
+  assert.match(second[0].content, /not to be contacted/);
+  assert.deepEqual(
+    out.contacts.map((k) => k.email),
+    ["info@us.acme.example"],
+  );
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -525,6 +660,49 @@ test("somebody who objected is recognised by name, without an address", async ()
   assert.equal(out.contacts[0].linkedin_url, null);
 });
 
+test("erased people leave room for new contacts, and someone on record can be completed at the limit", async () => {
+  const { crm, q, recordContact } = await load();
+  const settings = await settingsWith(true);
+  const c = await imported("one.example", "US", { fit_score: 80 });
+  const entry = (over: Record<string, unknown>) => ({
+    company_id: c.id,
+    full_name: null,
+    title: null,
+    email: null,
+    email_source_url: "https://one.example/team",
+    linkedin_url: null,
+    country: null,
+    ...over,
+  });
+  for (let i = 0; i < 6; i++)
+    await crm.upsertContact({
+      company_id: c.id,
+      full_name: `Test ${"ABCDEF"[i]}son`,
+      email: `p${i}@one.example`,
+      email_kind: "named",
+      linkedin_url: `https://www.linkedin.com/in/p${i}`,
+    });
+  const info = entry({ email: "info@one.example" });
+  await assert.rejects(recordContact(info, settings), /already has six contacts/);
+  const titled = await recordContact(
+    entry({ full_name: "Test Ason", email: "p0@one.example", title: "CTO" }),
+    settings,
+  );
+  assert.deepEqual([titled.created, titled.contact.title], [false, "CTO"]);
+  const byProfile = entry({
+    full_name: "Test Bson",
+    title: "CIO",
+    linkedin_url: "https://uk.linkedin.com/in/p1/",
+  });
+  assert.equal((await recordContact(byProfile, settings)).created, false);
+
+  await q(
+    `update growth.contacts set full_name = null, first_name = null, email = null, linkedin_url = null,
+       status = 'finished', purged_at = now()`,
+  );
+  assert.equal((await recordContact(info, settings)).created, true);
+});
+
 test("a company's record holds no person's address, profile or, while people are off, name", async () => {
   const signals = (detail: string, url = "https://one.example/news") => [
     { type: "leadership", detail, url, date: null },
@@ -545,6 +723,12 @@ test("a company's record holds no person's address, profile or, while people are
     { summary: "Sells software. Founded by Jane Sample in Boston." },
     { signals: signals("Jane Sample promoted to VP of Engineering") },
     { signals: signals("Jane Sample takes over as CTO") },
+    { signals: signals("Promoted Jane Sample to VP of Engineering") },
+    { signals: signals("Jane Sample will join as CTO in January") },
+    { signals: signals("Jane Sample to become Head of Data") },
+    { signals: signals("Named Omar Al Sample Chief Digital Officer") },
+    { signals: signals("Appointed Jane Sample Managing Director") },
+    { signals: signals("CTO J. Sample joined in November") },
   ];
   const fine: Record<string, unknown>[] = [
     { name: "Keller Logistics", summary: "Keller Logistics, CTO wanted. It moves freight." },
@@ -556,6 +740,15 @@ test("a company's record holds no person's address, profile or, while people are
     { signals: signals("Open role: VP Engineering, San Francisco") },
     { signals: signals("Hiring a Head of Engineering (Los Angeles)") },
     { signals: signals("Open roles: Head of Data, Staff Engineer and Machine Learning Lead") },
+    { signals: signals("Hiring a VP Engineering, N. America, and a CTO, U.S. Midwest") },
+    { signals: signals("Appointed a new Chief Digital Officer to run the ERP replacement") },
+    { signals: signals("Named Northwind Freight a company to watch; will hire a CTO") },
+    { signals: signals("Promoted its Head of Engineering to CTO") },
+    { signals: signals("Appointed Interim Managing Director in June") },
+    { signals: signals("Hired Executive Vice President of Sales") },
+    { signals: signals("Promoted from Solution Architect to Head of Engineering") },
+    { signals: signals("Hired Deloitte Digital to support the CTO") },
+    { signals: signals("Opened an office in Abu Dhabi to be close to clients; the CTO moves too") },
   ];
   const off = await run(await settingsWith(false), [
     [...refused.map(([o]) => o), ...named, ...fine].map((o) => company("one.example", "US", o)),

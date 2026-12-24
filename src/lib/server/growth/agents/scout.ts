@@ -16,19 +16,24 @@ import {
 } from "@/lib/growth/compliance-rules";
 import type { Segment, Settings } from "@/lib/growth/settings";
 import type { Company, Contact, Region } from "@/lib/growth/types";
-import { one } from "../db";
+import { kvGet, kvSet, one, q } from "../db";
 import { acceptsMail, findEmail, hasEmailFinder } from "../enrich";
 import { defineTool, type RunCtx, ToolError, type ToolDef } from "../llm/tools";
 import {
   companiesToResearchAgain,
+  emailDomain,
   getCompany,
   getContactByEmail,
   isSuppressed,
   knownDomains,
+  lacksAddress,
   listContacts,
   markResearchedAgain,
   normalizeDomain,
+  profileKey,
+  relatedToStopped,
   setCompanyStage,
+  stoppedCompanyFor,
   upsertCompany,
   upsertContact,
 } from "../store/crm";
@@ -67,8 +72,15 @@ const knownCompanies = defineTool({
     domains: z.array(z.string()).describe("Company website domains, such as example.com."),
   }),
   async run({ domains }) {
-    const { known, suppressed } = await knownDomains(domains.slice(0, 40));
-    return { already_in_pipeline: known, do_not_contact: suppressed };
+    const asked = domains.slice(0, 40);
+    const [{ known, suppressed }, related] = await Promise.all([
+      knownDomains(asked),
+      relatedToStopped(asked),
+    ]);
+    return {
+      already_in_pipeline: known,
+      do_not_contact: [...new Set([...suppressed, ...related])],
+    };
   },
 });
 
@@ -98,21 +110,25 @@ const TITLE =
   "(?:C[A-Z]{1,2}O|[Cc]hief\\s[\\p{L}\\s]{2,30}?[Oo]fficer|(?:[SE]?VP|[Vv]ice [Pp]resident|[Hh]ead|[Dd]irector)(?:\\s(?:of\\s)?(?:[Ee]ngineering|[Tt]echnology|[Pp]roduct|[Dd]ata|[Dd]igital|IT|[Oo]perations|[Dd]elivery))?|[Mm]anaging [Dd]irector|(?:[Cc]o-?)?[Ff]ounder|[Pp]resident)";
 const PERSON =
   "\\p{Lu}[\\p{Ll}'’-]+\\p{L}*(?:\\s\\p{Lu}\\.)?(?:\\s(?:van|von|de|der|den|di|da|la|al|el|bin))*\\s\\p{Lu}[\\p{L}'’-]+";
+/** "J. Miller". Only behind a title: elsewhere a letter with a full stop is as often no name. */
+const INITIALS = "(?:\\p{Lu}\\.\\s){1,2}\\p{Lu}[\\p{L}'’-]+";
 const PERSON_BY_TITLE = [
-  `(?<![\\p{L}])(?:${TITLE}(?:\\s\\(?|,\\s|:\\s)|[Ff]ounded by\\s)(?<who>${PERSON})`,
-  `(?<![\\p{L}])(?<who>${PERSON})(?:\\s\\(|,\\s|\\s(?:joins|joined|starts|started|named|appointed|promoted|hired|takes|took|was|is|has|been|as|becomes|became)\\s)(?:(?:joins|joined|named|appointed|promoted|hired|been|over|as|to|the|a|its|their|new|first|former|interim)\\s)*${TITLE}(?![\\p{L}])`,
+  `(?<![\\p{L}])(?:${TITLE}(?:\\s\\(?|,\\s|:\\s)|[Ff]ounded by\\s)(?<who>${PERSON}|${INITIALS})`,
+  `(?<![\\p{L}])(?<who>${PERSON})(?:\\s\\(|,\\s|\\s(?:joins|joined|starts|started|named|appointed|promoted|hired|takes|took|was|is|has|been|as|becomes|became|to|will)\\s)(?:(?:join|joins|joined|become|be|named|appointed|promoted|hired|been|over|as|to|the|a|its|their|new|first|former|interim)\\s)*${TITLE}(?![\\p{L}])`,
+  // "Named Omar Al Farsi Chief Digital Officer": nothing but the verb in front tells the name from the title.
+  `(?<![\\p{L}])(?:[Nn]amed|[Aa]ppointed|[Pp]romoted|[Hh]ired)\\s(?<who>${PERSON}(?:\\s\\p{Lu}[\\p{L}'’-]+)??)\\s${TITLE}(?![\\p{L}])`,
 ].map((re) => new RegExp(re, "gu"));
 
 /** Words in capitals that stand next to a job title without being anybody's name. */
 const NOT_A_NAME = new Set(
-  "ai api app apps bank banking business capital chief cloud commerce company corp corporation cto ceo customer data delivery design developer digital director engineer engineering europe experience finance financial founder germany global group gulf head health holding holdings inc india international it kingdom labs lead learning limited logistics london ltd machine manager middle ml mobile network officer open operations partner partners payments platform president product project role roles saas sales scientist security senior services software solutions staff states success studio systems team tech technologies technology the united university ventures vp".split(
+  "ai api app apps architect bank banking business capital chief cloud commerce company corp corporation cto ceo customer data delivery design developer digital director engineer engineering europe experience finance financial founder germany global group gulf head health holding holdings inc india international it kingdom labs lead learning limited logistics london ltd machine manager managing middle ml mobile network officer open operations partner partners payments platform president product project role roles saas sales scientist security senior services software solutions staff states success studio systems team tech technologies technology the united university ventures vice vp".split(
     " ",
   ),
 );
 
 /** A job advert puts the city next to the role. Places whose first word is on the list are no person either. */
 const PLACE =
-  /^(?:(?:new|san|santa|los|las|salt|hong|north|south|east|west|el)\s|(?:abu dhabi|tel aviv|kuala lumpur|cape town|ras al)\b)/;
+  /^(?:(?:new|san|santa|los|las|salt|hong|north|south|east|west|el)\s|(?:abu dhabi|tel aviv|kuala lumpur|cape town|ras al)\b|[nsew]\.\s(?:america|africa|asia|europe|ireland|korea|coast)\b)/;
 
 /** The first person named by their job in a text, or null. Two words of the company's own name are no person. */
 function personIn(text: string, company: string): string | null {
@@ -215,6 +231,10 @@ export const companyInput = z.object({
 });
 export type CompanyEntry = z.infer<typeof companyInput>;
 
+/** Why a stop on one record holds for another domain. The company said no, and not one of its websites. */
+const sameCompany = (domain: string, stopped: { name: string; domain: string }) =>
+  `Outreach to ${stopped.name} (${stopped.domain}) has been stopped, and ${domain} belongs to the same company.`;
+
 /**
  * Stores a company after the checks every company has to pass, or adds to one known by its domain. `note` says what
  * still stands in the way of writing to it.
@@ -240,6 +260,8 @@ export async function recordCompany(
     throw new ToolError(`${domain} is on the do-not-contact list. Leave it out.`);
   if (known?.outreach_stopped_at)
     throw new ToolError(`Outreach to ${known.name} has been stopped. Leave it out.`);
+  const relative = await stoppedCompanyFor([domain], known?.id);
+  if (relative) throw new ToolError(`${sameCompany(domain, relative)} Leave it out.`);
 
   if (!Number.isFinite(input.fit_score))
     throw new ToolError("The fit score must be a number from 0 to 100.");
@@ -336,8 +358,25 @@ export async function recordCompany(
   return { company, created, ...(notes.length ? { note: notes.join(" ") } : {}) };
 }
 
-/** save_company. `batch` holds the companies of a research run, which have had their second look once they are saved. */
-const saveCompany = (batch: Company[]) =>
+/** The companies of a research run and how far it has got with them, by company id. */
+interface Batch {
+  companies: Company[];
+  saved: Set<number>;
+  /** Those whose second look is over. */
+  done: Set<number>;
+}
+const batchOf = (companies: Company[]): Batch => ({
+  companies,
+  saved: new Set(),
+  done: new Set(),
+});
+
+/**
+ * save_company. `batch` holds the companies of a research run. They have had their second look once they are saved,
+ * except where the mailbox is still to come: the run may be cut off before it, so that look ends with the contact or
+ * with the run.
+ */
+const saveCompany = (batch: Batch) =>
   defineTool({
     name: "save_company",
     description:
@@ -362,12 +401,17 @@ const saveCompany = (batch: Company[]) =>
           },
         );
       }
-      const again = batch.find((c) => c.id === company.id);
+      const again = batch.companies.find((c) => c.id === company.id);
       const stage = again ? await reconsider(company, ctx.settings) : company.stage;
-      if (again && wasSecondLook(again)) await markResearchedAgain(company.id);
-
       const { minFitScore } = ctx.settings.scout;
       const setAside = (company.fit_score ?? 0) < minFitScore;
+      if (again && wasSecondLook(again)) {
+        if (setAside || !(await lacksAddress(company.id, ctx.settings)))
+          await endSecondLook(company.id, batch);
+        // Counted here and not at the end, which a run that is killed does not reach.
+        else if (!batch.saved.has(company.id)) await countLook(company.id, batch);
+      }
+      batch.saved.add(company.id);
       const channel = usableChannel(company.country, ctx.settings);
       const approach = approachFor(company.country, { settings: ctx.settings });
       return {
@@ -390,6 +434,23 @@ const saveCompany = (batch: Company[]) =>
  * company is no second look: it must not keep the company from getting one when the settings change next week.
  */
 const wasSecondLook = (c: Company) => c.fit_score !== null || c.research_requested_at !== null;
+
+/** In how many runs a second look may be begun before it counts as done, although none of them came to its end. */
+const SECOND_LOOK_TRIES = 3;
+const triesKey = (companyId: number) => `scout:tries:${companyId}`;
+
+async function endSecondLook(companyId: number, batch: Batch): Promise<void> {
+  batch.done.add(companyId);
+  await markResearchedAgain(companyId);
+  await q("delete from growth.kv where key = $1", [triesKey(companyId)]);
+}
+
+/** A run that is cut off does not use up the second look, but it cannot be tried for ever either. */
+async function countLook(companyId: number, batch: Batch): Promise<void> {
+  const tries = ((await kvGet<number>(triesKey(companyId))) ?? 0) + 1;
+  if (tries >= SECOND_LOOK_TRIES) await endSecondLook(companyId, batch);
+  else await kvSet(triesKey(companyId), tries);
+}
 
 /**
  * A company that a person has set aside gets into a research run only because a person asked for it. When the new
@@ -457,6 +518,7 @@ const OBJECTIONS = ["unsubscribed", "do_not_contact", "not_interested"];
 async function stoppedAddress(email: string, company: Company): Promise<string | null> {
   const listed = await isSuppressed(email, company.domain);
   if (listed) return listed === "bounced" ? BOUNCED : OBJECTED;
+  if (await stoppedCompanyFor([company.domain, emailDomain(email)], company.id)) return OBJECTED;
   const status = (await getContactByEmail(email))?.status;
   if (status === "bounced") return BOUNCED;
   return status && OBJECTIONS.includes(status) ? OBJECTED : null;
@@ -539,11 +601,21 @@ export async function recordContact(
   if (company.outreach_stopped_at || (await knownDomains([company.domain])).suppressed.length) {
     throw new ToolError(`Outreach to ${company.name} has been stopped. Save no contact for it.`);
   }
+  const relative = await stoppedCompanyFor([company.domain], company.id);
+  if (relative) {
+    throw new ToolError(`${sameCompany(company.domain, relative)} Save no contact for it.`);
+  }
   for (const country of new Set([own ?? company.country, company.country])) {
     if (!usableChannel(country, settings))
       throw new ToolError(`Not stored. ${closedReason(country, settings)}.`);
   }
-  if ((await listContacts(company.id)).length >= 6)
+  // A record that was erased is empty and stands for nobody, and completing one that is there adds nobody.
+  const colleagues = (await listContacts(company.id)).filter((k) => !k.purged_at);
+  const profile = profileKey(linkedin_url);
+  const onRecord = colleagues.some(
+    (k) => (email && k.email === email) || (profile && profileKey(k.linkedin_url) === profile),
+  );
+  if (colleagues.length >= 6 && !onRecord)
     throw new ToolError("This company already has six contacts. That is enough.");
 
   let kind: "named" | "role" | null = null;
@@ -591,33 +663,37 @@ export async function recordContact(
   return { contact, created, ...(note ? { note } : {}) };
 }
 
-/** What the agent is told about a contact it has saved. */
-async function contactResult(input: ContactEntry, ctx: RunCtx) {
+/** What the agent is told about a contact it has saved. In a research run this ends the second look at its company. */
+const contactResult = (batch: Batch) => async (input: ContactEntry, ctx: RunCtx) => {
   const { contact, created, note } = await recordContact(input, ctx.settings);
   if (created) ctx.bump("contacts_added");
+  const again = batch.companies.find((c) => c.id === contact.company_id);
+  if (again && wasSecondLook(again)) await endSecondLook(again.id, batch);
   return { contact_id: contact.id, created, email_recorded: Boolean(contact.email), note };
-}
+};
 
 /**
  * save_contact while named people are switched off (settings.outreach.namedContacts). It has no field for a name, a
  * title or a profile, so a person cannot be recorded even by a model that has misread its rules.
  */
-const saveMailbox = defineTool({
-  name: "save_contact",
-  description:
-    "Saves a company's general mailbox, such as info@ or hello@, with the URL of the public page it appears on. The address decides: jobs@, support@, press@ and the like, and any address that could be a person's, are refused. No person is recorded, by name, title or profile.",
-  input: mailboxInput,
-  run: contactResult,
-});
+const saveMailbox = (batch: Batch) =>
+  defineTool({
+    name: "save_contact",
+    description:
+      "Saves a company's general mailbox, such as info@ or hello@, with the URL of the public page it appears on. The address decides: jobs@, support@, press@ and the like, and any address that could be a person's, are refused. No person is recorded, by name, title or profile.",
+    input: mailboxInput,
+    run: contactResult(batch),
+  });
 
 /** save_contact while named people are switched on: the country table decides what is kept. */
-const saveContact = defineTool({
-  name: "save_contact",
-  description:
-    "Saves a person, or a company's general mailbox, at a saved company. Business details only. An email address is accepted only with the URL of the public page it appears on; leave it null otherwise, never construct one from a pattern.",
-  input: contactInput,
-  run: contactResult,
-});
+const saveContact = (batch: Batch) =>
+  defineTool({
+    name: "save_contact",
+    description:
+      "Saves a person, or a company's general mailbox, at a saved company. Business details only. An email address is accepted only with the URL of the public page it appears on; leave it null otherwise, never construct one from a pattern.",
+    input: contactInput,
+    run: contactResult(batch),
+  });
 
 const findEmailTool = defineTool({
   name: "find_email",
@@ -649,10 +725,15 @@ const findEmailTool = defineTool({
 });
 
 /** The scout's tools. `batch` holds the companies of a research run. */
-export function scoutTools(settings: Settings, batch: Company[] = []): ToolDef[] {
+export function scoutTools(settings: Settings, batch: Batch = batchOf([])): ToolDef[] {
   const company = saveCompany(batch);
-  if (!settings.outreach.namedContacts) return [knownCompanies, company, saveMailbox];
-  return [knownCompanies, company, saveContact, ...(hasEmailFinder() ? [findEmailTool] : [])];
+  if (!settings.outreach.namedContacts) return [knownCompanies, company, saveMailbox(batch)];
+  return [
+    knownCompanies,
+    company,
+    saveContact(batch),
+    ...(hasEmailFinder() ? [findEmailTool] : []),
+  ];
 }
 
 /** Which countries are worth looking in with the settings as they are: the same answer the save tool gives. */
@@ -767,11 +848,20 @@ function whyAgain(c: Company, contacts: Contact[], settings: Settings): string[]
   const missing = rule.corporateOnly && legalFormProblem(c);
   if (missing) why.push(`Nobody there may be emailed yet: ${missing}.`);
   const channel = usableChannel(c.country, settings);
+  const reachable = contacts.some(
+    (k) => k.email && k.email_status !== "invalid" && k.email_status !== "bounced",
+  );
   if (settings.outreach.namedContacts && channel !== "general_mailbox") {
     if (!contacts.some((k) => k.full_name))
       why.push("People may be recorded now, and nobody is on record.");
-  } else if (!contacts.some((k) => k.email)) {
-    why.push("No general mailbox is on record.");
+    else if (channel === "email" && !reachable)
+      why.push("No address that takes mail is on record.");
+  } else if (!reachable) {
+    why.push(
+      contacts.some((k) => k.email)
+        ? "The general mailbox on record does not take mail."
+        : "No general mailbox is on record.",
+    );
   }
   return why;
 }
@@ -782,6 +872,7 @@ function whyAgain(c: Company, contacts: Contact[], settings: Settings): string[]
  */
 export async function enrichRun(settings: Settings, companies: Company[]): Promise<RunPlan> {
   const { minFitScore } = settings.scout;
+  const batch = batchOf(companies);
   const fresh = companies.filter((c) => c.fit_score === null);
   const again = companies.filter((c) => c.fit_score !== null);
   const contacts = settings.outreach.namedContacts ? "the contacts" : "the general mailbox";
@@ -827,20 +918,37 @@ export async function enrichRun(settings: Settings, companies: Company[]): Promi
     ]
       .filter(Boolean)
       .join("\n\n"),
-    tools: scoutTools(settings, companies),
+    tools: scoutTools(settings, batch),
     web: { searches: 6, fetches: 4, maxSearchesPerRun: 36 },
     maxTurns: 40,
     settings,
     input: { companies: companies.map((c) => c.domain) },
     async onDone(result) {
-      // The tool has marked what was saved. A run that a fault or the clock cut short leaves the others for the next
-      // one, unless it saved nothing at all: then they would take up every run after it as well.
+      // The tools have marked what was finished. A second look that still waits for a mailbox is over when the run ended
+      // as it should, and is tried again otherwise. A run that saved nothing counts as a try for all of them, unless it
+      // was an outage before the first answer, which says nothing about the companies.
+      const waiting = new Set<number>();
+      if (result.status !== "ok") {
+        const inVain = !batch.saved.size && (result.costUsd > 0 || result.status === "refused");
+        for (const c of companies) {
+          if (!wasSecondLook(c) || batch.done.has(c.id) || !(await lacksAddress(c.id, settings)))
+            continue;
+          waiting.add(c.id);
+          if (inVain) await countLook(c.id, batch);
+        }
+      }
+      // A run that a fault or the clock cut short leaves the others for the next one, unless it saved nothing at all:
+      // then they would take up every run after it as well.
       const cut = result.status === "stopped" || result.status === "error";
       if (cut && (result.stats.companies_updated || !result.costUsd)) return;
-      // What the present settings would have looked at again at once has just been looked at.
-      const due = new Set((await companiesToResearchAgain(settings, 1000)).map((c) => c.id));
-      for (const c of companies)
-        if (wasSecondLook(c) || due.has(c.id)) await markResearchedAgain(c.id);
+      // What the present settings would have looked at again at once has just been looked at. An address that was not
+      // found is the exception: an imported company gets its one second look for that too.
+      const again = await companiesToResearchAgain(settings, 1000, { withoutAddress: false });
+      const due = new Set(again.map((c) => c.id));
+      for (const c of companies) {
+        if (waiting.has(c.id)) continue;
+        if (wasSecondLook(c) || due.has(c.id)) await endSecondLook(c.id, batch);
+      }
     },
   };
 }

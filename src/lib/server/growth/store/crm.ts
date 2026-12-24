@@ -2,6 +2,7 @@ import "server-only";
 import type { PoolClient } from "pg";
 import { legalFormProblem, usableChannel } from "@/lib/growth/compliance";
 import {
+  FREE_MAIL,
   isCorporateBody,
   recipientRule,
   regionOf,
@@ -68,13 +69,13 @@ const POLICY_RANK = { allow: 0, role_only: 1, block: 2 } as const;
 const severity = (rule: CountryRule) =>
   POLICY_RANK[rule.policy] * 4 + (rule.corporateOnly ? 2 : 0) + (rule.review ? 1 : 0);
 
-const relaxesCountry = (stored: string, found: string) =>
+export const relaxesCountry = (stored: string, found: string) =>
   severity(recipientRule(null, found)) < severity(recipientRule(null, stored));
 
 /** What research writes when it has not found the legal form: there is nothing on record to hold on to. */
 const NOT_FOUND = /\b(?:unknown|unclear|unconfirmed|probably|likely|presum\w+|assumed)\b|\?/i;
 
-const relaxesForm = (stored: string, found: string) =>
+export const relaxesForm = (stored: string, found: string) =>
   !NOT_FOUND.test(stored) && !isCorporateBody(stored) && isCorporateBody(found);
 
 export interface UpsertedCompany {
@@ -84,21 +85,33 @@ export interface UpsertedCompany {
   kept?: { country?: string; legal_form?: string };
 }
 
+/** What the record said when a person opened it to correct it. */
+export type SeenRecord = Pick<Company, "country" | "legal_form" | "legal_form_source">;
+
+/** The record is not what the person saw any more (or is gone), so their correction was not written. */
+export class CompanyChanged extends Error {
+  constructor(domain: string) {
+    super(`The record of ${domain} has changed since it was read`);
+    this.name = "CompanyChanged";
+  }
+}
+
 /**
  * Adds a company, or fills in what is new on one already known by its domain. A known company keeps its stage and
  * notes; research fields are replaced only by non-empty values, and signals are added to the ones already held.
  *
  * The country and the legal form decide whether email there is lawful, and research reads both from pages that anyone
  * can write. So a value on record gives way only to one that is as strict or stricter, and `kept` names what was held
- * on to. With `byPerson` the change is a person's own edit, and it stands.
+ * on to. With `byPerson` the change is a person's own edit, and it stands. With `expected` nothing is written unless the
+ * record still holds these values: otherwise CompanyChanged is thrown.
  */
 export function upsertCompany(
   c: CompanyInput,
-  o: { byPerson?: boolean } = {},
+  o: { byPerson?: boolean; expected?: SeenRecord } = {},
 ): Promise<UpsertedCompany> {
   const domain = normalizeDomain(c.domain);
   if (!domain) return Promise.reject(new Error(`"${c.domain}" is not a domain`));
-  return tx((client) => writeCompany(client, domain, c, o.byPerson ?? false));
+  return tx((client) => writeCompany(client, domain, c, o.byPerson ?? false, o.expected));
 }
 
 async function writeCompany(
@@ -106,16 +119,25 @@ async function writeCompany(
   domain: string,
   c: CompanyInput,
   byPerson: boolean,
+  expected?: SeenRecord,
 ): Promise<UpsertedCompany> {
   // What is stored has to stay as it is read here until the new values are written.
   await client.query("select pg_advisory_xact_lock(hashtext($1))", [
     `linwerk.growth.company.${domain}`,
   ]);
-  const { rows: known } = await client.query<Pick<Company, "country" | "legal_form">>(
-    "select country, legal_form from growth.companies where domain = $1 for update",
+  const { rows: known } = await client.query<SeenRecord>(
+    "select country, legal_form, legal_form_source from growth.companies where domain = $1 for update",
     [domain],
   );
-  const stored = known[0];
+  const stored = known.at(0);
+  if (
+    expected &&
+    (!stored ||
+      stored.country !== expected.country ||
+      stored.legal_form !== expected.legal_form ||
+      stored.legal_form_source !== expected.legal_form_source)
+  )
+    throw new CompanyChanged(domain);
   let country = c.country ? c.country.toUpperCase().slice(0, 2) : null;
   let form = c.legal_form?.trim() || null;
   let formSource = c.legal_form_source?.trim() || null;
@@ -271,14 +293,15 @@ export async function advanceCompanyStage(id: number, stage: CompanyStage) {
 /**
  * Ends outreach to a whole company, because someone who speaks for it asked for that. Unlike an entry on the
  * do-not-contact list this is about the company and not about a domain: the address the request came from may be at a
- * mail provider that many companies use. An earlier stop keeps its date and reason.
+ * mail provider that many companies use. An earlier stop keeps its date and reason, and the answer is then false.
  */
-export async function stopCompanyOutreach(companyId: number, reason: string): Promise<void> {
-  await q(
+export async function stopCompanyOutreach(companyId: number, reason: string): Promise<boolean> {
+  const rows = await q(
     `update growth.companies set outreach_stopped_at = now(), outreach_stopped_reason = $2, updated_at = now()
-     where id = $1 and outreach_stopped_at is null`,
+     where id = $1 and outreach_stopped_at is null returning id`,
     [companyId, reason],
   );
+  return rows.length > 0;
 }
 
 /** Takes the stop back. Whoever opted out, and every address on the do-not-contact list, stays stopped. */
@@ -300,6 +323,67 @@ export async function setCompanyNotes(id: number, notes: string) {
  */
 export const domainCovered = (value: string, domain: string) =>
   `(${domain} = ${value} or right(${domain}, length(${value}) + 1) = '.' || ${value})`;
+
+/**
+ * SQL: whether `s`, a row of growth.companies, is a company whose stop holds for `domain` too, because one of the two
+ * domains covers the other. A company may be on record twice, as example.com and as eu.example.com, and its no counts
+ * for both. That us.example.com belongs to eu.example.com is not guessed, and a mail provider's domain ties nobody
+ * together. A null or an empty domain is related to nobody.
+ */
+const stopHolds = (domain: string) => `(s.outreach_stopped_at is not null and not s.is_demo
+  and s.domain <> all(array[${[...FREE_MAIL].map((d) => `'${d}'`).join(", ")}])
+  and (${domainCovered("s.domain", domain)} or ${domainCovered(domain, "s.domain")}))`;
+
+/** SQL: whether outreach to another record of the company `c` has been stopped. */
+const RELATIVE_STOPPED = `exists (
+  select 1 from growth.companies s where s.id <> c.id and ${stopHolds("c.domain")})`;
+
+/** SQL: the same for the domain of the address of the contact `k`, who may be filed under `c`. */
+const ADDRESS_STOPPED = `exists (
+  select 1 from growth.companies s where s.id <> c.id and ${stopHolds("split_part(k.email, '@', 2)")})`;
+
+export interface StoppedCompany {
+  id: number;
+  name: string;
+  domain: string;
+  reason: string | null;
+}
+
+/**
+ * The company whose stop holds for one of these domains, or null: a company on record under the same domain, one above
+ * it or one below it, to which outreach has been stopped. Pass the domain of a company and that of the address to be
+ * written to, and as `exceptCompanyId` the company itself, whose own stop is on its own row.
+ *
+ * The stop is looked up and not copied onto the other records, so taking it back on the one row ends it for all.
+ */
+export async function stoppedCompanyFor(
+  domains: (string | null | undefined)[],
+  exceptCompanyId?: number,
+): Promise<StoppedCompany | null> {
+  const list = [...new Set(domains.map((d) => normalizeDomain(d ?? "")))].filter(
+    (d) => d && !FREE_MAIL.has(d),
+  );
+  if (!list.length) return null;
+  return one<StoppedCompany>(
+    `select s.id, s.name, s.domain, s.outreach_stopped_reason as reason from growth.companies s
+     where ($2::int is null or s.id <> $2)
+       and exists (select 1 from unnest($1::text[]) d where ${stopHolds("d")})
+     order by s.id limit 1`,
+    [list, exceptCompanyId ?? null],
+  );
+}
+
+/** Which of these domains belong to a company that is on record, and stopped, under a domain above or below them. */
+export async function relatedToStopped(domains: string[]): Promise<string[]> {
+  const list = [...new Set(domains.map(normalizeDomain))].filter((d) => d && !FREE_MAIL.has(d));
+  if (!list.length) return [];
+  const rows = await q<{ domain: string }>(
+    `select d as domain from unnest($1::text[]) d where exists (
+       select 1 from growth.companies s where s.domain <> d and ${stopHolds("d")})`,
+    [list],
+  );
+  return rows.map((r) => r.domain);
+}
 
 /** Which of these domains are already in the pipeline, and which the suppression list covers. */
 export async function knownDomains(
@@ -360,7 +444,7 @@ export interface EnrichOptions {
  * The same, without the companies that enough research runs have been given and left unsaved, whatever the run ended
  * with. They would otherwise come first in every run, and the scout would never get back to looking for new companies.
  * Left out as well is every company nobody may write to: on the do-not-contact list, stopped, or in a country that is
- * closed with the present settings.
+ * closed with the present settings. A stop on another record of the same company counts as well.
  */
 export async function companiesLeftToEnrich(
   limit: number,
@@ -377,7 +461,7 @@ export async function companiesLeftToEnrich(
   const rows = await q<Company & { failed_before: boolean }>(
     `select c.*, ${FAILED_BEFORE} as failed_before from growth.companies c
      where c.stage = 'new' and c.fit_score is null and c.outreach_stopped_at is null
-       and not ${COMPANY_LISTED} and (c.country is null or c.country <> all($3)) and ${TRIES} < $2
+       and not ${COMPANY_LISTED} and not ${RELATIVE_STOPPED} and (c.country is null or c.country <> all($3)) and ${TRIES} < $2
      order by failed_before, c.created_at, c.id limit $1`,
     [limit, tries, closed],
   );
@@ -414,6 +498,33 @@ async function reportGivenUp(tries: number) {
   });
 }
 
+/** Whether anyone at a company in this country may be emailed with the settings as they are, if only at info@. */
+function takesEmail(country: string | null, settings: Settings): boolean {
+  const channel = usableChannel(country, settings);
+  return channel === "email" || channel === "general_mailbox";
+}
+
+/**
+ * SQL: how many contacts of the company `c` have an address that mail may reach. Somebody whose details were erased
+ * counts too, or research would look them up again.
+ */
+const REACHABLE = `(select count(*)::int from growth.contacts k where k.company_id = c.id
+  and ((k.email is not null and k.email_status not in ('invalid', 'bounced')) or k.purged_at is not null))`;
+
+/**
+ * How many companies are ready for outreach and cannot be written to, because no address is on record where one is all
+ * that is missing.
+ */
+export async function companiesWithoutAddress(settings: Settings): Promise<number> {
+  const rows = await q<{ country: string | null; n: number }>(
+    `select c.country, count(*)::int as n from growth.companies c
+     where c.stage = 'qualified' and not c.is_demo and c.outreach_stopped_at is null
+       and not ${COMPANY_LISTED} and not ${RELATIVE_STOPPED} and ${REACHABLE} = 0
+     group by c.country`,
+  );
+  return rows.reduce((sum, r) => sum + (takesEmail(r.country, settings) ? r.n : 0), 0);
+}
+
 /** How long a company that was researched again is left alone, unless a person asks. */
 const RESEARCH_AGAIN_DAYS = 30;
 
@@ -424,24 +535,30 @@ const RESEARCH_AGAIN_DAYS = 30;
  *
  * - named contacts are on, the country allows a person to be written to, and nobody is on record;
  * - the country's rule asks for a legal form, and none is on record or its page is missing;
+ * - email is allowed and no address is on record: the site may publish none, or the run was cut off before it was saved.
+ *   This is looked at once more and not every 30 days, because a site that has only a form will go on having one;
  * - the company was below the bar for the fit score, which has been lowered since. While the scout waits for approval
  *   such a company may just as well be waiting for a person, so it is left to them.
  *
- * Whoever may not be written to, or has been, is never on the list, not even on request.
+ * Whoever may not be written to, or has been, is never on the list, not even on request. `withoutAddress: false` leaves
+ * out the companies for which a missing address is the only reason.
  */
 export async function companiesToResearchAgain(
   settings: Settings,
   limit: number,
+  { withoutAddress = true }: { withoutAddress?: boolean } = {},
 ): Promise<Company[]> {
-  const rows = await q<Company & { requested: boolean; people: number }>(
+  const rows = await q<Company & { requested: boolean; people: number; reachable: number }>(
     `select * from (
        select c.*,
          coalesce(c.research_requested_at > coalesce(c.researched_again_at, '-infinity'), false) as requested,
          (select count(*)::int from growth.contacts k where k.company_id = c.id
            -- Somebody whose details were erased counts too, or research would look them up again.
-           and (k.full_name is not null or k.purged_at is not null)) as people
+           and (k.full_name is not null or k.purged_at is not null)) as people,
+         ${REACHABLE} as reachable
        from growth.companies c
-       where not c.is_demo and c.outreach_stopped_at is null and not ${COMPANY_LISTED}
+       where not c.is_demo and c.outreach_stopped_at is null
+         and not ${COMPANY_LISTED} and not ${RELATIVE_STOPPED}
          and not exists (
            select 1 from growth.emails e where e.company_id = c.id and e.direction = 'out'
              and (e.status in ('approved', 'sending', 'sent', 'bounced') or e.sent_at is not null))
@@ -453,14 +570,21 @@ export async function companiesToResearchAgain(
   );
   const due = rows.filter((c) => {
     if (c.country && !usableChannel(c.country, settings)) return false;
-    return c.requested || lacksSomething(c, c.people, settings);
+    const noAddress = withoutAddress && c.reachable === 0;
+    return c.requested || lacksSomething(c, c.people, noAddress, settings);
   });
-  return due.slice(0, limit).map((c) => without(c, "requested", "people"));
+  return due.slice(0, limit).map((c) => without(c, "requested", "people", "reachable"));
 }
 
-function lacksSomething(c: Company, people: number, settings: Settings): boolean {
+function lacksSomething(
+  c: Company,
+  people: number,
+  noAddress: boolean,
+  settings: Settings,
+): boolean {
   if ((c.fit_score ?? 0) < settings.scout.minFitScore) return false;
   if (c.stage === "new") return settings.agents.scout.autonomy === "auto";
+  if (noAddress && !c.researched_again_at && takesEmail(c.country, settings)) return true;
   const rule = recipientRule(null, c.country);
   // Where only a general mailbox may be emailed, a person adds nothing that is needed.
   if (settings.outreach.namedContacts && rule.policy !== "role_only" && people === 0) return true;
@@ -480,6 +604,15 @@ export async function requestResearch(companyId: number): Promise<void> {
 /** Notes that the company has had its second look, whatever came of it. */
 export async function markResearchedAgain(companyId: number): Promise<void> {
   await q(`update growth.companies set researched_again_at = now() where id = $1`, [companyId]);
+}
+
+/** Whether a company still has no address that mail may reach, although email to it is allowed. */
+export async function lacksAddress(companyId: number, settings: Settings): Promise<boolean> {
+  const c = await one<{ country: string | null; reachable: number }>(
+    `select c.country, ${REACHABLE} as reachable from growth.companies c where c.id = $1`,
+    [companyId],
+  );
+  return Boolean(c && c.reachable === 0 && takesEmail(c.country, settings));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -519,7 +652,7 @@ const personKey = (name: string | null | undefined) =>
     .trim();
 
 /** The part of a LinkedIn address that names the profile, whatever the country's subdomain or the ending. */
-const profileKey = (url: string | null | undefined) =>
+export const profileKey = (url: string | null | undefined) =>
   url?.match(/linkedin\.com\/(?:in|pub)\/([^/?#]+)/i)?.[1].toLowerCase() ?? "";
 
 export interface UpsertedContact {
@@ -538,15 +671,20 @@ export interface UpsertedContact {
  *
  * An objection belongs to the person and not to the fields they were first saved with, so someone who objected is
  * recognised by name or profile at the same company as well, and is not added a second time.
+ *
+ * An address that belongs to a stopped company, by its own domain or by that of the company it is filed under, is
+ * stored without the person. Its status stays open, because the stop is looked up wherever people are chosen, and
+ * taking it back has to free the address as well.
  */
 export async function upsertContact(c: ContactInput): Promise<UpsertedContact> {
   const email = c.email ? normalizeEmail(c.email) : null;
   const name = personKey(c.full_name);
   const profile = profileKey(c.linkedin_url);
-  const [colleagues, holder, listed] = await Promise.all([
+  const [colleagues, holder, listed, relative] = await Promise.all([
     listContacts(c.company_id),
     email ? getContactByEmail(email) : null,
     email ? isSuppressed(email) : null,
+    email ? stoppedRelative(c.company_id, email) : null,
   ]);
   const same = colleagues.filter(
     (k) =>
@@ -582,6 +720,24 @@ export async function upsertContact(c: ContactInput): Promise<UpsertedContact> {
         c.email_kind ?? null,
         listed === "bounced" ? "bounced" : (c.email_status ?? "unverified"),
         listed === "bounced" || listed === "unsubscribed" ? listed : "do_not_contact",
+      ],
+    );
+    return { contact: row!, created: true, stopped };
+  }
+  if (relative) {
+    const stopped = `outreach to ${relative.name} (${relative.domain}) has been stopped, and the address belongs to the same company`;
+    if (holder) return { contact: holder, created: false, stopped };
+    const row = await one<Contact>(
+      `insert into growth.contacts (company_id, email, email_kind, email_source, email_status, country)
+       values ($1, $2, $3, $4, $5, $6) on conflict (email) do update set updated_at = now() returning *`,
+      [
+        c.company_id,
+        email,
+        c.email_kind ?? null,
+        c.email_source || null,
+        c.email_status ?? "unverified",
+        // Not about the person: it decides whether the address may be written to once the stop is taken back.
+        c.country ? c.country.toUpperCase().slice(0, 2) : null,
       ],
     );
     return { contact: row!, created: true, stopped };
@@ -635,6 +791,12 @@ export async function upsertContact(c: ContactInput): Promise<UpsertedContact> {
   );
   const { created, ...contact } = row!;
   return { contact: contact as Contact, created };
+}
+
+/** The stopped company that an address belongs to, or the company it is filed under does; not that company itself. */
+async function stoppedRelative(companyId: number, email: string): Promise<StoppedCompany | null> {
+  const company = await getCompany(companyId);
+  return stoppedCompanyFor([company?.domain, emailDomain(email)], companyId);
 }
 
 export function getContact(id: number) {
@@ -729,7 +891,7 @@ export async function contactsForFirstTouch(minFit: number, limit: number): Prom
       `select k.* from growth.contacts k join growth.companies c on c.id = k.company_id
        where k.status = 'new' and k.email is not null and k.email_status not in ('invalid', 'bounced')
          and c.stage in ('qualified', 'contacted') and coalesce(c.fit_score, 0) >= $1
-         and c.outreach_stopped_at is null
+         and c.outreach_stopped_at is null and not ${RELATIVE_STOPPED} and not ${ADDRESS_STOPPED}
          and not exists (select 1 from growth.emails e where e.contact_id = k.id and e.direction = 'out'
                            and e.status not in ('rejected', 'cancelled'))
        order by c.fit_score desc nulls last, k.id limit $2`,
@@ -747,6 +909,7 @@ export async function contactsForFollowUp(limit: number): Promise<Target[]> {
     await q<Contact>(
       `select k.* from growth.contacts k join growth.companies c on c.id = k.company_id
        where k.status = 'in_sequence' and c.outreach_stopped_at is null
+         and not ${RELATIVE_STOPPED} and not ${ADDRESS_STOPPED}
          and k.next_step_at is not null and k.next_step_at <= now()
          and not exists (select 1 from growth.emails e where e.contact_id = k.id and e.direction = 'out'
                            and (e.status in ('draft', 'blocked', 'pending_approval', 'approved', 'sending')
@@ -765,7 +928,7 @@ export async function contactsForLinkedIn(minFit: number, limit: number): Promis
       `select k.* from growth.contacts k join growth.companies c on c.id = k.company_id
        where k.status = 'new' and k.email is null and k.linkedin_url is not null
          and c.stage in ('qualified', 'contacted') and coalesce(c.fit_score, 0) >= $1
-         and c.outreach_stopped_at is null
+         and c.outreach_stopped_at is null and not ${RELATIVE_STOPPED} and not ${ADDRESS_STOPPED}
          and not exists (select 1 from growth.handoffs h where h.contact_id = k.id)
        order by c.fit_score desc nulls last, k.id limit $2`,
       [minFit, limit],
@@ -830,9 +993,9 @@ export async function setComeBackDate(id: number, days: number): Promise<Date | 
 // Suppressions: addresses and domains that must never be written to again.
 
 /**
- * Adds an entry. The list keeps the first reason, with one exception: an entry a person made can be taken off again,
- * so when the address opts out, bounces or complains afterwards, that reason takes its place and the entry stays. It
- * then carries the date of the opt-out, by which opt-outs are counted.
+ * Adds an entry. The list keeps the first reason, except where that is one a person can take off again: an entry made
+ * by hand gives way to an opt-out, a bounce or a complaint, and a bounce to an opt-out or a complaint, so that an
+ * objection always stays on the list. The entry then carries the date of the opt-out, by which opt-outs are counted.
  */
 export async function suppress(
   kind: "email" | "domain",
@@ -845,18 +1008,39 @@ export async function suppress(
   await q(
     `insert into growth.suppressions (kind, value, reason, note) values ($1, $2, $3, $4)
      on conflict (kind, value) do update set reason = excluded.reason, note = excluded.note, created_at = now()
-       where growth.suppressions.reason = 'manual' and excluded.reason <> 'manual'`,
+       where (growth.suppressions.reason = 'manual' and excluded.reason <> 'manual')
+         or (growth.suppressions.reason = 'bounced' and excluded.reason in ('unsubscribed', 'complaint'))`,
     [kind, v, reason, note ?? null],
   );
 }
 
-/** Takes an entry off the list. Only one that a person made; false when it is another kind, or gone already. */
-export async function unsuppress(id: number): Promise<boolean> {
-  const rows = await q(
-    `delete from growth.suppressions where id = $1 and reason = 'manual' returning id`,
-    [id],
-  );
-  return rows.length > 0;
+/**
+ * Takes an entry off the list: one that a person made, or a bounce, which is no objection and may have been a fault of
+ * our own mail server. An address that bounced may then be written to again, but by itself nothing is: a sequence that
+ * ended with the bounce stays ended. False when the entry is an objection, or gone already.
+ */
+export function unsuppress(id: number): Promise<boolean> {
+  return tx(async (client) => {
+    const { rows } = await client.query<Pick<Suppression, "kind" | "value" | "reason">>(
+      `delete from growth.suppressions s where s.id = $1 and (s.reason = 'manual'
+         or (s.reason = 'bounced' and not exists (
+           -- Whoever objected although their address had bounced is on the list for that too.
+           select 1 from growth.contacts k
+           where s.kind = 'email' and k.email = s.value and k.status in ('unsubscribed', 'do_not_contact'))))
+       returning kind, value, reason`,
+      [id],
+    );
+    const entry = rows.at(0);
+    if (entry?.kind === "email" && entry.reason === "bounced") {
+      await client.query(
+        `update growth.contacts set email_status = 'unverified', updated_at = now(),
+           status = case when status = 'bounced' then 'finished' else status end
+         where email = $1`,
+        [entry.value],
+      );
+    }
+    return entry !== undefined;
+  });
 }
 
 /**

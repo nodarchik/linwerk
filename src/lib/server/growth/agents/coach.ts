@@ -2,7 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { blocksText, claimProblems } from "@/lib/growth/quality";
 import { AGENT_LABELS, type Settings } from "@/lib/growth/settings";
-import { teachingProblems } from "@/lib/growth/teaching";
+import { taughtPrices, teachingProblems } from "@/lib/growth/teaching";
 import {
   AGENT_IDS,
   type AgentId,
@@ -32,10 +32,12 @@ import {
   byCountry,
   bySegment,
   byVariant,
+  declinedSince,
   feedback,
   replySamples,
   totals,
   type Breakdown,
+  type Declined,
   type Feedback,
 } from "../store/metrics";
 import { listRuns, logEvent } from "../store/runs";
@@ -59,6 +61,9 @@ const MAX_LESSON_CHARS = 300;
 const MAX_PLAYBOOK_CHARS = 6000;
 /** Fewer people than this in a variant cannot show a difference at the reply rates cold email gets. */
 const MIN_PEOPLE_PER_VARIANT = 50;
+
+/** How long a proposal that a person declined is held up to the coach. */
+const DECLINE_DAYS = 30;
 
 const TARGETS = [...AGENT_IDS, "all"] as const;
 
@@ -95,7 +100,8 @@ const dateOf = (d: Date) => d.toISOString().slice(0, 10);
  */
 function checkTeaching(text: string, settings: Settings): string[] {
   // No context is passed: figures the coach read elsewhere must not excuse a claim about Linwerk.
-  const claims = claimProblems(text, settings.facts);
+  // An agent that is taught a price would state it in a draft that its own tools then refuse.
+  const claims = [...claimProblems(text, settings.facts), ...taughtPrices(text, settings.facts)];
   if (claims.length) {
     throw new ToolError(
       `Not saved: ${claims.join("; ")}. An agent repeats what it is taught, so this text may not contain it even as an example of what to avoid. Describe the behaviour without the phrase, and put figures from the results in the evidence or the change note.`,
@@ -690,6 +696,7 @@ function feedbackRows(week: Feedback, fresh: Feedback) {
   const blocked = isNew("blocked");
   const skipped = isNew("skipped");
   const lost = isNew("lost");
+  const notFit = isNew("notFit");
   const contentEdited = isNew("contentEdited");
   const contentRejected = isNew("contentRejected");
   const contentResults = isNew("contentResults");
@@ -724,6 +731,10 @@ function feedbackRows(week: Feedback, fresh: Feedback) {
     })),
     people_outreach_skipped: week.skipped.map(({ id, ...s }) => ({ new: skipped(id), ...s })),
     companies_marked_lost: week.lost.map(({ id, ...l }) => ({ new: lost(id), ...l })),
+    companies_set_aside_as_not_a_fit: week.notFit.map(({ id, ...n }) => ({
+      new: notFit(id),
+      ...n,
+    })),
     content_edited: week.contentEdited.map((c) => ({ ...c, new: contentEdited(c.id) })),
     content_rejected: week.contentRejected.map((c) => ({
       ...c,
@@ -733,6 +744,20 @@ function feedbackRows(week: Feedback, fresh: Feedback) {
     content_results: week.contentResults.map((c) => ({ ...c, new: contentResults(c.id) })),
   };
 }
+
+const DECLINED_WHAT: Record<Declined["type"], string> = {
+  "lesson.kept": "to retire a lesson; it stays in force",
+  "experiment.rejected": "to start an experiment",
+  "experiment.goes_on": "a conclusion; the experiment runs on",
+};
+
+const declinedRow = (d: Declined) => ({
+  proposal: DECLINED_WHAT[d.type],
+  id: d.ref_id,
+  about: d.subject,
+  ...(d.proposal ? { what_you_wrote: d.proposal } : {}),
+  declined: dateOf(d.created_at),
+});
 
 /**
  * The nightly review: what happened, what the team corrected and what the agents have been taught so far. Null when
@@ -764,6 +789,7 @@ export async function coachRun(settings: Settings, now = new Date()): Promise<Ru
     lessons,
     playbooks,
     experiments,
+    declined,
   ] = await Promise.all([
     totals(week, now),
     totals(month, now),
@@ -776,6 +802,7 @@ export async function coachRun(settings: Settings, now = new Date()): Promise<Ru
     listLessons({ limit: 5000 }),
     listPlaybooks(),
     listExperiments(),
+    declinedSince(ago(DECLINE_DAYS)),
   ]);
   const running = await Promise.all(
     experiments
@@ -867,7 +894,11 @@ ${json(running)}
 ${json(undecided)}
 
 ### Experiments concluded most recently
-${json(concluded)}`;
+${json(concluded)}
+
+### Proposals a person declined in the last ${DECLINE_DAYS} days
+Each was an answer. Do not make the same proposal again unless the numbers or the corrections have changed since the date given, and then say what is new.
+${json(declined.map(declinedRow))}`;
 
   return {
     agent: "coach",

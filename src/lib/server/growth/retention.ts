@@ -6,8 +6,8 @@ import type { Email } from "@/lib/growth/types";
 import { forgetAddresses } from "../sign-in-limit";
 import { kvGet, kvSet, LONG_TIMEOUT_MS, one, q, tx } from "./db";
 import { hasDemoData } from "./demo";
-import { erasePeople, type Person } from "./erase";
-import { stopContact } from "./mail/unsubscribe";
+import { ADDRESS, EMPTY_EMAIL, ERASED, erasePeople, type Person } from "./erase";
+import { companyOptOut } from "./mail/unsubscribe";
 import { getContact, isSuppressed } from "./store/crm";
 import { acquireLease, logEvent, releaseLease } from "./store/runs";
 import { isKilled } from "./store/settings";
@@ -193,6 +193,24 @@ const LASTING_EVENTS = [
   "settings.changed",
 ];
 
+/** SQL: whether an email's contact is a company's shared mailbox, which is never due for erasure itself. */
+const AT_SHARED_MAILBOX = `exists (
+  select 1 from growth.contacts k join growth.companies c on c.id = k.company_id
+  where k.id = emails.contact_id and k.purged_at is null and k.full_name is null and k.linkedin_url is null
+    and c.stage <> 'won' and not c.is_demo)`;
+
+/** SQL: whether whoever has an address asked to be left alone. One that only bounced did not. */
+const objected = (address: string) => `exists (
+  select 1 from growth.suppressions s where s.kind = 'email' and s.value = lower(btrim(${address}))
+    and s.reason in ('unsubscribed', 'complaint', 'manual'))`;
+
+/** SQL: whether an email's contact was erased. What still has text then was written while that happened. */
+const ofErased = (table: string) =>
+  `exists (select 1 from growth.contacts k where k.id = ${table}.contact_id and k.purged_at is not null)`;
+
+/** What stands in place of an old report. Its page would take an empty text for a question without an answer. */
+const REPORT_GONE = "The text of this report was deleted because of its age.";
+
 /**
  * Deletes the agents' work records that are older than settings.retention.traceDays, and says whether it got through
  * all of them. The runs keep their row: what was spent, and how often a company was looked at, is counted from it. Only
@@ -232,21 +250,89 @@ async function clearRecords(limits: CutOffs, until: number): Promise<boolean> {
       `update growth.emails set subject = '', body_text = '', from_addr = null, updated_at = now()
        where id in ${pick(
          "emails",
-         `direction = 'in' and coalesce(received_at, created_at) < $1
+         `direction = 'in'
+            and coalesce(received_at, created_at) < case
+              when classification = 'unsubscribe' or ${objected("from_addr")} then $2::timestamptz else $1::timestamptz end
             and (body_text <> '' or subject <> '' or from_addr is not null)
-            and (contact_id is null or exists (
-              select 1 from growth.contacts k join growth.companies c on c.id = k.company_id
-              where k.id = contact_id and k.purged_at is null and k.full_name is null and k.linkedin_url is null
-                and c.stage <> 'won' and not c.is_demo))
-            and not exists (select 1 from growth.handoffs h where h.email_id = growth.emails.id and h.status = 'open')`,
+            and (contact_id is null or ${AT_SHARED_MAILBOX})
+            and not exists (select 1 from growth.handoffs h where h.email_id = emails.id and h.status = 'open')`,
+       )}`,
+      [limits.answered, limits.noResponse],
+    ],
+    [
+      // Our answer to somebody behind a shared mailbox went to their own address, which is stored nowhere else.
+      `update growth.emails set ${EMPTY_EMAIL}
+       where status <> 'sending' and id in ${pick(
+         "emails",
+         `direction = 'out' and kind = 'reply' and status <> 'sending' and to_addr is not null
+            and coalesce(sent_at, created_at) < case
+              when ${objected("to_addr")} then $2::timestamptz else $1::timestamptz end
+            and ${AT_SHARED_MAILBOX}
+            and lower(btrim(to_addr)) is distinct from
+              (select lower(btrim(k.email)) from growth.contacts k where k.id = emails.contact_id)`,
+       )}`,
+      [limits.answered, limits.noResponse],
+    ],
+    [
+      // An agent can be writing to a person while they are erased, and stores its text afterwards.
+      `update growth.emails set ${EMPTY_EMAIL}
+       where status <> 'sending' and id in ${pick(
+         "emails",
+         `status <> 'sending' and ${ofErased("emails")}
+            and (body_text <> '' or subject <> '' or guard is not null
+              or coalesce(original_subject, original_body, approved_body) is not null
+              or case direction when 'out' then to_addr else from_addr end is not null)`,
+       )}`,
+      [],
+    ],
+    [
+      // A task without a run or a draft was made by a rule and names nobody, but it can be the person asking about
+      // their data after the erasure. It stays until somebody has dealt with it.
+      `update growth.handoffs set brief = '${ERASED}', draft = null,
+         title = case when run_id is null and draft is null then title
+                      else 'About a person whose details were erased' end,
+         closed_at = coalesce(closed_at, now()),
+         status = case when status = 'open' then 'dismissed' else status end
+       where id in ${pick(
+         "handoffs",
+         `${ofErased("handoffs")} and (brief not in ('', '${ERASED}') or draft is not null)
+            and (status <> 'open' or run_id is not null or draft is not null)`,
+       )}`,
+      [],
+    ],
+    [
+      // What was noted about a message goes with it, and in any case with those who answered.
+      `update growth.handoffs set brief = '', draft = null, title = regexp_replace(title, '${ADDRESS}', '${ERASED}', 'g')
+       where id in ${pick(
+         "handoffs",
+         `status <> 'open' and (brief not in ('', '${ERASED}') or draft is not null or title ~ '${ADDRESS}')
+            and (closed_at < $1 or exists (
+              select 1 from growth.emails e
+              where e.id = handoffs.email_id and e.direction = 'in' and e.from_addr is null and e.body_text = ''))`,
        )}`,
       [limits.answered],
     ],
     [
-      // The same for what was noted about it.
-      `update growth.handoffs set brief = '', draft = null
-       where id in ${pick("handoffs", "status <> 'open' and closed_at < $1 and (brief <> '' or draft is not null)")}`,
-      [limits.answered],
+      // The address they asked to be answered at. Usually the event has gone long before the message.
+      `update growth.events set data = data - 'reply_to'
+       where id in ${pick(
+         "events",
+         `type = 'email.reply' and ref_type = 'email' and data ? 'reply_to' and exists (
+            select 1 from growth.emails e where e.id = events.ref_id and e.from_addr is null and e.body_text = '')`,
+       )}`,
+      [],
+    ],
+    [
+      // Which messages a task was made for already (mail/inbound.ts). None is read again after so long.
+      `delete from growth.kv where key in (
+         select key from growth.kv where starts_with(key, 'asked:') and updated_at < $1 order by key limit ${ROWS_AT_ONCE})`,
+      [old],
+    ],
+    [
+      // The reports may name people who have no record of their own, whom no erasure reaches. The figures stay.
+      `update growth.reports set body_md = $2, question = null
+       where id in ${pick("reports", "created_at < $1 and (body_md <> $2 or question is not null)")}`,
+      [limits.answered, REPORT_GONE],
     ],
   ];
   for (const [sql, params] of work) {
@@ -291,7 +377,7 @@ export async function purgeContacts(
 
 /**
  * Erases one person now, for a request to be forgotten. With `suppress` they also asked not to be contacted: that is
- * recorded first, and it holds even when the erasure has to wait.
+ * recorded first, for their company as well, like every opt-out, and it holds even when the erasure has to wait.
  */
 export async function erasePerson(
   contactId: number,
@@ -302,7 +388,7 @@ export async function erasePerson(
   if (contact.purged_at) {
     return { erased: false, why: "The details of this person were erased already." };
   }
-  if (o.suppress) await stopContact(contactId, contact.email, "unsubscribed", "asked to be erased");
+  if (o.suppress) await companyOptOut(contact, "asked to be erased");
 
   const outcome = await tx(
     async (db): Promise<{ erased: boolean; why?: string }> => {
@@ -363,6 +449,8 @@ export async function raiseComeBacks(
     `select k.id, k.company_id, k.email, k.full_name, c.name as company_name, k.next_step_at
      from growth.contacts k join growth.companies c on c.id = k.company_id
      where k.status = 'replied' and k.next_step_at <= $1 and k.purged_at is null and not c.is_demo
+       -- Somebody else there may have asked for the whole company since.
+       and c.outreach_stopped_at is null
      order by k.next_step_at, k.id`,
     [now],
   );
@@ -371,7 +459,7 @@ export async function raiseComeBacks(
 
   let handoffs = 0;
   for (const p of people) {
-    // Their whole company may have asked to be left alone since.
+    // The address itself, or all of its domain, may have been listed since.
     if (p.email && (await isSuppressed(p.email))) continue;
     const said = await one<Email>(
       `select * from growth.emails where contact_id = $1 and direction = 'in' and kind = 'inbound'

@@ -13,6 +13,7 @@ import {
   notInterestedAction,
   stopWritingAction,
 } from "@/app/(admin)/admin/(panel)/inbox/actions";
+import { addSuppressionAction } from "@/app/(admin)/admin/(panel)/pipeline/actions";
 
 function Choice({
   title,
@@ -43,6 +44,7 @@ export function Corrections({
   classification,
   interest,
   optOut,
+  newAddress,
 }: {
   emailId: number;
   name: string;
@@ -54,16 +56,54 @@ export function Corrections({
   interest: boolean;
   /** For someone who counts as having opted out: why that stands, or a null problem when it may be corrected. */
   optOut: { problem: string | null } | null;
+  /** They have opted out and wrote from this address, which is not on the list yet. */
+  newAddress: string | null;
 }) {
   if (optOut && optOut.problem === null) return <MisreadOptOut emailId={emailId} name={name} />;
   const stopped = status === "unsubscribed" || status === "do_not_contact";
   if (stopped) {
     return (
       <Panel title="Correct the reading">
-        <p className="text-sm text-muted-foreground">
-          {name} is on the do-not-contact list, so there is nothing left to change here.
-          {optOut?.problem && ` The opt-out stands: ${optOut.problem}.`}
-        </p>
+        <div className="flex flex-col items-start gap-3 text-sm">
+          <p className="max-w-prose text-muted-foreground">
+            {status === "do_not_contact"
+              ? `${name} is marked Do not contact. If they have asked for it themselves, say so: the entry then stays for good, and nobody else at their company is written to until a person lifts that stop.`
+              : newAddress
+                ? `${name} has opted out, but wrote from ${newAddress}, which is not on the do-not-contact list.`
+                : `${name} is on the do-not-contact list, so there is nothing left to change here.`}
+            {optOut?.problem && ` The opt-out stands: ${optOut.problem}.`}
+          </p>
+          {status === "do_not_contact" && (
+            <ConfirmAction
+              action={stopWritingAction}
+              hidden={{ id: emailId, why: "asked" }}
+              destructive
+              variant="outline"
+              trigger="They asked us to stop"
+              confirm={{
+                title: `Did ${name} ask not to be contacted?`,
+                description:
+                  "The entry stays for good, and the rest of their company is left alone too.",
+                label: "They asked us to stop",
+              }}
+            />
+          )}
+          {newAddress && (
+            <ConfirmAction
+              action={addSuppressionAction}
+              hidden={{ value: newAddress, why: "asked" }}
+              destructive
+              variant="outline"
+              trigger="Add this address to the list"
+              confirm={{
+                title: `Never write to ${newAddress}?`,
+                description:
+                  "They have opted out already. This address goes on the do-not-contact list as well, for good.",
+                label: "Add to the list",
+              }}
+            />
+          )}
+        </div>
       </Panel>
     );
   }
@@ -170,16 +210,17 @@ export function Corrections({
 }
 
 /**
- * The inbox agent took a message for an opt-out, and nothing else on record says that they opted out. A person may
- * correct that, but has to read the message and say so in words: an email to someone who did opt out breaks the law.
+ * A message was taken for an opt-out, by the inbox agent or by the rule that looks for its words, and nothing else on
+ * record says that they opted out. A person may correct that, but has to read the message and say so in words: an
+ * email to someone who did opt out breaks the law.
  */
 function MisreadOptOut({ emailId, name }: { emailId: number; name: string }) {
   return (
     <Panel title="Correct the reading">
       <div className="flex flex-col items-start gap-3 text-sm">
         <p className="max-w-prose">
-          The inbox agent read this message as a request to be left alone, so {name} is on the
-          do-not-contact list. If you are not sure, leave it so.
+          This message was read as a request to be left alone, so {name} is on the do-not-contact
+          list. If they asked for something else, correct it here. If you are not sure, leave it so.
         </p>
         <ConfirmAction
           action={correctOptOutAction}

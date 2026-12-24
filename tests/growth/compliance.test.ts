@@ -33,6 +33,7 @@ interface Over {
   suppressed?: string | null;
   othersContacted?: number;
   isReply?: boolean;
+  relatedStop?: string | null;
 }
 
 function facts(country: string | null, over: Over = {}): RecipientFacts {
@@ -57,6 +58,7 @@ function facts(country: string | null, over: Over = {}): RecipientFacts {
     suppressed: over.suppressed ?? null,
     othersContacted: over.othersContacted ?? 0,
     isReply: over.isReply,
+    relatedStop: over.relatedStop,
   };
 }
 
@@ -467,6 +469,17 @@ test("a company that asked for it gets no more of a sequence, but an answer to i
   const reply = { isReply: true, company: stopped };
   assert.equal(why(facts("US", { ...reply, contact: { status: "replied" } })), "");
   assert.match(why(facts("US", { ...reply, contact: { status: "unsubscribed" } })), /not to be/);
+});
+
+test("a stop on another record of the company blocks a sequence and no answer", () => {
+  const relatedStop = "Acme Europe";
+  for (const step of [0, 1])
+    assert.match(
+      why(facts("US", { step, relatedStop })),
+      /Outreach to Acme Europe has been stopped/,
+    );
+  assert.equal(why(facts("US", { relatedStop: null })), "");
+  assert.equal(why(facts("US", { relatedStop, isReply: true })), "");
 });
 
 test("no message names a setting by its name in the code", () => {

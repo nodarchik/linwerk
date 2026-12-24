@@ -245,6 +245,8 @@ export interface Feedback {
   skipped: { id: number; segment: string | null; reason: string }[];
   /** Companies a person marked as lost. */
   lost: { id: number; segment: string | null; from: string | null; reason: string }[];
+  /** Companies a person set aside as not a fit, with the reason they gave. */
+  notFit: { id: number; segment: string | null; reason: string }[];
   contentEdited: { id: number; channel: string; title: string }[];
   contentRejected: { id: number; channel: string; title: string; reason: string | null }[];
   /** Published pieces whose results a person has entered. */
@@ -266,6 +268,15 @@ interface Named {
   /** The full names of everyone on record at the company, where a text is about the company and not one person. */
   people?: string[] | null;
 }
+
+/** For a text about no one company: only addresses and links are taken out. */
+const NOBODY: Named = {
+  full_name: null,
+  first_name: null,
+  email: null,
+  company: null,
+  domain: null,
+};
 
 /** SQL: what a text about a contact `k` or their company `c` may name them by. */
 const NAMED = `k.full_name, k.first_name, k.email, c.name as company, c.domain`;
@@ -304,6 +315,32 @@ function withoutNames(text: string, who: Named): string {
 }
 
 const REASON_CHARS = 400;
+
+/**
+ * From the company page the reason is on the event. From the Inbox it is the closing note of the to-do, and the event
+ * of the company holds only a fixed sentence (admin/inbox.ts). A company that was put back since was a fit after all.
+ * A brief may quote the message it is about: where that has the mark itself, its words could pass for a person's.
+ */
+async function notFitReasons(from: Date, limit: number): Promise<Feedback["notFit"]> {
+  const rows = await q<Feedback["notFit"][number] & Named>(
+    `select v.id, c.segment, left(r.reason, ${REASON_CHARS}) as reason,
+       null as full_name, null as first_name, null as email, c.name as company, c.domain,
+       array(select x.full_name from growth.contacts x where x.company_id = c.id and x.full_name is not null) as people
+     from growth.events v
+       left join growth.handoffs h on v.ref_type = 'handoff' and h.id = v.ref_id
+       left join growth.emails m on m.id = h.email_id
+       join growth.companies c on c.id = case v.ref_type when 'company' then v.ref_id else h.company_id end
+       cross join lateral (select case v.type when 'company.disqualified' then v.data->>'reason'
+         else substring(h.brief from '.*\\n\\nClosing note: (.*)$') end as reason) r
+     where (v.type = 'company.disqualified' and v.data->>'reason' <> 'Closed as not a fit in the Inbox'
+         or v.type = 'handoff.closed' and v.data->>'outcome' = 'not_a_fit'
+           and position('Closing note: ' in coalesce(m.body_text, '')) = 0)
+       and r.reason <> '' and c.stage = 'disqualified' and v.created_at >= $1
+     order by v.created_at desc, v.id desc limit $2`,
+    [from, limit],
+  );
+  return rows.map((r) => ({ id: r.id, segment: r.segment, reason: withoutNames(r.reason, r) }));
+}
 
 export async function feedback(from: Date, limit = 12): Promise<Feedback> {
   const [edited, rejected, blocked, skipped, lost, contentEdited, contentRejected, contentResults] =
@@ -374,6 +411,7 @@ export async function feedback(from: Date, limit = 12): Promise<Feedback> {
         [from, limit],
       ),
     ]);
+  const notFit = await notFitReasons(from, limit);
   return {
     edited,
     rejected,
@@ -396,10 +434,48 @@ export async function feedback(from: Date, limit = 12): Promise<Feedback> {
       from: l.from,
       reason: withoutNames(l.reason, l),
     })),
+    notFit,
     contentEdited,
     contentRejected,
     contentResults,
   };
+}
+
+/** A proposal of the coach that a person turned down. */
+export interface Declined {
+  type: "lesson.kept" | "experiment.rejected" | "experiment.goes_on";
+  /** The lesson or the experiment it was about. */
+  ref_id: number;
+  /** The lesson's text or the experiment's name. */
+  subject: string;
+  /** Why the lesson was to go, or the conclusion that was proposed. */
+  proposal: string | null;
+  created_at: Date;
+}
+
+/**
+ * What a person declined since a moment, newest first: to retire a lesson, to start an experiment, to accept a
+ * conclusion. The proposal itself is cleared when it is answered, so without this the coach would make it again. Left
+ * out is what has been settled since: a lesson that was retired after all, an experiment that has ended.
+ */
+export async function declinedSince(from: Date, limit = 12): Promise<Declined[]> {
+  const rows = await q<Declined>(
+    `select v.type, v.ref_id, coalesce(l.lesson, e.name) as subject, left(v.data->>'proposal', 1000) as proposal,
+       v.created_at
+     from growth.events v
+       left join growth.lessons l on v.type = 'lesson.kept' and l.id = v.ref_id and l.status = 'active'
+       left join growth.experiments e on v.type <> 'lesson.kept' and e.id = v.ref_id
+         and (v.type = 'experiment.rejected' or e.status = 'running')
+     where v.type in ('lesson.kept', 'experiment.rejected', 'experiment.goes_on') and v.created_at >= $1
+       and coalesce(l.lesson, e.name) is not null
+     order by v.created_at desc, v.id desc limit $2`,
+    [from, limit],
+  );
+  return rows.map((r) => ({
+    ...r,
+    subject: withoutNames(r.subject, NOBODY),
+    proposal: r.proposal && withoutNames(r.proposal, NOBODY),
+  }));
 }
 
 /** Recent replies with the message they answered, for the coach to read. */

@@ -37,19 +37,35 @@ export class DuplicateEmail extends Error {
   }
 }
 
+/** The person's details were erased while something about them was being written, so nothing of it may be stored. */
+export class ErasedContact extends Error {
+  constructor() {
+    super("The details of this person were erased in the meantime, so nothing is written to them");
+    this.name = "ErasedContact";
+  }
+}
+
 /**
  * Stores a message. One created already approved was approved by no person: an agent in auto mode wrote it.
  *
  * Throws DuplicateEmail for a second email of the same step to the same person, unless the earlier one was rejected or
- * withdrawn: two of them could both be approved, and both would go out.
+ * withdrawn: two of them could both be approved, and both would go out. Throws ErasedContact when the person is no
+ * longer on record: the address in `d` was read before a model wrote for a minute, and no clean-up looks at them again.
  */
 export function createOutbound(d: DraftInput): Promise<Email> {
   const kind = d.kind ?? "sequence";
   const approved = d.status === "approved";
   return tx(async (client) => {
+    if (d.contact_id) {
+      // The person's row is the lock: of two runs that write at the same moment, the second sees the first one's email,
+      // and an erasure is either over or waits until this email is there to be erased with the rest.
+      const { rows } = await client.query<{ purged_at: Date | null }>(
+        `select purged_at from growth.contacts where id = $1 for update`,
+        [d.contact_id],
+      );
+      if (!rows.length || rows[0].purged_at) throw new ErasedContact();
+    }
     if (kind === "sequence" && d.step !== null) {
-      // The person's row is the lock: of two runs that write at the same moment, the second sees the first one's email.
-      await client.query(`select 1 from growth.contacts where id = $1 for update`, [d.contact_id]);
       const { rowCount } = await client.query(
         `select 1 from growth.emails where contact_id = $1 and direction = 'out' and kind = 'sequence' and step = $2
            and status not in ('rejected', 'cancelled') limit 1`,
@@ -256,14 +272,23 @@ export async function rejectEmail(id: number, reason: string): Promise<boolean> 
   return row !== null;
 }
 
-/** Withdraws everything not yet sent to a person: they replied, bounced or asked to be left alone. */
-export async function cancelUnsent(contactId: number, reason: string): Promise<number> {
-  const rows = await q(
+/**
+ * Withdraws everything not yet sent to a person: they replied, bounced or asked to be left alone. With `reopen` the
+ * Inbox task of an approved answer among them is opened again, because they still wait for one. Never for somebody who
+ * wants to hear nothing more.
+ */
+export async function cancelUnsent(
+  contactId: number,
+  reason: string,
+  o: { reopen?: boolean } = {},
+): Promise<number> {
+  const rows = await q<{ id: number; kind: string }>(
     `update growth.emails set status = 'cancelled', reject_reason = $2, updated_at = now()
      where contact_id = $1 and direction = 'out' and status in ('draft', 'blocked', 'pending_approval', 'approved')
-     returning id`,
+     returning id, kind`,
     [contactId, reason],
   );
+  if (o.reopen) await reopenAnswerTasks(rows.filter((e) => e.kind === "reply").map((e) => e.id));
   return rows.length;
 }
 
@@ -284,26 +309,59 @@ export interface Sendable {
   company: Company;
 }
 
+/** SQL: an approved message that can be sent. Demo data shows some too; none of them may ever reach a mail server. */
+const WAITING = `e.direction = 'out' and e.status = 'approved' and e.contact_id is not null and e.company_id is not null
+  and not exists (select 1 from growth.companies c where c.id = e.company_id and c.is_demo)`;
+
+/** SQL: whether an email is a follow-up. They go before first emails: a conversation that was begun goes on in time. */
+const FOLLOW_UP = `(coalesce(e.step, 0) > 0)`;
+
 /**
- * Approved messages whose time has come: answers to people who wrote to us, then the rest, oldest first. Were the
- * answers not first, a queue of cold emails held back by the daily cap would fill the list and hide them. Reading
- * them does not claim them: see claimForSending. `offset` reads further down the list; `answersOnly` leaves out every
- * email of a sequence.
+ * Approved messages whose time has come: answers to people who wrote to us, then follow-ups, then the rest, oldest
+ * first. Were the answers not first, a queue of cold emails held back by the daily cap would fill the list and hide
+ * them. send_after decides only whether an email is due: it is moved each time an email misses its turn, so a queue
+ * ordered by it would forget who has waited longest. Reading them does not claim them: see claimForSending. `offset`
+ * reads further down the list; `answersOnly` leaves out every email of a sequence.
  */
 export async function dueToSend(
   limit: number,
   o: { offset?: number; answersOnly?: boolean } = {},
 ): Promise<Sendable[]> {
-  const emails = await q<Email>(
-    `select e.* from growth.emails e
-     where e.direction = 'out' and e.status = 'approved' and coalesce(e.send_after, now()) <= now()
-       and e.contact_id is not null and e.company_id is not null
-       and (not $3::boolean or e.kind = 'reply')
-       -- Demo data shows approved emails; none of them may ever reach a mail server.
-       and not exists (select 1 from growth.companies c where c.id = e.company_id and c.is_demo)
-     order by (e.kind = 'reply') desc, e.send_after nulls first, e.id limit $1 offset $2`,
-    [limit, o.offset ?? 0, o.answersOnly ?? false],
+  return withRecipients(
+    await q<Email>(
+      `select e.* from growth.emails e
+       where ${WAITING} and coalesce(e.send_after, now()) <= now() and (not $3::boolean or e.kind = 'reply')
+       order by (e.kind = 'reply') desc, ${FOLLOW_UP} desc, e.created_at, e.id limit $1 offset $2`,
+      [limit, o.offset ?? 0, o.answersOnly ?? false],
+    ),
   );
+}
+
+/** The approved emails of sequences that are due by a moment, in the order in which they are sent. */
+export async function waitingBy(until: Date, limit: number): Promise<Sendable[]> {
+  return withRecipients(
+    await q<Email>(
+      `select e.* from growth.emails e
+       where ${WAITING} and e.kind = 'sequence' and coalesce(e.send_after, now()) <= $1
+       order by ${FOLLOW_UP} desc, e.created_at, e.id limit $2`,
+      [until, limit],
+    ),
+  );
+}
+
+/** How many approved emails of sequences go before this one when their time comes too. */
+export async function approvedAhead(id: number): Promise<number> {
+  const row = await one<{ n: number }>(
+    `select count(*)::int as n from growth.emails e
+     join growth.emails me on me.id = $1 and me.kind = 'sequence' and me.id <> e.id
+     where ${WAITING} and e.kind = 'sequence'
+       and (not ${FOLLOW_UP}, e.created_at, e.id) < (coalesce(me.step, 0) = 0, me.created_at, me.id)`,
+    [id],
+  );
+  return row?.n ?? 0;
+}
+
+async function withRecipients(emails: Email[]): Promise<Sendable[]> {
   if (!emails.length) return [];
   const [contacts, companies] = await Promise.all([
     q<Contact>(`select * from growth.contacts where id = any($1)`, [
@@ -392,6 +450,7 @@ export interface Move {
 /** markInterrupted, and the person goes on as if the email had arrived: both happen, or neither. */
 export function settleInterrupted(id: number, error: string, move: Move | null): Promise<boolean> {
   return tx(async (client) => {
+    if (move) await lockContact(client, move);
     const { rowCount } = await client.query(
       `update growth.emails set status = 'failed', error = $2, sent_at = updated_at, updated_at = now()
        where id = $1 and status = 'sending'`,
@@ -418,6 +477,7 @@ interface SentRecord {
  */
 export function settleSent(id: number, s: SentRecord, move: Move | null): Promise<void> {
   return tx(async (client) => {
+    if (move) await lockContact(client, move);
     await client.query(
       `update growth.emails set status = 'sent', sent_at = now(), from_addr = $2, transport = $3, message_id = $4,
          provider_id = $5, body_text = $6, error = null, updated_at = now() where id = $1`,
@@ -473,6 +533,13 @@ export async function advanceSequence(contactId: number, step: number, nextAt: D
   await q(ADVANCE, [contactId, step + 1, nextAt]);
 }
 
+/**
+ * The person before the email, as an erasure takes its locks. The other way round the two could wait for each other, and
+ * an email that has arrived would be left as "sending".
+ */
+const lockContact = (client: PoolClient, m: Move) =>
+  client.query(`select 1 from growth.contacts where id = $1 for update`, [m.contactId]);
+
 async function advance(client: PoolClient, m: Move) {
   if (m.contactId !== null) await client.query(ADVANCE, [m.contactId, m.step + 1, m.nextAt]);
   // Forward only, as advanceCompanyStage in crm.ts does it: a company in a meeting stays there.
@@ -497,17 +564,29 @@ export interface RehearsalReset {
 /**
  * Undoes what a dry run recorded, or returns null when there is nothing to undo. Its emails no longer count as sent,
  * and the people it moved along return to their last real email, which for most is the start. Someone who has been
- * stopped since (they answered, opted out, or a colleague answered) stays stopped.
+ * stopped since (they answered, opted out, or a colleague answered) stays stopped. An answer that was only rehearsed
+ * opens its Inbox task again, unless its writer has said no since.
  */
 export function resetRehearsal(sequenceDays: number[]): Promise<RehearsalReset | null> {
   return tx(async (client) => {
-    const { rows: rehearsed } = await client.query<{ contact_id: number | null; kind: string }>(
+    const { rows: rehearsed } = await client.query<Pick<Email, "id" | "contact_id" | "kind">>(
       `update growth.emails set status = 'cancelled', reject_reason = 'A rehearsal: this email never left',
          sent_at = null, updated_at = now()
        where direction = 'out' and transport = 'dry_run' and status in ('sent', 'bounced')
-       returning contact_id, kind`,
+       returning id, contact_id, kind`,
     );
     if (!rehearsed.length) return null;
+    const answers = rehearsed.filter((e) => e.kind === "reply");
+    const { rows: waiting } = await client.query<{ id: number }>(
+      `select e.id from growth.emails e join growth.contacts k on k.id = e.contact_id
+       where e.id = any($1) and k.purged_at is null
+         and k.status not in ('unsubscribed', 'do_not_contact', 'not_interested')`,
+      [answers.map((e) => e.id)],
+    );
+    await reopenAnswerTasks(
+      waiting.map((e) => e.id),
+      client,
+    );
     const people = rehearsed.filter((e) => e.kind !== "reply" && e.contact_id !== null);
     const { rows: contacts } = await client.query<{ id: number }>(
       `update growth.contacts k set
@@ -541,7 +620,7 @@ export function resetRehearsal(sequenceDays: number[]): Promise<RehearsalReset |
     );
     return {
       emails: rehearsed.length,
-      answers: rehearsed.filter((e) => e.kind === "reply").length,
+      answers: answers.length,
       contacts: contacts.length,
       followUps: followUps ?? 0,
     };
@@ -569,6 +648,18 @@ export async function mailboxUsage(
     [address, since],
   );
   return row ?? { sent: 0, last: null };
+}
+
+/** How many emails of sequences went out from these mailboxes since a moment, by the country of the recipient. */
+export function sentByCountry(addresses: string[], since: Date) {
+  return q<{ from_addr: string; country: string | null; n: number }>(
+    `select e.from_addr, coalesce(k.country, c.country) as country, count(*)::int as n
+     from (select * from growth.emails where from_addr = any($1) and kind = 'sequence' and ${MAY_HAVE_LEFT}) e
+     left join growth.contacts k on k.id = e.contact_id
+     left join growth.companies c on c.id = e.company_id
+     group by 1, 2`,
+    [addresses, since],
+  );
 }
 
 /** How many messages went out to addresses at one domain since a moment. */
@@ -763,7 +854,11 @@ export interface HandoffRow extends Handoff {
   company_domain: string | null;
 }
 
-export async function createHandoff(h: {
+/**
+ * Raises a task for a person. When the details of whom it is about were erased while it was being written, only the
+ * fact that there is something to look at is kept.
+ */
+export function createHandoff(h: {
   kind: Handoff["kind"];
   contact_id?: number | null;
   company_id?: number | null;
@@ -773,21 +868,51 @@ export async function createHandoff(h: {
   brief: string;
   draft?: string | null;
 }): Promise<Handoff> {
-  const row = await one<Handoff>(
-    `insert into growth.handoffs (kind, contact_id, company_id, email_id, run_id, title, brief, draft)
-     values ($1, $2, $3, $4, $5, $6, $7, $8) returning *`,
-    [
-      h.kind,
-      h.contact_id ?? null,
-      h.company_id ?? null,
-      h.email_id ?? null,
-      h.run_id ?? null,
-      h.title.slice(0, 200),
-      h.brief,
-      h.draft ?? null,
-    ],
-  );
-  return row!;
+  return tx(async (client) => {
+    // The lock lets an erasure that comes next wait until this task is there to be erased with the rest.
+    const { rows: known } = await client.query<{ purged_at: Date | null }>(
+      `select purged_at from growth.contacts where id = $1 for key share`,
+      [h.contact_id ?? null],
+    );
+    const erased = known.some((k) => k.purged_at !== null);
+    const { rows } = await client.query<Handoff>(
+      `insert into growth.handoffs (kind, contact_id, company_id, email_id, run_id, title, brief, draft)
+       values ($1, $2, $3, $4, $5, $6, $7, $8) returning *`,
+      [
+        h.kind,
+        erased ? null : (h.contact_id ?? null),
+        h.company_id ?? null,
+        h.email_id ?? null,
+        h.run_id ?? null,
+        erased ? "About someone whose details were erased" : h.title.slice(0, 200),
+        erased
+          ? "Their details were erased while this task was being written, so it says nothing more."
+          : h.brief,
+        erased ? null : (h.draft ?? null),
+      ],
+    );
+    return rows[0];
+  });
+}
+
+/**
+ * Opens the tasks again that approving these answers had closed, and returns how many: the person wrote to us and got no
+ * answer, so somebody has to see them. The approval may be a while ago: the sender withdraws or blocks an answer too, or
+ * it bounces. Whether the person still wants one is for the caller to know: after an opt-out this must not be called.
+ */
+export async function reopenAnswerTasks(answerIds: number[], db?: PoolClient): Promise<number> {
+  if (!answerIds.length) return 0;
+  // One statement, so that a task is never open without the event that says why.
+  const sql = `with opened as (
+      update growth.handoffs h set status = 'open', closed_at = null
+      where h.status = 'done' and exists (
+        select 1 from growth.events v where v.ref_type = 'handoff' and v.ref_id = h.id and v.type = 'handoff.closed'
+          and v.data->>'answer_id' = any($1::text[])) returning h.id, h.title)
+    insert into growth.events (type, agent, summary, ref_type, ref_id)
+    select 'handoff.reopened', 'system', left('Open again, because the answer did not reach them: ' || title, 500), 'handoff', id
+    from opened returning id`;
+  const params = [answerIds.map(String)];
+  return (db ? (await db.query(sql, params)).rows : await q(sql, params)).length;
 }
 
 export function listHandoffs(o: { status?: Handoff["status"]; limit?: number } = {}) {

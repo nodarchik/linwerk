@@ -3,7 +3,9 @@ import { AGENT_LABELS } from "@/lib/growth/settings";
 import type { Job } from "@/lib/growth/types";
 import { sendTeamEmail } from "@/lib/server/mail";
 import { one, q } from "../db";
-import { mailboxTrouble } from "../mail/sender";
+import { mailboxReadAt } from "../mail/inbound";
+import { readMailboxes } from "../mail/mailboxes";
+import { mailboxTrouble, READ_WITHIN_MS, unreadMail, type MailboxTrouble } from "../mail/sender";
 import { logEvent } from "../store/runs";
 import { getSettings } from "../store/settings";
 import { canMailTeam, teamMail, type TeamSender } from "../team-mail";
@@ -21,6 +23,11 @@ const MINUTE = 60_000;
 const SILENCE_MS = 60 * MINUTE;
 /** A server that does not answer once is not worth an email. */
 const MAILBOX_PATIENCE_MS = 30 * MINUTE;
+/**
+ * Trouble with sending ends with the next email that leaves. When none has been due since the mailbox was to be tried
+ * again, nobody knows whether it still does not work, and that is not worth an email a day.
+ */
+const STALE_MS = 60 * MINUTE;
 const FAILURES_IN_A_ROW = 3;
 
 interface Alert {
@@ -42,6 +49,32 @@ const withoutAddresses = (text: string, keep: string) =>
   text.replace(/[^\s<>"'(),;:]+@[^\s<>"'(),;:]+/g, (a) =>
     a.toLowerCase() === keep.toLowerCase() ? a : "[an address]",
   );
+
+/** Whether trouble has lasted long enough to be told, and is not merely one that nothing has put to the test since. */
+function worthTelling(b: MailboxTrouble, now: Date) {
+  if (now.getTime() - b.since.getTime() < MAILBOX_PATIENCE_MS) return false;
+  return !(
+    b.side === "send" &&
+    b.kind &&
+    b.nextTry &&
+    now.getTime() - b.nextTry.getTime() > STALE_MS
+  );
+}
+
+/**
+ * Why first emails and follow-ups stand still although no trouble with reading is noted: one mailbox has no way to be
+ * read, or reading it never comes to its end. The time is the real one, as in unreadMail.
+ */
+async function heldUnseen(trouble: MailboxTrouble[]): Promise<string | null> {
+  const known = new Set(trouble.filter((b) => b.side === "read").map((b) => b.address));
+  const boxes = [];
+  for (const box of readMailboxes().mailboxes) {
+    if (known.has(box.address)) continue;
+    const at = box.imap && (await mailboxReadAt(box.address));
+    if (!at || Date.now() - at.getTime() > READ_WITHIN_MS + MAILBOX_PATIENCE_MS) boxes.push(box);
+  }
+  return boxes.length ? unreadMail(boxes) : null;
+}
 
 /** The alert is told by one tick only, once a day, and not again for the same thing. */
 const claim = (a: Alert, day: string) =>
@@ -93,24 +126,35 @@ Find out first why the addresses do not exist: [the bounced emails](/admin/outre
     });
   }
 
-  const boxes = (await mailboxTrouble()).filter(
-    (b) => now.getTime() - b.since.getTime() >= MAILBOX_PATIENCE_MS,
-  );
-  if (boxes.length) {
-    const lines = boxes.map(
-      (b) =>
-        `- ${b.address}, since ${clock(b.since)}: ${withoutAddresses(b.reason, b.address).replace(/\s+/g, " ").slice(0, 200)}`,
-    );
+  const trouble = await mailboxTrouble();
+  const boxes = new Map<string, MailboxTrouble[]>();
+  for (const b of trouble)
+    if (worthTelling(b, now)) boxes.set(b.address, [...(boxes.get(b.address) ?? []), b]);
+  // Cold email is held for these as well, but no mailbox has failed, so nothing else would say it.
+  const held = settings.sending.mode === "live" ? await heldUnseen(trouble) : null;
+  if (boxes.size || held) {
+    const lines = [...boxes].map(([address, sides]) => {
+      const reasons = new Set(
+        sides.map((b) => withoutAddresses(b.reason, address).replace(/\s+/g, " ").slice(0, 200)),
+      );
+      const since = new Date(Math.min(...sides.map((b) => b.since.getTime())));
+      return `- ${address}, since ${clock(since)}: ${[...reasons].join("; ")}`;
+    });
+    const parts = [
+      boxes.size && `These mailboxes cannot send or cannot be read:\n\n${lines.join("\n")}`,
+      held && `${held}. Answers to people who wrote to us still go out.`,
+      "While a mailbox cannot be read, replies and opt-outs in it are not seen: read it by hand until it works. Its details are in OUTREACH_MAILBOXES; [the settings](/admin/settings) show the state.",
+    ];
     alerts.push({
       kind: "mailboxes",
       about: day,
       subject:
-        boxes.length === 1 ? "a mailbox does not work" : `${boxes.length} mailboxes do not work`,
-      body: `These mailboxes cannot send or cannot be read:
-
-${lines.join("\n")}
-
-While a mailbox cannot be read, replies and opt-outs in it are not seen: read it by hand until it works. Its details are in OUTREACH_MAILBOXES; [the settings](/admin/settings) show the state.`,
+        boxes.size > 1
+          ? `${boxes.size} mailboxes do not work`
+          : boxes.size
+            ? "a mailbox does not work"
+            : "first emails and follow-ups are held back",
+      body: parts.filter(Boolean).join("\n\n"),
     });
   }
 

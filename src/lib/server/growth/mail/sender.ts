@@ -2,8 +2,9 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { judgeRecipient, senderProblems } from "@/lib/growth/compliance";
 import { UTC_OFFSET } from "@/lib/growth/compliance-rules";
+import { causeOfRefusal } from "@/lib/growth/refusals";
 import type { Settings } from "@/lib/growth/settings";
-import type { Contact, Email, GuardVerdict } from "@/lib/growth/types";
+import type { Company, Contact, Email, GuardVerdict } from "@/lib/growth/types";
 import { kvGet, kvSet, q } from "../db";
 import { judgeStoredCopy } from "../guards";
 import { clip, redact } from "../redact";
@@ -15,6 +16,7 @@ import {
   isSuppressed,
   normalizeEmail,
   setEmailStatus,
+  stoppedCompanyFor,
   suppress,
 } from "../store/crm";
 import {
@@ -34,13 +36,16 @@ import {
   markCancelled,
   markFailed,
   postponeSend,
+  reopenAnswerTasks,
   resetRehearsal,
   returnForApproval,
+  sentByCountry,
   sentToDomainSince,
   settleInterrupted,
   settleSent,
   stepHasLeft,
   unclaim,
+  waitingBy,
   type Move,
   type Sendable,
 } from "../store/emails";
@@ -54,6 +59,7 @@ import {
   MAX_SEND_MS,
   newMessageId,
   sendSmtp,
+  verifySmtp,
   type OutgoingMail,
   type SendError,
   type SentMail,
@@ -77,8 +83,19 @@ export interface SendReport {
 const MINUTE = 60_000;
 const DAY = 86_400_000;
 
-/** One email is tried this often; when the next try fails as well, it is given up and a person has to look. */
+/**
+ * One email is tried at least this often, and for at least a day, before it is given up and a person has to look: many
+ * servers put a message off for hours, and an outage of the recipient's lasts longer than an hour and a half.
+ */
 const MAX_ATTEMPTS = 5;
+const GIVE_UP_AFTER_MS = DAY;
+/** The wait after a failed try doubles from a quarter of an hour up to this, so that a day is no hundred tries. */
+const LONGEST_WAIT = 12 * 60 * MINUTE;
+/**
+ * How long a follow-up steps aside when its own mailbox rests or has used up the day while another one is free. Several
+ * ticks long, because the list is read from the front: a backlog of one mailbox would hide the emails of the others.
+ */
+const STEP_ASIDE = 30 * MINUTE;
 
 /** Longer than any function may run (800 seconds, see the tick route), so a slow send is never taken for a dead one. */
 const INTERRUPTED_MINUTES = 20;
@@ -93,7 +110,7 @@ const SEND_BUDGET_MS = 120_000;
 const SEND_LEASE_SECONDS = (SEND_BUDGET_MS + MAX_SEND_MS + MINUTE) / 1000;
 
 /** A mailbox that was not read to its end for this long may hold an opt-out nobody has seen. Ticks come every five. */
-const READ_WITHIN_MS = 15 * MINUTE;
+export const READ_WITHIN_MS = 15 * MINUTE;
 
 /** How far down the list of due emails to look past those that are held, before the rest waits for the next tick. */
 const MAX_LOOKUP = 1000;
@@ -150,7 +167,10 @@ export function nextSendTime(settings: Settings, country: string | null, now: Da
   const next = new Date(local);
   if (hour >= s.windowStartHour || !open(local)) next.setUTCDate(next.getUTCDate() + 1);
   while (!open(next)) next.setUTCDate(next.getUTCDate() + 1);
-  next.setUTCHours(s.windowStartHour, Math.floor(Math.random() * 40), 0, 0);
+  // Another minute each day, but the same for all emails of a window: were each to get its own, chance would decide who
+  // goes first and not the queue.
+  const day = Math.floor(next.getTime() / DAY);
+  next.setUTCHours(s.windowStartHour, (day * 17 + Math.round(offset * 4) * 7 + 400) % 40, 0, 0);
   return new Date(next.getTime() - offset * 3_600_000);
 }
 
@@ -224,38 +244,57 @@ async function pauseIfBouncing(settings: Settings): Promise<string | null> {
 // Mailboxes that do not work
 
 /**
- * What is stored about a mailbox that cannot send or cannot be read. Reading mail (inbound.ts) writes the same shape
- * under the same key, with its own `side`; each side takes away only what it wrote itself.
+ * What is stored about a mailbox that cannot send, under troubleKey. Reading mail (inbound.ts) writes the same shape
+ * under `${troubleKey(address)}:read`, with its own `side`, so that neither hides the other.
  */
 interface Trouble {
   since: string;
   reason: string;
   nextTry: string | null;
   side: "send" | "read";
+  /**
+   * What would show that it is over. "sign-in": the server was not reached or refused the sign-in, which can be tried
+   * again without an email. "sending": the server refused an email or did not confirm one, so only the next one tells.
+   */
+  kind?: "sign-in" | "sending";
 }
 const troubleKey = (address: string) => `mailbox:${address}:trouble`;
 
 const FIRST_REST = 15 * MINUTE;
 const LONGEST_REST = 4 * 60 * MINUTE;
 
-/** The mailboxes that cannot send or cannot be read at the moment, for the panel and the report. */
-export async function mailboxTrouble(): Promise<
-  { address: string; since: Date; reason: string; nextTry: Date | null }[]
-> {
+export interface MailboxTrouble {
+  address: string;
+  side: "send" | "read";
+  since: Date;
+  reason: string;
+  nextTry: Date | null;
+  /** Why it could not send, when that is known: see Trouble. */
+  kind?: "sign-in" | "sending";
+}
+
+/**
+ * The mailboxes that cannot send or cannot be read at the moment, for the panel and the report. One that can do neither
+ * is in the list twice.
+ */
+export async function mailboxTrouble(): Promise<MailboxTrouble[]> {
   const rows = await q<{ key: string; value: Trouble | null }>(
-    `select key, value from growth.kv where key like 'mailbox:%:trouble' order by key`,
+    `select key, value from growth.kv
+     where key like 'mailbox:%:trouble' or key like 'mailbox:%:trouble:read' order by key`,
   );
   // One that was taken out of the variable is nobody's trouble any more.
   const configured = readMailboxes().mailboxes.map((m) => m.address);
   return rows.flatMap(({ key, value }) => {
-    const address = key.slice("mailbox:".length, -":trouble".length);
+    const address = key.slice("mailbox:".length, key.lastIndexOf(":trouble"));
     if (!value || (configured.length && !configured.includes(address))) return [];
     return [
       {
         address,
+        side: key.endsWith(":read") ? "read" : (value.side ?? "send"),
         since: new Date(value.since),
         reason: value.reason,
         nextTry: value.nextTry ? new Date(value.nextTry) : null,
+        ...(value.kind ? { kind: value.kind } : {}),
       },
     ];
   });
@@ -265,7 +304,12 @@ export async function mailboxTrouble(): Promise<
  * Notes that a mailbox could not send and leaves it alone for a while: a quarter of an hour at first, then for as long
  * as the trouble has lasted, up to four hours. Only its beginning is an event. Returns when to try again.
  */
-async function rest(address: string, reason: string, now: Date): Promise<Date> {
+async function rest(
+  address: string,
+  reason: string,
+  now: Date,
+  kind: "sign-in" | "sending",
+): Promise<Date> {
   const known = await kvGet<Trouble>(troubleKey(address));
   const since = known?.side === "send" ? new Date(known.since) : now;
   const pause = Math.min(LONGEST_REST, Math.max(FIRST_REST, now.getTime() - since.getTime()));
@@ -275,6 +319,7 @@ async function rest(address: string, reason: string, now: Date): Promise<Date> {
     reason,
     nextTry: nextTry.toISOString(),
     side: "send",
+    kind,
   } satisfies Trouble);
   if (known?.side !== "send") {
     await logEvent(
@@ -286,7 +331,7 @@ async function rest(address: string, reason: string, now: Date): Promise<Date> {
   return nextTry;
 }
 
-/** The mailbox has sent again: the trouble is over. */
+/** The mailbox has sent or signed in again: the trouble is over. */
 async function recovered(address: string) {
   const gone = await q<{ value: Trouble }>(
     `delete from growth.kv where key = $1 and value->>'side' = 'send' returning value`,
@@ -300,10 +345,38 @@ async function recovered(address: string) {
 }
 
 /**
+ * Signs in to the mailboxes whose sign-in failed and whose rest is over. Without this the trouble would last until the
+ * next email happens to be due, which after a hiccup on a Friday afternoon is on Monday, and the owners would be told
+ * every day of a mailbox that works.
+ */
+async function probe(
+  boxes: Mailbox[],
+  verify: (box: Mailbox) => Promise<void>,
+  now: Date,
+): Promise<void> {
+  await Promise.all(
+    boxes.map(async (box) => {
+      const trouble = await kvGet<Trouble>(troubleKey(box.address));
+      if (trouble?.side !== "send" || trouble.kind !== "sign-in") return;
+      if (!trouble.nextTry || new Date(trouble.nextTry) > now) return;
+      try {
+        await verify(box);
+      } catch (err) {
+        await rest(box.address, sayable(err), now, "sign-in");
+        return;
+      }
+      await recovered(box.address);
+    }),
+  );
+}
+
+/**
  * Why no email of a sequence may leave now, or null. An opt-out may arrive in any of our mailboxes, so all of them
  * must have been read to the end lately, not only the one that sends. The time is the real one, as is the mark.
  */
-async function unreadMail(boxes: Mailbox[]): Promise<string | null> {
+export async function unreadMail(
+  boxes: Mailbox[] = readMailboxes().mailboxes,
+): Promise<string | null> {
   const why: string[] = [];
   for (const { address, imap } of boxes) {
     if (!imap) {
@@ -325,12 +398,20 @@ async function unreadMail(boxes: Mailbox[]): Promise<string | null> {
 
 const says = (e: SendError, status: RegExp) => status.test(e.response ?? "");
 
+/** The server answered to this one email. Before that, and when the line is cut, every email would have failed alike. */
+const refused = (e: SendError) =>
+  (e.command === "RCPT TO" || e.command === "DATA") && (e.responseCode ?? 0) >= 400;
+
+/** The recipient's server takes nothing from a stranger at the first try, which is about nobody else. */
+const greylisted = (e: SendError) => (e.responseCode ?? 0) < 500 && says(e, /gr[ae]y-?list/i);
+
 /**
  * Whose fault a failed send is, when it is certain that nothing has left.
  *
  * recipient: a permanent refusal of the address itself, a bounce we learn of at once. Only the answer to RCPT TO
- *   speaks of the recipient. A "try later" (4xx), a sending limit and a policy or relay refusal (5.7.x) say nothing
- *   against the address, and suppressing a person for them would be for good.
+ *   speaks of the recipient, and only when its words or its code do (see causeOfRefusal): it comes from our own
+ *   provider's server, which states its limits and its rules at the same point. Suppressing a person for those would
+ *   silence everybody we write to.
  * message: a permanent refusal of the content; the same text would be refused again.
  * mailbox: the connection, the sign-in, our address as the sender, a sending limit, or a server in passing trouble.
  *   The same would happen to every other email, so it says nothing about this one.
@@ -339,15 +420,16 @@ const says = (e: SendError, status: RegExp) => status.test(e.response ?? "");
 function faultOf(e: SendError): "recipient" | "message" | "mailbox" | "passing" {
   const code = e.responseCode ?? 0;
   if (e.command === "RCPT TO" || e.command === "DATA") {
-    // The day's sending limit of our own account is used up, which servers say at either point. 4.3.x: their system.
-    // 5.1.7 and 5.1.8: our address as the sender, which some name only here, as for an account blocked for sending.
-    if (code === 421 || says(e, /\b[45]\.4\.5\b|\b4\.3\.\d+|\b5\.1\.[78]\b/)) return "mailbox";
+    if (greylisted(e)) return "passing";
+    const cause = causeOfRefusal(e.response ?? "");
+    // 4.3.x: their system.
+    if (code === 421 || cause === "account" || says(e, /\b4\.3\.\d+/)) return "mailbox";
     if (e.command === "DATA") {
       if (code < 500) return "mailbox";
       return says(e, /\b5\.4\.\d+/) ? "passing" : "message";
     }
-    // A 4xx here may be about this recipient's server only (greylisting), so it must not stop the others.
-    return code >= 550 && code <= 554 && !says(e, /\b5\.[47]\.\d+/) ? "recipient" : "passing";
+    // Any other answer may be about this recipient only, so it does not stop the others. Two in a row do: see blame.
+    return code >= 550 && code <= 554 && cause === "address" ? "recipient" : "passing";
   }
   const lost = ["EAUTH", "ECONNECTION", "EDNS", "ESOCKET", "ETIMEDOUT", "ETLS", "EPROTOCOL"];
   if (lost.includes(e.code ?? "")) return "mailbox";
@@ -356,8 +438,117 @@ function faultOf(e: SendError): "recipient" | "message" | "mailbox" | "passing" 
 }
 
 /** What a server or the client said, without credentials and without the recipient's address. */
-const sayable = (err: unknown, to: string) =>
-  clip(redact(err instanceof Error ? err.message : String(err)).replaceAll(to, masked(to)), 300);
+function sayable(err: unknown, to?: string) {
+  const said = redact(err instanceof Error ? err.message : String(err));
+  return clip(to ? said.replaceAll(to, masked(to)) : said, 300);
+}
+
+/** What a mailbox has done lately, for telling its own trouble from that of one email. */
+interface Doings {
+  /** How many emails it has sent. Compared, never shown: a count needs no clock. */
+  sends: number;
+  /** The different emails that were refused since the last one it sent, for a reason nobody knows. */
+  refused: number[];
+}
+const recordKey = (address: string) => `mailbox:${address}:record`;
+const recordOf = async (address: string) =>
+  (await kvGet<Doings>(recordKey(address))) ?? { sends: 0, refused: [] };
+
+/** What happened to one email that failed and is tried again. It goes when the email is sent or given up. */
+interface Tries {
+  mailbox: string;
+  /** How many emails the mailbox had sent when this one failed for the first time. */
+  sends: number;
+  tries: number;
+  first: string;
+  /** Since when the failures are put down to the email itself and counted in its attempts. */
+  charged: string | null;
+}
+const triesKey = (id: number) => `email:${id}:tries`;
+/** The emails that a mailbox was tried with, in vain, since it last sent one. */
+async function failedSinceLastSend(address: string): Promise<number[]> {
+  const { sends, refused } = await recordOf(address);
+  const rows = await q<{ id: number }>(
+    `select split_part(key, ':', 2)::int as id from growth.kv
+     where key like 'email:%:tries' and value->>'mailbox' = $1 and (value->>'sends')::int >= $2`,
+    [address, sends],
+  );
+  return [...refused, ...rows.map((r) => r.id)];
+}
+const forgetTries = (id: number) => q(`delete from growth.kv where key = $1`, [triesKey(id)]);
+
+/**
+ * What follows from a failure that leaves an email unsent, other than a refusal of the address.
+ *
+ * rest: the mailbox is at fault or may be. It rests, and the email waits unharmed.
+ * retry: the email is at fault, as far as one can tell. It is tried again, less and less often.
+ * fail: it is given up, and a person has to look.
+ */
+interface Blame {
+  verdict: "rest" | "retry" | "fail";
+  /** How often the email has failed for a reason of its own, with this one. */
+  attempts: number;
+  /** Whether the emails after it should be tried first when the mailbox has rested. */
+  behind: boolean;
+}
+
+/**
+ * Tells an email that cannot be sent from a mailbox that cannot send. No list of codes knows every provider's words for
+ * "your account is suspended", and a queue of forty approved emails must not be used up to find out. So the first
+ * refusal nobody knows is charged to its email, and from the second email in a row on it is the mailbox that rests.
+ * The other way round, an email that fails again after the mailbox has sent others is itself at fault, whatever the
+ * server says: it must not make the mailbox rest at every try.
+ */
+async function blame(
+  email: Email,
+  box: Mailbox,
+  e: SendError,
+  fault: "message" | "mailbox" | "passing",
+  now: Date,
+): Promise<Blame> {
+  const record = await recordOf(box.address);
+  const known = refused(e) && causeOfRefusal(e.response ?? "") === "account";
+  const unknown = refused(e) && !known && !greylisted(e);
+  if (unknown && !record.refused.includes(email.id)) {
+    record.refused.push(email.id);
+    await kvSet(recordKey(box.address), record);
+  }
+  const stored = await kvGet<Tries>(triesKey(email.id));
+  const last: Tries =
+    stored?.mailbox === box.address
+      ? stored
+      : { mailbox: box.address, sends: record.sends, tries: 0, first: "", charged: null };
+  const tries = { ...last, tries: last.tries + 1, first: last.first || now.toISOString() };
+  const longAgo = (since: string) => now.getTime() - new Date(since).getTime() >= GIVE_UP_AFTER_MS;
+
+  // Trouble that is noted began after the last email it sent, so then the others fail as well.
+  const trouble = await kvGet<Trouble>(troubleKey(box.address));
+  const itself = record.sends > tries.sends && trouble?.side !== "send";
+  const inARow = unknown && record.refused.length > 1;
+  let verdict: Blame["verdict"];
+  if (!itself && (fault === "mailbox" || inARow)) {
+    // The only one that is refused, for a day: there is nothing to compare it with, and one email is all it can cost.
+    const alone = unknown && record.refused.length === 1;
+    verdict = alone && tries.tries > MAX_ATTEMPTS && longAgo(tries.first) ? "fail" : "rest";
+  } else {
+    tries.charged ??= now.toISOString();
+    const spent = email.attempts + 1 > MAX_ATTEMPTS && longAgo(tries.charged);
+    verdict = fault === "message" || spent ? "fail" : "retry";
+  }
+  if (verdict === "fail") await forgetTries(email.id);
+  else {
+    // With those of the emails that a person has turned down since.
+    await q(`delete from growth.kv k where k.key like 'email:%:tries' and not exists (
+      select 1 from growth.emails e where k.key = 'email:' || e.id || ':tries' and e.status in ('approved', 'sending'))`);
+    await kvSet(triesKey(email.id), tries);
+  }
+  return {
+    verdict,
+    // claimForSending has counted this one. What was refunded is not in it.
+    attempts: verdict === "fail" && !tries.charged ? tries.tries : email.attempts + 1,
+    behind: inARow || tries.tries > 1,
+  };
+}
 
 /** After an email of a sequence: the person moves to the next one, due the sequence's gap after `sentAt`. */
 function moveAfter(
@@ -427,14 +618,84 @@ async function endRehearsal(settings: Settings) {
   );
 }
 
-/** The approved emails that are due and that no pause holds back, answers first. */
-async function sendable(limit: number, settings: Settings, answersOnly: boolean) {
+/** The country whose working hours an email waits for. */
+const countryOf = ({ contact, company }: Sendable) => contact.country ?? company.country;
+
+/** Countries on the same standard time share a send window. */
+const windowAt = (country: string | null) => UTC_OFFSET[(country ?? "").toUpperCase()] ?? 0;
+const windowOf = (item: Sendable) => windowAt(countryOf(item));
+
+/**
+ * How the day's limit of a mailbox is divided among the send windows that have emails waiting. `waiting` counts them by
+ * window, the window of the email that has waited longest first. Every window gets one place as long as there are
+ * enough, and the rest goes by the number of emails, so that all of the limit is given out and no more.
+ */
+export function divideLimit(cap: number, waiting: Map<number, number>): Map<number, number> {
+  const share = new Map<number, number>();
+  for (const window of waiting.keys()) share.set(window, share.size < cap ? 1 : 0);
+  for (let left = cap - waiting.size; left > 0; left -= 1) {
+    // One place after the other to the window with the most emails for each place it has.
+    const [next] = [...waiting].sort(([a, n], [b, m]) => m / share.get(b)! - n / share.get(a)!)[0];
+    share.set(next, share.get(next)! + 1);
+  }
+  return share;
+}
+
+/**
+ * What each send window may still use of each mailbox's limit, or null when only one has emails waiting. The limit runs
+ * over the last 24 hours and the Gulf and Europe open before America: without a share of its own, a window that opens
+ * late finds the places taken every day, and the emails that took them free them again only for the same window.
+ */
+async function shares(
+  settings: Settings,
+  boxes: Mailbox[],
+  usage: Map<string, { cap: number }>,
+  now: Date,
+) {
+  const soon = now.getTime() + DAY;
+  const items = await waitingBy(new Date(soon), MAX_LOOKUP);
+  if (new Set(items.map(windowOf)).size < 2) return null;
+  const paused = await pausedWork(settings);
+  const waiting = new Map<number, number>();
+  for (const item of [...items].sort((a, b) => a.email.id - b.email.id)) {
+    const from = item.email.send_after && item.email.send_after > now ? item.email.send_after : now;
+    // One that cannot go today, such as over a weekend there, leaves its place to the others.
+    if (nextSendTime(settings, countryOf(item), from).getTime() >= soon) continue;
+    if (await planHold(item, paused)) continue;
+    waiting.set(windowOf(item), (waiting.get(windowOf(item)) ?? 0) + 1);
+  }
+  if (waiting.size < 2) return null;
+
+  const used = new Map<string, number>();
+  const key = (address: string, window: number) => `${address} ${window}`;
+  const take = (address: string, window: number, n = 1) =>
+    used.set(key(address, window), (used.get(key(address, window)) ?? 0) + n);
+  const addresses = boxes.map((b) => b.address);
+  for (const s of await sentByCountry(addresses, new Date(now.getTime() - DAY)))
+    take(s.from_addr, windowAt(s.country), s.n);
+  const part = new Map(addresses.map((a) => [a, divideLimit(usage.get(a)!.cap, waiting)]));
+  return {
+    take,
+    left: (address: string, window: number) =>
+      // An email that was held when this was counted has no share. The limit as a whole still holds it back.
+      (part.get(address)?.get(window) ?? 1) - (used.get(key(address, window)) ?? 0),
+  };
+}
+
+/** The approved emails that are due, that no pause holds back and that `may` let through, answers first. */
+async function sendable(
+  limit: number,
+  settings: Settings,
+  answersOnly: boolean,
+  may: (item: Sendable) => boolean,
+) {
   const paused = await pausedWork(settings);
   const out: Sendable[] = [];
   for (let offset = 0; out.length < limit && offset < MAX_LOOKUP; offset += limit) {
     const rows = await dueToSend(limit, { offset, answersOnly });
     // Left out here, or a paused campaign would fill the list and hide everyone behind it.
-    for (const row of rows) if (!(await planHold(row, paused))) out.push(row);
+    for (const row of rows)
+      if ((row.email.kind === "reply" || may(row)) && !(await planHold(row, paused))) out.push(row);
     if (rows.length < limit) break;
   }
   return out.slice(0, limit);
@@ -443,6 +704,11 @@ async function sendable(limit: number, settings: Settings, answersOnly: boolean)
 export interface SendOptions {
   now?: Date;
   transport?: Transport;
+  /**
+   * Signs in to a mailbox and sends nothing. Left out together with a transport of the caller's own it is not done at
+   * all, because that transport's mailboxes are not real ones.
+   */
+  verify?: (box: Mailbox) => Promise<void>;
   mailboxes?: Mailbox[];
   limit?: number;
   /**
@@ -508,14 +774,20 @@ export async function sendDue(settings: Settings, o: SendOptions = {}): Promise<
     const unread = live ? await unreadMail(boxes) : null;
     if (unread) report.skipped = unread;
 
+    const started = Date.now();
+    const verify = o.verify ?? (o.transport ? null : verifySmtp);
+    if (live && verify) await probe(boxes, verify, now);
+
     const since = new Date(now.getTime() - DAY);
     const usage = new Map<string, { sent: number; last: Date | null; cap: number }>();
     // A mailbox that failed is left alone, not tried once per waiting email.
     const resting = new Set<string>();
     const inTrouble = new Set<string>();
+    const failedBefore = new Set<number>();
     for (const { address } of boxes) {
       const cap = dailyCap(inForce, now, live ? await mailboxStart(address) : undefined);
       usage.set(address, { ...(await mailboxUsage(address, since)), cap });
+      if (live) for (const id of await failedSinceLastSend(address)) failedBefore.add(id);
       const trouble = live ? await kvGet<Trouble>(troubleKey(address)) : null;
       if (trouble?.side !== "send") continue;
       inTrouble.add(address);
@@ -528,16 +800,23 @@ export async function sendDue(settings: Settings, o: SendOptions = {}): Promise<
       return works(box) && u.sent < u.cap && (!u.last || now.getTime() - u.last.getTime() >= gap);
     };
 
-    const due = await sendable(o.limit ?? 40, inForce, unread !== null);
-    const started = Date.now();
+    const share = unread ? null : await shares(inForce, boxes, usage, now);
+    const within = (box: Mailbox, item: Sendable) =>
+      !share || share.left(box.address, windowOf(item)) > 0;
+
+    const list = await sendable(o.limit ?? 40, inForce, unread !== null, (item) =>
+      boxes.some((box) => within(box, item)),
+    );
+    // Those that failed since the mailbox last sent something come last. A resting mailbox is tried with one email
+    // at a time, and were these older ones to take turns at it, the good emails behind them would never be tried.
+    const again = (item: Sendable) => failedBefore.has(item.email.id);
+    const due = [...list.filter((item) => !again(item)), ...list.filter(again)];
     let warmupStarted = !!inForce.sending.warmupStartedAt;
     for (const item of due) {
       const isReply = item.email.kind === "reply";
-      // The answers come first in the list, so with no mailbox free nothing after this one can go either.
-      if (!boxes.some(isReply ? works : free)) {
-        if (isReply) continue;
-        break;
-      }
+      if (!boxes.some(isReply ? works : free)) continue;
+      // Its part of the day's limit is used up. It stays due, in its place: the next window's emails go first today.
+      if (!isReply && !boxes.some((box) => free(box) && within(box, item))) continue;
       if (Date.now() - started > SEND_BUDGET_MS) {
         report.skipped ??= "The time for sending was used up; the rest goes with the next turn";
         break;
@@ -547,13 +826,19 @@ export async function sendDue(settings: Settings, o: SendOptions = {}): Promise<
         report.skipped = switched()!;
         break;
       }
-      const available = isReply ? works : free;
+      const available = isReply ? works : (box: Mailbox) => free(box) && within(box, item);
+      const gapOnly = (box: Mailbox) => {
+        const u = usage.get(box.address)!;
+        return works(box) && u.sent < u.cap && within(box, item);
+      };
       const outcome = await sendOne(item, {
         settings: inForce,
         read,
         now,
         boxes,
         available,
+        pause: (box) =>
+          isReply || !box || gapOnly(box) ? inForce.sending.minGapSeconds * 1000 : STEP_ASIDE,
         transport,
         mode,
       });
@@ -561,6 +846,10 @@ export async function sendDue(settings: Settings, o: SendOptions = {}): Promise<
       if ("from" in outcome && outcome.from) {
         const u = usage.get(outcome.from)!;
         usage.set(outcome.from, { ...u, sent: u.sent + 1, last: now });
+        if (!isReply) share?.take(outcome.from, windowOf(item));
+      } else if ("tried" in outcome && outcome.tried) {
+        // Nothing left, so it uses up no place, but the server has seen a try: the gap to the next one is kept.
+        usage.set(outcome.tried, { ...usage.get(outcome.tried)!, last: now });
       }
       if ("broken" in outcome && outcome.broken) {
         resting.add(outcome.broken);
@@ -584,12 +873,13 @@ export async function sendDue(settings: Settings, o: SendOptions = {}): Promise<
 }
 
 /**
- * `from`: the mailbox a message left through, or may have. `broken`: the mailbox at fault. `reached`: the mailbox
- * whose server took part to the end, whatever it answered, so that it is known to work.
+ * `from`: the mailbox a message left through, or may have. `tried`: the one whose server refused a message. `broken`:
+ * the mailbox at fault. `reached`: the mailbox that is known to work, because its server sent the message or knew for
+ * certain that the address does not exist.
  */
 type Outcome =
   | { result: "postponed" | "cancelled" }
-  | { result: "failed"; from?: string; broken?: string; reached?: string }
+  | { result: "failed"; from?: string; tried?: string; broken?: string; reached?: string }
   | { result: "sent"; from: string; reached: string };
 
 interface SendContext {
@@ -600,6 +890,8 @@ interface SendContext {
   boxes: Mailbox[];
   /** Whether a mailbox may send this email now. */
   available: (b: Mailbox) => boolean;
+  /** How long this email waits, in milliseconds, for a mailbox that may not send it now. */
+  pause: (b: Mailbox | undefined) => number;
   transport: Transport;
   mode: Settings["sending"]["mode"];
 }
@@ -615,11 +907,16 @@ async function judgeNow(
   // An answer may go to another address than the one on record. An objection from either of them counts.
   const suppressed =
     (await isSuppressed(to, company.domain)) ?? (own ? await isSuppressed(own) : null);
+  // The stop of a company on record under a domain above or below this one. An answer leaves in spite of it.
+  const related = isReply
+    ? null
+    : await stoppedCompanyFor([company.domain, emailDomain(to)], company.id);
   const verdict = judgeRecipient(
     {
       // What is known about the address on record says nothing about the one they wrote from.
       contact: { ...contact, email: to, email_status: own ? "unverified" : contact.email_status },
       company,
+      relatedStop: related?.name ?? null,
       step: email.step ?? 0,
       suppressed,
       othersContacted: email.step === 0 ? await contactedAtCompany(company.id, contact.id) : 0,
@@ -647,11 +944,12 @@ async function answerAddress(email: Email, contact: Contact): Promise<string | n
   return wrote ? to : null;
 }
 
-/** Why an email its agent approved on its own needs a person after all, or null. */
+/** Why an email that nobody has read needs a person after all, or null. */
 function needsPerson(email: Email, verdict: GuardVerdict, settings: Settings): string | null {
+  if (verdict.needsReview && email.approved_by !== "person")
+    return "The rule for this country asks for a person's approval";
   // "bulk" was a person's decision too, although an unread one.
   if (email.approved_by !== "auto") return null;
-  if (verdict.needsReview) return "The rule for this country asks for a person's approval";
   const agent = email.kind === "reply" ? "inbox" : "outreach";
   return settings.agents[agent].autonomy === "auto"
     ? null
@@ -669,8 +967,20 @@ async function sendOne(item: Sendable, x: SendContext): Promise<Outcome> {
   if (email?.status !== "approved" || !contact || !company) return { result: "postponed" };
   const target = { email, contact, company };
   const isReply = email.kind === "reply";
-  const cancel = async (why: string): Promise<Outcome> => {
+  const cancel = async (why: string, saidNo = false): Promise<Outcome> => {
     await markCancelled(email.id, why);
+    await forgetTries(email.id);
+    await logEvent(
+      "email.withdrawn",
+      clip(
+        `${nameOf(email)} to ${contact.full_name ?? masked(contact.email ?? "")} at ${company.name} was approved and is withdrawn: ${why}`,
+        400,
+      ),
+      { agent: "system", refType: "email", refId: email.id },
+    );
+    if (isReply && !saidNo && (await stillWaits(contact.id, email, company))) {
+      await reopenAnswerTasks([email.id]);
+    }
     return { result: "cancelled" };
   };
   const wait = async (until: Date): Promise<Outcome> => {
@@ -718,7 +1028,7 @@ async function sendOne(item: Sendable, x: SendContext): Promise<Outcome> {
   if (isReply) {
     const later = await laterAnswer(email);
     if (later === "no")
-      return cancel("They have said no since they wrote the message this answers");
+      return cancel("They have said no since they wrote the message this answers", true);
     // What they have written since may be a no. The inbox agent or a person reads it first.
     if (later === "unread") return wait(new Date(now.getTime() + 10 * MINUTE));
   }
@@ -767,8 +1077,7 @@ async function sendOne(item: Sendable, x: SendContext): Promise<Outcome> {
   const box =
     (sticky ? x.boxes.find((b) => b.address === sticky) : undefined) ??
     [...x.boxes].filter(x.available).sort((a, b) => a.address.localeCompare(b.address))[0];
-  if (!box || !x.available(box))
-    return wait(new Date(now.getTime() + settings.sending.minGapSeconds * 1000));
+  if (!box || !x.available(box)) return wait(new Date(now.getTime() + x.pause(box)));
 
   const live = x.mode === "live";
   const kind = live ? "smtp" : "dry_run";
@@ -839,7 +1148,8 @@ async function sendOne(item: Sendable, x: SendContext): Promise<Outcome> {
         { ...ref, data: { interrupted: true, from: box.address } },
       );
       // The next email would most likely end the same way.
-      await rest(box.address, `It did not confirm an email: ${message}`, now);
+      await rest(box.address, `It did not confirm an email: ${message}`, now, "sending");
+      await forgetTries(email.id);
       return { result: "failed", broken: box.address, from: box.address };
     }
 
@@ -854,15 +1164,21 @@ async function sendOne(item: Sendable, x: SendContext): Promise<Outcome> {
         // The address they wrote from is gone; the one on record is another and may well work.
         await suppress("email", to, "bounced", "refused at delivery");
       }
+      await forgetTries(email.id);
+      // Approving the answer closed the task about their message, and they still wait: another way has to be found.
+      if (isReply) await reopenAnswerTasks([email.id]);
       return { result: "failed", from: box.address, reached: box.address };
     }
-    if (fault === "mailbox") {
-      const nextTry = await rest(box.address, message, now);
-      await unclaim(email.id, nextTry, { refund: true });
+    const { verdict, attempts, behind } = await blame(email, box, e ?? {}, fault, now);
+    if (verdict === "rest") {
+      const early = !e?.signedIn && !["MAIL FROM", "RCPT TO", "DATA"].includes(e?.command ?? "");
+      const nextTry = await rest(box.address, message, now, early ? "sign-in" : "sending");
+      // One that has failed before comes after the others that are due: if it is at fault, they get through.
+      const until = behind ? new Date(nextTry.getTime() + FIRST_REST) : nextTry;
+      await unclaim(email.id, until, { refund: true });
       return { result: "failed", broken: box.address };
     }
-    const attempts = email.attempts + 1; // with this one, which claimForSending counted
-    if (fault === "message" || attempts > MAX_ATTEMPTS) {
+    if (verdict === "fail") {
       await markFailed(email.id, message);
       const why =
         fault === "message"
@@ -873,10 +1189,13 @@ async function sendOne(item: Sendable, x: SendContext): Promise<Outcome> {
         data: { attempts, refused: fault === "message", from: box.address },
       });
     } else {
-      await unclaim(email.id, new Date(now.getTime() + 15 * MINUTE)); // stays approved and is tried again
+      // It stays approved and is tried again.
+      const pause = Math.min(LONGEST_WAIT, FIRST_REST * 2 ** (attempts - 1));
+      await unclaim(email.id, new Date(now.getTime() + pause));
     }
-    const reached = e?.command && e.command !== "API" ? box.address : undefined;
-    return { result: "failed", reached };
+    // "API" is the client itself, which never spoke to the server.
+    const tried = e?.command && e.command !== "API" ? box.address : undefined;
+    return { result: "failed", tried };
   }
 
   // Outside the try: the message has left, so no failure from here on may put it back in the queue.
@@ -886,7 +1205,28 @@ async function sendOne(item: Sendable, x: SendContext): Promise<Outcome> {
     moveAfter(email, now, settings),
   );
   await logEvent("email.sent", label, { ...ref, data: { mode: x.mode, from: box.address } });
+  if (live) {
+    const { sends } = await recordOf(box.address);
+    await kvSet(recordKey(box.address), { sends: sends + 1, refused: [] } satisfies Doings);
+    await forgetTries(email.id);
+  }
   return { result: "sent", from: box.address, reached: box.address };
+}
+
+/**
+ * Whether somebody whose answer is withdrawn is still waiting for one. Not after an objection, in whatever form it was
+ * recorded, and not when their details were erased.
+ */
+async function stillWaits(contactId: number, email: Email, company: Company): Promise<boolean> {
+  const contact = await getContact(contactId);
+  if (!contact || contact.purged_at) return false;
+  if (["unsubscribed", "do_not_contact", "not_interested"].includes(contact.status)) return false;
+  for (const address of new Set([contact.email, email.to_addr])) {
+    const listed = address && (await isSuppressed(address, company.domain));
+    // An address that bounced is no objection: a person can call them, or write to another one.
+    if (listed && listed !== "bounced") return false;
+  }
+  return true;
 }
 
 /**

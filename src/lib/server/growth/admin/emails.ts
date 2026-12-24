@@ -2,7 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { text } from "@/lib/admin/fields";
-import { exactTime, plural } from "@/lib/admin/format";
+import { count, exactTime, plural } from "@/lib/admin/format";
 import type { View } from "@/lib/admin/view";
 import { senderProblems } from "@/lib/growth/compliance";
 import type { Settings } from "@/lib/growth/settings";
@@ -20,13 +20,21 @@ import { checkRecipient, judgeStoredCopy } from "../guards";
 import { disclosure, footer, threadSubject } from "../mail/compose";
 import { heldByPlan, pausedWork, planHold } from "../mail/holds";
 import { readMailboxes } from "../mail/mailboxes";
-import { dailyCap, mailboxStart, mailboxTrouble, nextSendTime } from "../mail/sender";
+import {
+  dailyCap,
+  mailboxStart,
+  mailboxTrouble,
+  nextSendTime,
+  unreadMail,
+  type MailboxTrouble,
+} from "../mail/sender";
 import { hasSecret } from "../mail/unsubscribe";
 import { lastTick } from "../orchestrator/api";
 import { stoppedBy } from "../orchestrator/runner";
 import { redact } from "../redact";
 import { isSuppressed, normalizeEmail, suppress } from "../store/crm";
 import {
+  approvedAhead,
   approveEmail,
   approveWithText,
   bounceRate,
@@ -38,11 +46,11 @@ import {
   laterAnswer,
   mailboxUsage,
   rejectEmail,
+  reopenAnswerTasks,
   settleFailed,
   type ApproveOptions,
 } from "../store/emails";
 import { byVariant, type Breakdown } from "../store/metrics";
-import { logEvent } from "../store/runs";
 import { getSettings } from "../store/settings";
 import { Refusal } from "./perform";
 import { blockCompany, stopPerson } from "./pipeline";
@@ -500,12 +508,29 @@ export function heldBack(settings: Settings, isDemo: boolean, many = false): str
   return null;
 }
 
+/** How many emails the mailboxes may send today between them. */
+async function capToday(settings: Settings): Promise<number> {
+  const now = new Date();
+  const caps = await Promise.all(
+    readMailboxes().mailboxes.map(async ({ address }) =>
+      dailyCap(settings, now, await mailboxStart(address)),
+    ),
+  );
+  return caps.reduce((sum, cap) => sum + cap, 0);
+}
+
 async function confirmation(item: EmailItem, when: Date, settings: Settings): Promise<string> {
   const { email, company } = item;
   const held = heldBack(settings, company?.is_demo ?? false);
   if (held) return `Approved. ${held}`;
   const paused = company && (await heldByPlan({ email, company }, settings));
   if (paused) return `Approved. ${paused}, so it waits until that is changed.`;
+  // An answer takes its turn before everything. The rest can be days behind the time that was worked out for it.
+  if (email.kind !== "reply") {
+    const [ahead, cap] = await Promise.all([approvedAhead(email.id), capToday(settings)]);
+    if (cap > 0 && ahead > cap)
+      return `Approved. It goes out from ${exactTime(when, settings.timezone)}, as the daily limit allows; ${count(ahead)} are ahead of it.`;
+  }
   if (when.getTime() - Date.now() < 60_000) return "Approved. It goes out within minutes.";
   return `Approved. It goes out from ${exactTime(when, settings.timezone)}.`;
 }
@@ -577,23 +602,8 @@ const OPEN_AGAIN = "The task about their message is open again in the Inbox.";
  * Opens the task again that approving an answer had closed: they wrote to us and now get no answer, so a person has to
  * see them. The approval may be a while ago: the sender blocks or fails an answer too, and it is turned down after that.
  */
-async function reopenTask({ id: answerId, kind }: Email): Promise<boolean> {
-  if (kind !== "reply") return false;
-  const rows = await q<{ id: number; title: string }>(
-    `update growth.handoffs h set status = 'open', closed_at = null
-     where h.status = 'done' and exists (
-       select 1 from growth.events v where v.ref_type = 'handoff' and v.ref_id = h.id and v.type = 'handoff.closed'
-         and v.data->>'answer_id' = $1) returning h.id, h.title`,
-    [String(answerId)],
-  );
-  for (const { id, title } of rows) {
-    await logEvent("handoff.reopened", `Open again, because the answer is not sent: ${title}`, {
-      refType: "handoff",
-      refId: id,
-    });
-  }
-  return rows.length > 0;
-}
+const reopenTask = async ({ id, kind }: Email): Promise<boolean> =>
+  kind === "reply" && (await reopenAnswerTasks([id])) > 0;
 
 /** Approves a draft as it stands. `seen` is the textKey of what the person read. */
 export async function approveDraft(id: number, seen: string): Promise<string> {
@@ -849,21 +859,34 @@ export interface Together {
   toRead: number;
 }
 
+/** SQL: whether a country's rule asked for a person to read the draft when it was written. */
+const MARKED = "coalesce((e.guard->>'needsReview')::boolean, false)";
+
 /** The drafts of the approval queue, narrowed as the list is, that can be approved together. */
 export async function togetherDrafts(view: EmailView, settings: Settings): Promise<Together> {
   const w = where(view);
-  const emails = await q<Email>(
-    `select e.* ${FROM} ${w.sql} and e.kind = 'sequence' and ${NO_WARNINGS} order by e.id limit 500`,
+  const clean = `${w.sql} and e.kind = 'sequence' and ${NO_WARNINGS}`;
+  // Those that are to be read anyway are only counted, so they take no place in the lot.
+  const marked = await one<{ n: number }>(
+    `select count(*)::int as n ${FROM} ${clean} and ${MARKED}`,
     w.params,
   );
-  // Those that are to be read anyway are only counted, so they take no place in the lot.
-  const marked = emails.filter((e) => e.guard?.needsReview).length;
-  const items = await withPeople(emails.filter(isClean).slice(0, MAX_TOGETHER));
-  const verdicts = await Promise.all(items.map((i) => unreadVerdict(i, settings)));
-  return {
-    drafts: items.filter((_, i) => verdicts[i] === "go").map((i) => refOf(i.email)),
-    toRead: marked + verdicts.filter((v) => v === "read").length,
-  };
+  const drafts: DraftRef[] = [];
+  let toRead = marked?.n ?? 0;
+  // The present rules may refuse any number of the oldest, so the lot is filled portion by portion, not from the first.
+  for (let after = 0; drafts.length < MAX_TOGETHER;) {
+    const emails = await q<Email>(
+      `select e.* ${FROM} ${clean} and not ${MARKED} and e.id > $4 order by e.id limit $5`,
+      [...w.params, after, MAX_TOGETHER],
+    );
+    const items = await withPeople(emails.filter(isClean));
+    const verdicts = await Promise.all(items.map((i) => unreadVerdict(i, settings)));
+    drafts.push(...items.filter((_, i) => verdicts[i] === "go").map((i) => refOf(i.email)));
+    toRead += verdicts.filter((v) => v === "read").length;
+    if (emails.length < MAX_TOGETHER) break;
+    after = emails[emails.length - 1].id;
+  }
+  return { drafts: drafts.slice(0, MAX_TOGETHER), toRead };
 }
 
 /** The line that says an AI assistant wrote the email, as one approved in bulk carries it, or null. */
@@ -984,7 +1007,17 @@ export interface SendingState {
   /** When sending switched itself off because of bounces, and nobody has turned it on since. */
   paused: { at: Date; why: string } | null;
   /** Approved emails that can be sent; demo ones are counted apart because they never are. */
-  waiting: { due: number; total: number; demo: number; next: Date | null };
+  waiting: {
+    due: number;
+    total: number;
+    demo: number;
+    next: Date | null;
+    /** Of those that are not demo: answers that are due, and first emails and follow-ups, due or not. */
+    answersDue: number;
+    cold: number;
+  };
+  /** Why first emails and follow-ups wait although sending is live, or null: mail has not been read. */
+  unread: string | null;
   /** Why none of the due emails goes out although sending works, or null: their campaign or segment is paused. */
   heldByPlan: string | null;
   /** The scheduler has not called for a quarter of an hour, so nothing goes out by itself. */
@@ -1017,7 +1050,10 @@ export async function sendingState(settings: Settings, now = new Date()): Promis
       `select count(*) filter (where not c.is_demo and coalesce(e.send_after, now()) <= now())::int as due,
          count(*) filter (where not c.is_demo)::int as total,
          count(*) filter (where c.is_demo)::int as demo,
-         min(coalesce(e.send_after, now())) filter (where not c.is_demo) as next
+         min(coalesce(e.send_after, now())) filter (where not c.is_demo) as next,
+         count(*) filter (where not c.is_demo and e.kind = 'reply'
+           and coalesce(e.send_after, now()) <= now())::int as "answersDue",
+         count(*) filter (where not c.is_demo and e.kind <> 'reply')::int as cold
        from growth.emails e join growth.companies c on c.id = e.company_id
        where e.direction = 'out' and e.status = 'approved'`,
     ),
@@ -1041,10 +1077,35 @@ export async function sendingState(settings: Settings, now = new Date()): Promis
     rehearsal,
     bounces,
     paused: pause,
-    waiting: waiting ?? { due: 0, total: 0, demo: 0, next: null },
+    waiting: waiting ?? { due: 0, total: 0, demo: 0, next: null, answersDue: 0, cold: 0 },
+    unread: await unreadHold(settings, trouble),
     heldByPlan: waiting?.due ? await holdOnAllDue(settings) : null,
     schedulerLate: tickIsLate(tick, now),
   };
+}
+
+/**
+ * Why no first email or follow-up leaves although sending is live, or null: an opt-out may lie in mail that has not been
+ * read (mail/sender.ts). A mailbox that the list of troubles says cannot be read is not named a second time. Trouble with
+ * sending explains nothing here, so it leaves the reason in place.
+ */
+export async function unreadHold(
+  settings: Settings,
+  trouble: Pick<MailboxTrouble, "address" | "side">[],
+): Promise<string | null> {
+  // With the kill switch on nothing is read or sent, and that is said by itself.
+  if (settings.sending.mode !== "live" || settings.killSwitch) return null;
+  const why = await unreadMail();
+  if (!why) return null;
+  // The sender writes "<what waits>: <address> <what about it>; <address> <what about it>".
+  const colon = why.indexOf(": ");
+  if (colon < 0) return why;
+  const others = why
+    .slice(colon + 2)
+    .split("; ")
+    .filter((part) => !trouble.some((t) => t.side === "read" && part.startsWith(`${t.address} `)));
+  const what = why.slice(0, colon);
+  return others.length ? `${what}: ${others.join("; ")}` : what;
 }
 
 /** How far down the due emails the sender looks past those that are held (mail/sender.ts). */

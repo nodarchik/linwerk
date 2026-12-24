@@ -336,6 +336,36 @@ test("companies worth a second look take turns with the search for new ones, and
   assert.deepEqual(await scoutAt("16:31"), ["enrich"]);
 });
 
+test("with nowhere to search, companies worth a second look get every scout slot", async () => {
+  const { planJobs } = await planner();
+  const { upsertCompany } = await import("@/lib/server/growth/store/crm");
+  const { q } = await import("@/lib/server/growth/db");
+  const known = { country: "GB", fit_score: 90, qualify: true };
+  await upsertCompany({ name: "Known", domain: "known.example", ...known });
+  const scoutKinds = async (settings: Settings) => {
+    await q("truncate growth.jobs, growth.kv restart identity cascade");
+    const kinds: string[] = [];
+    for (const time of ["06:01", "09:31", "13:01"]) {
+      const jobs = await planJobs(settings, tbilisi("2026-12-22", time));
+      await q("update growth.jobs set status = 'done'");
+      kinds.push(...jobs.filter((j) => j.agent === "scout").map((j) => j.kind));
+    }
+    return kinds;
+  };
+  const segments = (change: object) =>
+    settingsWith({ segments: DEFAULT_SETTINGS.segments.map((s) => ({ ...s, ...change })) });
+  const always = ["enrich", "enrich", "enrich"];
+  assert.deepEqual(await scoutKinds(segments({ enabled: false })), always);
+  // Segments are on, but only for a region that is off; the companies on record are elsewhere.
+  const elsewhere = segments({ regions: ["US"] });
+  elsewhere.regions = { ...elsewhere.regions, US: false };
+  assert.deepEqual(await scoutKinds(elsewhere), always);
+  assert.deepEqual(await scoutKinds(settingsWith()), ["enrich", "prospect", "enrich"]);
+
+  await q("truncate growth.companies cascade");
+  assert.deepEqual(await scoutKinds(segments({ enabled: false })), [], "nothing is left to do");
+});
+
 test("nothing is queued on top of a job that is still waiting or running", async () => {
   const { planDue } = await planner();
   const at = tbilisi("2026-12-22", "08:03");

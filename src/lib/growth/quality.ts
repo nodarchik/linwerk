@@ -1003,6 +1003,14 @@ function contentClaimProblems(text: string, facts: FactSheet): string[] {
   return [...claimMessages(found), ...new Set(prices), ...forbiddenProblems(text, facts)];
 }
 
+/** The start of an item of a list: a bullet, or a number or a letter such as "1.", "2)", "a)", "(b)" or "iii)". */
+const ITEM = String.raw`[-*+•‣▪·–—→]|\p{So}|\(?(?:\d+|\p{L}|[ivx]{2,4})[.)]\s`;
+
+const BROKEN_LINE = new RegExp(
+  String.raw`(?<=([^\n]*)[^\s.!?:;][^\S\n]*)(?<!\p{L}[-\u2010-\u2013\u2212])\n(?=[^\S\n]*(?!\.\n|${ITEM})(\S))`,
+  "gu",
+);
+
 /**
  * A text with the sentences that a mail program broke into lines in one line again; every character keeps its place.
  * Not joined: what ends a sentence or announces a list, an item of a list, the full stop that apart() puts between two
@@ -1010,9 +1018,8 @@ function contentClaimProblems(text: string, facts: FactSheet): string[] {
  * broken behind its hyphen is put together in fold.ts.
  */
 const unwrapped = (text: string): string =>
-  text.replace(
-    /(?<=([^\n]*)[^\s.!?:;][^\S\n]*)(?<!\p{L}[-\u2010-\u2013\u2212])\n(?=[^\S\n]*(?!\.\n|[-*+•‣▪·–—]|\d+[.)]\s)(\S))/gu,
-    (_, line: string, next: string) => (line.length >= 30 || !/\p{Lu}/u.test(next) ? " " : "\n"),
+  text.replace(BROKEN_LINE, (_, line: string, next: string) =>
+    line.length >= 30 || !/\p{Lu}/u.test(next) ? " " : "\n",
   );
 
 export interface EmailDraft {

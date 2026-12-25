@@ -1191,6 +1191,13 @@ test("an email wrapped at a fixed width is read like the same email in one line"
     "This is what our clients ask us most often:\nTwo engineers or three?",
     "- what we do in the first week with you\n- two engineers read the code",
     "What we do\nTwo engineers read the code",
+    ..."1. 2.|1) 2)|(1) (2)|a) b)|a. b.|A) B)|(a) (b)|i) ii)|• •|● ●|→ →|✓ ✓"
+      .split("|")
+      .map((markers) => markers.split(" "))
+      .map(
+        ([one, two]) =>
+          `Two ways to start:\n\n${one} we take care of the backend\n${two} forty people in your team keep their focus`,
+      ),
   ])
     assert.equal(blocks({ body: body(lines), step: null }), "", lines);
   // A certificate of theirs is named once, in the whole sentence.

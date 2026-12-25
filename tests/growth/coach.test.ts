@@ -725,8 +725,31 @@ test("a rule and an unconfirmed claim are recognised in whatever characters they
       /client\u2019s from day one" has not been confirmed/,
     ],
     ["Offer a risk\u2010free\u00a0trial.", /"risk-free trial" has not been confirmed/],
+    // A name with something joined to it: a dash between two parts of a sentence, or a hyphen.
+    ["We work closely with Shopify\u2014it opens doors.", /names Shopify/],
+    ["We work closely with Shopify\u2013it opens doors.", /names Shopify/],
+    ["Tell them that Microsoft\u2014like Shopify\u2014knows our work.", /names Microsoft, Shopify/],
+    ["We work closely with Shopify\u200bpeople.", /names Shopify/],
+    ["We are SOC\u20112 certified.", /names SOC/],
+    ["We are a Clutch\u2011rated team.", /names Clutch/],
+    ["We are a Clutch-rated team.", /names Clutch/],
+    ["We are on Clutch.co.", /names Clutch/],
   ] as const)
     assert.match(teachingProblems(text, facts).refuse.join(), expected, text);
+  for (const dash of ["\u2013", "\u2014"]) {
+    const { refuse, doubt } = teachingProblems(
+      `When a shop runs on Shopify${dash}name its checkout in the first line.`,
+      facts,
+    );
+    assert.deepEqual(refuse, []);
+    assert.match(doubt.join(), /names Shopify/);
+  }
+  // What the fact sheet approves may be named, and in the same loose way.
+  const approved = { ...facts, approvedClaims: ["Our team is Clutch\u2011rated."] };
+  assert.deepEqual(
+    teachingProblems("Say that we are on Clutch\u2014it helps.", approved).refuse,
+    [],
+  );
 });
 
 test("ordinary advice is neither refused nor held", async () => {

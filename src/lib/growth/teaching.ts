@@ -46,22 +46,29 @@ const AFTER_A_NO = new RegExp(
 
 /** Words of an unverified claim that name nothing by themselves. */
 const PLAIN = new Set("Founded Work The Type".split(" "));
-const wordsOf = (text: string) => fold(text).match(/[\p{L}\p{N}][\p{L}\p{N}.&'’+-]*/gu) ?? [];
+const wordsOf = (text: string) =>
+  everyReading(text).match(/[\p{L}\p{N}][\p{L}\p{N}.&'’+-]*/gu) ?? [];
+/** Whether a name stands in a sentence, whatever is joined to it: "Clutch-rated", "Shopify's", "Shopify—it". */
+const mentions = (read: string, name: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.+]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u").test(
+    read,
+  );
 
 /** The names and marks in the claims nobody has confirmed: certificates, clients, directories. */
 function unverifiedNames(facts: FactSheet): string[] {
-  const allowed = new Set(
-    [
-      ...facts.approvedClaims,
-      ...facts.stack,
-      facts.company,
-      facts.location,
-      ...facts.offers.flatMap((o) => [o.name, o.pitch]),
-    ].flatMap(wordsOf),
-  );
+  const allowed = [
+    ...facts.approvedClaims,
+    ...facts.stack,
+    facts.company,
+    facts.location,
+    ...facts.offers.flatMap((o) => [o.name, o.pitch]),
+  ]
+    .map(everyReading)
+    .join("\n");
   const names = facts.unverifiedClaims
     .flatMap(wordsOf)
-    .filter((w) => /^\p{Lu}/u.test(w) && w.length >= 3 && !PLAIN.has(w) && !allowed.has(w));
+    .map((w) => w.replace(/(?:['’]s|['’.-])$/, ""))
+    .filter((w) => /^\p{Lu}/u.test(w) && w.length >= 3 && !PLAIN.has(w) && !mentions(allowed, w));
   return [...new Set(names)];
 }
 
@@ -84,8 +91,7 @@ export function teachingProblems(text: string, facts: FactSheet): TeachingProble
   for (const original of text.split(/\n+|(?<=[.!?])\s+/)) {
     const quote = `"${original.trim().slice(0, 120)}"`;
     const sentence = everyReading(original);
-    const words = new Set(wordsOf(sentence).map((w) => w.replace(/['’.]s?$/, "")));
-    const named = names.filter((n) => words.has(n));
+    const named = names.filter((n) => mentions(sentence, n));
     if (named.length) {
       const ours = new RegExp(String.raw`\b(?:${facts.company}|we|our|us)\b`, "i").test(sentence);
       (ours ? refuse : doubt).push(

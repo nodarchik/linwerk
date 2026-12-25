@@ -743,6 +743,7 @@ test("a paused campaign is left out, also for people whose first email belonged 
 
 test("a LinkedIn note is a plain request to connect: a pitch, a price or a link is sent back", async () => {
   const c = await company({
+    name: "Risk Free Freight",
     country: "US",
     signals: [
       {
@@ -761,7 +762,7 @@ test("a LinkedIn note is a plain request to connect: a pitch, a price or a link 
   const note = (text: string) =>
     call("save_linkedin_note", { contact_id: k.id, note: text, why: "Funding round." });
   const good =
-    "Hello Test, I read about your $20M round. I run a software engineering company and follow logistics software, so I would like to connect.";
+    "Hello Test, I read about the $20M round of Risk Free Freight. I run a software engineering company and follow logistics software, so I would like to connect.";
   const out = await run(await settingsWith(), [
     reply([
       note("Hello Test, we offer senior engineers who can join within weeks."),

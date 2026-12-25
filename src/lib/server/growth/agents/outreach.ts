@@ -731,7 +731,9 @@ const saveLinkedinNote = (items: Item[]): ToolDef =>
         { contact, company },
         ctx.settings,
       );
-      blocks.unshift(...connectionNoteProblems(note, ctx.settings.facts, researchContext(company)));
+      blocks.unshift(
+        ...connectionNoteProblems(note, ctx.settings.facts, researchContext(company), company.name),
+      );
       if (blocks.length) {
         throw new ToolError(
           `Not saved. Fix these and call save_linkedin_note again:\n${blocks.map((b) => `- ${b}`).join("\n")}`,

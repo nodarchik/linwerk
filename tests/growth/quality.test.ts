@@ -1025,6 +1025,65 @@ test("a listed word is not put together from two separate pieces", () => {
   );
 });
 
+test("the recipient's own name is no use of a listed word", () => {
+  const to = (companyName: string, sentence: string, subject = "Your open roles") =>
+    blocks({ subject, body: body(sentence), step: null, companyName });
+  for (const name of [
+    "World Class Learning",
+    "Ninja Van",
+    "Synergy Systems",
+    "Guaranteed Rate",
+    "Lock-In Labs",
+    "Risk Free Finance",
+  ]) {
+    const said = [name, name.toUpperCase(), name.toLowerCase(), `${name}'s team`, `"${name}"`];
+    said.push(
+      name.replaceAll(" ", "\u00a0"),
+      name.replace(" ", "\n"),
+      name.replace("-", "\u2011"),
+      name.replace("-", "\u2013"),
+    );
+    for (const s of said) assert.equal(to(name, `I read about ${s}.`), "", s);
+    assert.equal(to(name, "It is about hiring.", `Open roles at ${name}`), "", name);
+    for (const written of [
+      name.toUpperCase(),
+      name.replace(/[ -]/, "\u2013"),
+      name.replace(" ", "  "),
+    ])
+      assert.equal(to(written, `I read about ${name}.`, "Roles"), "");
+    assert.equal(to(`${name} Ltd`, `I read about ${name}.`), "", name);
+    assert.notEqual(to("Example", `I read about ${name}.`), "", name);
+    assert.notEqual(to("", `I read about ${name}.`), "", name);
+  }
+  const refused: [name: string, sentence: string, term: string][] = [
+    ["World Class Learning", "World Class Learning has world class teachers.", "world class"],
+    ["World Class Learning", "We are world class.", "world class"],
+    ["Ninja Van", "Ninja Van needs a ninja.", "ninja"],
+    // The name is a listed word itself, or a part of one.
+    ["Ninja", "We send you a ninja.", "ninja"],
+    ["Class", "We have world Class engineers.", "world class"],
+    ["Risk", "Risk free from the first day.", "risk free"],
+  ];
+  for (const [name, sentence, term] of refused)
+    assert.match(to(name, sentence), listed(term), sentence);
+  for (const [name, sentence] of [
+    ["Ninja", "I read about Ninja."],
+    // Nothing is put together around the name.
+    ["Ninja Van", "You take less risk Ninja Van free of charge."],
+    ["Free Finance", "It may be less risk Free Finance has to carry."],
+  ])
+    assert.equal(to(name, sentence), "", sentence);
+  // A note on LinkedIn has a check of its own beside this one.
+  const note = "I read about Risk Free Finance and would like to connect.";
+  assert.deepEqual(connectionNoteProblems(note, sheet, "", "Risk Free Finance"), []);
+  assert.notDeepEqual(connectionNoteProblems(note, sheet), []);
+  const pitch = "Risk Free Finance gets a risk-free start.";
+  assert.match(
+    connectionNoteProblems(pitch, sheet, "", "Risk Free Finance").join(),
+    /"risk-free" reads as a pitch/,
+  );
+});
+
 test("ranges are read as before", () => {
   for (const [sentence, what] of [
     ["We have 10\u201320 engineers.", ['"20 engineers" is a company figure']],

@@ -85,6 +85,21 @@ test("stored text is judged by the rules in force now", async () => {
   assert.equal(await judge({ kind: "reply", step: null, body_text: "Thank you, noted." }), "");
 });
 
+test("the recipient may be named when its name has a word in it that is not to be used", async () => {
+  const { checkEmailCopy } = await load();
+  const t = await target();
+  const to = { ...t, company: { ...t.company, name: "Ninja Van" } };
+  const subject = "Your open platform roles";
+  for (const [step, body] of [
+    [0, `${BODY}\n\nNinja Van came up in the news.`],
+    [1, "Hello,\n\nNinja Van came up in the news."],
+    [null, "Hello,\n\nThank you. Ninja Van would start with two weeks."],
+  ] as const) {
+    assert.deepEqual(checkEmailCopy({ subject, body, step }, to, settings).blocks, []);
+    assert.match(checkEmailCopy({ subject, body, step }, t, settings).blocks.join(), /"ninja"/);
+  }
+});
+
 test("an answer may repeat a figure from the message it answers, and nothing else", async () => {
   const { judgeStoredCopy, emails } = await load();
   const t = await target();

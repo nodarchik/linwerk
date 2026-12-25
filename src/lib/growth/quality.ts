@@ -1,4 +1,4 @@
-import { everyReading, fold, hasDash, holds, phrasesIn, readings, type Reading } from "./fold";
+import { everyReading, fold, hasDash, holds, readings, type Reading } from "./fold";
 import type { FactSheet } from "./settings";
 import type { ArticleBlock, GuardVerdict } from "./types";
 
@@ -767,21 +767,64 @@ export const isGreeting = (block: string): boolean => /^Greets "/.test(block);
 /** Between two words: spaces, one line break or one hyphen, but no empty line. */
 const GAP = "(?:(?!\\s*\\n\\s*\\n)\\s+|-)";
 
+/** The end of a company's name that says what kind of company it is and is left out when it is spoken of. */
+const LEGAL_FORM =
+  /(?:,? (?:ltd|limited|plc|llp|llc|inc|incorporated|corp|corporation|co|gmbh|ag|se|kg|ug|s\.?a\.?|s\.?a\.?s|s\.?r\.?l|s\.?p\.?a|b\.?v|n\.?v|ab|as|a\/s|aps|oy|pte|pty|fz-?llc)\.?)+$/i;
+
 /**
- * Plurals count, and "best-in-class" is "best in class". Between digits a hyphen keeps its form, so any will do.
+ * Whether a hit is the recipient's name and no word of ours: "Ninja Van" may be named in an email to Ninja Van. A hit
+ * inside a longer name counts in whatever case the name is written. One that is the whole name, or that only touches
+ * it, counts when the name is written with the capitals on record: to a company called Ninja, "a ninja" stays refused,
+ * and so does "world class" to one called Class.
  */
-const usesTerm = (text: string, term: string, ending = "(?:s|es)?") => {
+function nameOf(recipient: string): (text: string, at: number, hit: string) => boolean {
+  const name = fold(recipient).trim();
+  const words = (s: string) => s.split(/[\s\u2010-\u2013\u2212-]+/).filter(Boolean);
+  const names = [...new Set([name, name.replace(LEGAL_FORM, "")])].map(words);
+  const places = names
+    .filter((n) => n.length)
+    .map((n) => ({
+      asOnRecord: n.join(" "),
+      re: new RegExp(
+        `(?<![\\p{L}\\p{N}])${n.map(escapeRe).join(`(?:${GAP}|[\\u2010-\\u2013\\u2212])`)}(?![\\p{L}\\p{N}])`,
+        "giu",
+      ),
+    }));
+  return (text, at, hit) => {
+    const end = at + hit.length;
+    return places.some(({ asOnRecord, re }) =>
+      [...text.matchAll(re)].some((m) => {
+        const [from, to] = [m.index, m.index + m[0].length];
+        if (end <= from || to <= at) return false;
+        const longer = to - from - hit.length;
+        if (from <= at && end <= to && longer > 0) return true;
+        const holdsName = at <= from && to <= end && longer < 0;
+        return !holdsName && words(m[0]).join(" ") === asOnRecord;
+      }),
+    );
+  };
+}
+
+/**
+ * Plurals count, and "best-in-class" is "best in class". Between digits a hyphen keeps its form, so any will do. The
+ * name of the `recipient` is no use of a word that is part of it.
+ */
+const usesTerm = (text: string, term: string, ending = "(?:s|es)?", recipient = "") => {
   const t = escapeRe(plain(term).trim())
     .replace(/[-\u2010-\u2013\u2212]/g, "[-\\u2010-\\u2013\\u2212]")
     .replace(/ /g, GAP);
-  return t !== "" && holds(text, new RegExp(`(?<![\\w-])${t}${ending}(?![\\w-])`, "i"));
+  if (!t) return false;
+  const isName = nameOf(recipient);
+  return matchesIn(readings(text), new RegExp(`(?<![\\w-])${t}${ending}(?![\\w-])`, "gi")).some(
+    ({ m, text: read }) => !isName(read, m.index, m[0]),
+  );
 };
 
 /** What the fact sheet approves wins over the list of words. The panel lets no text get onto both: see below. */
-function forbiddenProblems(text: string, facts: FactSheet): string[] {
+function forbiddenProblems(text: string, facts: FactSheet, recipient = ""): string[] {
   const approved = approvedText(facts);
   return facts.forbiddenTerms
-    .filter((term) => usesTerm(text, term) && !usesTerm(approved, term, ""))
+    .filter((term) => usesTerm(text, term, undefined, recipient) && !usesTerm(approved, term, ""))
     .map((term) => `"${term}" is on the list of words not to use`);
 }
 
@@ -813,7 +856,7 @@ export function claimProblems(
 ): string[] {
   return [
     ...claimMessages(findClaims(text, facts, context, recipient)),
-    ...forbiddenProblems(text, facts),
+    ...forbiddenProblems(text, facts, recipient),
   ];
 }
 
@@ -1097,7 +1140,7 @@ export function lintEmail(
   const found = findClaims(all, facts, d.context, d.companyName, theirs);
   blocks.push(
     ...claimMessages(found),
-    ...forbiddenProblems(all, facts),
+    ...forbiddenProblems(all, facts, d.companyName),
     ...priceProblems(all, facts, d.context),
   );
   for (const sentence of theirs)
@@ -1129,8 +1172,14 @@ const PITCHES: RegExp[] = [
  * What stops a LinkedIn note from being a plain request to connect. A German appeal court treats an unsolicited
  * LinkedIn message as email advertising, on reasoning that rests on an EU ruling, so a note carries no offer, no
  * link and no price in any country. `context` is the research: an amount found there is the other party's own.
+ * `recipient` is the name of their company, which is no pitch.
  */
-export function connectionNoteProblems(note: string, facts: FactSheet, context = ""): string[] {
+export function connectionNoteProblems(
+  note: string,
+  facts: FactSheet,
+  context = "",
+  recipient = "",
+): string[] {
   const out: string[] = [];
   const text = note.trim();
   if (!text) out.push("The note is empty");
@@ -1140,7 +1189,14 @@ export function connectionNoteProblems(note: string, facts: FactSheet, context =
   // An approved price is still a price, so the fact sheet's approvals do not count here.
   if (priceProblems(text, { ...facts, approvedClaims: [], offers: [] }, context).length)
     out.push("An amount of money or a rate; a connection request states no price");
-  const pitch = PITCHES.map((re) => phrasesIn(text, re)[0]).filter((hit) => hit !== undefined);
+  const isName = nameOf(recipient);
+  const read = readings(text);
+  const pitch = PITCHES.flatMap((re) => {
+    const hit = matchesIn(read, new RegExp(re.source, "gi")).find(
+      ({ m, text: t }) => !isName(t, m.index, m[0]),
+    );
+    return hit ? [hit.written(hit.m.index, hit.m[0].length)] : [];
+  });
   if (pitch.length) {
     out.push(
       `${pitch.map((hit) => `"${hit}"`).join(", ")} ${pitch.length === 1 ? "reads" : "read"} as a pitch. Say only who you are and the professional reason to connect`,

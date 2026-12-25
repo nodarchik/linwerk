@@ -732,19 +732,33 @@ export const isEchoable = (block: string): boolean =>
 /** Whether a block of checkEmailCopy is about the name in the greeting. It reads the wording in lintEmail. */
 export const isGreeting = (block: string): boolean => /^Greets "/.test(block);
 
+/** Plurals count, and "best-in-class" is "best in class". */
+const usesTerm = (text: string, term: string) => {
+  const t = norm(term).trim();
+  return (
+    t !== "" &&
+    new RegExp(`(?<![\\w-])${escapeRe(t).replace(/ /g, "[\\s-]+")}(?:s|es)?(?![\\w-])`, "i").test(
+      text,
+    )
+  );
+};
+
+/** What the fact sheet approves wins over the list of words. The panel lets no text get onto both: see below. */
 function forbiddenProblems(text: string, facts: FactSheet): string[] {
   const approved = approvedText(facts);
-  return facts.forbiddenTerms.flatMap((term) => {
-    const t = norm(term).trim();
-    if (!t || hasPhrase(approved, t)) return [];
-    // Plurals count, and "best-in-class" is "best in class".
-    const re = new RegExp(
-      `(?<![\\w-])${escapeRe(t).replace(/ /g, "[\\s-]+")}(?:s|es)?(?![\\w-])`,
-      "i",
-    );
-    return re.test(text) ? [`"${term}" is on the list of words not to use`] : [];
-  });
+  return facts.forbiddenTerms
+    .filter((term) => usesTerm(text, term) && !hasPhrase(approved, norm(term).trim()))
+    .map((term) => `"${term}" is on the list of words not to use`);
 }
+
+/**
+ * Words not to use that stand in an approved claim or an offer. Such a word would be allowed in every text, whatever
+ * it says there, while the agents are told both to use it and not to.
+ */
+export const forbiddenInFacts = (facts: FactSheet): { term: string; text: string }[] =>
+  [...facts.approvedClaims, ...facts.offers.map((o) => o.pitch)].flatMap((text) =>
+    facts.forbiddenTerms.filter((term) => usesTerm(text, term)).map((term) => ({ term, text })),
+  );
 
 /**
  * Statements about Linwerk that are not on the approved list. `context` is what is known about the other party

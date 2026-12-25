@@ -8,6 +8,7 @@ import { links } from "@/lib/admin/links";
 import { statusOf } from "@/lib/admin/status";
 import { countryName, senderProblems } from "@/lib/growth/compliance";
 import { mailboxKind } from "@/lib/growth/compliance-rules";
+import { forbiddenInFacts } from "@/lib/growth/quality";
 import { AGENT_LABELS, type Pillar, type Segment, type Settings } from "@/lib/growth/settings";
 import {
   AGENT_IDS,
@@ -906,6 +907,21 @@ function mustBeNew(s: Settings, text: string, except?: string) {
     throw new Refusal("This claim is on the unconfirmed list. Confirm it there if it is true.");
 }
 
+/** `next` puts no word onto the list of words not to use and into an approved text at once. */
+function mustNotClash(s: Settings, next: Partial<Settings["facts"]>) {
+  const before = forbiddenInFacts(s.facts);
+  // What clashed already, for example through the shell function, does not stand in the way of another change.
+  const clash = forbiddenInFacts({ ...s.facts, ...next }).find(
+    (c) => !before.some((b) => b.term === c.term && b.text === c.text),
+  );
+  if (!clash) return { facts: next };
+  throw new Refusal(
+    s.facts.forbiddenTerms.includes(clash.term)
+      ? `“${clash.term}” is on the list of words the agents never use, under Words and stack. Word this differently, or take the word off that list first.`
+      : `“${clash.term}” stands in an approved claim or an offer: “${clash.text}” Change that text first, or leave the word off this list.`,
+  );
+}
+
 function mustBeApproved(s: Settings, claim: string) {
   if (!s.facts.approvedClaims.includes(claim))
     throw new Refusal("This claim was changed or removed already.");
@@ -1036,7 +1052,7 @@ export const addClaim = spec({
       mustBeNew(s, text);
       if (s.facts.approvedClaims.length >= MAX_CLAIMS)
         throw new Refusal(`At most ${MAX_CLAIMS} approved claims. Remove one first.`);
-      return { facts: { approvedClaims: [...s.facts.approvedClaims, text] } };
+      return mustNotClash(s, { approvedClaims: [...s.facts.approvedClaims, text] });
     });
     return "Claim added. The agents may state it from now on";
   },
@@ -1097,9 +1113,9 @@ export const editClaim = spec({
       (s) => {
         mustBeApproved(s, claim);
         mustBeNew(s, text, claim);
-        return {
-          facts: { approvedClaims: s.facts.approvedClaims.map((c) => (c === claim ? text : c)) },
-        };
+        return mustNotClash(s, {
+          approvedClaims: s.facts.approvedClaims.map((c) => (c === claim ? text : c)),
+        });
       },
       same ? undefined : { claim, replacedBy: text },
     );
@@ -1141,12 +1157,10 @@ export const confirmClaim = spec({
       const { approvedClaims, unverifiedClaims } = s.facts;
       if (!unverifiedClaims.includes(claim))
         throw new Refusal("This claim is no longer on the unconfirmed list.");
-      return {
-        facts: {
-          approvedClaims: has(approvedClaims, claim) ? approvedClaims : [...approvedClaims, claim],
-          unverifiedClaims: unverifiedClaims.filter((c) => c !== claim),
-        },
-      };
+      return mustNotClash(s, {
+        approvedClaims: has(approvedClaims, claim) ? approvedClaims : [...approvedClaims, claim],
+        unverifiedClaims: unverifiedClaims.filter((c) => c !== claim),
+      });
     });
     return "Claim confirmed. The agents may state it from now on";
   },
@@ -1155,14 +1169,14 @@ export const confirmClaim = spec({
 export const offer = spec({
   input: z.object({ seen, key, name: line(80, "a name"), pitch: line(600, "what is offered") }),
   run: async ({ seen, key, ...next }) => {
-    const note = await narrow(`The offer "${next.name}" was edited`, (s) => ({
-      facts: {
+    const note = await narrow(`The offer "${next.name}" was edited`, (s) =>
+      mustNotClash(s, {
         offers: withItem(s.facts.offers, key, (o) => {
           mustMatch(seen, itemVersion(o));
           return { ...o, ...next };
         }),
-      },
-    }));
+      }),
+    );
     return withNote("Offer saved", note);
   },
 });
@@ -1196,7 +1210,7 @@ export const vocabulary = spec({
   run: async ({ seen, ...next }) => {
     const note = await narrow("The words not to use and the stack were changed", (s) => {
       mustMatch(seen, versionOf("words", s));
-      return { facts: next };
+      return mustNotClash(s, next);
     });
     return withNote("Words and stack saved", note);
   },

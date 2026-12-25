@@ -450,6 +450,50 @@ test("a segment is edited without touching what the form does not show, or the o
 // ---------------------------------------------------------------------------------------------------------------------
 // Facts
 
+test("no word is on the list of words not to use and in an approved claim or an offer at once", async () => {
+  const { forms } = await load();
+  const { claimProblems } = await import("@/lib/growth/quality");
+  const before = (await settings()).facts;
+  const [first] = before.approvedClaims;
+  const text = "We guarantee the cheapest price.";
+
+  await refused(/“guarantee” is on the list of words the agents never use/, forms.addClaim, {
+    text,
+  });
+  await refused(/“best in class”/, forms.addClaim, { text: "Our work is best-in-class." });
+  await refused(/“guarantee”/, forms.editClaim, { claim: first, text });
+  await refused(/“risk-free”/, forms.confirmClaim, { claim: "risk-free trial" });
+  const [offer] = before.offers;
+  await refused(/“cheapest”/, forms.offer, {
+    seen: forms.itemVersion(offer),
+    key: offer.key,
+    name: offer.name,
+    pitch: "The cheapest engineers.",
+  });
+  const words = (terms: string[]) => ({
+    forbiddenTerms: terms.join("\n"),
+    stack: before.stack.join("\n"),
+  });
+  const seen = forms.versionOf("words", await settings());
+  await refused(
+    /“recruitment fee” stands in an approved claim or an offer: “.*fee\.” Change/,
+    forms.vocabulary,
+    {
+      seen,
+      ...words([...before.forbiddenTerms, "recruitment fee"]),
+    },
+  );
+  const kept = (await settings()).facts;
+  assert.deepEqual(kept, before, "nothing of it was saved");
+  assert.match(claimProblems("We guarantee it.", kept).join(), /"guarantee" is on the list/);
+
+  // Taking the word off the list first is the way to a claim that uses it.
+  const less = before.forbiddenTerms.filter((t) => t !== "risk-free");
+  await accepted(forms.vocabulary, { seen, ...words(less) });
+  const now = await accepted(forms.confirmClaim, { claim: "risk-free trial" });
+  assert.ok(now.facts.approvedClaims.includes("risk-free trial"));
+});
+
 test("confirming a claim moves it; approved claims are added, edited and removed", async () => {
   const { forms } = await load();
   const { approvedClaims, unverifiedClaims } = DEFAULT_SETTINGS.facts;

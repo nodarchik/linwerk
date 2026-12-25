@@ -12,14 +12,23 @@ export function connectTestDatabase() {
   process.env.DATABASE_URL = TEST_DB;
 }
 
-/** Drops the growth schema so each test file starts from nothing. */
+/**
+ * Empties the whole database, so that a test file starts from nothing. Refuses one whose name does not say that it is
+ * for tests: a wrong TEST_DATABASE_URL must not cost anybody their data.
+ */
 export async function resetDatabase() {
   connectTestDatabase();
   const pool = new Pool({ connectionString: TEST_DB, max: 1 });
   try {
-    await pool.query("drop schema if exists growth cascade");
-    // The website's own table: the messages another file left in it wait for a person too.
-    await pool.query("drop table if exists contact_messages");
+    // Asked of the server, because an address can name its database in more than one way.
+    const { rows } = await pool.query<{ name: string }>("select current_database() as name");
+    if (!rows[0].name.includes("test"))
+      throw new Error(
+        `These tests empty their database, and "${rows[0].name}" does not have "test" in its name`,
+      );
+    // The website's tables go together with schema_migrations, the list of the steps that made them: a table dropped
+    // alone would never be made again.
+    await pool.query("drop schema if exists growth, public cascade; create schema public");
   } finally {
     await pool.end();
   }

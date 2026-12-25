@@ -85,6 +85,19 @@ test("a query waiting for a busy pool is not timed out", async () => {
   assert.equal(await sixth, 1);
 });
 
+test("a caller who finds the pool busy for too long is refused, and the pool carries on", async () => {
+  const busy = await Promise.all(Array.from({ length: 5 }, () => getPool().connect()));
+  const started = Date.now();
+  try {
+    await assert.rejects(getPool().query("select 1"), /timeout exceeded when trying to connect/);
+  } finally {
+    for (const client of busy) client.release();
+  }
+  const waited = Date.now() - started;
+  assert.ok(waited >= 9000 && waited < 13_000, `waited ${waited} ms`);
+  assert.equal((await getPool().query("select 1 as n")).rows[0].n, 1);
+});
+
 test("a dropped idle connection is logged without the password, and the pool carries on", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   await getPool().query("select 1");
@@ -138,6 +151,15 @@ test("a database that stalls during the website's migrations fails the call in t
   dropAll();
   const { rows } = await (await db()).query("select count(*)::int as n from schema_migrations");
   assert.ok(rows[0].n > 0, "the next call brought the schema up to date");
+});
+
+test("a query of the website that takes too long is given up, and the next one is answered", async () => {
+  const pool = await db();
+  const started = Date.now();
+  await assert.rejects(pool.query("select pg_sleep(20)"), /Query read timeout/);
+  const waited = Date.now() - started;
+  assert.ok(waited >= 14_000 && waited < 19_000, `waited ${waited} ms`);
+  assert.equal((await pool.query("select 1 as n")).rows[0].n, 1);
 });
 
 /** Transactions through growth/db.ts, on a pool that holds no connection from before. */

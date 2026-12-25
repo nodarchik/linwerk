@@ -550,7 +550,7 @@ test("no request starts at the last moment, also when it comes during the checks
   const query = pool.query.bind(pool) as (...args: unknown[]) => unknown;
   let asked = 0;
   t.mock.method(pool, "query", (...args: unknown[]) => {
-    if (/sum\(cost_usd\)/.test(String(args[0]))) {
+    if (/sum\(cost_usd\)/.test((args[0] as { text: string }).text)) {
       asked += 1;
       t.mock.timers.setTime(now + 300);
     }

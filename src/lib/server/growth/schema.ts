@@ -1,6 +1,7 @@
 /**
- * The growth system's tables, in the Postgres schema `growth` (the website's own table, contact_messages, stays in
- * `public`). Migrations run in order, once each, on first use; add a new entry instead of editing an old one.
+ * The growth system's tables, in the Postgres schema `growth`. The website's own tables are in `public` and come from
+ * src/lib/server/migrations.ts, whose steps always run before these. Migrations run in order, once each, on first use;
+ * add a new entry instead of editing an old one.
  */
 export const MIGRATIONS: { id: number; sql: string }[] = [
   {

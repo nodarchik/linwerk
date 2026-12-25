@@ -2,7 +2,6 @@ import "server-only";
 import type { View } from "@/lib/admin/view";
 import { deleteMessage, setRead, type Message } from "../../messages";
 import { one, q } from "../db";
-import { orNone } from "../store/enquiries";
 import { Refusal } from "./perform";
 
 /* The messages from the website's forms, for the panel. */
@@ -25,26 +24,20 @@ export async function findMessages(
     view.filters.view === "unread",
   ];
   const [rows, total, topics] = await Promise.all([
-    orNone(
-      q<Message>(
-        `select id::int as id, name, email, topic, message, created_at as "createdAt", read, emailed,
-           cv_name as "cvName"
-         from contact_messages ${WHERE} order by created_at desc, id desc limit $5 offset $6`,
-        [...params, view.perPage, view.offset],
-      ),
-      [],
+    q<Message>(
+      `select id::int as id, name, email, topic, message, created_at as "createdAt", read, emailed,
+         cv_name as "cvName"
+       from contact_messages ${WHERE} order by created_at desc, id desc limit $5 offset $6`,
+      [...params, view.perPage, view.offset],
     ),
-    orNone(
-      one<{ n: number }>(`select count(*)::int as n from contact_messages ${WHERE}`, params),
-      null,
-    ),
-    orNone(q<{ topic: string }>("select distinct topic from contact_messages order by topic"), []),
+    one<{ n: number }>(`select count(*)::int as n from contact_messages ${WHERE}`, params),
+    q<{ topic: string }>("select distinct topic from contact_messages order by topic"),
   ]);
   return { rows, total: total?.n ?? 0, topics: topics.map((t) => t.topic) };
 }
 
 async function mustExist(id: number) {
-  const row = await orNone(one("select 1 from contact_messages where id = $1", [id]), null);
+  const row = await one("select 1 from contact_messages where id = $1", [id]);
   if (!row) throw new Refusal("This message has been deleted already.");
 }
 

@@ -21,15 +21,9 @@ import { choice, flag, id, many, optionalText, text } from "@/lib/admin/fields";
 import { crumbsFor, safeReturnPath, sectionOf } from "@/lib/admin/links";
 import { parseView, viewHref } from "@/lib/admin/view";
 import { countryName, policyText, signalDate } from "@/lib/admin/words";
-import { resetDatabase, TEST_DB } from "./helpers";
+import { resetDatabase } from "./helpers";
 
-before(async () => {
-  await resetDatabase();
-  const { Pool } = await import("pg");
-  const pool = new Pool({ connectionString: TEST_DB, max: 1 });
-  await pool.query("drop table if exists contact_messages");
-  await pool.end();
-});
+before(resetDatabase);
 
 after(async () => {
   const { getPool } = await import("@/lib/server/db");
@@ -445,7 +439,7 @@ test("work is refused while the kill switch is on", async () => {
 // ---------------------------------------------------------------------------------------------------------------------
 // Website messages
 
-test("website messages: none before the table exists, then listed, filtered, read and deleted", async () => {
+test("website messages: none at first, then listed, filtered, read and deleted", async () => {
   const { countUnread, findMessages, markMessage, removeMessage, MESSAGE_FILTERS } =
     await import("@/lib/server/growth/admin/messages");
   const { addMessage, getCv } = await import("@/lib/server/messages");

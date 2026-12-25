@@ -6,6 +6,7 @@ import type { ActionState, PanelAction } from "@/lib/admin/action-state";
 import { currentSession } from "../../admin-auth";
 import { record, type AdminEvent } from "../../admin-log";
 import { performAction, type ActionSpec } from "./perform";
+import { logFailure } from "../redact";
 
 export { Refusal, refuseWhileStopped } from "./perform";
 
@@ -32,7 +33,7 @@ export function adminAction<S extends z.ZodType>(
       session = await currentSession();
     } catch (err) {
       unstable_rethrow(err);
-      console.error("[admin] the session could not be checked", err);
+      logFailure("[admin] the session could not be checked", err);
       return {
         status: "error",
         message: "The database did not answer. Try again in a minute.",

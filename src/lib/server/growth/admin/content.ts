@@ -17,6 +17,7 @@ import { DEMO_AUTHOR, getContent, listContent, setMetrics, slugTaken } from "../
 import { logEvent } from "../store/runs";
 import { getSettings } from "../store/settings";
 import { explain, Refusal, refuseWhileStopped } from "./perform";
+import { logFailure } from "../redact";
 
 /* The content section of the panel: the lists, one piece with its checks, and what a person may do with it. Every
    change is conditional on the row being as the person saw it, because another tab or the publisher may have moved it. */
@@ -569,7 +570,7 @@ async function checking(complain: Complain, work: () => Promise<void>) {
   try {
     await work();
   } catch (err) {
-    console.error("[admin] the content checks failed", err);
+    logFailure("[admin] the content checks failed", err);
     complain("checks", explain(err));
   }
 }

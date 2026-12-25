@@ -11,7 +11,7 @@ import {
   spendToday,
   type RunTotals,
 } from "../store/runs";
-import { clip } from "../redact";
+import { clip, logFailure } from "../redact";
 import { isKilled } from "../store/settings";
 import {
   anthropicModel,
@@ -265,7 +265,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
       out = await tool.run(parsed.data, ctx);
     } catch (err) {
       if (err instanceof ToolError) return fail(err.message);
-      console.error(`[growth] tool ${call.name} failed`, err);
+      logFailure(`[growth] tool ${call.name} failed`, err);
       return fail(`The tool failed: ${err instanceof Error ? err.message : String(err)}`);
     }
     // The tool has done its work. If only the trace cannot be written, the model must not hear that the tool failed,
@@ -276,7 +276,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
       input: parsed.data,
       output: out,
       ms: Date.now() - started,
-    }).catch((err) => console.error(`[growth] the trace of ${call.name} was not stored`, err));
+    }).catch((err) => logFailure(`[growth] the trace of ${call.name} was not stored`, err));
     return {
       type: "tool_result",
       tool_use_id: call.id,
@@ -478,7 +478,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
   } catch (err) {
     status = "error";
     error = failureText(err);
-    console.error(`[growth] run ${run.id} (${o.agent}/${o.kind}) failed`, err);
+    logFailure(`[growth] run ${run.id} (${o.agent}/${o.kind}) failed`, err);
     await step({ type: "error", output: { error }, ok: false }).catch(() => {});
   }
 

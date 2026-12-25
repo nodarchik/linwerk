@@ -29,7 +29,7 @@ import {
 } from "../orchestrator/api";
 import { stoppedBy } from "../orchestrator/runner";
 import { MAX_IN_FLIGHT } from "../orchestrator/tick";
-import { redact as redactText } from "../redact";
+import { logFailure, redact as redactText } from "../redact";
 import { companiesLeftToEnrich } from "../store/crm";
 import { activeLessons, activePlaybook, listPlaybooks } from "../store/learning";
 import { agentStats } from "../store/metrics";
@@ -220,7 +220,7 @@ export async function runNow(jobId: number): Promise<void> {
     await runQueuedJob(jobId, RUN_BUDGET_MS);
   } catch (err) {
     // The job stays in the queue or is recovered by the scheduler; there is nobody left to tell here.
-    console.error(`[admin] job ${jobId} could not be run`, err);
+    logFailure(`[admin] job ${jobId} could not be run`, err);
   }
 }
 

@@ -32,7 +32,7 @@ import {
 import { hasSecret } from "../mail/unsubscribe";
 import { lastTick } from "../orchestrator/api";
 import { stoppedBy } from "../orchestrator/runner";
-import { redact } from "../redact";
+import { logFailure, redact } from "../redact";
 import { isSuppressed, normalizeEmail, suppress } from "../store/crm";
 import {
   approvedAhead,
@@ -784,7 +784,7 @@ async function stopToo({ email, contact, company }: EmailItem, stop: Stop): Prom
     }
     return said;
   } catch (err) {
-    console.error("[admin] stopping a contact after a rejection failed", err);
+    logFailure("[admin] stopping a contact after a rejection failed", err);
     throw new Refusal(
       "The email will not be sent, but adding them to the do-not-contact list failed. Do that on the company's page in Pipeline.",
     );

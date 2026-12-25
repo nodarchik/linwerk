@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { clip, redact, redactValue } from "@/lib/server/growth/redact";
+import { clip, logFailure, redact, redactValue } from "@/lib/server/growth/redact";
 import { resetDatabase } from "./helpers";
 
 /** What goes through redact.ts before it is stored: errors, summaries, steps and events. */
@@ -60,6 +60,30 @@ test("credentials are taken out by value and by form, and ordinary text stays", 
     a: ["[hidden]", 1, null],
     b: { c: "x [hidden]" },
   });
+});
+
+test("the server log gets a failure in full, but without the credentials in it", (t) => {
+  const lines: unknown[][] = [];
+  t.mock.method(console, "error", (...said: unknown[]) => lines.push(said));
+  const inner = new Error(`the key ${KEY} is not valid`);
+  const err = Object.assign(new Error(`AUTH failed for ${MAILBOX_PASSWORD}`, { cause: inner }), {
+    code: "EAUTH",
+    responseText: `bad password: ${MAILBOX_PASSWORD}`,
+  });
+  logFailure("[growth] reading failed", err);
+  logFailure("[growth] no error at all", { said: KEY });
+  logFailure("[growth] every address", new AggregateError([inner]));
+  const said = lines.flat().join("\n");
+  assert.ok(!said.includes(KEY) && !said.includes(MAILBOX_PASSWORD), said);
+  for (const part of [
+    /AUTH failed for \[hidden\]\n\s+at .*stored-text/,
+    /code: EAUTH/,
+    /responseText: bad password: \[hidden\]/,
+    /caused by Error: the key \[hidden\] is not valid/,
+    /said: '\[hidden\]'/,
+  ])
+    assert.match(said, part);
+  assert.equal(said.match(/the key \[hidden\] is not valid/g)?.length, 2);
 });
 
 test("a cut never leaves half a character, and what Postgres refuses is gone", () => {

@@ -10,6 +10,8 @@ import { TEST_DB } from "./helpers";
 
 const sockets = new Set<Socket>();
 let silent = false;
+/** How long the database takes to answer a new connection, as one does that has to wake up first. */
+let wakesIn = 0;
 
 const relay = createServer((client) => {
   sockets.add(client);
@@ -21,7 +23,7 @@ const relay = createServer((client) => {
   sockets.add(upstream);
   upstream.on("error", () => client.destroy());
   client.on("close", () => upstream.destroy());
-  client.pipe(upstream).pipe(client);
+  setTimeout(() => client.pipe(upstream).pipe(client), wakesIn);
 });
 
 /** The connections stay open, but nothing the database says gets through any more. */
@@ -62,7 +64,16 @@ test("a database that does not answer fails the query after a few seconds", asyn
     dropAll();
   }
   const waited = Date.now() - started;
-  assert.ok(waited >= 4000 && waited < 9000, `waited ${waited} ms`);
+  assert.ok(waited >= 9000 && waited < 13_000, `waited ${waited} ms`);
+});
+
+test("a database that takes seven seconds to accept a connection is waited for", async () => {
+  wakesIn = 7000;
+  try {
+    assert.equal((await getPool().query("select 1 as n")).rows[0].n, 1);
+  } finally {
+    wakesIn = 0;
+  }
 });
 
 test("a query waiting for a busy pool is not timed out", async () => {

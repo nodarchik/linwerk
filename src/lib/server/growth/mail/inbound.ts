@@ -27,7 +27,7 @@ import {
 import type { RefusalCause } from "@/lib/growth/refusals";
 import type { Contact, ContactStatus, Email, Handoff } from "@/lib/growth/types";
 import { kvGet, kvSet, one, q } from "../db";
-import { clip, messageOf, redact } from "../redact";
+import { clip, logFailure, messageOf, redact } from "../redact";
 import {
   advanceCompanyStage,
   ASKS_TO_STOP,
@@ -1232,9 +1232,9 @@ async function fileAll(box: Mailbox, found: Fetched, report: InboundReport): Pro
       reads[id] = (before[id] ?? 0) + 1;
       if (reads[id] < MAX_READS) holding ??= err;
       if (reads[id] !== MAX_READS) continue;
-      console.error(`[growth] message ${id} in ${box.address} is skipped`, err);
+      logFailure(`[growth] message ${id} in ${box.address} is skipped`, err);
       const { stopped, at } = await settleUnfiled(mail).catch((e: unknown) => {
-        console.error(`[growth] message ${id} in ${box.address} could not be settled`, e);
+        logFailure(`[growth] message ${id} in ${box.address} could not be settled`, e);
         return { stopped: false, at: null };
       });
       const held = !stopped && at?.contact?.email;
@@ -1384,7 +1384,7 @@ export async function pollInboxes(
         } catch (err) {
           const reason = reasonOf(err);
           report.errors.push(`${box.address}: ${reason}`);
-          console.error(`[growth] reading ${box.address} failed`, err);
+          logFailure(`[growth] reading ${box.address} failed`, err);
           await troubled(box, reason);
         }
       }

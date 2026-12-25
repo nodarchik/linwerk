@@ -7,6 +7,7 @@ import { runLoop, type LoopResult } from "../llm/loop";
 import { hasModelKey, type ModelClient } from "../llm/model";
 import { finishJob, logEvent, logJobFailed, releaseJob, retryJob } from "../store/runs";
 import { getSettings } from "../store/settings";
+import { logFailure } from "../redact";
 
 export interface RunOptions extends PlanOptions {
   /** Epoch milliseconds by which the run must have ended. */
@@ -128,7 +129,7 @@ export async function runJob(job: Job, o: RunOptions): Promise<JobOutcome> {
     // Whatever the outcome: this is where a reply that was not read is handed to a person.
     await onDone?.(result);
   } catch (err) {
-    console.error(`[growth] job ${job.id} (${job.agent}/${job.kind}) failed`, err);
+    logFailure(`[growth] job ${job.id} (${job.agent}/${job.kind}) failed`, err);
     return fail(
       result ? `The run ended, but not what follows it: ${words(err)}` : words(err),
       result,

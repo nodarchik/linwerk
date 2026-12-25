@@ -8,8 +8,8 @@ import { MIGRATIONS } from "@/lib/server/migrations";
 let pool: Pool | undefined;
 let ready: Promise<void> | undefined;
 
-/** How long opening one connection may take. */
-const CONNECT_TIMEOUT_MS = 5000;
+/** How long opening one connection may take: a hosted database that has gone to sleep needs several seconds to wake. */
+const CONNECT_TIMEOUT_MS = 10_000;
 /** How long a caller may wait for a connection, busy pool included: a database that hangs must not hold requests open. */
 const WAIT_TIMEOUT_MS = 10_000;
 /** How long the driver waits for one answer, unless the caller asks for more. */
@@ -22,8 +22,8 @@ export const LONG_TIMEOUT_MS = 300_000;
 /** Added on the client's side, so that the server's own limit, which leaves the connection usable, comes first. */
 export const CLIENT_GRACE_MS = 5000;
 
-/* The limits are set on each client, so that the time to open a connection and the time spent waiting for a busy pool are
-   counted apart: the pool's own connectionTimeoutMillis covers both. */
+/* The pool's own connectionTimeoutMillis covers the wait for a free connection. The limits here are those of the connection
+   itself: opening it, and each query on it. */
 export class TimedClient extends Client {
   constructor(config?: ClientConfig) {
     super({

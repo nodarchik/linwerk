@@ -24,6 +24,7 @@ import {
   type JobOutcome,
   type RunOptions,
 } from "./runner";
+import { logFailure } from "../redact";
 
 /** Model runs under way at once, over all ticks. Ticks overlap, since each lasts as long as the runs it started. */
 export const MAX_IN_FLIGHT = 2;
@@ -117,7 +118,7 @@ export async function startTick(o: TickOptions = {}): Promise<StartedTick> {
       done.result = await run();
     } catch (err) {
       done.error = words(err);
-      console.error(`[growth] tick: the step "${name}" failed`, err);
+      logFailure(`[growth] tick: the step "${name}" failed`, err);
     }
     done.ms = Date.now() - from;
     Object.assign(report.steps, { [name]: done });
@@ -128,7 +129,7 @@ export async function startTick(o: TickOptions = {}): Promise<StartedTick> {
     report.finishedAt = new Date(finished).toISOString();
     report.ms = finished - started;
     await kvSet(LAST_TICK, report).catch((err) =>
-      console.error("[growth] tick: its report could not be stored", err),
+      logFailure("[growth] tick: its report could not be stored", err),
     );
     return report;
   };

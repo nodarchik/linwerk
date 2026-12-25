@@ -13,6 +13,7 @@ import { readMailboxes } from "@/lib/server/growth/mail/mailboxes";
 import { dailyCap, nextSendTime, sendDue, type Transport } from "@/lib/server/growth/mail/sender";
 import { sendSmtp } from "@/lib/server/growth/mail/smtp";
 import {
+  companyOptOut,
   findToken,
   hasSecret,
   readToken,
@@ -114,6 +115,28 @@ test("unsubscribing suppresses, withdraws unsent mail and is safe to repeat", as
   assert.equal((await email(waiting)).status, "cancelled");
   assert.equal((await email(pending)).status, "cancelled");
   assert.equal((await contactOf(p)).status, "unsubscribed");
+});
+
+test("a link that is pressed again and again leaves one line in the activity feed", async () => {
+  const p = await person();
+  const token = unsubscribeToken(p.contact.id, p.contact.email!);
+  const lines = async () => (await events("contact.unsubscribed")).map((e) => e.summary);
+  const start = (await lines()).length;
+  const since = async () => (await lines()).slice(start);
+  // An opt-out by reply comes first. The link is a second objection, and has to be on record as one: the panel takes an
+  // opt-out back only while a single reply is all there is.
+  await companyOptOut(p.contact, "reply");
+  for (let i = 0; i < 3; i++) assert.equal(await unsubscribeByToken(token, "one-click"), true);
+  assert.equal((await since()).length, 2);
+  assert.match((await since())[1], /\(one-click\)$/);
+  await companyOptOut(await contactOf(p), "reply");
+  assert.equal((await since()).length, 3, "every reply is on record");
+
+  // Whoever was taken off the list by a person and presses the link once more is stopped and logged again.
+  await q(`update growth.contacts set status = 'interested' where id = $1`, [p.contact.id]);
+  assert.equal(await unsubscribeByToken(token, "one-click"), true);
+  assert.equal((await contactOf(p)).status, "unsubscribed");
+  assert.equal((await since()).length, 4);
 });
 
 /** The token as it was before it held the address. It is in every email sent until then. */

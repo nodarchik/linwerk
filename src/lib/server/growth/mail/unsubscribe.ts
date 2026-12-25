@@ -15,7 +15,7 @@ import {
   suppress,
 } from "../store/crm";
 import { cancelUnsent } from "../store/emails";
-import { logEvent } from "../store/runs";
+import { hasEvent, logEvent } from "../store/runs";
 
 const secret = () => process.env.GROWTH_SECRET ?? "";
 
@@ -115,6 +115,7 @@ export async function stopContact(
   reason: "unsubscribed" | "bounced" | "complaint" | "manual",
   how: string,
 ) {
+  const before = (await getContact(contactId))?.status;
   if (email) await suppress("email", email, reason, how);
   // Whoever still waits for an answer has to be reached in another way when the address does not work.
   const cancelled = await cancelUnsent(contactId, reason, { reopen: reason === "bounced" });
@@ -124,7 +125,13 @@ export async function stopContact(
   else await setContactStatus(contactId, reason === "manual" ? "do_not_contact" : "unsubscribed");
   const who = email ? masked(email) : "Someone whose details were erased";
   const what = reason === "manual" ? "is not contacted any more" : reason;
-  await logEvent(`contact.${reason}`, `${who} ${what} (${how})`, {
+  const summary = `${who} ${what} (${how})`;
+  // A link can be pressed without end, and each time would fill the feed with the same line. Replies are all logged:
+  // the panel counts them before it takes back an opt-out that was read into one (optOutProblem in admin/inbox.ts).
+  if (before === reason && reason === "unsubscribed" && how !== "reply" && !cancelled) {
+    if (await hasEvent("contact.unsubscribed", "contact", contactId, summary)) return;
+  }
+  await logEvent(`contact.${reason}`, summary, {
     // An event without an agent is shown as done by a person, which only the manual stop is.
     ...(reason === "manual" ? {} : { agent: "system" }),
     refType: "contact",

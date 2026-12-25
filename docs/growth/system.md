@@ -204,7 +204,7 @@ A connection that fails, also in the middle of an answer, is tried again after 2
 
 ### The trace
 
-Each run has a row in `runs` with its tokens, cost and counters. Every model turn, tool call, second reading and error is a row in `steps`, with long values cut at 12,000 characters and secrets replaced by [hidden]. Totals are saved after each turn, so a run that dies still shows what it spent. The page `/admin/runs/[id]` shows the trace.
+Each run has a row in `runs` with its tokens, cost and counters. Every model turn, tool call, second reading and error is a row in `steps`, with long values cut at 12,000 characters and secrets replaced by [hidden]. The server's log gets the same treatment when something fails (`logFailure` in `redact.ts`), because an API or a mail server may quote a key or password back. Totals are saved after each turn, so a run that dies still shows what it spent. The page `/admin/runs/[id]` shows the trace.
 
 Cost is worked out from the token counts and the prices in settings (`prices`, `webSearchUsdPer1000`). **A model that is not in the price list is charged at the dearest price in it,** so the budget still holds, but the figures are wrong. The panel refuses such a model. A change made by command or SQL does not, so add the price first.
 
@@ -292,7 +292,7 @@ All times are local to `timezone`. The planner works from the clock alone. If th
 - One run per agent at a time. Only `triage` and `ask` may run next to another run of the same agent.
 - A run that ends in an error is tried once more, after five minutes. The second failure is final and appears in the activity feed as `job.failed`. A refusal is not tried again, because it would be refused again.
 - When an agent is switched off, its waiting jobs are cancelled. Replies then go to a person.
-- A database statement is cut off after 30 seconds, or 300 for the growth system's migrations and the daily erasure, so a slow query cannot hold up a tick.
+- Opening a database connection may take 10 seconds, so that a hosted database has time to wake up. A database statement is cut off after 30 seconds, or 300 for the growth system's migrations and the daily erasure, so a slow query cannot hold up a tick.
 
 ### Why nothing is running
 
@@ -601,7 +601,7 @@ The link carries a token signed with `GROWTH_SECRET` for that contact and addres
 
 ### How an article reaches the site
 
-The blog shows the articles built into the site (`src/data/articles.ts`) together with the published ones in the database, newest first. The home page shows the two newest of that list, with a link to all articles. If the database fails or takes longer than five seconds, `/blog` keeps its last copy, the home page shows the built-in articles, and the sitemap answers with an error instead of a list without the published ones. A site that is built while the database fails starts with the built-in articles.
+The blog shows the articles built into the site (`src/data/articles.ts`) together with the published ones in the database, newest first. The home page shows the two newest of that list, with a link to all articles. An unknown article address answers 404, but its page is drawn by script: without JavaScript it is blank, unlike the 404 of every other address. If the database fails or takes longer than five seconds, `/blog` keeps its last copy, the home page shows the built-in articles, and the sitemap answers with an error instead of a list without the published ones. A site that is built while the database fails starts with the built-in articles.
 
 When an approved article is due, the publisher checks its text once more against today's fact sheet. If it no longer passes, it goes back to approval with the reason. Otherwise it is marked as published, and `/blog/<slug>`, `/blog` and `/`, which shows the two newest articles, are refreshed. The page of a database article is rendered on its first request and then cached. The pages are refreshed at once and once more by the next tick. As a safety net, a cached blog page older than an hour is made again when someone visits it. If the database fails while an article is being rendered, the page shows an error instead of a 404, so that a wrong 404 is not cached. The sitemap is made on each request.
 
@@ -734,11 +734,12 @@ A "come back" date that has passed creates a handoff on the same day. Neither jo
 
 ## 12. Testing
 
-There are two suites, and each needs a Postgres database of its own. The growth tests empty theirs completely, and refuse one whose name does not contain `test`. They never use the `DATABASE_URL` that is set outside. Node 22 or later is needed.
+There are two suites, and each needs a Postgres database of its own. The growth tests empty theirs completely, and refuse one whose name does not have `test` as a word of its own, as `linwerk_test` does. They never use the `DATABASE_URL` that is set outside. Node 22 or later is needed.
 
 ```bash
 npm run types
 npm run lint
+npm run format:check
 TEST_DATABASE_URL=postgres://user:password@127.0.0.1:5432/linwerk_growth_test npm run test:growth
 npm run build
 TEST_DATABASE_URL=postgres://user:password@127.0.0.1:5432/linwerk_test npm test
@@ -746,8 +747,8 @@ TEST_DATABASE_URL=postgres://user:password@127.0.0.1:5432/linwerk_test npm test
 
 On 25 December 2026, on a developer's machine:
 
-- `npm run test:growth`: all 989 tests passed, in about four minutes. The files run one after another, because they share the database.
-- `npm test`, the browser tests of the website and the panel against the built site: 188 of 189 passed and one is skipped on purpose, in about two and a half minutes.
+- `npm run test:growth`: all 995 tests passed, in about five minutes. The files run one after another, because they share the database.
+- `npm test`, the browser tests of the website and the panel against the built site: 191 of 193 passed and two are skipped on purpose, in about two and a half minutes.
 
 GitHub runs all of it for every pull request and every push to `main` (`.github/workflows/ci.yml`). The job `check` looks at format, lint, types and the packages; the job `test` builds the site and runs both suites on Node 26, with a limit of 25 minutes. **This workflow has not yet run on GitHub with the merged code.** Vercel does not wait for it: it deploys what is merged unless branch protection requires `check` and `test`.
 

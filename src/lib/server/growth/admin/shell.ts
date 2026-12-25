@@ -8,6 +8,7 @@ import { inTime } from "../db";
 import { hasDemoData } from "../demo";
 import { pending, type Pending } from "../store/metrics";
 import { getSettings } from "../store/settings";
+import { logFailure } from "../redact";
 
 /** The settings, read once per request however many components ask. */
 export const panelSettings: () => Promise<Settings> = cache(getSettings);
@@ -58,7 +59,7 @@ export async function panelState(): Promise<PanelState> {
   try {
     messages = await countUnread();
   } catch (err) {
-    console.error("[admin] the database could not be read", err);
+    logFailure("[admin] the database could not be read", err);
     return withoutGrowth("down");
   }
   try {
@@ -82,7 +83,7 @@ export async function panelState(): Promise<PanelState> {
       },
     };
   } catch (err) {
-    console.error("[admin] the growth system's data could not be read", err);
+    logFailure("[admin] the growth system's data could not be read", err);
     return { ...withoutGrowth("ok"), waiting: { messages } };
   }
 }

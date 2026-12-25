@@ -5,6 +5,7 @@ import { textOf } from "../llm/model";
 import { strictSchema, type RunCtx } from "../llm/tools";
 import { addStep } from "../store/runs";
 import { factsBlock, json } from "./shared";
+import { logFailure } from "../redact";
 
 const verdict = z.object({
   verdict: z.enum(["pass", "revise", "reject"]),
@@ -98,7 +99,7 @@ async function read(
     return parsed.data;
   } catch (err) {
     // The review is an extra check. If it cannot run, the draft goes to a person with a note, not into the void.
-    console.error("[growth] draft review failed", err);
+    logFailure("[growth] draft review failed", err);
     return null;
   }
 }

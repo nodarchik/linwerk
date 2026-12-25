@@ -4,7 +4,7 @@ import type { ActionState } from "@/lib/admin/action-state";
 import { NotNow } from "../orchestrator/api";
 import { stoppedBy } from "../orchestrator/runner";
 import { LinkedInError } from "../publish/linkedin";
-import { redact } from "../redact";
+import { logFailure, redact } from "../redact";
 import { getSettings } from "../store/settings";
 
 // What an action does once the person is known to be signed in. Apart from action.ts because that one needs Next's
@@ -111,7 +111,7 @@ export async function performAction<S extends z.ZodType>(
   } catch (err) {
     letThrough(err);
     if (!(err instanceof Refusal || err instanceof NotNow))
-      console.error("[admin] action failed", err);
+      logFailure("[admin] action failed", err);
     const message = explain(err);
     const field = err instanceof Refusal ? err.field : undefined;
     return { status: "error", message, ...(field && { fields: { [field]: message } }) };

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { DEFAULT_SETTINGS, mergeSettings, type Settings } from "@/lib/growth/settings";
 import type { Company, Contact, Email } from "@/lib/growth/types";
-import { resetDatabase } from "./helpers";
+import { isForTests, resetDatabase } from "./helpers";
 
 before(resetDatabase);
 after(async () => {
@@ -14,6 +14,13 @@ beforeEach(async () => {
   await q(
     `truncate growth.companies, growth.contacts, growth.emails, growth.suppressions restart identity cascade`,
   );
+});
+
+test("the tests empty only a database that is named for them", () => {
+  for (const name of ["linwerk_test", "test", "linwerk_growth_test", "linwerk-test-r2"])
+    assert.ok(isForTests(name), name);
+  for (const name of ["linwerk_latest", "contest", "protest_prod", "linwerk", "testimonials"])
+    assert.ok(!isForTests(name), name);
 });
 
 const settings: Settings = mergeSettings(DEFAULT_SETTINGS, { sender: { name: "Test Sender" } });

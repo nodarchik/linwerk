@@ -10,6 +10,7 @@ import { logEvent } from "../store/runs";
 import { getSettings } from "../store/settings";
 import { canMailTeam, teamMail, type TeamSender } from "../team-mail";
 import { dayIn } from "./planner";
+import { logFailure } from "../redact";
 
 /*
  * Emails to the owners about trouble that cannot wait for the morning report: one a day for each kind. They go to a
@@ -190,7 +191,7 @@ The errors are in [the agents' runs](/admin/agents). If all of them name the mod
       sent.push(a.kind);
       await logEvent("alert.sent", `The owners were told by email: ${a.subject}`);
     } catch (err) {
-      console.error(`[growth] the alert "${a.kind}" could not be sent`, err);
+      logFailure(`[growth] the alert "${a.kind}" could not be sent`, err);
       // The next tick tries again.
       await q("delete from growth.kv where key = $1", [`alert:${a.kind}`]);
     }

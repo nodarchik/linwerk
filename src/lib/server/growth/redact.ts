@@ -1,4 +1,5 @@
 import "server-only";
+import { inspect } from "node:util";
 import { readMailboxes } from "./mail/mailboxes";
 
 /*
@@ -68,6 +69,33 @@ export function messageOf(err: unknown): string {
   const [first] = err instanceof AggregateError ? err.errors : [];
   return (first && messageOf(first)) || (err as { code?: string }).code || err.name;
 }
+
+/** An error as the log shows it: its stack, its plain fields such as the server's answer, and what caused it. */
+function printable(err: unknown, depth = 0): string {
+  if (!(err instanceof Error)) {
+    // Something thrown that is no error may hold anything, itself included.
+    return typeof err === "object" && err !== null ? inspect(err, { depth: 2 }) : String(err);
+  }
+  const fields = Object.entries(err).flatMap(([name, value]) =>
+    ["string", "number", "boolean"].includes(typeof value) ? [`${name}: ${value}`] : [],
+  );
+  const inner = depth < 3 ? [err.cause, ...(err instanceof AggregateError ? err.errors : [])] : [];
+  return [
+    // The stack repeats the message as it was when the error was made.
+    err.stack?.includes(err.message)
+      ? err.stack
+      : `${err.name}: ${err.message}\n${err.stack ?? ""}`,
+    ...fields,
+    ...inner.filter((e) => e !== undefined).map((e) => `caused by ${printable(e, depth + 1)}`),
+  ].join("\n");
+}
+
+/**
+ * Writes a failure to the server's log without credentials. The log is read by more people than the panel, so an error
+ * that comes from a service goes through here and never to console.error as it is.
+ */
+export const logFailure = (what: string, err: unknown): void =>
+  console.error(what, redact(printable(err)));
 
 /** What Postgres refuses in text and jsonb: a NUL, and half of a character that takes two units. */
 const storable = (text: string) => text.replaceAll("\0", "").toWellFormed();

@@ -46,6 +46,15 @@ export async function logEvent(
   );
 }
 
+/** Whether the feed already says this about a row, in the same words. */
+export async function hasEvent(type: string, refType: string, refId: number, summary: string) {
+  const row = await one(
+    `select 1 from growth.events where type = $1 and ref_type = $2 and ref_id = $3 and summary = $4 limit 1`,
+    [type, refType, refId, line(summary, 500)],
+  );
+  return row !== null;
+}
+
 export function listEvents(o: { limit?: number; since?: Date; types?: string[] } = {}) {
   return q<GrowthEvent>(
     `select * from growth.events

@@ -19,6 +19,9 @@ export function connectTestDatabase() {
   process.env.DATABASE_URL = TEST_DB;
 }
 
+/** "test" has to stand as a word of its own: "latest" and "contest" are ordinary names of real databases. */
+export const isForTests = (name: string) => /(?:^|[_-])test(?:[_-]|$)/.test(name);
+
 /**
  * Empties the whole database, so that a test file starts from nothing. Refuses one whose name does not say that it is
  * for tests: a wrong TEST_DATABASE_URL must not cost anybody their data.
@@ -29,9 +32,9 @@ export async function resetDatabase() {
   try {
     // Asked of the server, because an address can name its database in more than one way.
     const { rows } = await pool.query<{ name: string }>("select current_database() as name");
-    if (!rows[0].name.includes("test"))
+    if (!isForTests(rows[0].name))
       throw new Error(
-        `These tests empty their database, and "${rows[0].name}" does not have "test" in its name`,
+        `These tests empty their database, and "${rows[0].name}" does not have "test" as a word of its name, as in linwerk_test`,
       );
     // The website's tables go together with schema_migrations, the list of the steps that made them: a table dropped
     // alone would never be made again.

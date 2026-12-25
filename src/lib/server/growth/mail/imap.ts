@@ -3,6 +3,7 @@ import { ImapFlow } from "imapflow";
 import { simpleParser, type ParsedMail } from "mailparser";
 import { capText, isBlank, type RawMail } from "@/lib/growth/inbound";
 import type { Mailbox } from "./mailboxes";
+import { logFailure } from "../redact";
 
 /** Where reading stopped in one mailbox. */
 export interface Cursor {
@@ -243,7 +244,7 @@ export async function fetchNew(box: Mailbox, cursor: Cursor | null, limit = 40):
           } catch (err) {
             // A message that cannot be parsed never will be; stopping here would hide everything after it.
             unreadable.push(msg.uid);
-            console.error(`[growth] message ${msg.uid} in ${box.address} could not be read`, err);
+            logFailure(`[growth] message ${msg.uid} in ${box.address} could not be read`, err);
           }
         }
       }

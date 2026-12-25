@@ -164,6 +164,7 @@ function Sidebar({
   collapsible?: "offcanvas" | "icon" | "none"
 }) {
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
+  const opener = React.useRef<HTMLElement | null>(null)
 
   if (collapsible === "none") {
     return (
@@ -194,6 +195,16 @@ function Sidebar({
             } as React.CSSProperties
           }
           side={side}
+          // Changed here: the menu opens on its first link. Left alone, the sheet skips links and starts on Sign out.
+          onOpenAutoFocus={(event) => {
+            const first = (event.currentTarget as HTMLElement).querySelector("a")
+            if (!first) return
+            opener.current = document.activeElement as HTMLElement | null
+            event.preventDefault()
+            first.focus()
+          }}
+          // The button that opened it stands outside the sheet, which therefore cannot give the focus back by itself.
+          onCloseAutoFocus={() => opener.current?.focus()}
         >
           <SheetHeader className="sr-only">
             <SheetTitle>Sidebar</SheetTitle>
@@ -522,7 +533,8 @@ function SidebarMenuButton({
     />
   )
 
-  if (!tooltip) {
+  // Changed here: on a phone the names are written out, and a hidden tooltip would take the first press of Escape.
+  if (!tooltip || isMobile) {
     return button
   }
 
@@ -538,7 +550,7 @@ function SidebarMenuButton({
       <TooltipContent
         side="right"
         align="center"
-        hidden={state !== "collapsed" || isMobile}
+        hidden={state !== "collapsed"}
         {...tooltip}
       />
     </Tooltip>

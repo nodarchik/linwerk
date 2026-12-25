@@ -334,6 +334,50 @@ test("the menu leads to every section, and the frame says that the system is sto
   }
 });
 
+test("a question that is closed gives the focus back to its button", async ({ page }) => {
+  await page.setExtraHTTPHeaders(visitor());
+  await page.goto(links.login);
+  await signIn(page);
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  await page.goto(links.outreach, { waitUntil: "networkidle" });
+  const approve = page.getByRole("main").getByRole("button", { name: "Approve", exact: true });
+  const question = page.getByRole("alertdialog");
+  for (const close of ["Escape", "Enter"]) {
+    await approve.first().focus();
+    await page.keyboard.press("Enter");
+    // It opens with the focus on Cancel, so Enter presses that.
+    await expect(question.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press(close);
+    await expect(question).toHaveCount(0);
+    await expect(approve.first(), close).toBeFocused();
+  }
+});
+
+test("on a phone the menu opens on its first link, and one press of Escape closes it", async ({
+  page,
+}) => {
+  test.skip(test.info().project.name !== "panel-phone", "the menu is only a sheet on a phone");
+  await page.setExtraHTTPHeaders(visitor());
+  await page.goto(links.login);
+  await signIn(page);
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  const toggle = page.getByRole("button", { name: "Toggle Sidebar" }).first();
+  const menu = page.getByRole("dialog");
+  for (const press of ["Shift", "Tab", "Shift+Tab"]) {
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    await expect(menu.getByRole("link", { name: "Linwerk admin" })).toBeFocused();
+    // Also from a link of the list, and from Sign out, the last thing in the menu.
+    await page.keyboard.press(press);
+    if (press === "Shift+Tab")
+      await expect(menu.getByRole("button", { name: "Sign out" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(toggle).toBeFocused();
+  }
+});
+
 test("signed out, every address asks for the password, and its answer holds nothing of the page", async ({
   browser,
   request,

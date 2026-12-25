@@ -1,4 +1,5 @@
 import "server-only";
+import { plural } from "@/lib/admin/format";
 import { ruleFor } from "@/lib/growth/compliance-rules";
 import { closedReason, usableChannel } from "@/lib/growth/compliance";
 import { DEFAULT_SETTINGS, type Settings } from "@/lib/growth/settings";
@@ -73,6 +74,7 @@ import {
   saveRunProgress,
 } from "./store/runs";
 import { getSettings } from "./store/settings";
+import { logFailure } from "./redact";
 
 /**
  * A fictional pipeline, so that every screen of the admin panel can be seen working before the system is live.
@@ -1067,15 +1069,35 @@ async function seedHandoffs(now: Date, firms: Firm[], settings: Settings) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Content
 
+/** Long enough for the checks an article has to pass, or the panel would say "Stopped by a rule" about every piece. */
 const article = (opening: string): ArticleBlock[] => [
   opening,
+  "This is demo text. It stands where a real article would, so that the list, the preview and the editor can be seen working. Nobody can publish it, and it goes away with the rest of the demo data.",
   { h: "What to decide first" },
-  "This is demo text. It stands where a real article would, so that the editor and the preview can be seen working.",
+  "Most work goes wrong before it starts. Two people leave the same meeting with two different ideas of what was agreed, and nobody notices until something is shown. The cure is dull and cheap: write down what will be different when the work is done, in words that somebody outside the room can check. If that sentence is hard to write, the work is not ready to begin.",
+  "Then decide who may say yes. A piece of work with three owners has none, and every question about it goes round in a circle. One person takes the decision, the others are asked, and all of them know which is which. It helps to agree on the day when the decision falls as well, because a question without a date is answered last.",
   { list: ["Who owns the outcome.", "What a good first month looks like.", "When to stop."] },
+  { h: "Start with the part you know least about" },
+  "It is tempting to begin with what is easy, because it shows progress. The risk stays where it was. Begin with the part that could change the plan: the old system nobody has opened for years, the data that comes from somebody else, the step that people do by hand and have never described. A few days there say more than a long estimate.",
+  "Keep that first step small enough to throw away. Its purpose is an answer and not a product. When the answer is no, you have lost days and kept the budget. When it is yes, you know what the next step has to look like, and you can describe it to the people who will pay for it.",
   { quote: "A trial should answer one question you actually have." },
+  { h: "Show the work every week" },
+  "A report says that things are going well. A thing that runs shows whether they are. Ask for something you can open yourself, each week, on the same day, even when it is ugly. You will see misunderstandings while they are still cheap, and the people who build it will learn what you care about from what you look at first.",
+  "Write down what surprised you, on both sides. A short list of surprises is worth more at the end of the month than a long list of finished tasks, because it tells you where the next ones will come from. If there were none at all, somebody is being polite.",
+  { h: "Agree on how it ends" },
+  "Every piece of work ends, and the end is easier to discuss at the start. Say what is handed over, in which form, and who will be able to work on it a year from now. Ask somebody who was not involved to follow the instructions on a clean machine. What they stumble over is the real list of open points.",
+  "Decide in the same way what would make you stop early. It sounds unfriendly and it is the opposite. Two sides who know the conditions can talk about them calmly, and nobody has to pretend that a plan still holds when both can see that it does not.",
   { h: "Where to go from here" },
-  "Write the answers down before the first call. It makes the call shorter and the decision easier.",
+  "Take one piece of work that is about to begin and write the answers down before the first call: the change you want to see, the person who decides, the part you know least about, and the point at which you would stop. It fits on half a page. It makes the call shorter and the decision easier, and it gives everybody something to come back to when the plan has to change.",
+  "Then keep the page. Read it again when the work is finished and mark what you would write differently today. After two or three rounds you will have a list of your own questions, and it will suit you better than any list from an article.",
 ];
+
+const post = (opening: string) =>
+  [
+    `${opening}.`,
+    "This is a demo post. It stands where a real one would, so that the list, the preview and the editor can be seen working. Nobody can publish it, and it goes away with the rest of the demo data.",
+    "One habit that costs nothing: before the first call, write down what should be different when the work is done, and who decides whether it is. Half a page is enough.",
+  ].join("\n\n");
 
 interface Piece {
   channel: "blog" | "linkedin";
@@ -1109,11 +1131,12 @@ const CONTENT: Piece[] = [
   { channel: "linkedin", status: "archived", pillar: "buyer-guides", title: "A note we did not need", age: 26 },
 ];
 
+const slugOf = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+
 async function seedContent(now: Date, run: number) {
   for (const [i, piece] of CONTENT.entries()) {
     const blog = piece.channel === "blog";
-    const text = `${piece.title}. A short demo post about how a senior team works, written so the screen has something to show.`;
-    const summary = `Demo ${blog ? "article" : "post"}: ${piece.title.toLowerCase()}.`;
+    const summary = `Demo ${blog ? "article" : "post"}: ${piece.title.toLowerCase()}. A real summary stands here.`;
     const written = moment(now, piece.age, i);
     const published = piece.status === "published";
     const approved = piece.status === "approved";
@@ -1129,10 +1152,13 @@ async function seedContent(now: Date, run: number) {
           : piece.status,
       pillar: piece.pillar,
       title: piece.title,
-      // No slug: the public blog shows published articles that have one, and demo text must never appear there.
-      slug: null,
+      // The checks ask for a slug. A published one has none: the public blog shows published articles that have one, and
+      // demo text must never appear there. (The queries for the blog and the publisher leave out the demo's author too.)
+      slug: blog && unpublished ? `demo-${slugOf(piece.title)}` : null,
       summary,
-      body: blog ? article(`${piece.title}: the short version for a busy buyer.`) : [text],
+      body: blog
+        ? article(`${piece.title}: the short version for a busy buyer.`)
+        : [post(piece.title)],
       tag: blog ? "Demo" : null,
       minutes: blog ? 4 + (i % 3) : null,
       author: AUTHOR,
@@ -1333,7 +1359,7 @@ async function seedReports(now: Date, run: number, timezone: string) {
       title: `Demo morning report, ${period.day}`,
       body_md: [
         "This report is demo data.",
-        `## Yesterday\n- ${t.sent} emails sent, ${t.replied} replies, ${t.positive} of them positive\n- ${t.companies} companies added\n- $${t.spend.toFixed(2)} spent on the model`,
+        `## Yesterday\n- ${plural(t.sent, "email", "emails")} sent, ${plural(t.replied, "reply", "replies")}, ${t.positive} of them positive\n- ${plural(t.companies, "company", "companies")} added\n- $${t.spend.toFixed(2)} spent on the model`,
         "## Needs you\n- Drafts are waiting for approval.\n- Warm replies are waiting for an answer.",
       ].join("\n\n"),
       // The same figures, under the same names, as the chief keeps on a real report.
@@ -1531,7 +1557,7 @@ export function loadDemoData(): Promise<{ companies: number }> {
       return { companies };
     } catch (err) {
       await remove().catch((cleanup) =>
-        console.error("[growth] removing half-loaded demo data failed", cleanup),
+        logFailure("[growth] removing half-loaded demo data failed", cleanup),
       );
       throw err;
     }

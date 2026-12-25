@@ -83,7 +83,8 @@ src/components/fx       client components that attach motion to that markup; the
 src/components/layout   header (client), footer, PageScope
 src/components/careers  roles board, role page sections, apply dialog
 src/components/forms    request form, shared field-validation hook
-src/components/admin    the panel's own components; src/components/ui holds the shadcn/ui ones as shipped
+src/components/admin    the panel's own components; src/components/ui holds the shadcn/ui ones as shipped, but for the
+                        changes marked in sidebar.tsx
 src/lib/server          server code: database, forms, mail, sign-in; src/lib/server/growth is the growth system
 src/lib                 framework-free motion code (reveal, appear, scenes, accordion, trail)
 src/data                jobs, articles, FAQs, team, globe points, image previews

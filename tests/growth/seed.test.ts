@@ -579,6 +579,22 @@ test("the demo is plainly fictional, obeys the sending rules and lies in the pas
   assert.deepEqual(await content.dueToPublish(100), []);
 });
 
+test("every demo piece that waits passes the checks, and the demo reports count in words that fit", async () => {
+  const { q } = await db();
+  const { contentDetail } = await import("@/lib/server/growth/admin/content");
+  const waiting = await q<{ id: number; title: string }>(
+    "select id, title from growth.content where status in ('idea', 'draft', 'pending_approval', 'approved')",
+  );
+  assert.ok(waiting.length >= 8, `${waiting.length} are waiting`);
+  for (const { id, title } of waiting)
+    assert.deepEqual((await contentDetail(id))!.problems, [], title);
+  const reports = await q<{ body_md: string }>(
+    "select body_md from growth.reports where kind = 'daily'",
+  );
+  for (const { body_md } of reports)
+    assert.doesNotMatch(body_md, /\b1 (?:emails|replies|companies)\b/);
+});
+
 /** What the checks say about every email of the demo in these states, with the settings given. */
 async function verdicts(
   statuses: string[],

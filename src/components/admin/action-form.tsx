@@ -210,7 +210,13 @@ export function SubmitButton({
         {inside}
       </Button>
       <AlertDialog open={asking} onOpenChange={setAsking}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          // The dialog knows no trigger to give the focus back to: the button has to ask about the form first.
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (button.current && focusIsLost(button.current)) button.current.focus();
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>{confirm.title}</AlertDialogTitle>
             <AlertDialogDescription asChild>

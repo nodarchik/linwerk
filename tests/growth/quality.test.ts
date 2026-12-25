@@ -844,7 +844,7 @@ test("an email links only to our own site or an address on the fact sheet", () =
 
 /** The ways a text can be written with a character that nobody sees or notices. Digits keep the hyphen between them. */
 const WRITTEN: [name: string, write: (s: string) => string][] = [
-  ...["\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2212", "\ufe63", "\uff0d"].map(
+  ...["\u2010", "\u2011", "\u2012", "\u2013", "\u2212", "\ufe63", "\uff0d"].map(
     (c): (typeof WRITTEN)[number] => [`hyphen ${c}`, (s) => s.replaceAll("-", c)],
   ),
   ...["\u00a0", "\u2009", "\u202f", "\u3000"].map((c): (typeof WRITTEN)[number] => [
@@ -981,6 +981,12 @@ test("a dash or a gap between two words still parts them", () => {
     "We work with React\u2013and like it.",
     "You can lock in the date\u2014by Friday.",
     "The best \u2013 in class or at home.",
+    // A long dash never stands for a hyphen.
+    "If the terms lock\u2014in practice they do\u2014you wait.",
+    "You take no risk\u2014free of charge you can stop.",
+    "The rate is the best\u2014in class or at home.",
+    "We rank top\u2014rated by nobody.",
+    "You take no risk\u2015free of charge you can stop.",
   ])
     assert.deepEqual(claimProblems(fine, sheet), [], fine);
 });

@@ -32,8 +32,11 @@ const APOSTROPHES = /[\u2018\u2019\u201a\u201b\u2032\u02b9\u02bc]|(?<=\p{L})[\u0
 const QUOTATION_MARKS = /[\u201c-\u201f\u2033\u00ab\u00bb]/gu;
 /** Between two digits every hyphen and dash stays as it is: "10–20", "2019–2024". */
 const HYPHENS = /(?<!\p{Nd})[\u2010\u2011\u2043]|[\u2010\u2011\u2043](?!\p{Nd})/gu;
-/** Also a mark between two parts of a sentence, so it may stand for a hyphen or not. */
-const DASH = "[\\u2012-\\u2015\\u2212]";
+/**
+ * A short dash is typed for a hyphen and also between two parts of a sentence, so it may stand for one or not. The
+ * long ones, U+2014 and U+2015, only part: "you take no risk—free of charge you can stop" has no "risk-free" in it.
+ */
+const DASH = "[\\u2012\\u2013\\u2212]";
 const DASHES = new RegExp(
   `(?<=\\p{L})${DASH}(?=[\\p{L}\\p{N}])|(?<=\\p{N})${DASH}(?=\\p{L})`,
   "gu",
@@ -83,8 +86,8 @@ const reading = (original: string, { text, from, to }: Marked): Reading => ({
 const PLAIN = /^[\0-\x7f]*$/;
 
 /**
- * The ways to read a text, the closest first. An invisible gap may stand inside a word or between two, and a dash may
- * join two words or part them ("our guarantee–always"), so a text with one of these has two. Whatever is looked for
+ * The ways to read a text, the closest first. An invisible gap may stand inside a word or between two, and a short dash
+ * may join two words or part them ("our guarantee–always"), so a text with one of these has two. Whatever is looked for
  * is there when one of them has it.
  */
 export function readings(original: string): Reading[] {

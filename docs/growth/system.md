@@ -351,12 +351,12 @@ The word "refused" below means that code refuses it, whatever the model says.
 
 **How a text is compared** (`src/lib/growth/fold.ts`). Before a text is held against a listed word, a claim, a client's name or a phrase, both sides are brought into one form:
 
-- every kind of hyphen, and a dash between two words, counts as "-";
+- every kind of hyphen, and a short dash (–) between two words, counts as "-";
 - curled apostrophes and quotation marks count as straight ones;
 - invisible characters, such as a soft hyphen, are left out;
 - special spaces, full-width letters, joined letters and decorated letters count as plain ones.
 
-A dash or an invisible gap may also part two words, so such a text is read both ways. Ranges such as "10–20 engineers" are not changed. The refusal quotes the text as it is written. The rules about length, links, unfilled placeholders and the name in the greeting read the text as it is. So does the check that a figure in an article has a source.
+A short dash or an invisible gap may also part two words, so such a text is read both ways. A long dash (—) always parts them: "you take no risk—free of charge you can stop" is not refused for "risk-free". Ranges such as "10–20 engineers" are not changed. The refusal quotes the text as it is written. The rules about length, links, unfilled placeholders and the name in the greeting read the text as it is. So does the check that a figure in an article has a source.
 
 ### Inbox (`inbox.ts`)
 

@@ -764,7 +764,7 @@ export const isGreeting = (block: string): boolean => /^Greets "/.test(block);
 /** Plurals count, and "best-in-class" is "best in class". Between digits a hyphen keeps its form, so any will do. */
 const usesTerm = (text: string, term: string) => {
   const t = escapeRe(plain(term).trim())
-    .replace(/[-\u2010-\u2015\u2212]/g, "[-\\u2010-\\u2015\\u2212]")
+    .replace(/[-\u2010-\u2013\u2212]/g, "[-\\u2010-\\u2013\\u2212]")
     .replace(/ /g, "[\\s-]+");
   return t !== "" && holds(text, new RegExp(`(?<![\\w-])${t}(?:s|es)?(?![\\w-])`, "i"));
 };

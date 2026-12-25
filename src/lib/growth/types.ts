@@ -15,6 +15,8 @@ export type Offer = "outstaffing" | "delivery" | "audit";
 
 export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 export type RunStatus = "running" | "ok" | "error" | "stopped" | "refused";
+/** The reason kept on a run that the kill switch ended. It shares the status "stopped" with the runs that met a limit. */
+export const KILL_SWITCH_STOP = "Stopped by the kill switch";
 
 export const COMPANY_STAGES = [
   "new",

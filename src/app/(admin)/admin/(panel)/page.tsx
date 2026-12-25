@@ -19,7 +19,7 @@ import { Timeline } from "@/components/admin/timeline";
 import { ViewSwitch } from "@/components/admin/view-tabs";
 import { count, percent, plural, usd } from "@/lib/admin/format";
 import { idFrom, links, messageOr } from "@/lib/admin/links";
-import { statusOf } from "@/lib/admin/status";
+import { runState, statusOf } from "@/lib/admin/status";
 import { parseView, viewHref } from "@/lib/admin/view";
 import type { CompanyStage } from "@/lib/growth/types";
 import { requireAdmin } from "@/lib/server/admin-auth";
@@ -343,7 +343,7 @@ function AgentCell({
     >
       <span className="flex items-center justify-between gap-2">
         <AgentBadge agent={agent} />
-        {last && <StatusBadge kind="run" value={last.status} />}
+        {last && <StatusBadge kind="run" value={runState(last)} />}
       </span>
       <span className="text-sm text-muted-foreground">
         {last ? (

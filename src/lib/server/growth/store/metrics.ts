@@ -1,4 +1,5 @@
 import "server-only";
+import { KILL_SWITCH_STOP } from "@/lib/growth/types";
 import { one, q } from "../db";
 
 /** What happened between two moments. Every number is a count of rows, so each can be traced on its own page. */
@@ -512,23 +513,25 @@ export async function localPeriod(
   return row!;
 }
 
-/** agentStats for a closed period, with the runs a limit stopped counted apart from failures. */
+/** agentStats for a closed period, with the runs that a limit or the kill switch ended counted apart from failures. */
 export function agentStatsBetween(from: Date, to: Date) {
   return q<{
     agent: string;
     runs: number;
     ok: number;
-    stopped: number;
+    stopped_by_a_limit: number;
+    stopped_by_kill_switch: number;
     failed: number;
     spend: number;
   }>(
     `select agent, count(*)::int as runs,
        count(*) filter (where status = 'ok')::int as ok,
-       count(*) filter (where status = 'stopped')::int as stopped,
+       count(*) filter (where status = 'stopped' and error is distinct from $3)::int as stopped_by_a_limit,
+       count(*) filter (where status = 'stopped' and error = $3)::int as stopped_by_kill_switch,
        count(*) filter (where status in ('error', 'refused'))::int as failed,
        coalesce(sum(cost_usd), 0)::float8 as spend
      from growth.runs where started_at >= $1 and started_at < $2 group by agent order by agent`,
-    [from, to],
+    [from, to, KILL_SWITCH_STOP],
   );
 }
 

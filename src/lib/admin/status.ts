@@ -1,19 +1,20 @@
 import type { Settings } from "@/lib/growth/settings";
-import type {
-  Campaign,
-  CompanyStage,
-  Contact,
-  ContactStatus,
-  ContentStatus,
-  Email,
-  EmailStatus,
-  Experiment,
-  Handoff,
-  JobStatus,
-  Lesson,
-  Playbook,
-  ReplyClass,
-  RunStatus,
+import {
+  KILL_SWITCH_STOP,
+  type Campaign,
+  type CompanyStage,
+  type Contact,
+  type ContactStatus,
+  type ContentStatus,
+  type Email,
+  type EmailStatus,
+  type Experiment,
+  type Handoff,
+  type JobStatus,
+  type Lesson,
+  type Playbook,
+  type ReplyClass,
+  type RunStatus,
 } from "@/lib/growth/types";
 
 /**
@@ -101,11 +102,17 @@ const job: Record<JobStatus, Status> = {
   cancelled: s("Cancelled", "neutral"),
 };
 
-const run: Record<RunStatus, Status> = {
+/** How a run stands: its status, with the runs the kill switch ended told apart from those that met a limit. */
+export type RunState = RunStatus | "killed";
+export const runState = (run: { status: RunStatus; error: string | null }): RunState =>
+  run.status === "stopped" && run.error === KILL_SWITCH_STOP ? "killed" : run.status;
+
+const run: Record<RunState, Status> = {
   running: s("Running", "info"),
   ok: s("Done", "success"),
   error: s("Failed", "danger"),
   stopped: s("Stopped at a limit", "warning"),
+  killed: s(KILL_SWITCH_STOP, "neutral"),
   refused: s("Refused by the model", "danger"),
 };
 

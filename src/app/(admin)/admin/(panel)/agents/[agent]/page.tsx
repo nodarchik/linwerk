@@ -20,7 +20,7 @@ import { TextLink } from "@/components/admin/text-link";
 import { Time } from "@/components/admin/time";
 import { plural, usd } from "@/lib/admin/format";
 import { links } from "@/lib/admin/links";
-import { statusOptions } from "@/lib/admin/status";
+import { runState, statusOptions } from "@/lib/admin/status";
 import { parseView } from "@/lib/admin/view";
 import { AGENT_LABELS } from "@/lib/growth/settings";
 import { AGENT_IDS, type AgentId } from "@/lib/growth/types";
@@ -233,7 +233,7 @@ function Runs({
                 {r.title || kindLabel(agent, r.kind)}
               </TextLink>
               <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground sm:hidden">
-                <StatusBadge kind="run" value={r.status} />
+                <StatusBadge kind="run" value={runState(r)} />
                 <Time at={r.started_at} />
               </span>
             </span>
@@ -243,7 +243,7 @@ function Runs({
           key: "status",
           header: "Status",
           from: "sm",
-          cell: (r) => <StatusBadge kind="run" value={r.status} />,
+          cell: (r) => <StatusBadge kind="run" value={runState(r)} />,
         },
         {
           key: "kind",

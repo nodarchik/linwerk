@@ -204,6 +204,33 @@ test("an agent's runs are filtered, sorted, paged and counted", async () => {
   assert.deepEqual(await runKinds("scout"), ["prospect", "enrich"]);
 });
 
+test("a run ended by the kill switch is not said to have met a limit", async () => {
+  const { findRuns, q } = await load();
+  const { statusOf, runState } = await import("@/lib/admin/status");
+  const { agentStatsBetween } = await import("@/lib/server/growth/store/metrics");
+  await q(`delete from growth.runs`);
+  const limit = await seedRun("scout", "prospect", "stopped", 1, 30, 0.5);
+  const killed = await seedRun("scout", "prospect", "stopped", 2, 30, 0.5);
+  await q(`update growth.runs set error = 'Reached the limit of 24 turns' where id = $1`, [limit]);
+  await q(`update growth.runs set error = 'Stopped by the kill switch' where id = $1`, [killed]);
+  const find = async (params: Record<string, string>) =>
+    (await findRuns("scout", parseView(params, { filters: { status: null, kind: null } }))).rows;
+  assert.deepEqual((await find({})).map((r) => [r.id, statusOf("run", runState(r)).label]).sort(), [
+    [limit, "Stopped at a limit"],
+    [killed, "Stopped by the kill switch"],
+  ]);
+  assert.deepEqual(
+    (await find({ status: "stopped" })).map((r) => r.id),
+    [limit],
+  );
+  assert.deepEqual(
+    (await find({ status: "killed" })).map((r) => r.id),
+    [killed],
+  );
+  const [scout] = await agentStatsBetween(new Date(0), new Date(Date.now() + 1000));
+  assert.deepEqual([scout.stopped_by_a_limit, scout.stopped_by_kill_switch], [1, 1]);
+});
+
 test("the chart has 30 local days, empty ones included", async () => {
   const { agentDays, q } = await load();
   await q(`delete from growth.runs`);

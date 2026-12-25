@@ -295,7 +295,7 @@ The number of scout runs, the report hour and the number of articles and posts c
 
 Each card shows its autonomy, when it runs next, the last seven days (runs, cost, failures), its last run and "Open the trace". A run button that cannot be used says why.
 
-**An agent's page** shows its setup ("Change in Settings"), charts of runs and spend, a table of "Runs", its playbook and its active lessons. **A run's page** shows why it ended, what it cost, its closing summary, what it produced and every step it took. A run "Stopped at a limit" reached a limit on turns, time or money; "Refused by the model" means the model declined; "Failed" means an error.
+**An agent's page** shows its setup ("Change in Settings"), charts of runs and spend, a table of "Runs", its playbook and its active lessons. **A run's page** shows why it ended, what it cost, its closing summary, what it produced and every step it took. A run "Stopped at a limit" reached a limit on turns, time or money; "Stopped by the kill switch" means that somebody pressed "Stop everything" while it ran; "Refused by the model" means the model declined; "Failed" means an error.
 
 **Decisions made here**
 

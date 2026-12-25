@@ -2,7 +2,7 @@ import "server-only";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import type { Settings } from "@/lib/growth/settings";
-import type { AgentId, Effort, RunStatus } from "@/lib/growth/types";
+import { KILL_SWITCH_STOP, type AgentId, type Effort, type RunStatus } from "@/lib/growth/types";
 import {
   addStep,
   createRun,
@@ -301,7 +301,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
 
     for (;;) {
       if (await isKilled()) {
-        stop("Stopped by the kill switch");
+        stop(KILL_SWITCH_STOP);
         break;
       }
       if (timeUp || Date.now() >= lastMoment) {

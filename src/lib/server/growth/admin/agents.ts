@@ -5,6 +5,7 @@ import type { View } from "@/lib/admin/view";
 import type { AgentSettings, Settings } from "@/lib/growth/settings";
 import {
   AGENT_IDS,
+  KILL_SWITCH_STOP,
   type AgentId,
   type ContentStatus,
   type EmailStatus,
@@ -540,7 +541,15 @@ const ORDER: Record<(typeof RUN_SORTS)[number], string> = {
 
 export type RunRow = Pick<
   Run,
-  "id" | "kind" | "trigger" | "status" | "title" | "started_at" | "finished_at" | "cost_usd"
+  | "id"
+  | "kind"
+  | "trigger"
+  | "status"
+  | "error"
+  | "title"
+  | "started_at"
+  | "finished_at"
+  | "cost_usd"
 >;
 
 /** One page of an agent's runs and how many match in all. */
@@ -548,14 +557,15 @@ export async function findRuns(
   agent: AgentId,
   view: View<"status" | "kind">,
 ): Promise<{ rows: RunRow[]; total: number }> {
-  const where = `where agent = $1 and ($2::text is null or status = $2) and ($3::text is null or kind = $3)`;
-  const params = [agent, view.filters.status ?? null, view.filters.kind ?? null];
+  const where = `where agent = $1 and ($2::text is null or $2 =
+    case when status = 'stopped' and error = $4 then 'killed' else status end) and ($3::text is null or kind = $3)`;
+  const params = [agent, view.filters.status ?? null, view.filters.kind ?? null, KILL_SWITCH_STOP];
   const column = ORDER[view.sort as keyof typeof ORDER] ?? ORDER.started;
   const direction = view.desc ? "desc" : "asc";
   const [rows, total] = await Promise.all([
     q<RunRow>(
-      `select id, kind, trigger, status, title, started_at, finished_at, cost_usd::float8 as cost_usd
-       from growth.runs ${where} order by ${column} ${direction}, id ${direction} limit $4 offset $5`,
+      `select id, kind, trigger, status, error, title, started_at, finished_at, cost_usd::float8 as cost_usd
+       from growth.runs ${where} order by ${column} ${direction}, id ${direction} limit $5 offset $6`,
       [...params, view.perPage, view.offset],
     ),
     one<{ n: number }>(`select count(*)::int as n from growth.runs ${where}`, params),

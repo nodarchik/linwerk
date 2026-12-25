@@ -6,6 +6,7 @@ import { TextLink } from "@/components/admin/text-link";
 import { Time } from "@/components/admin/time";
 import { count, duration, plural, usd } from "@/lib/admin/format";
 import { links } from "@/lib/admin/links";
+import { runState } from "@/lib/admin/status";
 import { AGENT_LABELS } from "@/lib/growth/settings";
 import {
   AGENT_WORK,
@@ -86,7 +87,7 @@ export function AgentCard({
         !settings.enabled ? (
           <ToneBadge>Switched off</ToneBadge>
         ) : (
-          last && <StatusBadge kind="run" value={last.status} />
+          last && <StatusBadge kind="run" value={runState(last)} />
         )
       }
     >

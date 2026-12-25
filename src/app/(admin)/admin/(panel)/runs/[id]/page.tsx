@@ -19,7 +19,7 @@ import { Time } from "@/components/admin/time";
 import { afterFailure } from "@/lib/admin/failure";
 import { count, duration, plural, usd } from "@/lib/admin/format";
 import { links } from "@/lib/admin/links";
-import type { Run } from "@/lib/growth/types";
+import { runState, type RunState } from "@/lib/admin/status";
 import { requireAdmin } from "@/lib/server/admin-auth";
 import { effortOf, kindLabel, runTrace, triggerLabel } from "@/lib/server/growth/admin/agents";
 import { panelSettings } from "@/lib/server/growth/admin/shell";
@@ -62,16 +62,17 @@ const COUNTED: Record<string, [one: string, many: string]> = {
   answers_submitted: ["question answered", "questions answered"],
 };
 
-const counted = (stats: Run["stats"]) =>
+const counted = (stats: Record<string, number> | null) =>
   Object.entries(stats ?? {}).map(([key, n]) => {
     const [one, many] = COUNTED[key] ?? [key.replaceAll("_", " "), key.replaceAll("_", " ")];
     return plural(Number(n), one, many);
   });
 
-const WHY_ENDED: Record<Run["status"], string> = {
+const WHY_ENDED: Record<RunState, string> = {
   running: "It has not ended yet",
   ok: "It finished its work",
   stopped: "A limit stopped it",
+  killed: "Everything was stopped with the kill switch",
   refused: "The model declined the request",
   error: "Something went wrong",
 };
@@ -94,7 +95,7 @@ export default async function RunPage({ params }: PageProps<"/admin/runs/[id]">)
         description={
           <span className="flex flex-wrap items-center gap-2">
             <AgentBadge agent={run.agent} />
-            <StatusBadge kind="run" value={run.status} />
+            <StatusBadge kind="run" value={runState(run)} />
           </span>
         }
         actions={<TextLink href={links.agent(run.agent)}>All runs of {name}</TextLink>}
@@ -136,7 +137,7 @@ export default async function RunPage({ params }: PageProps<"/admin/runs/[id]">)
                 ? duration(run.finished_at.getTime() - run.started_at.getTime())
                 : "Still running",
             },
-            { label: "Why it ended", value: WHY_ENDED[run.status] },
+            { label: "Why it ended", value: WHY_ENDED[runState(run)] },
             { label: "Cost", value: usd(run.cost_usd) },
             { label: "Model", value: run.model },
             { label: "Effort", value: effortOf(run) },

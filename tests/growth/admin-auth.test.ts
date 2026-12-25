@@ -366,6 +366,77 @@ test("the log names the message an action was about, and downloads need a sessio
   assert.equal(new Set((await log()).map((l) => l.session)).size, 1);
 });
 
+test("a search stays in a cookie, is logged without its words, and needs a session", async () => {
+  const { searchMessages } = await import("@/app/(admin)/admin/(panel)/messages/actions");
+  const search = (q?: string) => target(() => searchMessages(form(q === undefined ? {} : { q })));
+  assert.equal(
+    await search("someone@example.com"),
+    `/admin/login?to=${encodeURIComponent("/admin/messages")}`,
+  );
+  assert.deepEqual([jar.size, await log()], [0, []]);
+
+  await target(() => signIn(PASSWORD));
+  assert.equal(await search("  someone@example.com "), "/admin/messages");
+  assert.equal(jar.get("lw_q"), "someone@example.com");
+  const { name, options } = written.at(-1)!;
+  assert.equal(name, "lw_q");
+  assert.deepEqual([options.httpOnly, options.sameSite, options.path], [true, "strict", "/admin"]);
+  assert.equal(options.maxAge, undefined, "it ends with the browser");
+  assert.equal(await search(), "/admin/messages");
+  assert.equal(jar.has("lw_q"), false);
+  await search("x".repeat(1000));
+  assert.equal(jar.get("lw_q")!.length, 320);
+  assert.deepEqual(await events(), ["signed in", "searched", "searched", "searched"]);
+  assert.doesNotMatch(JSON.stringify((await sql("select * from admin_log")).rows), /example/);
+});
+
+test("erasing removes everything from one address, however it is written, and the search for it", async () => {
+  const { addMessage, listMessages } = await import("@/lib/server/messages");
+  const { eraseMessagesAction } = await import("@/app/(admin)/admin/(panel)/messages/actions");
+  for (const email of ["p@erase.example", "P@Erase.example", "other@erase.example"])
+    await addMessage({ name: "P", email, topic: "other", details: [], message: "x" });
+  const left = async () => (await listMessages("erase.example", 1)).messages.map((m) => m.email);
+  assert.equal(
+    (await eraseMessagesAction(IDLE, form({ email: "p@erase.example" }))).status,
+    "error",
+  );
+  assert.equal((await left()).length, 3);
+
+  await target(() => signIn(PASSWORD));
+  jar.set("lw_q", "p@erase.example");
+  assert.equal((await eraseMessagesAction(IDLE, form({ email: " " }))).status, "error");
+  const done = await eraseMessagesAction(IDLE, form({ email: "p@erase.example" }));
+  assert.equal(done.status, "ok");
+  assert.doesNotMatch(done.message, /erase\.example/);
+  assert.deepEqual(await left(), ["other@erase.example"]);
+  assert.equal(jar.has("lw_q"), false);
+  assert.deepEqual(await events(), ["signed in", "erased a person's data"]);
+});
+
+test("the log is read newest first, a hundred a page, and sign-ins and personal data can be read alone", async () => {
+  const { readLog, record, PERSONAL_DATA_EVENTS } = await import("@/lib/server/admin-log");
+  assert.deepEqual(await readLog(), { entries: [], total: 0 });
+  await record("opened a CV", "abcd1234", 7);
+  await sql(
+    `insert into admin_log (event, session)
+     select 'approved an email', 'abcd1234' from generate_series(1, 120)`,
+  );
+  await record("erased a contact", "abcd1234");
+  const first = await readLog();
+  assert.deepEqual([first.entries.length, first.total], [100, 122]);
+  assert.equal(first.entries[0].event, "erased a contact");
+  const second = await readLog({ page: 2 });
+  assert.equal(second.entries.length, 22);
+  const cv = second.entries.at(-1)!;
+  assert.deepEqual([cv.event, cv.session, cv.messageId], ["opened a CV", "abcd1234", "7"]);
+  assert.ok(cv.at instanceof Date);
+  const personal = await readLog({ events: PERSONAL_DATA_EVENTS });
+  assert.deepEqual(
+    [personal.entries.map((e) => e.event), personal.total],
+    [["erased a contact", "opened a CV"], 2],
+  );
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Where signing in leads
 

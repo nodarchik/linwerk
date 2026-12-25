@@ -44,18 +44,44 @@ export async function record(event: AdminEvent, session: string | null, messageI
   ]);
 }
 
+/** What a person asks about after a data breach: who came in, and whose data was opened, taken out or removed. */
+export const PERSONAL_DATA_EVENTS: AdminEvent[] = [
+  "signed in",
+  "sign-in refused",
+  "signed out",
+  "searched",
+  "opened a CV",
+  "exported a person's data",
+  "erased a person's data",
+  "deleted a message",
+  "marked a message",
+  "erased a contact",
+];
+
+export const LOG_PAGE_SIZE = 100;
+
 export interface LogEntry {
+  id: string;
   at: Date;
   event: string;
   session: string | null;
   messageId: string | null;
 }
 
-export async function recentLog(): Promise<LogEntry[]> {
-  const { rows } = await (
-    await db()
-  ).query(
-    `select at, event, session, message_id as "messageId" from admin_log order by id desc limit 100`,
-  );
-  return rows;
+/** One page of the log, newest first, and how many entries there are in all; `events` limits both to those texts. */
+export async function readLog({
+  page = 1,
+  events,
+}: { page?: number; events?: AdminEvent[] } = {}): Promise<{ entries: LogEntry[]; total: number }> {
+  const where = "where $1::text[] is null or event = any($1)";
+  const pool = await db();
+  const [list, count] = await Promise.all([
+    pool.query(
+      `select id, at, event, session, message_id as "messageId" from admin_log ${where}
+       order by id desc limit $2 offset $3`,
+      [events ?? null, LOG_PAGE_SIZE, (page - 1) * LOG_PAGE_SIZE],
+    ),
+    pool.query(`select count(*)::int as total from admin_log ${where}`, [events ?? null]),
+  ]);
+  return { entries: list.rows, total: count.rows[0].total };
 }

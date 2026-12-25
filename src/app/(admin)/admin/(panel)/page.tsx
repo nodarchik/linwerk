@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { CheckCheck, FileText, History, TriangleAlert } from "lucide-react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { AgentBadge } from "@/components/admin/agent-badge";
 import { Banner } from "@/components/admin/banner";
 import { BarList } from "@/components/admin/bar-list";
@@ -17,7 +18,7 @@ import { Time } from "@/components/admin/time";
 import { Timeline } from "@/components/admin/timeline";
 import { ViewSwitch } from "@/components/admin/view-tabs";
 import { count, percent, plural, usd } from "@/lib/admin/format";
-import { links } from "@/lib/admin/links";
+import { idFrom, links, messageOr } from "@/lib/admin/links";
 import { statusOf } from "@/lib/admin/status";
 import { parseView, viewHref } from "@/lib/admin/view";
 import type { CompanyStage } from "@/lib/growth/types";
@@ -38,8 +39,12 @@ export const metadata: Metadata = { title: "Overview" };
 const OPEN_STAGES: CompanyStage[] = ["new", "qualified", "contacted", "engaged", "meeting", "won"];
 
 export default async function OverviewPage({ searchParams }: PageProps<"/admin">) {
-  await requireAdmin();
-  const view = parseView(await searchParams, { filters: { days: ["30"] } });
+  await requireAdmin(messageOr(links.overview, await searchParams));
+  const params = await searchParams;
+  // The address of a message in emails that were sent before the panel had pages. It has to go on working.
+  const message = idFrom(params.m);
+  if (message) redirect(links.message(message));
+  const view = parseView(params, { filters: { days: ["30"] } });
   const days = view.filters.days ? 30 : 7;
   const settings = await panelSettings();
   const data = await overview(settings, days);

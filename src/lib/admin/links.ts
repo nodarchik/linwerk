@@ -31,6 +31,12 @@ export const links = {
   settingsSection: (section: "agents" | "sender" | "targeting" | "facts" | "data" | "health") =>
     `/admin/settings?section=${section}`,
   messages: "/admin/messages",
+  /** One message from the website's forms. The emails to the team lead here. */
+  message: (id: number | string) => `/admin/messages?m=${id}`,
+  /** A file, and a line in the log each time: only ever in a plain <a download>, never in next/link, which prefetches. */
+  export: "/admin/export",
+  /** Without a view: every entry. */
+  activity: "/admin/activity",
   guide: "/admin/guide",
   cv: (messageId: number) => `/admin/cv/${messageId}`,
 };
@@ -46,6 +52,7 @@ export type SectionKey =
   | "learning"
   | "settings"
   | "messages"
+  | "activity"
   | "guide";
 
 export const SECTIONS: { key: SectionKey; label: string; href: string }[] = [
@@ -58,6 +65,7 @@ export const SECTIONS: { key: SectionKey; label: string; href: string }[] = [
   { key: "reports", label: "Reports", href: links.reports },
   { key: "learning", label: "Learning", href: links.learning },
   { key: "messages", label: "Website messages", href: links.messages },
+  { key: "activity", label: "Activity log", href: links.activity },
   { key: "settings", label: "Settings", href: links.settings },
   { key: "guide", label: "Guide", href: links.guide },
 ];
@@ -90,6 +98,16 @@ export function crumbsFor(
         ? `Run ${id}`
         : `No. ${id}`;
   return [...trail, { label: label || fallback, href: pathname }];
+}
+
+/** The row id in a search parameter such as ?m=, or 0 when there is none or it is something else. */
+export const idFrom = (value: string | string[] | undefined): number =>
+  typeof value === "string" && /^\d{1,15}$/.test(value) ? Number(value) : 0;
+
+/** The page of the message that ?m= names, or else `path`: where a page that takes ?m= leads back to after signing in. */
+export function messageOr(path: string, params: { m?: string | string[] }): string {
+  const id = idFrom(params.m);
+  return id ? links.message(id) : path;
 }
 
 /**

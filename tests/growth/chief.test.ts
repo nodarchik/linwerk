@@ -1013,7 +1013,7 @@ test("the chief knows how many enquiries the website brought, and nothing of who
       name: "Ilse Visitor",
       email: "ilse@visitor.example",
       topic,
-      details: [],
+      details: [["Role or stack", "Secret stack"]],
       message: "Our secret project",
     });
     await q("update contact_messages set created_at = $2, read = $3 where id = $1", [id, at, read]);
@@ -1068,6 +1068,6 @@ test("the chief knows how many enquiries the website brought, and nothing of who
   );
   const everything = JSON.stringify(model.requests) + ask.task;
   assert.match(everything, /website_enquiries_by_topic/);
-  assert.doesNotMatch(everything, /visitor\.example|Ilse|secret project/);
+  assert.doesNotMatch(everything, /visitor\.example|Ilse|secret project|secret stack/i);
   await q("delete from contact_messages");
 });

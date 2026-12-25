@@ -1,42 +1,40 @@
 import "server-only";
 import type { View } from "@/lib/admin/view";
-import { deleteMessage, setRead, type Message } from "../../messages";
-import { one, q } from "../db";
+import {
+  deleteMessage,
+  listMessages,
+  messageExists,
+  messageTopics,
+  setRead,
+  type Message,
+} from "../../messages";
 import { Refusal } from "./perform";
 
-/* The messages from the website's forms, for the panel. */
+/* The messages from the website's forms, for the panel. Everything is read through src/lib/server/messages.ts and
+   nothing through ../db, which brings the growth system's tables up to date first: when that fails, the messages still
+   have to be answered. */
 
 export const MESSAGE_FILTERS = { view: ["unread"], topic: null } as const;
 
-const WHERE = `where ($1 = '' or name ilike $2 or email ilike $2 or message ilike $2)
-  and ($3::text is null or topic = $3) and (not $4::boolean or not read)`;
-
-/** One page of messages, newest first, and how many there are in all. */
+/**
+ * One page of messages, newest first, and how many there are in all. `q` is a part of a name or an email address; it is
+ * not in `view`, because it must not come from the address of the page. `id` picks one message instead.
+ */
 export async function findMessages(
-  view: View<"view" | "topic">,
-): Promise<{ rows: Message[]; total: number; topics: string[] }> {
-  const params = [
-    view.q,
-    `%${view.q.replace(/[\\%_]/g, "\\$&")}%`,
-    view.filters.topic ?? null,
-    view.filters.view === "unread",
-  ];
-  const [rows, total, topics] = await Promise.all([
-    q<Message>(
-      `select id::int as id, name, email, topic, message, created_at as "createdAt", read, emailed,
-         cv_name as "cvName"
-       from contact_messages ${WHERE} order by created_at desc, id desc limit $5 offset $6`,
-      [...params, view.perPage, view.offset],
-    ),
-    one<{ n: number }>(`select count(*)::int as n from contact_messages ${WHERE}`, params),
-    q<{ topic: string }>("select distinct topic from contact_messages order by topic"),
+  view: Pick<View<"view" | "topic">, "filters" | "page" | "perPage">,
+  q = "",
+  id = 0,
+): Promise<{ rows: Message[]; total: number; unread: number; topics: string[] }> {
+  const { topic, view: only } = view.filters;
+  const [{ messages, total, unread }, topics] = await Promise.all([
+    listMessages(q, view.page, id, { topic, unread: only === "unread", perPage: view.perPage }),
+    messageTopics(),
   ]);
-  return { rows, total: total?.n ?? 0, topics: topics.map((t) => t.topic) };
+  return { rows: messages, total, unread, topics };
 }
 
 async function mustExist(id: number) {
-  const row = await one("select 1 from contact_messages where id = $1", [id]);
-  if (!row) throw new Refusal("This message has been deleted already.");
+  if (!(await messageExists(id))) throw new Refusal("This message has been deleted already.");
 }
 
 export async function markMessage(id: number, read: boolean): Promise<string> {

@@ -18,7 +18,7 @@ import {
 } from "@/lib/admin/format";
 import { afterFailure, mailFailure, modelFailure } from "@/lib/admin/failure";
 import { choice, flag, id, many, optionalText, text } from "@/lib/admin/fields";
-import { crumbsFor, safeReturnPath, sectionOf } from "@/lib/admin/links";
+import { crumbsFor, idFrom, messageOr, safeReturnPath, sectionOf } from "@/lib/admin/links";
 import { parseView, viewHref } from "@/lib/admin/view";
 import { countryName, policyText, signalDate } from "@/lib/admin/words";
 import { resetDatabase } from "./helpers";
@@ -148,6 +148,29 @@ test("a run belongs to Agents in the menu and the breadcrumbs", () => {
     crumbsFor("/admin/pipeline/3", "Acme").map((c) => c.label),
     ["Pipeline", "Acme"],
   );
+});
+
+test("the message that ?m= names is a plain number, and is where signing in leads back to", () => {
+  assert.equal(idFrom("12"), 12);
+  for (const bad of [undefined, "", "-1", "1.5", "1e3", " 1", "1234567890123456", ["1", "2"]])
+    assert.equal(idFrom(bad), 0, String(bad));
+  assert.equal(messageOr("/admin", { m: "12" }), "/admin/messages?m=12");
+  assert.equal(messageOr("/admin", { m: "//evil.example" }), "/admin");
+  assert.equal(sectionOf("/admin/activity"), "activity");
+});
+
+test("a search for a person never gets into an address, and nothing fetches the export ahead", () => {
+  const page = readFileSync("src/app/(admin)/admin/(panel)/messages/page.tsx", "utf8");
+  assert.match(page, /q: undefined/);
+  assert.match(page, /<form action=\{searchMessages\} role="search"/);
+  assert.doesNotMatch(page, /search=|view\.q/);
+  const sources = ["src/app/(admin)", "src/components/admin"].flatMap((dir) =>
+    readdirSync(dir, { recursive: true, encoding: "utf8" })
+      .filter((f) => f.endsWith(".tsx"))
+      .map((f) => readFileSync(`${dir}/${f}`, "utf8")),
+  );
+  const uses = sources.flatMap((s) => s.match(/<\w+\s[^>]*links\.export[^>]*>/g) ?? []);
+  assert.deepEqual(uses, ["<a href={links.export} download>"]);
 });
 
 test("every page behind the sign-in checks it before anything else", () => {
@@ -344,8 +367,20 @@ test("every server action of the panel is made with adminAction, and names what 
       /^\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/.*\s*)*["']use server["']/,
       `${file}: no inline actions`,
     );
-    for (const [, name, value] of source.matchAll(/^export (?:const|async function) (\w+)(.*)$/gm))
+    for (const [, name, value] of source.matchAll(
+      /^export (?:const|async function) (\w+)(.*)$/gm,
+    )) {
+      // The one exception: it ends in a redirect. So it has to do itself what adminAction() does.
+      if (file === "messages/actions.ts" && name === "searchMessages") {
+        const body = source.split("export async function searchMessages")[1].split("\n}\n")[0];
+        assert.match(
+          body,
+          /^[^\n]*\n  const session = await currentSession\(\);\n  if \(!session\) redirect\([^\n]*\);\n  await record\("searched", session\);/,
+        );
+        continue;
+      }
       assert.match(value, /=\s*adminAction\(/, `${file}: ${name} must be made with adminAction()`);
+    }
     for (const [call, first] of source.matchAll(/adminAction\(\s*([^\s])[^\n]*/g))
       assert.equal(first, '"', `${file}: ${call} must begin with the event`);
   }
@@ -458,19 +493,20 @@ test("website messages: none at first, then listed, filtered, read and deleted",
   const { findMessages, markMessage, removeMessage, MESSAGE_FILTERS } =
     await import("@/lib/server/growth/admin/messages");
   const { addMessage, countUnread, getCv } = await import("@/lib/server/messages");
-  const find = (params: Record<string, string> = {}, perPage = 25) =>
-    findMessages(parseView(params, { filters: MESSAGE_FILTERS, perPage }));
+  const find = (params: Record<string, string> = {}, perPage = 25, q = "", id = 0) =>
+    findMessages(parseView(params, { filters: MESSAGE_FILTERS, perPage }), q, id);
+  const search = async (q: string) => (await find({}, 25, q)).rows.map((m) => m.id);
 
   assert.equal(await countUnread(), 0);
-  assert.deepEqual(await find(), { rows: [], total: 0, topics: [] });
+  assert.deepEqual(await find(), { rows: [], total: 0, unread: 0, topics: [] });
   await assert.rejects(markMessage(1, true), /deleted already/);
 
   const a = await addMessage({
-    name: "A",
+    name: "A 100% Sure",
     email: "a@a.example",
     topic: "project",
-    details: [],
-    message: "100% sure",
+    details: [["Budget", "Open"]],
+    message: "a word that only the text has",
   });
   const b = await addMessage({
     name: "B",
@@ -480,6 +516,8 @@ test("website messages: none at first, then listed, filtered, read and deleted",
     message: "hello",
     cv: { name: "cv.pdf", data: Buffer.from("x") },
   });
+  const { markEmailed } = await import("@/lib/server/messages");
+  await markEmailed(b);
   assert.equal(await countUnread(), 2);
   const all = await find();
   assert.deepEqual(
@@ -488,20 +526,34 @@ test("website messages: none at first, then listed, filtered, read and deleted",
   );
   assert.equal(all.rows[0].cvName, "cv.pdf");
   assert.ok(all.rows[0].createdAt instanceof Date);
+  assert.deepEqual([all.total, all.unread], [2, 2]);
+  assert.deepEqual(all.rows[1].details, [["Budget", "Open"]], "the answers from the form");
+  assert.deepEqual(
+    all.rows.map((m) => [m.emailed, m.emailPending]),
+    [
+      [true, false],
+      [false, true],
+    ],
+  );
+  // Two years for a message; an application without consent has no date of its own.
+  assert.equal(all.rows[0].deleteAfter, null);
+  assert.equal(Math.round((all.rows[1].deleteAfter!.getTime() - Date.now()) / 86_400_000), 730);
   assert.deepEqual(all.topics, ["application", "project"]);
 
-  assert.deepEqual(
-    (await find({ q: "0%" })).rows.map((m) => m.id),
-    [a],
-    "% is a character, not a wildcard",
-  );
-  assert.equal((await find({ q: "_" })).total, 0);
+  assert.deepEqual(await search("0%"), [a], "% is a character, not a wildcard");
+  assert.deepEqual(await search("_"), []);
+  assert.deepEqual(await search("B@B.Ex"), [b], "a part of the address, in any case");
+  assert.deepEqual(await search("only the text"), [], "the text is not searched");
+  assert.equal((await find({ q: "0%" })).total, 2, "a search in the page's address does nothing");
+  const single = await find({}, 25, "0%", b);
+  assert.deepEqual([single.rows.map((m) => m.id), single.total], [[b], 1], "the id comes first");
   assert.deepEqual(
     (await find({ topic: "application" })).rows.map((m) => m.id),
     [b],
   );
   const second = await find({ page: "2" }, 1);
   assert.deepEqual([second.rows[0].id, second.total], [a, 2]);
+  assert.equal((await find({ topic: "application" }, 25, "0%")).total, 0, "both together");
 
   await markMessage(a, true);
   assert.deepEqual(

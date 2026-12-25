@@ -6,6 +6,7 @@ import {
   Building2,
   FileText,
   GraduationCap,
+  History,
   Inbox,
   LayoutDashboard,
   LogOut,
@@ -44,6 +45,7 @@ const ICONS: Record<SectionKey, LucideIcon> = {
   reports: FileText,
   learning: GraduationCap,
   messages: MessageSquare,
+  activity: History,
   settings: Settings,
   guide: BookOpen,
 };

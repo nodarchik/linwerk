@@ -128,22 +128,35 @@ export async function markFailed(id: number, error: string, giveUp: boolean) {
   );
 }
 
-/** One page of messages, newest first; `q` matches a part of the name or email, `id` picks one message instead. */
-export async function listMessages(q: string, page: number, id = 0) {
-  const where = (idAt: string) =>
-    `where (${idAt}::bigint = 0 or id = ${idAt}) and
-       ($1 = '' or strpos(lower(name), lower($1)) > 0 or strpos(lower(email), lower($1)) > 0)`;
+/**
+ * One page of messages, newest first; `q` matches a part of the name or email, `id` picks one message instead. `topic`
+ * and `unread` narrow the list further.
+ */
+export async function listMessages(
+  q: string,
+  page: number,
+  id = 0,
+  {
+    topic,
+    unread = false,
+    perPage = PAGE_SIZE,
+  }: { topic?: string; unread?: boolean; perPage?: number } = {},
+) {
+  const where = `where ($2::bigint = 0 or id = $2) and
+       ($1 = '' or strpos(lower(name), lower($1)) > 0 or strpos(lower(email), lower($1)) > 0) and
+       ($3::text is null or topic = $3) and (not $4::boolean or not read)`;
+  const params = [id ? "" : q, id, topic ?? null, unread];
   const pool = await db();
   const [list, count] = await Promise.all([
     pool.query(
-      `select ${COLUMNS} from contact_messages ${where("$4")}
-       order by created_at desc, id desc limit $2 offset $3`,
-      [id ? "" : q, PAGE_SIZE, (page - 1) * PAGE_SIZE, id],
+      `select ${COLUMNS} from contact_messages ${where}
+       order by created_at desc, id desc limit $5 offset $6`,
+      [...params, perPage, (page - 1) * perPage],
     ),
     pool.query(
       `select count(*)::int as total, (count(*) filter (where not read))::int as unread
-       from contact_messages ${where("$2")}`,
-      [id ? "" : q, id],
+       from contact_messages ${where}`,
+      params,
     ),
   ]);
   return {
@@ -151,6 +164,21 @@ export async function listMessages(q: string, page: number, id = 0) {
     total: count.rows[0].total as number,
     unread: count.rows[0].unread as number,
   };
+}
+
+/** The topics that have a message, for the filter of the list. */
+export async function messageTopics(): Promise<string[]> {
+  const { rows } = await (
+    await db()
+  ).query("select distinct topic from contact_messages order by topic");
+  return rows.map((r) => r.topic);
+}
+
+export async function messageExists(id: number): Promise<boolean> {
+  const { rowCount } = await (
+    await db()
+  ).query("select 1 from contact_messages where id = $1", [id]);
+  return rowCount === 1;
 }
 
 /** Every message nobody has opened yet, job applications included: each of them waits for a person. */

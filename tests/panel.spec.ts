@@ -122,7 +122,7 @@ const CASES: Case[] = [
     ] as const
   ).map(([view, name]) => fixed(links.outreachView(view), "Outreach", [name, "Sending"], name)),
   fixed(links.inboxView("replies"), "Inbox", ["Replies received"], "Replies"),
-  fixed(links.inboxView("later"), "Inbox", ["Come back later"], "Come back later"),
+  fixed(links.inboxView("later"), "Inbox", ["Come back later"], "Come back later", "Saltmarsh"),
   fixed(links.inboxView("done"), "Inbox", ["Closed to-dos"], "Done"),
   fixed(
     links.learningView("playbooks"),

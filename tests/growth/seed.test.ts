@@ -458,6 +458,19 @@ test("a demo load fills every screen of the admin panel", async () => {
       channel,
     );
   }
+  assert.equal(
+    await count("growth.content where (status = 'idea') <> (jsonb_array_length(body) = 0)"),
+    0,
+    "an idea has no text yet, and everything else has one",
+  );
+  assert.equal(
+    await count(
+      `growth.contacts k where next_step_at > now() + interval '14 days' and status = 'replied'
+         and exists (select 1 from growth.emails e where e.contact_id = k.id and e.classification = 'not_now')`,
+    ),
+    1,
+    "who answered 'not now' has a day to come back to",
+  );
   assert.deepEqual(await has("growth.handoffs", "status"), ["dismissed", "done", "open"]);
   assert.deepEqual(await has("growth.lessons", "status"), ["active", "proposed", "retired"]);
   assert.deepEqual(await has("growth.playbooks where agent = 'outreach'", "status"), [

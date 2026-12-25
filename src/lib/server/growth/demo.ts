@@ -801,6 +801,12 @@ async function answer(
         ? "unsubscribed"
         : "replied",
   );
+  // The day to come back to them, as the inbox agent notes it: the view "Come back later" lists it.
+  if (r.class === "not_now")
+    await q(`update growth.contacts set next_step_at = $2 where id = $1`, [
+      who.id,
+      new Date(now.getTime() + 80 * DAY),
+    ]);
   if (r.class === "unsubscribe") {
     await suppress("email", who.email!, "unsubscribed", NOTE);
     await q(`update growth.suppressions set created_at = $2 where value = $1`, [who.email, at]);
@@ -1156,9 +1162,13 @@ async function seedContent(now: Date, run: number) {
       // demo text must never appear there. (The queries for the blog and the publisher leave out the demo's author too.)
       slug: blog && unpublished ? `demo-${slugOf(piece.title)}` : null,
       summary,
-      body: blog
-        ? article(`${piece.title}: the short version for a busy buyer.`)
-        : [post(piece.title)],
+      // An idea has no text yet: that is what tells it from a piece.
+      body:
+        piece.status === "idea"
+          ? []
+          : blog
+            ? article(`${piece.title}: the short version for a busy buyer.`)
+            : [post(piece.title)],
       tag: blog ? "Demo" : null,
       minutes: blog ? 4 + (i % 3) : null,
       author: AUTHOR,

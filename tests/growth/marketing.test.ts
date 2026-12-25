@@ -335,7 +335,7 @@ test("an article with unsupported statements is refused with the reason, and a c
   const { marketing, store } = await load();
   const settings = await settingsWith(auto);
   const cases: [string, unknown, RegExp][] = [
-    ["a forbidden term", withLine("We offer a world-class service."), /world-class/],
+    ["a forbidden term", withLine("We offer a world-class service."), /world class/],
     ["a company figure", withLine("Linwerk has 150 engineers on its bench."), /150 engineers/],
     [
       "a cited figure turned into Linwerk's own",

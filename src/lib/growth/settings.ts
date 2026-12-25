@@ -51,7 +51,10 @@ export interface FactSheet {
    * person has confirmed them and moved them up.
    */
   unverifiedClaims: string[];
-  /** Words and names that must never appear in outbound copy. */
+  /**
+   * Words and names that must never appear in outbound copy. A space in one also finds a hyphen, but not the other way
+   * round: "risk free" finds "risk-free" too, and "lock-in" leaves "you can lock in the date" alone.
+   */
   forbiddenTerms: string[];
   stack: string[];
   /** Where a prospect can book a call; empty when there is none. */
@@ -419,11 +422,11 @@ export const DEFAULT_SETTINGS: Settings = {
       "guaranteed",
       "cheapest",
       "best in class",
-      "world-class",
+      "world class",
       "rockstar",
       "ninja",
       "synergy",
-      "risk-free",
+      "risk free",
       "lock-in",
     ],
     stack: [

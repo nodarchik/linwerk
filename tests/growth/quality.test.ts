@@ -298,6 +298,8 @@ test("forbidden words are caught with their plurals and hyphens", () => {
     "Our guarantees.",
     "A best-in-class team.",
     "World-class people.",
+    "We have world class engineers.",
+    "Our trial is risk free.",
     "Ninjas.",
   ]) {
     assert.match(claimProblems(s, sheet).join(), /not to use/, s);
@@ -315,7 +317,7 @@ test("the withdrawn trial wording and either spelling of a client's name are ref
   const refused = (sentence: string) => blocks({ body: body(sentence), step: null });
   assert.match(
     refused("Each engineer starts with a risk-free trial."),
-    /"risk-free" is on the list/,
+    /"risk free" is on the list/,
   );
   assert.match(
     refused("We have built shops like the one of Bvlgari."),
@@ -902,7 +904,7 @@ test("a listed word and an unconfirmed claim are refused in whatever characters 
       /clutch/,
       /mo\u00ebt/,
       /tag heuer/,
-      /risk-free/,
+      /risk free/,
       /lock-in/,
     ])
       assert.match(list.join(), known, kind);
@@ -962,6 +964,7 @@ test("an approved claim covers the same words in other characters, both ways", (
   // A listed word that an approved claim has in it, and a figure of theirs.
   const listed = { ...sheet, approvedClaims: ["A risk\u2011free trial."] };
   assert.deepEqual(claimProblems("A risk-free trial.", listed), []);
+  assert.deepEqual(claimProblems("A risk free trial.", listed), []);
   assert.deepEqual(
     claimProblems("You have 40 engineers.", sheet, "It has 40\u00a0en\u00adgineers."),
     [],
@@ -987,6 +990,9 @@ test("a dash or a gap between two words still parts them", () => {
     "The rate is the best\u2014in class or at home.",
     "We rank top\u2014rated by nobody.",
     "You take no risk\u2015free of charge you can stop.",
+    "Less risk\n\nFree trials are common.",
+    "You take no risk - free of charge you can stop.",
+    "You take no risk \u2013 free of charge you can stop.",
   ])
     assert.deepEqual(claimProblems(fine, sheet), [], fine);
 });

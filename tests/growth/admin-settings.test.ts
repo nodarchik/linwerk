@@ -466,9 +466,9 @@ test("no word is on the list of words not to use and in an approved claim, an of
     "A risk\u2013free start.",
     "A ri\u00adsk-free start.",
   ])
-    await refused(/“risk-free” is on the list/, forms.addClaim, { text });
+    await refused(/“risk free” is on the list/, forms.addClaim, { text });
   await refused(/“guarantee”/, forms.editClaim, { claim: first, text });
-  await refused(/“risk-free”/, forms.confirmClaim, { claim: "risk-free trial" });
+  await refused(/“risk free”/, forms.confirmClaim, { claim: "risk-free trial" });
   const [offer] = before.offers;
   await refused(/“cheapest”/, forms.offer, {
     seen: forms.itemVersion(offer),
@@ -513,7 +513,7 @@ test("no word is on the list of words not to use and in an approved claim, an of
   assert.match(claimProblems("We guarantee it.", kept).join(), /"guarantee" is on the list/);
 
   // Taking the word off the list first is the way to a claim that uses it.
-  const less = before.forbiddenTerms.filter((t) => t !== "risk-free");
+  const less = before.forbiddenTerms.filter((t) => t !== "risk free");
   await accepted(forms.vocabulary, { seen, ...words(less) });
   const now = await accepted(forms.confirmClaim, { claim: "risk-free trial" });
   assert.ok(now.facts.approvedClaims.includes("risk-free trial"));

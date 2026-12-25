@@ -761,19 +761,22 @@ export const isEchoable = (block: string): boolean =>
 /** Whether a block of checkEmailCopy is about the name in the greeting. It reads the wording in lintEmail. */
 export const isGreeting = (block: string): boolean => /^Greets "/.test(block);
 
-/** Plurals count, and "best-in-class" is "best in class". Between digits a hyphen keeps its form, so any will do. */
-const usesTerm = (text: string, term: string) => {
+/**
+ * Plurals count, and "best-in-class" is "best in class", but not across an empty line. Between digits a hyphen keeps
+ * its form, so any will do.
+ */
+const usesTerm = (text: string, term: string, ending = "(?:s|es)?") => {
   const t = escapeRe(plain(term).trim())
     .replace(/[-\u2010-\u2013\u2212]/g, "[-\\u2010-\\u2013\\u2212]")
-    .replace(/ /g, "[\\s-]+");
-  return t !== "" && holds(text, new RegExp(`(?<![\\w-])${t}(?:s|es)?(?![\\w-])`, "i"));
+    .replace(/ /g, "(?:(?!\\s*\\n\\s*\\n)\\s+|-)");
+  return t !== "" && holds(text, new RegExp(`(?<![\\w-])${t}${ending}(?![\\w-])`, "i"));
 };
 
 /** What the fact sheet approves wins over the list of words. The panel lets no text get onto both: see below. */
 function forbiddenProblems(text: string, facts: FactSheet): string[] {
   const approved = approvedText(facts);
   return facts.forbiddenTerms
-    .filter((term) => usesTerm(text, term) && !hasPhrase(approved, plain(term).trim()))
+    .filter((term) => usesTerm(text, term) && !usesTerm(approved, term, ""))
     .map((term) => `"${term}" is on the list of words not to use`);
 }
 

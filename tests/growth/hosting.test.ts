@@ -127,6 +127,11 @@ test("the checks run on every change, without a secret and without the hosting",
     assert.match(text, new RegExp(`run: npm ${run}(?:\\s|$)`, "m"), run);
   }
   assert.match(text, /pull_request/);
+  // The node tests empty their database, so theirs is not the one the browser tests use.
+  const browsers = /POSTGRES_DB: (\w+)/.exec(text)?.[1];
+  const nodes = /TEST_DATABASE_URL: \S+\/(\w+)$/m.exec(text)?.[1];
+  assert.ok(nodes?.includes("test") && nodes !== browsers, `${nodes} and ${browsers}`);
+  assert.ok(text.includes(`create database ${nodes}'`), `nothing creates ${nodes}`);
   assert.doesNotMatch(text, /secrets\.|vercel deploy/i);
   // The tests need a database of their own, which a build on the hosting does not have.
   const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));

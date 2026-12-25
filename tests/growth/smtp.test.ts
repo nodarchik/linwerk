@@ -66,6 +66,8 @@ async function server(
         said.push(line);
         if (o.hangUpAt && line.toUpperCase().startsWith(o.hangUpAt)) return socket.destroy();
         if (/^EHLO/i.test(line)) socket.write("250-test.example\r\n250 AUTH PLAIN\r\n");
+        // A yes would have the client start the encryption that nothing here can carry on.
+        else if (/^STARTTLS/i.test(line)) socket.write("502 5.5.1 Not offered\r\n");
         else if (/^AUTH/i.test(line)) socket.write("235 ok\r\n");
         else if (/^DATA/i.test(line)) {
           data = [];

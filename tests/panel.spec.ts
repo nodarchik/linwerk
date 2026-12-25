@@ -1,66 +1,278 @@
-import AxeBuilder from "@axe-core/playwright";
-import { type Browser, expect, type Page, test } from "@playwright/test";
-import { links, SECTIONS } from "../src/lib/admin/links";
+import { type APIRequestContext, type Browser, expect, type Page, test } from "@playwright/test";
+import { links, type SectionKey, SECTIONS } from "../src/lib/admin/links";
 import { AGENT_LABELS } from "../src/lib/growth/settings";
 import { AGENT_IDS } from "../src/lib/growth/types";
-import { db, visitor } from "./helpers";
+import { expectSound } from "./panel-helpers";
+import { address, contact, db, saved, visitor } from "./helpers";
 
 /* Every screen of the panel, on the demo data (demo.setup.ts), at both sizes. */
 
 interface Screen {
   path: string;
-  /** The heading of the page. A detail page is named after its row, so any heading but the one for a missing row. */
-  heading: string | RegExp;
+  /** The heading of the page. */
+  heading: string;
+  /**
+   * What stands below it: headings, or the names of tables, lists and fields. A list without rows shows a note in its
+   * place, so a name found here also says that the page is filled.
+   */
+  parts: string[];
+  /** A sentence of the page, where it has no such names. */
+  text?: string;
+  /** The chosen tab, on a page with several views. */
+  tab?: string;
   status?: number;
 }
+type Case = { title: string; screen: (request: APIRequestContext) => Promise<Screen> };
 
-const FOUND = /^(?!Not found$)./;
+const fixed = (
+  path: string,
+  heading: string,
+  parts: string[],
+  tab?: string,
+  text?: string,
+): Case => ({
+  title: path,
+  screen: async () => ({ path, heading, parts, tab, text }),
+});
 
-/** The page of one row of the demo data. */
-const row = (what: string, to: (id: number) => string, query: string) => ({
+/** The page of one row of the demo data. The query gives its id and the heading the page must have. */
+const row = (what: string, to: (id: number) => string, parts: string[], query: string): Case => ({
   title: `one row of ${what}`,
-  screen: async (): Promise<Screen> => {
-    const { rows } = await db.query<{ id: number }>(query);
+  screen: async () => {
+    const { rows } = await db.query<{ id: number; heading: string }>(query);
     expect(rows, `the demo data holds no ${what}`).toHaveLength(1);
-    return { path: to(rows[0].id), heading: FOUND };
+    const [{ id, heading }] = rows;
+    return { path: to(id), heading, parts, text: heading };
   },
 });
 
-const fixed = (path: string, heading: string, status?: number) => ({
-  title: path,
-  screen: async (): Promise<Screen> => ({ path, heading, status }),
-});
+const KEPT = "Entries are kept for one year.";
 
-const menu = SECTIONS.map((s) => fixed(s.href, s.label));
+/** What each page of the menu shows. A new page in the menu needs its line here, or the types fail. */
+const MENU: Record<SectionKey, Pick<Screen, "parts" | "text" | "tab">> = {
+  overview: {
+    parts: [
+      "Needs you today",
+      "Last 7 days",
+      "Companies by stage",
+      "Agents",
+      "Morning report",
+      "Recent activity",
+    ],
+  },
+  outreach: {
+    parts: ["Needs approval", "Sending", "Mailboxes", "Results by variant"],
+    tab: "Needs approval",
+  },
+  inbox: { parts: ["Waiting for you", "Fernbank asks to meet"], tab: "To do" },
+  content: {
+    parts: ["Content"],
+    text: "Evaluating an AI feature before users do",
+    tab: "Needs approval",
+  },
+  pipeline: {
+    parts: ["Companies", "Results since the start", "Results by segment", "Results by country"],
+    tab: "Companies",
+  },
+  agents: { parts: [...AGENT_IDS.map((id) => AGENT_LABELS[id].name), "Scheduler"] },
+  reports: {
+    parts: ["Latest morning report", "Ask the chief of staff", "Earlier reports and questions"],
+  },
+  learning: { parts: [], text: "Say what happens next, with a day.", tab: "Lessons" },
+  messages: { parts: ["Name or email"], tab: "All" },
+  activity: { parts: ["Activity log"], text: KEPT, tab: "All" },
+  settings: {
+    parts: ["Kill switch", "Sending", "Model budget and time zone", "Mailboxes", "Sending limits"],
+    tab: "Operations",
+  },
+  guide: { parts: ["Contents", "Using the panel"] },
+};
 
-const SCREENS = [
-  ...menu,
-  fixed(`${links.activity}?view=personal`, "Activity log"),
-  fixed("/admin/no-such-page", "Not found", 404),
-  ...(["scheduled", "sent", "blocked", "failed", "rejected"] as const).map((v) =>
-    fixed(links.outreachView(v), "Outreach"),
+const AGENT_PARTS = ["Setup", "Run now", "Runs", "Playbook", "Active lessons"];
+
+const CASES: Case[] = [
+  ...SECTIONS.map((s) => ({
+    title: s.href,
+    screen: async () => ({ path: s.href, heading: s.label, ...MENU[s.key] }),
+  })),
+  fixed(
+    `${links.activity}?view=personal`,
+    "Activity log",
+    ["Activity log"],
+    "Sign-ins and personal data",
+    KEPT,
   ),
-  ...(["replies", "later", "done"] as const).map((v) => fixed(links.inboxView(v), "Inbox")),
-  ...(["playbooks", "experiments"] as const).map((v) => fixed(links.learningView(v), "Learning")),
-  ...(["agents", "sender", "targeting", "facts", "data", "health"] as const).map((s) =>
-    fixed(links.settingsSection(s), "Settings"),
+  {
+    title: "/admin/no-such-page",
+    screen: async () => ({
+      path: "/admin/no-such-page",
+      heading: "Not found",
+      parts: [],
+      text: "There is nothing at this address",
+      status: 404,
+    }),
+  },
+  ...(
+    [
+      ["scheduled", "Scheduled"],
+      ["sent", "Sent"],
+      ["blocked", "Blocked"],
+      ["failed", "Failed"],
+      ["rejected", "Rejected"],
+    ] as const
+  ).map(([view, name]) => fixed(links.outreachView(view), "Outreach", [name, "Sending"], name)),
+  fixed(links.inboxView("replies"), "Inbox", ["Replies received"], "Replies"),
+  fixed(links.inboxView("later"), "Inbox", ["Come back later"], "Come back later"),
+  fixed(links.inboxView("done"), "Inbox", ["Closed to-dos"], "Done"),
+  fixed(
+    links.learningView("playbooks"),
+    "Learning",
+    ["In force: version 1", "Versions Outreach"],
+    "Playbooks",
   ),
-  ...AGENT_IDS.map((id) => fixed(links.agent(id), AGENT_LABELS[id].name)),
-  fixed(`${links.pipeline}/new`, "Add a company"),
-  fixed(`${links.pipeline}?view=do-not-contact`, "Pipeline"),
-  ...["drafts", "ideas", "approved", "published", "rejected", "archived"].map((v) =>
-    fixed(`${links.content}?view=${v}`, "Content"),
+  fixed(
+    links.learningView("experiments"),
+    "Learning",
+    ["Demo: how the first email opens", "The coach proposes this experiment"],
+    "Experiments",
   ),
-  row("pipeline", links.company, "select id from growth.companies order by id limit 1"),
-  row("content", links.contentItem, "select id from growth.content order by id limit 1"),
-  row("reports", links.report, "select id from growth.reports order by id limit 1"),
-  row("runs", links.run, "select run_id as id from growth.steps order by id limit 1"),
+  fixed(
+    links.settingsSection("agents"),
+    "Settings",
+    ["Model for all agents", ...AGENT_IDS.map((id) => AGENT_LABELS[id].name)],
+    "Agents",
+  ),
+  fixed(
+    links.settingsSection("sender"),
+    "Settings",
+    ["Who the emails are from", "How an email looks"],
+    "Sender",
+  ),
+  fixed(
+    links.settingsSection("targeting"),
+    "Settings",
+    ["Regions", "Limits", "Segments", "Who may be emailed in which country"],
+    "Targeting",
+  ),
+  fixed(
+    links.settingsSection("facts"),
+    "Settings",
+    ["Approved claims", "Unconfirmed claims", "Words and stack", "Booking link", "Offers"],
+    "Facts",
+  ),
+  fixed(
+    links.settingsSection("data"),
+    "Settings",
+    ["How long people's details are kept", "Morning report", "Content plan", "Content pillars"],
+    "Data, report and content",
+  ),
+  fixed(
+    links.settingsSection("health"),
+    "Settings",
+    ["Required", "Optional", "Scheduler", "Next on the timetable"],
+    "Health",
+  ),
+  ...AGENT_IDS.map((id) => fixed(links.agent(id), AGENT_LABELS[id].name, AGENT_PARTS)),
+  {
+    // Its form is only there without the demo data: demo.setup.ts looks at it.
+    title: `${links.pipeline}/new`,
+    screen: async () => ({
+      path: `${links.pipeline}/new`,
+      heading: "Add a company",
+      parts: [],
+      text: "Not while demo data is loaded",
+    }),
+  },
+  fixed(
+    `${links.pipeline}?view=do-not-contact`,
+    "Pipeline",
+    ["Do not contact", "Add an address or a domain"],
+    "Do not contact",
+  ),
+  fixed(
+    `${links.content}?view=ideas`,
+    "Content",
+    ["What to ask before you hand over a codebase"],
+    "Ideas",
+  ),
+  ...[
+    ["Drafts", "A handover is a feature"],
+    ["Approved", "What a trial month should prove"],
+    ["Published", "Fixed price or time and materials"],
+    ["Rejected", "Agile is dead"],
+    ["Archived", "A note we did not need"],
+  ].map(([name, piece]) =>
+    fixed(`${links.content}?view=${name.toLowerCase()}`, "Content", ["Content"], name, piece),
+  ),
+  row(
+    "pipeline",
+    links.company,
+    ["Research", "Record", "Contacts", "Conversation", "Leave them alone"],
+    "select id, name as heading from growth.companies order by id limit 1",
+  ),
+  row(
+    "ideas",
+    links.contentItem,
+    ["Idea"],
+    "select id, title as heading from growth.content where status = 'idea' order by id limit 1",
+  ),
+  ...(
+    [
+      ["blog", "", ["Preview", "Decision", "Details", "Sources"]],
+      ["linkedin", "", ["The whole post", "Decision", "Details"]],
+      ["blog", "?edit=1", ["Edit"]],
+      ["linkedin", "?edit=1", ["Edit"]],
+    ] as const
+  ).map(([channel, query, parts]) =>
+    row(
+      `content for ${channel}${query}`,
+      (id) => links.contentItem(id) + query,
+      [...parts, "Check before approving"],
+      `select id, title as heading from growth.content
+        where status = 'pending_approval' and channel = '${channel}' order by id limit 1`,
+    ),
+  ),
+  row(
+    "reports",
+    links.report,
+    ["Report", "Yesterday", "About this"],
+    "select id, title as heading from growth.reports where kind = 'daily' order by id limit 1",
+  ),
+  row(
+    "runs",
+    links.run,
+    ["Facts", "Closing summary", "Steps", "What it was given"],
+    `select id, title as heading from growth.runs
+      where id = (select run_id from growth.steps order by id limit 1)`,
+  ),
   row(
     "inbox",
     (id) => `${links.inbox}/${id}`,
-    "select id from growth.emails where direction = 'in' order by id limit 1",
+    ["Conversation", "About this message", "Correct the reading"],
+    `select id, 'Reply from ' || from_addr as heading from growth.emails
+      where direction = 'in' order by id limit 1`,
   ),
+  {
+    title: "one message of the website",
+    screen: async (request) => {
+      const message = contact({ name: `Visitor ${address("panel")}` });
+      await request.post("/api/contact", { data: message, headers: visitor() });
+      const [{ id }] = await saved(message.email);
+      return { path: links.message(id), heading: "Website messages", parts: [message.name] };
+    },
+  },
 ];
+
+/** A heading below the page's own, or anything that carries the name as its label. */
+const partOf = (page: Page, name: string) => {
+  const main = page.getByRole("main");
+  return main
+    .getByRole("heading", { name, exact: true })
+    .and(main.locator("h2, h3"))
+    .or(main.getByLabel(name, { exact: true }).and(main.locator(":not(nav)")))
+    .filter({ visible: true })
+    .first();
+};
 
 async function newPage(browser: Browser, options: Parameters<Browser["newContext"]>[0] = {}) {
   const context = await browser.newContext({ ...options, extraHTTPHeaders: visitor() });
@@ -73,9 +285,9 @@ async function signIn(page: Page) {
 }
 
 // `page` is the fixture's, so that each project's size and device apply.
-for (const { title, screen } of SCREENS)
-  test(`${title} is accessible, fits the screen and logs no errors`, async ({ page }) => {
-    const { path, heading, status = 200 } = await screen();
+for (const { title, screen } of CASES)
+  test(`${title} is accessible, fits the screen and logs no errors`, async ({ page, request }) => {
+    const { path, heading, parts, text, tab, status = 200 } = await screen(request);
     await page.setExtraHTTPHeaders(visitor());
     const problems: string[] = [];
     page.on("console", (m) => {
@@ -91,22 +303,51 @@ for (const { title, screen } of SCREENS)
     await page.waitForLoadState("networkidle");
     const response = await page.goto(path, { waitUntil: "networkidle" });
     expect(response?.status()).toBe(status);
-    await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
-    const { violations } = await new AxeBuilder({ page })
-      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-      .analyze();
-    expect(violations.map((v) => [v.id, v.nodes.map((n) => n.target).slice(0, 3)])).toEqual([]);
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
-    ).toBeLessThanOrEqual(0);
+    await expect(page.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();
+    for (const name of parts) await expect(partOf(page, name), name).toBeVisible();
+    if (text) await expect(page.getByRole("main").getByText(text).first()).toBeVisible();
+    // Next to its name a tab may carry a number, which grows with the data.
+    const chosen = page.getByRole("main").locator('[aria-current="page"]');
+    if (tab) await expect(chosen).toHaveText(new RegExp(`^${tab}\\d*$`));
+    await expectSound(page);
     expect(problems).toEqual([]);
   });
 
-test("signed out, every address asks for the password and shows no menu", async ({ browser }) => {
+test("the menu leads to every section, and the frame says that the system is stopped", async ({
+  page,
+}) => {
+  await page.setExtraHTTPHeaders(visitor());
+  await page.goto(links.login);
+  await signIn(page);
+  await expect(page.getByText("The kill switch is on", { exact: true })).toBeVisible();
+  const menu = page.getByRole("navigation", { name: "Sections" });
+  await page.waitForLoadState("networkidle");
+  for (const { label, href } of SECTIONS) {
+    // On a phone the menu is behind a button, and closes when it has led somewhere.
+    if (!(await menu.isVisible()))
+      await page.getByRole("button", { name: "Toggle Sidebar" }).first().click();
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+    await menu.getByRole("link", { name: label }).click();
+    await expect(page).toHaveURL(new RegExp(`${href}$`));
+    await expect(page.getByRole("heading", { level: 1, name: label, exact: true })).toBeVisible();
+    if (test.info().project.name === "panel-phone") await expect(menu).toBeHidden();
+  }
+});
+
+test("signed out, every address asks for the password, and its answer holds nothing of the page", async ({
+  browser,
+  request,
+}) => {
   test.setTimeout(180_000);
   const page = await newPage(browser);
-  for (const { screen } of SCREENS) {
-    const { path } = await screen();
+  for (const { screen } of CASES) {
+    const { path, heading, parts, text } = await screen(request);
+    // The frame alone would hide a page that forgot its own check: what the page says still travels in the answer.
+    const answer = await (await page.request.get(path)).text();
+    // Only the name of a section may be read: it is the title of the document, and says nothing.
+    const kept = [text ?? "Sign out", "Sign out", ...parts.filter((name) => name !== heading)];
+    for (const words of kept)
+      expect(answer.includes(words), `${path} gives away "${words}"`).toBe(false);
     await page.goto(path);
     await expect(page.getByLabel("Password"), path).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Sections" }), path).toHaveCount(0);

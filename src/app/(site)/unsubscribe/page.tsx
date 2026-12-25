@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { PageScope } from "@/components/layout/PageScope";
 import { hasDatabase } from "@/lib/server/db";
 import { findToken, hasSecret } from "@/lib/server/growth/mail/unsubscribe";
+import { logFailure } from "@/lib/server/growth/redact";
 import { getContact, isSuppressed } from "@/lib/server/growth/store/crm";
 
 export const metadata: Metadata = {
@@ -47,7 +48,7 @@ async function readState(token: string): Promise<State> {
   try {
     return await Promise.race([look(token), timeout]);
   } catch (err) {
-    console.error("unsubscribe: the link could not be checked", err);
+    logFailure("unsubscribe: the link could not be checked", err);
     return { is: "failed" };
   } finally {
     clearTimeout(timer);

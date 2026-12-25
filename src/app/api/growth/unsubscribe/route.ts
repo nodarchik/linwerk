@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { hasDatabase } from "@/lib/server/db";
 import { hasSecret, unsubscribeByToken } from "@/lib/server/growth/mail/unsubscribe";
+import { logFailure } from "@/lib/server/growth/redact";
 
 /* The unsubscribe endpoint. A mail client's own "Unsubscribe" button posts here (RFC 8058, one click), and so does the
    form on /unsubscribe, which adds from=page to be sent back to that page. The signed token in the link is the only
@@ -29,7 +30,7 @@ export async function POST(request: NextRequest) {
     if (!hasDatabase() || !hasSecret()) throw new Error("DATABASE_URL or GROWTH_SECRET is not set");
     valid = await unsubscribeByToken(token, fromPage ? "unsubscribe page" : "one-click");
   } catch (err) {
-    console.error("unsubscribe: the request was not processed", err);
+    logFailure("unsubscribe: the request was not processed", err);
     return fromPage ? toPage(303, token, true) : new Response(null, { status: 503 });
   }
   if (fromPage) return toPage(303, token);

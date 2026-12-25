@@ -14,6 +14,7 @@ import { links } from "@/lib/admin/links";
 import { isSignedIn } from "@/lib/server/admin-auth";
 import { hasDatabase } from "@/lib/server/db";
 import { panelState } from "@/lib/server/growth/admin/shell";
+import { logFailure } from "@/lib/server/growth/redact";
 import { signOutAction } from "./actions";
 
 /**
@@ -26,7 +27,7 @@ export default async function PanelLayout({ children }: { children: ReactNode })
     signedIn = await isSignedIn();
   } catch (err) {
     unstable_rethrow(err);
-    console.error("[admin] the session could not be checked", err);
+    logFailure("[admin] the session could not be checked", err);
     // Nobody knows who this is, so nothing of the panel is shown. error.tsx does not cover this layout.
     return (
       <main className="p-6">

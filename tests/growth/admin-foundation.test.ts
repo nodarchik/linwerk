@@ -386,6 +386,24 @@ test("every server action of the panel is made with adminAction, and names what 
   }
 });
 
+test("the growth system prints no error to the log as it came", () => {
+  const own = [
+    "src/lib/server/growth",
+    "src/app/api/growth",
+    "src/app/(site)/unsubscribe",
+    "src/app/(admin)/admin/(panel)",
+  ];
+  for (const dir of own)
+    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" }))
+      // error.tsx runs in the browser. An error of a service may carry a password: logFailure() takes it out.
+      if (/\.tsx?$/.test(file) && file !== "error.tsx")
+        assert.doesNotMatch(
+          readFileSync(`${dir}/${file}`, "utf8"),
+          /console\.\w+\([^)]*,\s*(?:err|error)\b/,
+          `${dir}/${file}: use logFailure()`,
+        );
+});
+
 /** The words of the Activity log, and the actions that are listed under them. */
 const LOGGED: Record<string, string> = {
   "approved an email": "approveClean approveDraft approveEdited",

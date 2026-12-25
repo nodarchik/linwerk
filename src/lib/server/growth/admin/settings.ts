@@ -8,8 +8,14 @@ import { links } from "@/lib/admin/links";
 import { statusOf } from "@/lib/admin/status";
 import { countryName, senderProblems } from "@/lib/growth/compliance";
 import { mailboxKind } from "@/lib/growth/compliance-rules";
-import { forbiddenInFacts } from "@/lib/growth/quality";
-import { AGENT_LABELS, type Pillar, type Segment, type Settings } from "@/lib/growth/settings";
+import { forbiddenIn } from "@/lib/growth/quality";
+import {
+  AGENT_LABELS,
+  mergeSettings,
+  type Pillar,
+  type Segment,
+  type Settings,
+} from "@/lib/growth/settings";
 import {
   AGENT_IDS,
   REGIONS,
@@ -508,6 +514,78 @@ export const sendingLimits = spec({
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
+// The words the agents never use
+
+/** It has no form: an email signs with the company of the Sender tab, the prompts name this one. */
+const COMPANY = "the name of the company";
+
+/**
+ * Every text of the settings that is quoted to an agent whose writing is checked for these words, by the tab and the
+ * label it has on this page. Whoever quotes another one in a prompt adds it here. Left out are the texts that only the
+ * chief reads, whose reports are not checked, and those the system itself puts under an email.
+ */
+export function agentTexts({ facts, segments, marketing, sender }: Settings) {
+  const at = (place: string, ...texts: string[]) => texts.map((text) => ({ place, text }));
+  return [
+    ...at(COMPANY, facts.company),
+    ...at("Facts, “What Linwerk is”", facts.oneLiner),
+    ...at("Facts, “Where it is”", facts.location),
+    ...facts.offers.flatMap((o) => [
+      ...at(`Facts, the offer “${o.name}”, “Name”`, o.name),
+      ...at(`Facts, the offer “${o.name}”, “What is offered”`, o.pitch),
+    ]),
+    ...at("Facts, “Approved claims”", ...facts.approvedClaims),
+    ...at("Facts, “Technologies Linwerk works in”", ...facts.stack),
+    ...at("Facts, “Where a prospect can book a call”", facts.calendarUrl),
+    ...segments.flatMap((s) => {
+      const field = (label: string) => `Targeting, the segment “${s.name}”, “${label}”`;
+      return [
+        ...at(field("Name"), s.name),
+        ...at(field("Who they are"), s.description),
+        ...at(field("What to lead with"), s.angle),
+        ...at(field("Job titles to look for"), ...s.titles),
+        ...at(field("Signs that they need engineers now"), ...s.signals),
+      ];
+    }),
+    ...marketing.pillars.flatMap((p) => [
+      ...at(`Data, report and content, the pillar “${p.name}”, “Name”`, p.name),
+      ...at(`Data, report and content, the pillar “${p.name}”, “What it covers”`, p.description),
+    ]),
+    ...at("Data, report and content, “LinkedIn posts speak for”", marketing.linkedinVoice),
+    ...at("Sender, “Name”", sender.name),
+    ...at("Sender, “Title”", sender.title),
+    ...at("Sender, “Website”", sender.website),
+  ];
+}
+
+export const wordClashes = (s: Settings) =>
+  agentTexts(s).flatMap(({ place, text }) =>
+    forbiddenIn(text, s.facts.forbiddenTerms).map((c) => ({ ...c, place })),
+  );
+
+/** `patch` puts no word onto the list of words not to use and into a text the agents work from at once. */
+function mustNotClash(s: Settings, patch: SettingsPatch): SettingsPatch {
+  const before = wordClashes(s);
+  // What clashed already, for example through the shell function, does not stand in the way of another change.
+  const clash = wordClashes(mergeSettings(s, patch)).find(
+    (c) => !before.some((b) => b.term === c.term && b.sentence === c.sentence),
+  );
+  if (!clash) return patch;
+  const { term, place, sentence } = clash;
+  if (s.facts.forbiddenTerms.includes(term))
+    throw new Refusal(
+      `“${term}” is on the list of words the agents never use, under Words and stack, and stands in ${place}. Word this differently, or take the word off that list first.`,
+    );
+  if (place === COMPANY)
+    throw new Refusal(`“${term}” stands in ${place}. Leave the word off this list.`);
+  // The quotation comes last and is cut: a message has 400 characters.
+  const quoted = sentence.length > 70 ? `${sentence.slice(0, 70)}…` : sentence;
+  throw new Refusal(
+    `“${term}” stands in ${place}. Change that text first, or leave the word off this list. It says: “${quoted}”`,
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Agents
 
 /** Agents that write to people, or publish, without anybody reading it first when they are on "auto". */
@@ -658,7 +736,7 @@ export const sender = spec({
         throw new Refusal(
           "Sending is live, so the name and the postal address cannot be empty. Switch sending off first.",
         );
-      return { sender: next };
+      return mustNotClash(s, { sender: next });
     });
     return "Sender saved";
   },
@@ -869,13 +947,15 @@ export const segment = spec({
     const regions = REGIONS.filter((r) => flags[`region_${r}`]);
     if (!regions.length) throw new Refusal("Choose at least one region for this segment.");
     const next = { name, offer, description, angle, titles, signals, regions };
-    await save(`Segment "${name}" was edited`, (s) => ({
-      segments: withItem(s.segments, key, (i) => {
-        mustMatch(seen, itemVersion(i));
-        mustHaveOwnName("segment", s.segments, name, key);
-        return { ...i, ...next };
+    await save(`Segment "${name}" was edited`, (s) =>
+      mustNotClash(s, {
+        segments: withItem(s.segments, key, (i) => {
+          mustMatch(seen, itemVersion(i));
+          mustHaveOwnName("segment", s.segments, name, key);
+          return { ...i, ...next };
+        }),
       }),
-    }));
+    );
     return "Segment saved";
   },
 });
@@ -905,21 +985,6 @@ function mustBeNew(s: Settings, text: string, except?: string) {
     throw new Refusal("This claim is on the approved list already.");
   if (has(s.facts.unverifiedClaims, text))
     throw new Refusal("This claim is on the unconfirmed list. Confirm it there if it is true.");
-}
-
-/** `next` puts no word onto the list of words not to use and into a text the agents state as fact at once. */
-function mustNotClash(s: Settings, next: Partial<Settings["facts"]>) {
-  const before = forbiddenInFacts(s.facts);
-  // What clashed already, for example through the shell function, does not stand in the way of another change.
-  const clash = forbiddenInFacts({ ...s.facts, ...next }).find(
-    (c) => !before.some((b) => b.term === c.term && b.text === c.text),
-  );
-  if (!clash) return { facts: next };
-  throw new Refusal(
-    s.facts.forbiddenTerms.includes(clash.term)
-      ? `“${clash.term}” is on the list of words the agents never use, under Words and stack. Word this differently, or take the word off that list first.`
-      : `“${clash.term}” stands in an approved claim, an offer or the description of the company: “${clash.text}” Change that text first, or leave the word off this list.`,
-  );
 }
 
 function mustBeApproved(s: Settings, claim: string) {
@@ -1052,7 +1117,9 @@ export const addClaim = spec({
       mustBeNew(s, text);
       if (s.facts.approvedClaims.length >= MAX_CLAIMS)
         throw new Refusal(`At most ${MAX_CLAIMS} approved claims. Remove one first.`);
-      return mustNotClash(s, { approvedClaims: [...s.facts.approvedClaims, text] });
+      return mustNotClash(s, {
+        facts: { approvedClaims: [...s.facts.approvedClaims, text] },
+      });
     });
     return "Claim added. The agents may state it from now on";
   },
@@ -1114,7 +1181,7 @@ export const editClaim = spec({
         mustBeApproved(s, claim);
         mustBeNew(s, text, claim);
         return mustNotClash(s, {
-          approvedClaims: s.facts.approvedClaims.map((c) => (c === claim ? text : c)),
+          facts: { approvedClaims: s.facts.approvedClaims.map((c) => (c === claim ? text : c)) },
         });
       },
       same ? undefined : { claim, replacedBy: text },
@@ -1158,8 +1225,10 @@ export const confirmClaim = spec({
       if (!unverifiedClaims.includes(claim))
         throw new Refusal("This claim is no longer on the unconfirmed list.");
       return mustNotClash(s, {
-        approvedClaims: has(approvedClaims, claim) ? approvedClaims : [...approvedClaims, claim],
-        unverifiedClaims: unverifiedClaims.filter((c) => c !== claim),
+        facts: {
+          approvedClaims: has(approvedClaims, claim) ? approvedClaims : [...approvedClaims, claim],
+          unverifiedClaims: unverifiedClaims.filter((c) => c !== claim),
+        },
       });
     });
     return "Claim confirmed. The agents may state it from now on";
@@ -1171,10 +1240,12 @@ export const offer = spec({
   run: async ({ seen, key, ...next }) => {
     const note = await narrow(`The offer "${next.name}" was edited`, (s) =>
       mustNotClash(s, {
-        offers: withItem(s.facts.offers, key, (o) => {
-          mustMatch(seen, itemVersion(o));
-          return { ...o, ...next };
-        }),
+        facts: {
+          offers: withItem(s.facts.offers, key, (o) => {
+            mustMatch(seen, itemVersion(o));
+            return { ...o, ...next };
+          }),
+        },
       }),
     );
     return withNote("Offer saved", note);
@@ -1190,7 +1261,7 @@ export const about = spec({
   run: async ({ seen, ...next }) => {
     const note = await narrow("The description of the company was changed", (s) => {
       mustMatch(seen, versionOf("about", s));
-      return mustNotClash(s, next);
+      return mustNotClash(s, { facts: next });
     });
     return withNote("Description saved", note);
   },
@@ -1210,7 +1281,7 @@ export const vocabulary = spec({
   run: async ({ seen, ...next }) => {
     const note = await narrow("The words not to use and the stack were changed", (s) => {
       mustMatch(seen, versionOf("words", s));
-      return mustNotClash(s, next);
+      return mustNotClash(s, { facts: next });
     });
     return withNote("Words and stack saved", note);
   },
@@ -1232,7 +1303,7 @@ export const booking = spec({
       calendarUrl ? "The booking link was changed" : "The booking link was removed",
       (s) => {
         mustMatch(seen, versionOf("booking", s));
-        return { facts: { calendarUrl } };
+        return mustNotClash(s, { facts: { calendarUrl } });
       },
     );
     return withNote(calendarUrl ? "Booking link saved" : "There is no booking link now", note);
@@ -1275,7 +1346,7 @@ export const marketing = spec({
       `Per week: ${plural(next.blogPerWeek, "article", "articles")}, ${plural(next.linkedinPerWeek, "post", "posts")}`,
       (s) => {
         mustMatch(seen, versionOf("marketing", s));
-        return { marketing: next };
+        return mustNotClash(s, { marketing: next });
       },
     );
     return "Content plan saved";
@@ -1291,15 +1362,17 @@ const pillarFields = {
 export const pillar = spec({
   input: z.object({ seen, key, ...pillarFields }),
   run: async ({ seen, key, ...next }) => {
-    await save(`Content pillar "${next.name}" was edited`, (s) => ({
-      marketing: {
-        pillars: withItem(s.marketing.pillars, key, (i) => {
-          mustMatch(seen, itemVersion(i));
-          mustHaveOwnName("pillar", s.marketing.pillars, next.name, key);
-          return { ...i, ...next };
-        }),
-      },
-    }));
+    await save(`Content pillar "${next.name}" was edited`, (s) =>
+      mustNotClash(s, {
+        marketing: {
+          pillars: withItem(s.marketing.pillars, key, (i) => {
+            mustMatch(seen, itemVersion(i));
+            mustHaveOwnName("pillar", s.marketing.pillars, next.name, key);
+            return { ...i, ...next };
+          }),
+        },
+      }),
+    );
     return "Pillar saved";
   },
 });
@@ -1321,7 +1394,9 @@ export const addPillar = spec({
           .slice(0, 40) || "pillar";
       let free = base;
       for (let n = 2; pillars.some((p) => p.key === free); n++) free = `${base}-${n}`;
-      return { marketing: { pillars: [...pillars, { key: free, ...next }] } };
+      return mustNotClash(s, {
+        marketing: { pillars: [...pillars, { key: free, ...next }] },
+      });
     });
     return "Pillar added";
   },

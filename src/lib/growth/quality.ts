@@ -752,14 +752,19 @@ function forbiddenProblems(text: string, facts: FactSheet): string[] {
 }
 
 /**
- * Words not to use that stand in an approved claim, an offer or the description of the company. The agents are told
- * both to use such a word and not to. In a claim or an offer it would also be allowed in every text, whatever it says
- * there; from the description it would block every text that repeats it.
+ * The words not to use that a text has in it, each with the sentence it stands in. For the texts the agents work from:
+ * they would be told both to use such a word and not to, and every draft that repeats it would be blocked. In a claim
+ * or in what an offer says, it would also be allowed in every text, whatever it says there.
  */
-export const forbiddenInFacts = (facts: FactSheet): { term: string; text: string }[] =>
-  [...facts.approvedClaims, ...facts.offers.map((o) => o.pitch), facts.oneLiner].flatMap((text) =>
-    facts.forbiddenTerms.filter((term) => usesTerm(text, term)).map((term) => ({ term, text })),
-  );
+export function forbiddenIn(text: string, terms: string[]): { term: string; sentence: string }[] {
+  const sentences = text.split(/(?<=[.!?])\s+/);
+  return terms
+    .filter((term) => usesTerm(text, term))
+    .flatMap((term) => {
+      const hits = sentences.filter((s) => usesTerm(s, term));
+      return (hits.length ? hits : [text]).map((sentence) => ({ term, sentence }));
+    });
+}
 
 /**
  * Statements about Linwerk that are not on the approved list. `context` is what is known about the other party

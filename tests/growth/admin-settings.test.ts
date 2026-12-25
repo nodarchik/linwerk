@@ -481,7 +481,7 @@ test("no word is on the list of words not to use and in an approved claim, an of
   });
   const seen = forms.versionOf("words", await settings());
   await refused(
-    /“recruitment fee” stands in an approved claim, an offer or the description of the company: “.*fee\.” Change/,
+    /“recruitment fee” stands in Facts, the offer .* Change that text first.* It says: “No recruitment fee\.”/,
     forms.vocabulary,
     {
       seen,
@@ -489,7 +489,7 @@ test("no word is on the list of words not to use and in an approved claim, an of
     },
   );
   await refused(
-    /“runs the whole product” stands in .*: “A software engineering/,
+    /“runs the whole product” stands in Facts, “What Linwerk is”.*: “Senior engineers join/,
     forms.vocabulary,
     {
       seen,
@@ -505,6 +505,195 @@ test("no word is on the list of words not to use and in an approved claim, an of
   await accepted(forms.vocabulary, { seen, ...words(less) });
   const now = await accepted(forms.confirmClaim, { claim: "risk-free trial" });
   assert.ok(now.facts.approvedClaims.includes("risk-free trial"));
+});
+
+/** Each text that is quoted to a writing agent, with the form that changes it. "synergy" is on the list as shipped. */
+const QUOTED: [
+  place: RegExp,
+  form: keyof Forms,
+  fields: (s: Settings, forms: Forms, word: string) => Record<string, string>,
+][] = [
+  [/Facts, “Approved claims”/, "addClaim", (_, __, w) => ({ text: `Pure ${w}.` })],
+  ...(["oneLiner", "location"] as const).map((field): (typeof QUOTED)[number] => [
+    field === "oneLiner" ? /Facts, “What Linwerk is”/ : /Facts, “Where it is”/,
+    "about",
+    ({ facts }, forms, w) => ({
+      seen: forms.versionOf("about", { facts } as Settings),
+      oneLiner: facts.oneLiner,
+      location: facts.location,
+      [field]: `Pure ${w}`,
+    }),
+  ]),
+  [
+    /Facts, “Technologies Linwerk works in”/,
+    "vocabulary",
+    (s, forms, w) => ({
+      seen: forms.versionOf("words", s),
+      forbiddenTerms: s.facts.forbiddenTerms.join("\n"),
+      stack: `Go\n${w} with Kubernetes`,
+    }),
+  ],
+  [
+    /Facts, “Where a prospect can book a call”/,
+    "booking",
+    (s, forms, w) => ({
+      seen: forms.versionOf("booking", s),
+      calendarUrl: `https://cal.example.com/${w}`,
+    }),
+  ],
+  ...(["name", "pitch"] as const).map((field): (typeof QUOTED)[number] => [
+    field === "name" ? /Facts, the offer .*, “Name”/ : /Facts, the offer .*, “What is offered”/,
+    "offer",
+    ({ facts: { offers } }, forms, w) => ({
+      ...offers[1],
+      seen: forms.itemVersion(offers[1]),
+      [field]: `Pure ${w}`,
+    }),
+  ]),
+  ...(
+    [
+      ["name", /Targeting, the segment .*, “Name”/],
+      ["description", /Targeting, the segment .*, “Who they are”/],
+      ["angle", /Targeting, the segment .*, “What to lead with”/],
+      ["titles", /Targeting, the segment .*, “Job titles to look for”/],
+      ["signals", /Targeting, the segment .*, “Signs that they need engineers now”/],
+    ] as const
+  ).map(([field, place]): (typeof QUOTED)[number] => [
+    place,
+    "segment",
+    ({ segments: [s] }, forms, w) => ({
+      seen: forms.itemVersion(s),
+      key: s.key,
+      name: s.name,
+      offer: s.offer,
+      description: s.description,
+      angle: s.angle,
+      titles: s.titles.join("\n"),
+      signals: s.signals.join("\n"),
+      region_US: "on",
+      [field]: `Pure ${w}`,
+    }),
+  ]),
+  ...(["name", "description"] as const).flatMap((field): typeof QUOTED => {
+    const place =
+      field === "name" ? /content, the pillar .*, “Name”/ : /the pillar .*, “What it covers”/;
+    return [
+      [
+        place,
+        "pillar",
+        ({ marketing: { pillars } }, forms, w) => ({
+          ...pillars[1],
+          seen: forms.itemVersion(pillars[1]),
+          [field]: `Pure ${w}`,
+        }),
+      ],
+      [
+        place,
+        "addPillar",
+        (_, __, w) => ({ name: "New", description: "Something", [field]: `Pure ${w}` }),
+      ],
+    ];
+  }),
+  [
+    /content, “LinkedIn posts speak for”/,
+    "marketing",
+    (s, forms, w) => ({
+      seen: forms.versionOf("marketing", s),
+      blogPerWeek: "1",
+      linkedinPerWeek: "3",
+      linkedinVoice: `the ${w} page`,
+    }),
+  ],
+  ...(["name", "title", "website"] as const).map((field): (typeof QUOTED)[number] => [
+    { name: /Sender, “Name”/, title: /Sender, “Title”/, website: /Sender, “Website”/ }[field],
+    "sender",
+    ({ sender }, forms, w) => ({
+      ...sender,
+      seen: forms.versionOf("sender", { sender } as Settings),
+      [field]: field === "website" ? `https://${w}.example.com` : `Pure ${w}`,
+    }),
+  ]),
+];
+
+test("no text the agents work from has a word they never use, whichever of the two is saved first", async () => {
+  const { forms, store, db } = await load();
+  const word = "synergy";
+  const shipped = await settings();
+  assert.ok(shipped.facts.forbiddenTerms.includes(word));
+  assert.deepEqual(forms.wordClashes(shipped), [], "the shipped settings have no clash");
+
+  const list = (s: Settings, terms: string[]) => ({
+    seen: forms.versionOf("words", s),
+    forbiddenTerms: terms.join("\n"),
+    stack: s.facts.stack.join("\n"),
+  });
+  const others = shipped.facts.forbiddenTerms.filter((t) => t !== word);
+  for (const [place, name, fields] of QUOTED) {
+    await db.q("truncate growth.settings");
+    const form = forms[name] as Parameters<typeof send>[0];
+    const text = await refused(place, form, fields(shipped, forms, word));
+    assert.match(text.message, /^“synergy” is on the list of words the agents never use/);
+    assert.match(text.message, /take the word off that list first\.$/);
+
+    const without = await accepted(forms.vocabulary, list(shipped, others));
+    const now = await accepted(form, fields(without, forms, word));
+    const added = await refused(place, forms.vocabulary, list(now, [...others, word]));
+    assert.match(added.message, /^“synergy” stands in .* Change that text first.*”$/);
+
+    // Once there, by another way than the panel, it is not in the way of a change that has nothing to do with it.
+    await store.saveSettings({ facts: { forbiddenTerms: [...others, word] } });
+    await accepted(forms.addClaim, { text: "We answer within a day." });
+    await accepted(forms.vocabulary, list(await settings(), [...others, word, "bargain"]));
+  }
+  await db.q("truncate growth.settings");
+  await refused(/“Linwerk” stands in the name of the company\. Leave/, forms.vocabulary, {
+    ...list(shipped, [...others, "Linwerk"]),
+  });
+  // A place that the list of the code has and this one has not would go untested.
+  const untested = forms
+    .agentTexts(shipped)
+    .filter((t) => t.text !== shipped.facts.company && !QUOTED.some(([p]) => p.test(t.place)));
+  assert.deepEqual(untested, []);
+});
+
+test("every text of the settings that a prompt quotes is among those held against the word list", async () => {
+  const { forms } = await load();
+  const { factsBlock, segmentBlock } = await import("@/lib/server/growth/agents/shared");
+  const { linkedinRun } = await import("@/lib/server/growth/agents/marketing");
+  let n = 0;
+  const marks: string[] = [];
+  /** Every string becomes one of its own, apart from those that are no text: keys and choices. */
+  const marked = (value: unknown, key = ""): unknown => {
+    if (typeof value === "string") {
+      if (["key", "offer", "regions", "forbiddenTerms", "aiDisclosure"].includes(key)) return value;
+      marks.push(`mark${++n}x`);
+      return marks.at(-1);
+    }
+    if (Array.isArray(value)) return value.map((v) => marked(v, key));
+    if (value && typeof value === "object")
+      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, marked(v, k)]));
+    return value;
+  };
+  const start = await settings();
+  const s: Settings = {
+    ...start,
+    facts: marked(start.facts) as Settings["facts"],
+    segments: marked(start.segments) as Settings["segments"],
+    marketing: marked(start.marketing) as Settings["marketing"],
+    sender: marked(start.sender) as Settings["sender"],
+  };
+  const prompts = [
+    factsBlock(s),
+    ...s.segments.map((g) => segmentBlock(g, s)),
+    (await linkedinRun(s))!.system,
+  ].join("\n");
+  const held = new Set(forms.agentTexts(s).map((t) => t.text));
+  const quoted = marks.filter((m) => prompts.includes(m));
+  assert.ok(quoted.length > 60, String(quoted.length));
+  assert.deepEqual(
+    quoted.filter((m) => !held.has(m)),
+    [],
+  );
 });
 
 test("confirming a claim moves it; approved claims are added, edited and removed", async () => {

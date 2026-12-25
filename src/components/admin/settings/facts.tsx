@@ -322,7 +322,7 @@ function CompanyTexts({ settings }: { settings: Settings }) {
               label="Words the agents never use, one per line"
               rows={6}
               defaultValue={forbiddenTerms.join("\n")}
-              hint="An email, post or article with one of them is blocked. A word that stands in an approved claim, an offer or the description of the company cannot be on this list."
+              hint="An email, post or article with one of them is blocked. A word that stands in a text the agents work from cannot be on this list: the claims, the offers and the other texts on this tab, the segments, the content pillars, who LinkedIn posts speak for, and the sender's name, title and website."
             />
             <TextField
               name="stack"

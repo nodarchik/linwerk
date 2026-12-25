@@ -3,6 +3,8 @@
 The Linwerk website, built with Next.js (App Router), React 19 and TypeScript. It is a port of the static design
 prototype and matches it pixel for pixel.
 
+It needs Node 22 or later.
+
 ```bash
 npm install
 npm run dev
@@ -153,12 +155,14 @@ What to do when something breaks: `docs/runbook.md`.
 
 ## Tests
 
+Both kinds of tests need Node 22 or later, like the site.
+
 `npm test` runs the production build in a browser against a local Postgres, with stand-ins for Resend and Turnstile.
 Point `TEST_DATABASE_URL` at an empty database (default `postgres://postgres:postgres@127.0.0.1:5432/linwerk_test`),
 never at a real one. CI does the same for every pull request.
 
 `npm run test:growth` runs the growth system's tests. They need a database of their own in `TEST_DATABASE_URL`, whose
-name contains `test`, and they empty it completely.
+name has `test` as a word of its own, as in `linwerk_growth_test`, and they empty it completely.
 
 Vercel does not wait for CI: it deploys what is merged into `main` even when a check fails. So require `check` and
 `test` in the branch settings.

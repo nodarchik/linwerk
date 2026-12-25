@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
-import { resetDatabase } from "./helpers";
+import { isForTests, resetDatabase } from "./helpers";
 
 /* What the hosting is told to do has to match what the code offers: the schedules, the time limits and the checks. */
 
@@ -130,7 +130,7 @@ test("the checks run on every change, without a secret and without the hosting",
   // The node tests empty their database, so theirs is not the one the browser tests use.
   const browsers = /POSTGRES_DB: (\w+)/.exec(text)?.[1];
   const nodes = /TEST_DATABASE_URL: \S+\/(\w+)$/m.exec(text)?.[1];
-  assert.ok(nodes?.includes("test") && nodes !== browsers, `${nodes} and ${browsers}`);
+  assert.ok(nodes && isForTests(nodes) && nodes !== browsers, `${nodes} and ${browsers}`);
   assert.ok(text.includes(`create database ${nodes}'`), `nothing creates ${nodes}`);
   assert.doesNotMatch(text, /secrets\.|vercel deploy/i);
   // The tests need a database of their own, which a build on the hosting does not have.

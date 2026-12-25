@@ -1,3 +1,4 @@
+import { everyReading, fold, hasDash, holds, phrasesIn, readings, type Reading } from "./fold";
 import type { FactSheet } from "./settings";
 import type { ArticleBlock, GuardVerdict } from "./types";
 
@@ -5,6 +6,10 @@ import type { ArticleBlock, GuardVerdict } from "./types";
  * Checks on the words themselves, the same for a draft the agent wrote and for a person's edit. They catch what
  * would embarrass the company or break a promise the website makes: invented facts, tracking, deceptive subjects,
  * unfilled templates.
+ *
+ * Whatever is held against a word, a claim, a name or a phrase is read as fold.ts gives it, on both sides. What looks
+ * at the characters themselves reads the text as it is: lengths, links, placeholders and the greeting. A message quotes
+ * the text as it was written.
  */
 
 /** Thousands, millions and billions as they are written behind a number: 20k, 1.5M, 3 million. */
@@ -261,16 +266,16 @@ const NO_CLIENT = new Set(
 
 /** Whether a name found behind "we work with", "for" or "office in" says something other than what was looked for. */
 function harmlessName(name: string, what: string, facts: FactSheet): boolean {
-  const first = norm(name)
+  const first = plain(name)
     .replace(/[.,'’]+s?$/, "")
     .split(" ")[0]
     .replace(/[.,'’]+s?$/, "");
-  if (what === "a location") return norm(facts.location).includes(first);
+  if (what === "a location") return plain(facts.location).includes(first);
   return (
     NO_CLIENT.has(first) ||
-    norm(facts.company) === first ||
+    plain(facts.company) === first ||
     facts.stack.some((s) =>
-      norm(s)
+      plain(s)
         .split(/[\s,]+/)
         .includes(first),
     )
@@ -390,6 +395,14 @@ const EARLIER_MEETING =
   /\b(?:we|I)(?: have|['’]ve)? (?:met|spoke|spoken|talked|chatted)\b|\b(?:nice|great|good) (?:meeting|talking to|speaking (?:to|with)) you\b/i;
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ");
+/** A piece of the text for a message: as it is written, without the line breaks. An invisible \ufeff is no space. */
+const quoted = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^\S\ufeff]+/g, " ")
+    .trim();
+/** The form in which two wordings are compared. */
+const plain = (s: string) => norm(fold(s));
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export const wordCount = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
@@ -416,7 +429,7 @@ const phraseRe = (phrase: string) =>
 const hasPhrase = (text: string, phrase: string) => phraseRe(phrase).test(text);
 
 const approvedStatements = (facts: FactSheet) =>
-  [...facts.approvedClaims, ...facts.offers.map((o) => o.pitch)].map(norm);
+  [...facts.approvedClaims, ...facts.offers.map((o) => o.pitch)].map((s) => norm(everyReading(s)));
 const approvedText = (facts: FactSheet) => approvedStatements(facts).join(" \n ");
 
 const CURRENCIES: [RegExp, string][] = [
@@ -526,8 +539,14 @@ function saidOfUs(text: string, at: number): boolean {
 
 interface Claim {
   what: string;
+  /** The claim as it is written in the text. */
+  quote: string;
   ours: boolean;
 }
+
+/** Everything a pattern finds, with the reading of the text that it was found in. */
+const matchesIn = (read: Reading[], re: RegExp) =>
+  read.flatMap((r) => [...r.text.matchAll(re)].map((m) => ({ m, ...r })));
 
 /** The kinds of claim that an honest answer may have to deny by name: a certificate, a partnership, an office. */
 const DENIABLE = new Set(["a certification", "a compliance claim", "a partnership", "a location"]);
@@ -579,7 +598,7 @@ const AND_ANOTHER = /^(?:,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)(?!(?:I|We|Our)
 function isRecipient(name: string, recipient: string): boolean {
   const [said, theirs] = [name, recipient].map(
     (n) =>
-      `${norm(n)
+      `${plain(n)
         .trim()
         .replace(/['’]s$/, "")} `,
   );
@@ -673,54 +692,64 @@ function isTheirDistinction(text: string, at: number, hit: string, what: string,
 }
 
 /**
- * Every claim in the text that the approved list does not carry, with its kind. With `theirs`, the sentence of one that
- * is said to be the reader's own and stands on their record goes there instead.
+ * Every claim in the text that the approved list does not carry, with its kind, by its words in the form they are
+ * compared in. With `theirs`, the sentence of one that is said to be the reader's own and stands on their record goes
+ * there instead.
  */
 function findClaims(
-  text: string,
+  original: string,
   facts: FactSheet,
   context = "",
   recipient = "",
   theirs?: Set<string>,
 ): Map<string, Claim> {
-  const record = theirs ? norm(context) : "";
+  const read = readings(original);
+  const known = everyReading(context);
+  const record = theirs ? norm(known) : "";
   const statements = approvedStatements(facts);
-  const figures = figuresIn(context);
+  const figures = figuresIn(known);
   const found = new Map<string, Claim>();
+  // Taken before anything is let through, so that a claim is quoted alike whatever is known about the reader.
+  const quotes = new Map<string, string>();
   for (const { re, what, ours = false } of CLAIMS) {
-    for (const m of text.matchAll(re)) {
+    for (const { m, text, written, origin } of matchesIn(read, re)) {
       const hit = norm(m[0]).trim();
+      const quote = quotes.get(hit) ?? quoted(written(m.index, m[0].length));
+      quotes.set(hit, quote);
+      const name = m.groups?.name;
+      // Whether a dash belongs to a name nobody can tell. The other reading has the name that ends in front of it.
+      if (name && hasDash(written(m.index + m[0].lastIndexOf(name), name.length))) continue;
       const denied = isDenied(text, m.index);
       if (denied && DENIABLE.has(what)) continue;
       // A denial on the fact sheet approves the denial and never its opposite.
       if (denied ? statements.some((s) => hasPhrase(s, hit)) : isStated(statements, hit)) continue;
       if (what === "a company figure" && isProposal(text, m.index, hit)) continue;
-      if (m.groups?.name && harmlessName(m.groups.name, what, facts)) continue;
+      if (name && harmlessName(name, what, facts)) continue;
       if (
-        m.groups?.name &&
+        name &&
         NAMED_AS_EXAMPLE.test(hit) &&
-        isRecipient(m.groups.name, recipient) &&
+        isRecipient(name, recipient) &&
         !AND_ANOTHER.test(text.slice(m.index + m[0].length))
       )
         continue;
       if (isTheirs(hit, what, figures) && !saidOfUs(text, m.index)) continue;
-      if (
-        theirs &&
-        !denied &&
-        !m.groups?.name &&
-        isTheirDistinction(text, m.index, m[0], what, record)
-      ) {
-        theirs.add(sentenceAt(text, m.index));
+      if (theirs && !denied && !name && isTheirDistinction(text, m.index, m[0], what, record)) {
+        theirs.add(sentenceAt(original, origin(m.index)));
         continue;
       }
-      found.set(hit, { what, ours: ours || (found.get(hit)?.ours ?? false) });
+      found.set(hit, { what, quote, ours: ours || (found.get(hit)?.ours ?? false) });
     }
   }
   return found;
 }
 
-const claimMessages = (found: Map<string, Claim>) =>
-  [...found].map(([hit, { what }]) => `"${hit}" is ${what} that is not on the approved fact sheet`);
+const claimMessages = (found: Map<string, Claim>) => [
+  ...new Set(
+    [...found.values()].map(
+      ({ what, quote }) => `"${quote}" is ${what} that is not on the approved fact sheet`,
+    ),
+  ),
+];
 
 /**
  * Whether a block of checkEmailCopy is about a figure that the other side may have written first, so that an answer
@@ -732,22 +761,19 @@ export const isEchoable = (block: string): boolean =>
 /** Whether a block of checkEmailCopy is about the name in the greeting. It reads the wording in lintEmail. */
 export const isGreeting = (block: string): boolean => /^Greets "/.test(block);
 
-/** Plurals count, and "best-in-class" is "best in class". */
+/** Plurals count, and "best-in-class" is "best in class". Between digits a hyphen keeps its form, so any will do. */
 const usesTerm = (text: string, term: string) => {
-  const t = norm(term).trim();
-  return (
-    t !== "" &&
-    new RegExp(`(?<![\\w-])${escapeRe(t).replace(/ /g, "[\\s-]+")}(?:s|es)?(?![\\w-])`, "i").test(
-      text,
-    )
-  );
+  const t = escapeRe(plain(term).trim())
+    .replace(/[-\u2010-\u2015\u2212]/g, "[-\\u2010-\\u2015\\u2212]")
+    .replace(/ /g, "[\\s-]+");
+  return t !== "" && holds(text, new RegExp(`(?<![\\w-])${t}(?:s|es)?(?![\\w-])`, "i"));
 };
 
 /** What the fact sheet approves wins over the list of words. The panel lets no text get onto both: see below. */
 function forbiddenProblems(text: string, facts: FactSheet): string[] {
   const approved = approvedText(facts);
   return facts.forbiddenTerms
-    .filter((term) => usesTerm(text, term) && !hasPhrase(approved, norm(term).trim()))
+    .filter((term) => usesTerm(text, term) && !hasPhrase(approved, plain(term).trim()))
     .map((term) => `"${term}" is on the list of words not to use`);
 }
 
@@ -837,20 +863,26 @@ function isTheirMoney(sentence: string, at: number, hit: string): boolean {
  */
 export function priceProblems(text: string, facts: FactSheet, context = ""): string[] {
   const approved = approvedText(facts);
-  const record = norm(context);
-  const theirs = figuresIn(context).filter((f) => f.kind === "money");
-  /** Each refused amount, with the word that makes a figure of theirs read as a price. */
-  const found = new Map<string, string>();
-  const judge = (sentence: string, at: number, hit: string, onRecord: boolean) => {
+  const known = everyReading(context);
+  const record = norm(known);
+  const theirs = figuresIn(known).filter((f) => f.kind === "money");
+  /** Each refused amount as it is written, with the word that makes a figure of theirs read as a price. */
+  const found = new Map<string, [quote: string, why: string]>();
+  const judge = (
+    { text: sentence, written }: Reading,
+    m: RegExpExecArray,
+    hit: string,
+    onRecord: boolean,
+  ) => {
     const word = COSTS.exec(sentence)?.[0];
-    if (onRecord && (!word || isTheirMoney(sentence, at, hit))) return;
-    found.set(
-      hit,
+    if (onRecord && (!word || isTheirMoney(sentence, m.index, hit))) return;
+    found.set(hit, [
+      quoted(written(m.index, m[0].length)),
       onRecord && word ? `; it reads as our price because of the word "${word.toLowerCase()}"` : "",
-    );
+    ]);
   };
-  for (const sentence of text.split(/\n+|(?<=[.!?])\s+/)) {
-    for (const m of sentence.matchAll(PRICE)) {
+  for (const sentence of text.split(/\n+|(?<=[.!?])\s+/).flatMap(readings)) {
+    for (const m of sentence.text.matchAll(PRICE)) {
       const g = m.groups ?? {};
       const figure = g.bare ? null : figureOf(g);
       if (figure && figure.kind !== "money" && (figure.kind === "percent" || !g.rate)) continue;
@@ -860,21 +892,23 @@ export function priceProblems(text: string, facts: FactSheet, context = ""): str
         g.rate || !figure
           ? hasPhrase(record, hit)
           : theirs.some((f) => f.value === figure.value && f.currency === figure.currency);
-      judge(sentence, m.index, hit, onRecord);
+      judge(sentence, m, hit, onRecord);
     }
-    for (const m of sentence.matchAll(PRICE_IN_WORDS)) {
+    for (const m of sentence.text.matchAll(PRICE_IN_WORDS)) {
       const hit = norm(m[0]).trim();
       if (hasPhrase(approved, hit)) continue;
       const figure = figureInWords(m.groups ?? {});
       const onRecord =
         !m.groups?.rate &&
         theirs.some((f) => f.value === figure?.value && f.currency === figure.currency);
-      judge(sentence, m.index, hit, onRecord);
+      judge(sentence, m, hit, onRecord);
     }
   }
-  return [...found].map(
-    ([hit, why]) => `"${hit}" is a price or an amount that is not on the approved fact sheet${why}`,
+  const problems = [...found.values()].map(
+    ([quote, why]) =>
+      `"${quote}" is a price or an amount that is not on the approved fact sheet${why}`,
   );
+  return [...new Set(problems)];
 }
 
 /**
@@ -897,13 +931,13 @@ function contentClaimProblems(text: string, facts: FactSheet): string[] {
       if (
         !FIGURES.has(claimed.what) ||
         claimed.ours ||
-        ABOUT_US.test(sentence) ||
+        holds(sentence, ABOUT_US) ||
         unconfirmed.has(hit)
       )
         found.set(hit, claimed);
     }
     // A market price is a fact like any other figure; one in a sentence about our costs is an offer.
-    if (ABOUT_US.test(sentence) || (/\b(?:we|our)\b/i.test(sentence) && COSTS.test(sentence)))
+    if (holds(sentence, ABOUT_US) || (holds(sentence, /\b(?:we|our)\b/i) && holds(sentence, COSTS)))
       prices.push(...priceProblems(sentence, facts));
   }
   return [...claimMessages(found), ...new Set(prices), ...forbiddenProblems(text, facts)];
@@ -939,9 +973,9 @@ const OUR_GOODS =
  * them: "your urgent care clinics".
  */
 function spamInSubject(subject: string, context: string): boolean {
-  const record = norm(context);
-  return [...subject.matchAll(new RegExp(SPAM_SUBJECT.source, "gi"))].some((m) => {
-    const next = norm(/^\s+[\p{L}\p{N}-]+/u.exec(subject.slice(m.index + m[0].length))?.[0] ?? "");
+  const record = norm(everyReading(context));
+  return matchesIn(readings(subject), new RegExp(SPAM_SUBJECT.source, "gi")).some(({ m, text }) => {
+    const next = norm(/^\s+[\p{L}\p{N}-]+/u.exec(text.slice(m.index + m[0].length))?.[0] ?? "");
     const word = next.trim();
     if (!word || SMALL_WORD.test(word) || OUR_GOODS.test(word)) return true;
     return !hasPhrase(record, norm(m[0]) + next);
@@ -997,7 +1031,7 @@ export function lintEmail(
   if (TRACKING.test(body)) {
     blocks.push("Tracking parameters on a link (the privacy policy promises no tracking)");
   }
-  if (/\b(?:attached|attachment|see the attached)\b/i.test(body))
+  if (holds(body, /\b(?:attached|attachment|see the attached)\b/i))
     warnings.push("Mentions an attachment; none is sent");
 
   if (first) {
@@ -1012,7 +1046,7 @@ export function lintEmail(
   }
 
   // Somebody who has written to us may have been spoken to as well, so an answer is left alone.
-  if (!reply && EARLIER_MEETING.test(body))
+  if (!reply && holds(body, EARLIER_MEETING))
     warnings.push("Speaks of an earlier meeting or talk; make sure that it took place");
 
   // "Hi Anna" or "Hi, Anna," but not "Hi, saw you are hiring".
@@ -1039,9 +1073,9 @@ export function lintEmail(
   if (d.senderName && norm(tail).includes(norm(d.senderName))) {
     warnings.push("The body ends with the sender's name; the signature is added automatically");
   }
-  if (/unsubscribe|opt[- ]out/i.test(body))
+  if (holds(body, /unsubscribe|opt[- ]out/i))
     warnings.push("Mentions unsubscribing; the footer already carries the opt-out");
-  if (CLICHES.test(body)) warnings.push("Contains a stock phrase that reads as a template");
+  if (holds(body, CLICHES)) warnings.push("Contains a stock phrase that reads as a template");
   if ((body.match(/\?/g) ?? []).length > 2)
     warnings.push("More than two questions; ask for one thing");
 
@@ -1097,7 +1131,7 @@ export function connectionNoteProblems(note: string, facts: FactSheet, context =
   // An approved price is still a price, so the fact sheet's approvals do not count here.
   if (priceProblems(text, { ...facts, approvedClaims: [], offers: [] }, context).length)
     out.push("An amount of money or a rate; a connection request states no price");
-  const pitch = PITCHES.map((re) => text.match(re)?.[0]).filter((hit) => hit !== undefined);
+  const pitch = PITCHES.map((re) => phrasesIn(text, re)[0]).filter((hit) => hit !== undefined);
   if (pitch.length) {
     out.push(
       `${pitch.map((hit) => `"${hit}"`).join(", ")} ${pitch.length === 1 ? "reads" : "read"} as a pitch. Say only who you are and the professional reason to connect`,
@@ -1149,7 +1183,7 @@ export function lintBlog(
     blocks.push("No headings; a reader cannot scan it");
   if (unfilled(`${d.title}\n${d.summary}\n${text}`))
     blocks.push("An unfilled placeholder is left in the text");
-  if (CLICHES.test(text)) warnings.push("Contains a stock phrase that reads as machine-written");
+  if (holds(text, CLICHES)) warnings.push("Contains a stock phrase that reads as machine-written");
   if (d.sources.length < 2)
     warnings.push("Fewer than two sources; statements of fact about the market need one each");
   for (const s of d.sources) {
@@ -1183,9 +1217,12 @@ export function lintLinkedIn(
   if (TRACKING.test(t))
     blocks.push("Tracking parameters on a link (the privacy policy promises no tracking)");
   if (unfilled(t)) blocks.push("An unfilled placeholder is left in the text");
-  if (CLICHES.test(t)) warnings.push("Contains a stock phrase that reads as machine-written");
+  if (holds(t, CLICHES)) warnings.push("Contains a stock phrase that reads as machine-written");
   if (
-    /^[\s\S]{0,160}\b(?:excited|thrilled|proud|delighted|humbled) to (?:announce|share)\b/i.test(t)
+    holds(
+      t,
+      /^[\s\S]{0,160}\b(?:excited|thrilled|proud|delighted|humbled) to (?:announce|share)\b/i,
+    )
   ) {
     warnings.push('Opens with "excited to announce"; lead with the point');
   }

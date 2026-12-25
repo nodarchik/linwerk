@@ -8,6 +8,7 @@ import { links } from "@/lib/admin/links";
 import { statusOf } from "@/lib/admin/status";
 import { countryName, senderProblems } from "@/lib/growth/compliance";
 import { mailboxKind } from "@/lib/growth/compliance-rules";
+import { fold } from "@/lib/growth/fold";
 import { forbiddenIn } from "@/lib/growth/quality";
 import {
   AGENT_LABELS,
@@ -969,7 +970,7 @@ const claimText = line(300, "a claim");
 const claim = z.string({ error: "This claim could not be found" }).min(1).max(2000);
 
 const plain = (s: string) =>
-  s
+  fold(s)
     .toLowerCase()
     .replace(/\s+/g, " ")
     .replace(/[\s.]+$/, "");

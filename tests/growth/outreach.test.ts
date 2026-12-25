@@ -927,6 +927,8 @@ test("two people at one company do not get the same text, greeting aside", async
       "management. Each",
       "management; each",
     ),
+    // Characters that nobody sees, behind the greeting.
+    BODY.replace(/(?<=\n[^]*\p{L}{3})(?=\p{L})/gu, "\u00ad"),
   ]) {
     const d = await company();
     const [first, second] = [await person(d), await person(d, { full_name: "Second Person" })];

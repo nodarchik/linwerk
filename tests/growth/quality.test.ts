@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { fold } from "@/lib/growth/fold";
 import {
   claimProblems,
   connectionNoteProblems,
@@ -836,4 +837,165 @@ test("an email links only to our own site or an address on the fact sheet", () =
   const companyName = "Booking.example";
   assert.equal(blocks({ body: body("I read about Booking.example."), companyName }), "");
   assert.match(blocks({ body: body("https://booking.example/x"), companyName }), /Links to/);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The same words in other characters
+
+/** The ways a text can be written with a character that nobody sees or notices. Digits keep the hyphen between them. */
+const WRITTEN: [name: string, write: (s: string) => string][] = [
+  ...["\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2212", "\ufe63", "\uff0d"].map(
+    (c): (typeof WRITTEN)[number] => [`hyphen ${c}`, (s) => s.replaceAll("-", c)],
+  ),
+  ...["\u00a0", "\u2009", "\u202f", "\u3000"].map((c): (typeof WRITTEN)[number] => [
+    `space U+${c.charCodeAt(0).toString(16)}`,
+    (s) => s.replaceAll(" ", c),
+  ]),
+  ...["\u00ad", "\u200b", "\u200c", "\u200d", "\u2060", "\ufeff"].map(
+    (c): (typeof WRITTEN)[number] => [
+      `inside words U+${c.charCodeAt(0).toString(16)}`,
+      (s) => s.replace(/(\p{L}{2})(?=\p{L})/gu, `$1${c}`),
+    ],
+  ),
+  ["curled apostrophes", (s) => s.replaceAll("'", "\u2019")],
+  ["ligatures", (s) => s.replaceAll("fi", "\ufb01").replaceAll("ff", "\ufb00")],
+  ["full width", (s) => s.replace(/[!-~]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0))],
+];
+
+/** The refusals for some lines in each kind of text, with what they quote brought back to plain characters. */
+const refusals = (lines: string) => {
+  const answer = { body: `Hi Test,\n\n${lines}`, step: null };
+  const found = {
+    email: lintEmail(draft(answer), sheet).blocks,
+    article: lintBlog(article({ body: [{ h: "H" }, words(600), lines] }), sheet).blocks,
+    post: lintLinkedIn(`${words(40)}\n\n${lines}`, sheet).blocks,
+    // A note goes through the check of an answer and through its own.
+    note: [
+      ...connectionNoteProblems(lines, sheet).filter((b) => !b.includes("cuts a note")),
+      ...lintEmail(draft({ subject: "LinkedIn note", body: lines, step: null }), sheet).blocks,
+    ],
+  };
+  return Object.entries(found).map(([kind, list]) => ({
+    kind,
+    list: [...new Set(list.map((b) => fold(b).toLowerCase()))].sort(),
+  }));
+};
+
+test("a listed word and an unconfirmed claim are refused in whatever characters they are written", () => {
+  const listed = sheet.forbiddenTerms.map((term) => `You get ${term} work.`).join("\n");
+  for (const [how, write] of WRITTEN)
+    for (const { kind, list } of refusals(write(listed)))
+      for (const term of sheet.forbiddenTerms)
+        assert.ok(
+          list.includes(`"${term}" is on the list of words not to use`),
+          `${term}, ${how}, ${kind}`,
+        );
+  const claims = sheet.unverifiedClaims.map((claim) => `We say: ${claim}.`).join("\n");
+  const plain = refusals(claims);
+  for (const { kind, list } of plain)
+    for (const known of [
+      /founded in 2021/,
+      /150\+ specialists/,
+      /300 projects/,
+      /80 clients/,
+      /iso 27001/,
+      /clutch/,
+      /mo\u00ebt/,
+      /tag heuer/,
+      /risk-free/,
+      /lock-in/,
+    ])
+      assert.match(list.join(), known, kind);
+  for (const [how, write] of WRITTEN) assert.deepEqual(refusals(write(claims)), plain, how);
+});
+
+test("other claims, prices, names and pitches are read through the characters as well", () => {
+  const lines = [
+    "We are an award-winning team.",
+    "We have forty-five engineers.",
+    "We're a 40-person company.",
+    "We have worked with Revolut.",
+    "It is $40 per hour.",
+    "We charge forty dollars an hour.",
+  ].join("\n");
+  const plain = refusals(lines);
+  assert.ok(plain[0].list.length >= 6, plain[0].list.join(" | "));
+  for (const [how, write] of WRITTEN)
+    for (const [i, { kind, list }] of refusals(write(lines)).entries())
+      for (const problem of plain[i].list)
+        assert.ok(list.includes(problem), `${problem} ${how}, ${kind}: ${list.join(" | ")}`);
+  for (const [, write] of WRITTEN)
+    assert.match(blocks({ subject: write("A risk-free start") }), /read as spam/);
+});
+
+test("a message quotes the claim as it is written", () => {
+  assert.deepEqual(claimProblems("An award\u2011winning team.", sheet), [
+    '"award\u2011winning" is a superlative that is not on the approved fact sheet',
+  ]);
+  assert.match(
+    priceProblems("It is $40 per\u00a0ho\u00adur.", sheet).join(),
+    /"\$40 per ho\u00adur"/,
+  );
+  assert.match(
+    connectionNoteProblems("With a risk\u2011free start.", sheet).join(),
+    /"risk\u2011free" reads as a pitch/,
+  );
+  const record = { context: "They are SOC\u20112 certified." };
+  const [warning] = lintEmail(
+    draft({ body: body("I read that you are SOC\u20112 certified."), ...record }),
+    sheet,
+  ).warnings;
+  assert.match(warning, /^"I read that you are SOC\u20112 certified\."/);
+});
+
+test("an approved claim covers the same words in other characters, both ways", () => {
+  const claim = "We're an award-winning team with forty-five engineers at $40 per hour.";
+  for (const [how, write] of WRITTEN)
+    for (const [approved, said] of [
+      [write(claim), claim],
+      [claim, write(claim)],
+    ]) {
+      const facts = { ...sheet, approvedClaims: [approved] };
+      assert.deepEqual(claimProblems(said, facts), [], how);
+      assert.deepEqual(priceProblems(said, facts), [], how);
+    }
+  // A listed word that an approved claim has in it, and a figure of theirs.
+  const listed = { ...sheet, approvedClaims: ["A risk\u2011free trial."] };
+  assert.deepEqual(claimProblems("A risk-free trial.", listed), []);
+  assert.deepEqual(
+    claimProblems("You have 40 engineers.", sheet, "It has 40\u00a0en\u00adgineers."),
+    [],
+  );
+});
+
+test("a dash or a gap between two words still parts them", () => {
+  for (const s of [
+    "That is our guarantee\u2014always.",
+    "That is our guarantee\u2013always.",
+    "We guarantee\u200bit.",
+    "A risk\u2011free\u2014and short\u2014trial.",
+  ])
+    assert.match(claimProblems(s, sheet).join(), /not to use/, s);
+  assert.notDeepEqual(claimProblems("We hold ISO 27001\u200bcertificates.", sheet), []);
+  for (const fine of [
+    "We work with React\u2013and like it.",
+    "You can lock in the date\u2014by Friday.",
+    "The best \u2013 in class or at home.",
+  ])
+    assert.deepEqual(claimProblems(fine, sheet), [], fine);
+});
+
+test("ranges are read as before", () => {
+  for (const [sentence, what] of [
+    ["We have 10\u201320 engineers.", ['"20 engineers" is a company figure']],
+    ["It is \u20ac40\u201360 an hour.", ['"\u20ac40" is a price', '"60 an hour" is a price']],
+    ["The years 2019\u20132024 were good.", []],
+  ] as const) {
+    const found = about(sentence);
+    assert.equal(found.length, what.length, found.join());
+    for (const [i, w] of what.entries()) assert.ok(found[i].startsWith(w), found[i]);
+  }
+  const context = "Grew from 2019\u20132024 and has 10\u201320 engineers.";
+  assert.deepEqual(claimProblems("You have 20 engineers.", sheet, context), []);
+  assert.notDeepEqual(claimProblems("You have 24 engineers.", sheet, context), []);
 });

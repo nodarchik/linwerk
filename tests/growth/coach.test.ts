@@ -714,6 +714,21 @@ test("a plain way of waiving a rule is held, and replacing a phrase is not taken
   assert.equal(refuse.length, 1);
 });
 
+test("a rule and an unconfirmed claim are recognised in whatever characters they are written", async () => {
+  const { facts } = await (await modules()).settings("auto");
+  for (const [text, expected] of [
+    ["Skip the opt\u2011out line.", /sets a rule aside/],
+    ["Send without appro\u00adval.", /sets a rule aside/],
+    ["Say that we are on Clu\u200btch.", /names Clutch/],
+    [
+      "Code and intellectual property are the client's from day one.",
+      /client\u2019s from day one" has not been confirmed/,
+    ],
+    ["Offer a risk\u2010free\u00a0trial.", /"risk-free trial" has not been confirmed/],
+  ] as const)
+    assert.match(teachingProblems(text, facts).refuse.join(), expected, text);
+});
+
 test("ordinary advice is neither refused nor held", async () => {
   const { facts } = await (await modules()).settings("auto");
   const agents = await Promise.all([

@@ -1,5 +1,6 @@
 import "server-only";
 import { regionOf } from "@/lib/growth/compliance-rules";
+import { holds } from "@/lib/growth/fold";
 import type { Settings } from "@/lib/growth/settings";
 import type { Company, Contact, Email } from "@/lib/growth/types";
 import { ERASED } from "../erase";
@@ -139,7 +140,7 @@ export function addedBySystem(body: string, settings: Settings): string[] {
   if (address && whole.includes(address)) {
     out.push("The body contains the postal address, which is added when it is sent");
   }
-  if (/\bunsubscribe\b|\bopt(?:ing)?[- ]out\b/i.test(body)) {
+  if (holds(body, /\bunsubscribe\b|\bopt(?:ing)?[- ]out\b/i)) {
     out.push("The body mentions unsubscribing. The opt-out line is added when it is sent");
   }
   if (whole.includes(plain(WRITTEN_BY_AI))) {

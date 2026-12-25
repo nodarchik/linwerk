@@ -2,6 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { getArticle } from "@/data/articles";
 import { splitWarnings } from "@/lib/growth/article-text";
+import { everyReading, fold, holds } from "@/lib/growth/fold";
 import { blocksText, claimProblems } from "@/lib/growth/quality";
 import type { FactSheet } from "@/lib/growth/settings";
 import type { ContentItem } from "@/lib/growth/types";
@@ -20,7 +21,7 @@ export function claimsIn(words: string, facts: FactSheet, cited: string): string
   // "Since 2018" about the market is history; about Linwerk it is checked sentence by sentence below.
   const out = claimProblems(prose, facts, cited).filter((p) => !p.includes("a founding date"));
   for (const sentence of prose.split(/(?<=[.!?])\s+|\n+/)) {
-    if (ABOUT_US.test(sentence)) out.push(...claimProblems(sentence, facts));
+    if (holds(sentence, ABOUT_US)) out.push(...claimProblems(sentence, facts));
   }
   return out;
 }
@@ -91,7 +92,7 @@ function stem(word: string): string {
 }
 
 const wordsIn = (sentence: string) =>
-  sentence
+  fold(sentence)
     .toLowerCase()
     .replace(/['’]s\b/g, "")
     .split(/[^\p{L}\p{N}]+/u)
@@ -101,7 +102,7 @@ const wordsIn = (sentence: string) =>
 /** Names of places and things, such as Tbilisi: capitalised inside a sentence. */
 const names = (sentence: string) =>
   new Set(
-    [...sentence.matchAll(/(?<=[^.!?]\s|\()\p{Lu}[\p{L}]+/gu)]
+    [...fold(sentence).matchAll(/(?<=[^.!?]\s|\()\p{Lu}[\p{L}]+/gu)]
       .map((m) => m[0])
       .filter((w) => w !== "Linwerk"),
   );
@@ -128,7 +129,7 @@ export function says(sentence: string, claim: string): boolean {
 }
 
 const bare = (text: string) =>
-  text
+  fold(text)
     .toLowerCase()
     .replace(/\s+/g, " ")
     .replace(/[.\s]+$/, "");
@@ -154,7 +155,7 @@ function withdrawnIn(text: string, facts: FactSheet, withdrawn: Withdrawn[]): st
   const inForce = withdrawn.flatMap((w) =>
     w.replacedBy && approved.has(bare(w.replacedBy)) ? [w.replacedBy] : [],
   );
-  const sentences = text.split(/(?<=[.!?])\s+|\n+/);
+  const sentences = text.split(/(?<=[.!?])\s+|\n+/).map(everyReading);
   const stated = ({ claim, replacedBy }: Withdrawn) =>
     sentences.some((sentence) => {
       if (!statesClaim(sentence, claim)) return false;

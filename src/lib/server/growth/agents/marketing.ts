@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { ARTICLES, getArticle } from "@/data/articles";
+import { fold, holds, phrasesIn } from "@/lib/growth/fold";
 import { blocksText, claimProblems, lintBlog, lintLinkedIn, wordCount } from "@/lib/growth/quality";
 import type { FactSheet, Settings } from "@/lib/growth/settings";
 import type { ContentItem, ContentSource, GuardVerdict } from "@/lib/growth/types";
@@ -185,11 +186,14 @@ function figuresIn(text: string): Figure[] {
   return out;
 }
 
-const plain = (s: string) => ` ${s.toLowerCase().replace(/[\s-]+/g, " ")} `;
+const plain = (s: string) =>
+  ` ${fold(s)
+    .toLowerCase()
+    .replace(/[\s-]+/g, " ")} `;
 
 /** Whether a figure stands in the same words as on the fact sheet ("90-day" is approved there, "90 engineers" is not). */
 function onFactSheet(text: string, f: Figure, facts: FactSheet): boolean {
-  const phrase = text.slice(f.index).match(/^\S+?[\s-]+\p{L}+/u)?.[0];
+  const phrase = fold(text.slice(f.index, f.index + 200)).match(/^\S+?[\s-]+\p{L}+/u)?.[0];
   if (!phrase) return false;
   return plain([...facts.approvedClaims, ...facts.offers.map((o) => o.pitch)].join(" ")).includes(
     plain(phrase).trimEnd(),
@@ -218,9 +222,9 @@ function supportProblems(text: string, facts: FactSheet, cited: ReadonlySet<stri
       `The figure "${f.raw}" has no cited source. List it under the source it comes from, or remove it; a number that is only advice or a count is written in words`,
     );
   }
-  for (const m of [...prose.matchAll(NUMBER_WORD_PERCENT), ...prose.matchAll(FRACTION)]) {
+  for (const words of [...phrasesIn(prose, NUMBER_WORD_PERCENT), ...phrasesIn(prose, FRACTION)]) {
     problems.add(
-      `"${m[0]}" is a statistic in words. Write it in digits and list it under its source, or remove it`,
+      `"${words}" is a statistic in words. Write it in digits and list it under its source, or remove it`,
     );
   }
 
@@ -232,7 +236,7 @@ function supportProblems(text: string, facts: FactSheet, cited: ReadonlySet<stri
   }
 
   for (const sentence of prose.split(/(?<=[.!?])\s+|\n+/)) {
-    if (!ABOUT_US.test(sentence)) continue;
+    if (!holds(sentence, ABOUT_US)) continue;
     for (const p of claimProblems(sentence, facts)) problems.add(p);
     for (const f of figuresIn(sentence)) {
       if (onFactSheet(sentence, f, facts)) continue;
@@ -241,9 +245,9 @@ function supportProblems(text: string, facts: FactSheet, cited: ReadonlySet<stri
       );
     }
   }
-  for (const m of prose.matchAll(CLIENT_STORY)) {
+  for (const words of phrasesIn(prose, CLIENT_STORY)) {
     problems.add(
-      `"${m[0]}" introduces a client story, and none is confirmed. Describe the situation in general terms`,
+      `"${words}" introduces a client story, and none is confirmed. Describe the situation in general terms`,
     );
   }
   return [...problems];

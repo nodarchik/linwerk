@@ -2,6 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { regionOf } from "@/lib/growth/compliance-rules";
+import { fold } from "@/lib/growth/fold";
 import { stripQuoted } from "@/lib/growth/inbound";
 import { CONNECTION_NOTE_LIMIT, connectionNoteProblems } from "@/lib/growth/quality";
 import type { FactSheet, Segment, Settings } from "@/lib/growth/settings";
@@ -362,7 +363,7 @@ async function writtenToOthers({ contact, company }: Target, limit = 4): Promise
 
 /** The sentences of a text without its greeting, each as its bare words. */
 const sentencesOf = (body: string) =>
-  withoutGreeting(body)
+  fold(withoutGreeting(body))
     .toLowerCase()
     .split(/\n+|(?<=[.!?])\s+/)
     .map((s) => s.match(/[\p{L}\p{N}]+/gu) ?? [])

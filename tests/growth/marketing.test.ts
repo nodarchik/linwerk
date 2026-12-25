@@ -362,6 +362,11 @@ test("an article with unsupported statements is refused with the reason, and a c
     ["a share in words", withLine("Nine out of ten migrations slip."), /statistic in words/],
     ["a fraction", withLine("Half of all projects run late."), /statistic in words/],
     [
+      "a fraction with another hyphen",
+      withLine("Two\u2011thirds of projects run late."),
+      /"Two\u2011thirds of projects" is a statistic in words/,
+    ],
+    [
       "a client story",
       withLine("We recently helped a fintech replace its ledger."),
       /client story/,
@@ -412,7 +417,7 @@ test("figures are recognised however they are written; names, years and approved
     [
       "save_article",
       withLine(
-        "Since the survey of 2026, the cost is put at 40k euros and the range at 30% to 45%, or 42 per cent in B2B teams on HTTP/2. A 90-day warranty is common. The rule has applied since 2018.",
+        "Since the survey of 2026, the cost is put at 40k euros and the range at 30% to 45%, or 42 per cent in B2B teams on HTTP/2. A 90-day warranty is common. The rule has applied since 2018. Few have a 90\u2011day warranty, with 30\u201345% behind it.",
         { sources: [source] },
       ),
     ],
@@ -697,6 +702,7 @@ test("a client story told as ours is refused, and the reader's own project is no
     "In our last project the discovery took a week.",
     "A client in insurance asked us for a second opinion.",
     "Our clients usually see the first release early.",
+    "One of our cli\u00adents asked for a second opinion.",
   ];
   const fine =
     "Think of the last project your team finished, and of what your customers usually see of it.";
@@ -706,7 +712,7 @@ test("a client story told as ours is refused, and the reader's own project is no
   ]);
   for (const [i, line] of stories.entries())
     assert.match(results[i].content, /introduces a client story/, line);
-  assert.match(results[4].content, /"status":"pending_approval"/);
+  assert.match(results[stories.length].content, /"status":"pending_approval"/);
 });
 
 test("when an opened page came without text, a person checks the article even in auto mode", async () => {

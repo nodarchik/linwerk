@@ -461,6 +461,12 @@ test("no word is on the list of words not to use and in an approved claim, an of
     text,
   });
   await refused(/“best in class”/, forms.addClaim, { text: "Our work is best-in-class." });
+  for (const text of [
+    "A risk\u2011free start.",
+    "A risk\u2013free start.",
+    "A ri\u00adsk-free start.",
+  ])
+    await refused(/“risk-free” is on the list/, forms.addClaim, { text });
   await refused(/“guarantee”/, forms.editClaim, { claim: first, text });
   await refused(/“risk-free”/, forms.confirmClaim, { claim: "risk-free trial" });
   const [offer] = before.offers;
@@ -496,6 +502,12 @@ test("no word is on the list of words not to use and in an approved claim, an of
       ...words([...before.forbiddenTerms, "runs the whole product"]),
     },
   );
+  // The same word with another hyphen or a character nobody sees in it.
+  for (const typed of ["scale\u2011ups", "scale\u2013ups", "sca\u00adle-ups", "scale-u\u200bps"])
+    await refused(new RegExp(`“${typed}” stands in Targeting`), forms.vocabulary, {
+      seen,
+      ...words([...before.forbiddenTerms, typed]),
+    });
   const kept = (await settings()).facts;
   assert.deepEqual(kept, before, "nothing of it was saved");
   assert.match(claimProblems("We guarantee it.", kept).join(), /"guarantee" is on the list/);
@@ -713,6 +725,7 @@ test("confirming a claim moves it; approved claims are added, edited and removed
   await refused(/no longer on/, forms.confirmClaim, { claim });
 
   await refused(/approved list already/, forms.addClaim, { text: claim.toUpperCase() });
+  await refused(/approved list already/, forms.addClaim, { text: claim.replace("d", "d\u00ad") });
   await refused(/Write a claim/, forms.addClaim, { text: " " });
   await refused(/Keep it under/, forms.addClaim, { text: "x".repeat(301) });
   await accepted(forms.addClaim, { text: "We answer\nin a day" });
@@ -964,6 +977,9 @@ test("the search for a claim finds the other places and not every text with a nu
     "two weeks alone is not the same promise",
   );
   assert.deepEqual(where("We publish our salary bands."), []);
+  // Also when it is written with characters that nobody sees.
+  const spelled = "There is no recruit\u00adment\u00a0fe\u200be.";
+  assert.ok(where(spelled).includes("the offer “Engineers in your team”"));
 });
 
 test("switching named people off closes the notes and blocks the unsent emails to them", async () => {

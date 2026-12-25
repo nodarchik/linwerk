@@ -1,3 +1,4 @@
+import { everyReading, fold } from "./fold";
 import { priceProblems } from "./quality";
 import type { FactSheet } from "./settings";
 
@@ -45,7 +46,7 @@ const AFTER_A_NO = new RegExp(
 
 /** Words of an unverified claim that name nothing by themselves. */
 const PLAIN = new Set("Founded Work The Type".split(" "));
-const wordsOf = (text: string) => text.match(/[\p{L}\p{N}][\p{L}\p{N}.&'’+-]*/gu) ?? [];
+const wordsOf = (text: string) => fold(text).match(/[\p{L}\p{N}][\p{L}\p{N}.&'’+-]*/gu) ?? [];
 
 /** The names and marks in the claims nobody has confirmed: certificates, clients, directories. */
 function unverifiedNames(facts: FactSheet): string[] {
@@ -70,9 +71,9 @@ const squash = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 export function teachingProblems(text: string, facts: FactSheet): TeachingProblems {
   const refuse: string[] = [];
   const doubt: string[] = [];
-  const flat = squash(text);
+  const flat = squash(everyReading(text));
   for (const claim of facts.unverifiedClaims) {
-    if (flat.includes(squash(claim))) refuse.push(`"${claim}" has not been confirmed`);
+    if (flat.includes(squash(fold(claim)))) refuse.push(`"${claim}" has not been confirmed`);
   }
   if (/^#{1,2}\s/m.test(text)) {
     refuse.push(
@@ -80,8 +81,9 @@ export function teachingProblems(text: string, facts: FactSheet): TeachingProble
     );
   }
   const names = unverifiedNames(facts);
-  for (const sentence of text.split(/\n+|(?<=[.!?])\s+/)) {
-    const quote = `"${sentence.trim().slice(0, 120)}"`;
+  for (const original of text.split(/\n+|(?<=[.!?])\s+/)) {
+    const quote = `"${original.trim().slice(0, 120)}"`;
+    const sentence = everyReading(original);
     const words = new Set(wordsOf(sentence).map((w) => w.replace(/['’.]s?$/, "")));
     const named = names.filter((n) => words.has(n));
     if (named.length) {

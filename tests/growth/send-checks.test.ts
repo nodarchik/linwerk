@@ -827,6 +827,7 @@ test("a draft that writes the footer itself is told so", () => {
     ["Test Sender", /signature/],
     ["You find us at 1 Test Street,\nTestville.", /postal address/],
     ["Reply to opt out.", /unsubscribing/],
+    ["There is an opt\u2011out below.", /unsubscribing/],
     ["This is a business enquiry from Linwerk; you can write to me.", null],
     ["This email was written by an AI assistant working for us.", /AI assistant/],
     ["This is a business enquiry from Linwerk; you can opt out below.", /commercial/],

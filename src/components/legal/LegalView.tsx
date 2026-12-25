@@ -13,7 +13,7 @@ export function LegalView({ doc }: { doc: LegalDoc }) {
               <Link href="/">Home</Link>
             </li>
             <li>
-              <span aria-current="page">{doc.title}</span>
+              <span aria-current="page">{doc.crumb ?? doc.title}</span>
             </li>
           </ol>
         </nav>

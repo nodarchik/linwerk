@@ -10,6 +10,8 @@ const BOT_CHECK: ArticleBlock[] = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
 
 export interface LegalDoc {
   title: string;
+  /** The last breadcrumb, where the title is too long for a phone. */
+  crumb?: string;
   summary: string;
   updated: string;
   body: ArticleBlock[];

@@ -21,6 +21,7 @@ const { neverContactedDays, noResponseDays, answeredDays, traceDays } = DEFAULT_
  */
 export const PROSPECT_NOTICE: LegalDoc = {
   title: "How we handle business contact details",
+  crumb: "Business contacts",
   summary:
     "What Linwerk records about the business contacts it writes to, where the details come from, and how to stop it.",
   updated: "25 December 2026",

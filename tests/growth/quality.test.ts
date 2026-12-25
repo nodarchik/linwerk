@@ -304,6 +304,12 @@ test("forbidden words are caught with their plurals and hyphens", () => {
   assert.deepEqual(claimProblems("The ninjaesque style.", sheet), []);
 });
 
+test("the withdrawn wording about lock-in is refused, and the verb is not", () => {
+  for (const s of ["There is no lock-in.", "No vendor lock-in with us.", "No lock-ins, ever."])
+    assert.deepEqual(claimProblems(s, sheet), ['"lock-in" is on the list of words not to use'], s);
+  assert.deepEqual(claimProblems("You can lock in the date by Friday.", sheet), []);
+});
+
 test("the withdrawn trial wording and either spelling of a client's name are refused in an email", () => {
   const refused = (sentence: string) => blocks({ body: body(sentence), step: null });
   assert.match(

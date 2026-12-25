@@ -424,6 +424,7 @@ export const DEFAULT_SETTINGS: Settings = {
       "ninja",
       "synergy",
       "risk-free",
+      "lock-in",
     ],
     stack: [
       "React, Next.js, TypeScript",

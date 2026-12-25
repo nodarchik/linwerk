@@ -9,13 +9,14 @@ are only in the Vercel logs, on lines that start with `ALERT`.
 
 ## An alert says
 
-| Alert                                   | Do this                                                                                                                  |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| the email for message N failed          | Check Resend (status, key, domain). It is tried again; the message is in the panel, Website messages (`/admin/messages`) |
-| the form could not save a message       | The database is unreachable: check Neon and `DATABASE_URL`. That message is lost                                         |
-| the form passed 300 messages in an hour | A flood. Switch on Turnstile, or block the source in the Vercel firewall                                                 |
-| wrong admin passwords                   | Someone is guessing. Set a longer `ADMIN_PASSWORD` and redeploy                                                          |
-| the daily job failed                    | Read the logs of `/api/cron`; run it again from Vercel's Cron page                                                       |
+| Alert                                   | Do this                                                                                                                                                                                                                      |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the email for message N failed          | Check Resend (status, key, domain). It is tried again; the message is in the panel, Website messages (`/admin/messages`). When the alert says "no more attempts", nothing more is sent: open the message there and answer it |
+| the form could not save a message       | The database is unreachable: check Neon and `DATABASE_URL`. That message is lost                                                                                                                                             |
+| the form passed 300 messages in an hour | A flood. Switch on Turnstile, or block the source in the Vercel firewall                                                                                                                                                     |
+| wrong admin passwords                   | Someone is guessing. Set a longer `ADMIN_PASSWORD` and redeploy                                                                                                                                                              |
+| `<error>` in `<route>` (digest N)       | An unhandled error on the server. Search the Vercel logs for the digest: the full error is there                                                                                                                             |
+| the daily job failed                    | Read the logs of `/api/cron`; run it again from Vercel's Cron page                                                                                                                                                           |
 
 If only the growth system's tables cannot be read, the panel says so and `/api/health` stays ok. Website messages, the
 export and the Activity log go on working. See [growth/runbook.md](growth/runbook.md#6-when-something-goes-wrong).

@@ -123,9 +123,30 @@ One line in Vercel; shown here on several for reading. The values are examples.
 
 **The system ships stopped:** the kill switch is on until somebody releases it. Behind it the agents are on, and all regions but OTHER and all five segments are open. **As soon as the switch is released with the schedule, the database and the model key in place, the scout starts researching and spending.** That is why the regions, the segments and the scout are set first and the switch is released last.
 
-**What a merge into `main` does by itself.** Vercel deploys the production branch at once, also when the checks on GitHub fail, unless branch protection requires `check` and `test`. The new panel is live from that moment, under the password that the website's panel already has. `/privacy/prospects` is public and in the sitemap. The first request that needs the database makes the tables of the growth system; a build never does. `CRON_SECRET` may exist already, for the website's daily job: with 16 characters or more the schedule starts with the deployment, and each call only records that the system is stopped. If it is missing, `/api/cron` and `/api/growth/tick` are both refused.
+**What a merge into `main` does by itself.** Vercel deploys the production branch at once, also when the checks on GitHub fail, unless branch protection requires `check` and `test`. The new panel is live from that moment, under the password that the website's panel already has. `/privacy/prospects` is public and in the sitemap. The first request that needs the database makes the tables of the growth system; a build never does. `CRON_SECRET` may exist already, for the website's daily job: with 16 characters or more the schedule starts with the deployment, and each call only records that the system is stopped, unless a stored settings row says `"killSwitch": false` (next paragraph). If it is missing, `/api/cron` and `/api/growth/tick` are both refused.
 
-**When each step is due** under the [plan](strategy.md#the-90-day-plan). The steps are numbered by subject, and step 11 comes before some of the others:
+### Before the merge: settings that a preview may have left
+
+The kill switch is on by default, but a saved value goes before the default. If somebody ever switched it on and off again in a panel that ran on the production database, `false` is stored there, and the agents would start with the first scheduled call after the merge. So look before you merge. Tested:
+
+```bash
+psql "$DATABASE_URL" -c "select value->'killSwitch' as kill_switch, value->'facts' as facts from growth.settings"
+```
+
+- **"relation does not exist", no row, or an empty `kill_switch`:** nothing is stored, and the system starts stopped.
+- **`true`:** it starts stopped.
+- **`false`:** run the statement under [To stop everything](#to-stop-everything) before the merge.
+- **`facts` is not empty:** the lists saved there replace the shipped ones. After the merge, compare them with the shipped lists in `src/lib/growth/settings.ts`.
+
+Earlier versions of this branch also counted failed sign-ins in `growth.kv`. Nothing reads or removes those rows any more. If the table exists, delete them:
+
+```sql
+delete from growth.kv where key like 'signin:%';
+```
+
+### When each step is due
+
+As set by the [plan](strategy.md#the-90-day-plan). The steps are numbered by subject, and step 11 comes before some of the others:
 
 | By                      | Steps                                                |
 | ----------------------- | ---------------------------------------------------- |
@@ -137,7 +158,7 @@ One line in Vercel; shown here on several for reading. The values are examples.
 
 ### Step 1: The database
 
-1. Set `DATABASE_URL` in your terminal. The tables are made at the first query: first the website's, in `public`, then the growth system's, in a schema of their own called `growth`. They may be there already, made for a preview ("How far to trust it" at the top of this page says why); that changes nothing in the steps below.
+1. Set `DATABASE_URL` in your terminal. The tables are made at the first query: first the website's, in `public`, then the growth system's, in a schema of their own called `growth`. They may be there already, made for a preview ("How far to trust it" at the top of this page says why); that changes nothing in the steps below, unless settings were saved there too: see the [check before the merge](#before-the-merge-settings-that-a-preview-may-have-left).
 2. Keep everything stopped, close the regions that wait and switch the scout off until week 3. The [plan](strategy.md#the-90-day-plan) starts with the US alone. Tested, except for the part about the scout, which was only read in the code:
 
 ```bash
@@ -682,7 +703,7 @@ psql "$DATABASE_URL" -v event_id=123 -v days='{0,4,10}' -f restore.sql
 
 ### Deploying a new version
 
-1. Run `npm run types`, `npm run lint` and `npm run test:growth`, then `npm run build` and `npm test`. Both test commands take their database from `TEST_DATABASE_URL`, and each needs one of its own: `npm run test:growth` empties its database completely and refuses one whose name does not contain `test`. Never point either at real data. GitHub runs the same for every pull request (`.github/workflows/ci.yml`).
+1. Run `npm run types`, `npm run lint`, `npm run format:check` and `npm run test:growth`, then `npm run build` and `npm test`. Both test commands take their database from `TEST_DATABASE_URL`, and each needs one of its own: `npm run test:growth` empties its database completely and refuses one whose name does not have `test` as a word of its own. Never point either at real data. GitHub runs all of these for every pull request and also checks the packages with `npm audit` and `npm audit signatures` (`.github/workflows/ci.yml`).
 2. If the version contains a migration, take a [backup](#backups).
 3. Deploy. A turn that is under way is not a danger: work that was cut off is picked up after 20 minutes, and an email that was being sent is marked failed rather than sent twice.
 4. Check that the next scheduler call is good.

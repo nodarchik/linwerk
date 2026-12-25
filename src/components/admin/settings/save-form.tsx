@@ -118,6 +118,7 @@ function RiskyButton({
   const [asking, setAsking] = useState<Risk | null>(null);
   const [open, setOpen] = useState(false);
   const answer = useRef<HTMLInputElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const submit = () => answer.current?.form?.requestSubmit();
 
   function press() {
@@ -136,6 +137,7 @@ function RiskyButton({
     <>
       <input ref={answer} type="hidden" name="sure" defaultValue="" />
       <SubmitButton
+        ref={button}
         variant={variant}
         onClick={(event) => {
           // Enter in a field presses this button too, so there is no way past the question.
@@ -146,7 +148,13 @@ function RiskyButton({
         {children}
       </SubmitButton>
       <AlertDialog open={open} onOpenChange={setOpen}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          // As in SubmitButton: without a trigger the dialog does not know where the focus came from.
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (button.current && focusIsLost(button.current)) button.current.focus();
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>{asking?.title}</AlertDialogTitle>
             <AlertDialogDescription>{asking?.description}</AlertDialogDescription>

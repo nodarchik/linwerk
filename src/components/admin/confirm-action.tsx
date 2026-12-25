@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import type { PanelAction } from "@/lib/admin/action-state";
+import { rescueFocus, useFocusRescue } from "@/lib/admin/focus";
 import { ActionForm, SubmitButton, type Confirmation } from "./action-form";
 
 /**
@@ -38,6 +39,13 @@ export function ConfirmAction({
   children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const answered = useFocusRescue();
+
+  function close() {
+    answered();
+    setOpen(false);
+  }
+
   return (
     <AlertDialog open={open} onOpenChange={setOpen}>
       <AlertDialogTrigger asChild>
@@ -46,8 +54,12 @@ export function ConfirmAction({
         </Button>
       </AlertDialogTrigger>
       {/* A long question on a small screen scrolls, so that its buttons can be reached. */}
-      <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
-        <ActionForm action={action} hidden={hidden} onSuccess={() => setOpen(false)} message="end">
+      <AlertDialogContent
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+        // The button gets the focus back, unless the action has greyed it out meanwhile.
+        onCloseAutoFocus={rescueFocus}
+      >
+        <ActionForm action={action} hidden={hidden} onSuccess={close} message="end">
           <AlertDialogHeader>
             <AlertDialogTitle>{confirm.title}</AlertDialogTitle>
             <AlertDialogDescription asChild>

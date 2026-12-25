@@ -27,7 +27,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { IDLE, type ActionState, type PanelAction } from "@/lib/admin/action-state";
-import { focusIsLost } from "@/lib/admin/focus";
+import { focusIsLost, useFocusRescue } from "@/lib/admin/focus";
 import { readingTime } from "@/lib/admin/format";
 import { refusalWatch } from "@/lib/admin/refusal";
 import { cn } from "@/lib/utils";
@@ -78,6 +78,7 @@ export function ActionForm({
     watch.shown();
     return watch.gone;
   }, [watch]);
+  const answered = useFocusRescue();
   const [state, dispatch, pending] = useActionState(
     async (previous: ActionState, data: FormData): Promise<ActionState> => {
       let next: ActionState;
@@ -92,6 +93,7 @@ export function ActionForm({
             "The request did not go through. Check your connection, reload the page and try again.",
         };
       }
+      answered();
       // Here and not in an effect: the row this form is in may be gone from the refreshed page.
       if (next.status === "ok") {
         toast.success(next.message, { duration: readingTime(next.message) });

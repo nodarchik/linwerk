@@ -353,6 +353,51 @@ test("a question that is closed gives the focus back to its button", async ({ pa
   }
 });
 
+test("the question of a settings form gives the focus back to its button", async ({ page }) => {
+  await page.setExtraHTTPHeaders(visitor());
+  await page.goto(links.login);
+  await signIn(page);
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  await page.goto(links.settingsSection("agents"), { waitUntil: "networkidle" });
+  // Only a choice that carries a risk is asked about. Nothing is saved here.
+  await page.getByRole("combobox", { name: "A second model reads every draft" }).click();
+  await page.getByRole("option", { name: "Off" }).click();
+  const save = page.getByRole("button", { name: "Save second reading" });
+  const question = page.getByRole("alertdialog");
+  for (const close of ["Escape", "Enter"]) {
+    await save.focus();
+    await page.keyboard.press("Enter");
+    await expect(question.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press(close);
+    await expect(question).toHaveCount(0);
+    await expect(save, close).toBeFocused();
+  }
+});
+
+test("the focus stays in the page when the button that was confirmed is gone", async ({ page }) => {
+  const value = address("focus");
+  await db.query(
+    "insert into growth.suppressions (kind, value, reason) values ('email', $1, 'manual')",
+    [value],
+  );
+  await page.setExtraHTTPHeaders(visitor());
+  await page.goto(links.login);
+  await signIn(page);
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  await page.goto(`${links.pipeline}?view=do-not-contact&q=${encodeURIComponent(value)}`, {
+    waitUntil: "networkidle",
+  });
+  const remove = page.getByRole("button", { name: `Remove ${value}` });
+  await remove.focus();
+  await page.keyboard.press("Enter");
+  const question = page.getByRole("alertdialog");
+  await question.getByRole("button", { name: "Remove entry" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(question).toHaveCount(0);
+  await expect(remove).toHaveCount(0);
+  await expect(page.getByRole("main")).toBeFocused();
+});
+
 test("on a phone the menu opens on its first link, and one press of Escape closes it", async ({
   page,
 }) => {

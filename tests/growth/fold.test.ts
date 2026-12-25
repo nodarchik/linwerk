@@ -32,3 +32,9 @@ test("what is found is given back as it was written, wherever it stands", () => 
   assert.equal(joined.origin(joined.text.indexOf("trial")), text.indexOf("trial"));
   assert.deepEqual(phrasesIn("plain risk-free", /risk-free/g), ["risk-free"]);
 });
+
+test("a run of spaces is one space, and a line break stays", () => {
+  assert.equal(fold("SOC  2,\tfounded \t in \r\n 2021"), "SOC 2, founded in\n2021");
+  assert.equal(fold("one\n \n\ntwo"), "one\n\n\ntwo");
+  assert.deepEqual(phrasesIn("We are SOC  2 certified", /SOC 2/), ["SOC  2"]);
+});

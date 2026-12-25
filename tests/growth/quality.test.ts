@@ -860,6 +860,8 @@ const WRITTEN: [name: string, write: (s: string) => string][] = [
       (s) => s.replace(/(\p{L}{2})(?=\p{L})/gu, `$1${c}`),
     ],
   ),
+  ["two spaces", (s) => s.replaceAll(" ", "  ")],
+  ["tabs", (s) => s.replaceAll(" ", "\t")],
   ["curled apostrophes", (s) => s.replaceAll("'", "\u2019")],
   ["ligatures", (s) => s.replaceAll("fi", "\ufb01").replaceAll("ff", "\ufb00")],
   ["full width", (s) => s.replace(/[!-~]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0))],
@@ -1082,6 +1084,100 @@ test("the recipient's own name is no use of a listed word", () => {
     connectionNoteProblems(pitch, sheet, "", "Risk Free Finance").join(),
     /"risk-free" reads as a pitch/,
   );
+});
+
+/** Sentences of an email with a claim or a price, each of a kind of its own. */
+const CLAIMED = [
+  "We are SOC 2 certified.",
+  "We are ISO 27001 certified.",
+  "We hold Cyber Essentials for the whole company.",
+  "Our people are audited against the ISO rules.",
+  "We were founded in 2021.",
+  "We have 150+ specialists.",
+  "We have forty five engineers.",
+  "We are a team of over 40 people.",
+  "We are a 40 person company.",
+  "We won an award for our work.",
+  "We are listed on Good Firms with five stars.",
+  "You can read about us on The Manifest.",
+  "We are an award winning team.",
+  "We are trusted by banks.",
+  "We are a Google Cloud partner.",
+  "We are partners of Google Cloud.",
+  "One of our clients is a bank.",
+  "We have worked with Revolut.",
+  "We have an office in Dublin.",
+  "We have ten years of experience.",
+  "We have two decades of experience.",
+  "We reach 95 percent retention.",
+  "Two engineers are free now.",
+  "It is $40 per hour.",
+  "We charge forty dollars an hour.",
+  "Our daily rate is 300 for each.",
+];
+
+test("a claim or a price is found with two spaces, a tab or a line break in it", () => {
+  const found = (sentence: string) =>
+    lintEmail(draft({ body: `Hi Test,\n\n${sentence}`, step: null }), sheet).blocks;
+  const unconfirmed = sheet.unverifiedClaims.map((c) => `We say: ${c}.`);
+  for (const sentence of [...CLAIMED, ...unconfirmed]) {
+    const plain = found(sentence);
+    if (CLAIMED.includes(sentence)) assert.ok(plain.length, sentence);
+    for (const space of ["  ", "   ", "\t", "\u00a0 ", "\r\n", "\n", " \n"])
+      for (const at of sentence.matchAll(/ /g)) {
+        const s = sentence.slice(0, at.index) + space + sentence.slice(at.index + 1);
+        // A capital behind a short line starts a line of its own: see unwrapped() in quality.ts.
+        if (space.includes("\n") && /^\p{Lu}/u.test(sentence.slice(at.index + 1))) continue;
+        const list = found(s);
+        for (const problem of plain) assert.ok(list.includes(problem), JSON.stringify([s, list]));
+      }
+  }
+});
+
+test("a certificate, a date and a head count are found on two lines in any text", () => {
+  for (const s of [
+    "We are SOC\n2 certified.",
+    "We are ISO\n27001 certified.",
+    "We were founded\nin 2021.",
+    "We have 150+\nspecialists.",
+    "We are trusted\nby banks.",
+  ])
+    assert.notDeepEqual(claimProblems(s, sheet), [], JSON.stringify(s));
+});
+
+test("an email wrapped at a fixed width is read like the same email in one line", () => {
+  const sentences = [
+    "Thank you for the message. For the platform work that you describe, we would bring in forty engineers who know it.",
+    "I hope that this answers your question about papers, because our people and offices went through HIPAA audits in spring.",
+    "The team that would work with you is small. As for the money, the engineers that you asked about are 40 per hour.",
+  ];
+  for (const sentence of sentences) {
+    const wanted = lintEmail(draft({ body: sentence, step: null }), sheet).blocks;
+    assert.equal(wanted.length, 1, sentence);
+    for (const width of [40, 48, 60, 72]) {
+      const wrapped = sentence.replace(new RegExp(`(.{1,${width}})(?: |$)`, "g"), "$1\n");
+      assert.deepEqual(lintEmail(draft({ body: wrapped, step: null }), sheet).blocks, wanted);
+    }
+  }
+  // Lines that are pieces of their own stay so.
+  for (const lines of [
+    "This is what our clients ask us most often:\nTwo engineers or three?",
+    "- what we do in the first week with you\n- two engineers read the code",
+    "What we do\nTwo engineers read the code",
+  ])
+    assert.equal(blocks({ body: body(lines), step: null }), "", lines);
+  // A certificate of theirs is named once, in the whole sentence.
+  const { blocks: none, warnings } = lintEmail(
+    draft({
+      body: "I read that you are SOC 2 certified and that\nyou hire in spring.",
+      step: null,
+      context: "They are SOC 2 certified.",
+    }),
+    sheet,
+  );
+  assert.deepEqual(none, []);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /^"I read that you are SOC 2 certified and that you hire in spring\."/);
 });
 
 test("ranges are read as before", () => {

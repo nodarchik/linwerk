@@ -1,7 +1,8 @@
 /**
  * Text as it is compared with a word, a claim or a phrase. Models and word processors write a "risk-free" with a
- * hyphen that does not break, put invisible characters into words and curl the apostrophes: none of that changes what a
- * sentence says. Rules about the characters themselves (lengths, links, the name in the greeting) read the original.
+ * hyphen that does not break, put invisible characters into words and curl the apostrophes; people type two spaces:
+ * none of that changes what a sentence says. Rules about the characters themselves (lengths, links, the name in the
+ * greeting) read the original.
  *
  * Letters of another alphabet that look the same, and digits for letters, are not brought together: nobody writes them
  * by accident.
@@ -41,6 +42,8 @@ const DASHES = new RegExp(
   `(?<=\\p{L})${DASH}(?=[\\p{L}\\p{N}])|(?<=\\p{N})${DASH}(?=\\p{L})`,
   "gu",
 );
+/** Anything but one plain space or one bare line break between two words. */
+const RUNS = /\s{2,}|[^\S \n]/g;
 /** Whether a piece of the original has such a dash in it. */
 export const hasDash = (s: string) => new RegExp(DASH).test(s);
 
@@ -83,15 +86,18 @@ const reading = (original: string, { text, from, to }: Marked): Reading => ({
   written: (at, length) => (length > 0 ? original.slice(from[at], to[at + length - 1]) : ""),
 });
 
-const PLAIN = /^[\0-\x7f]*$/;
+/** A text that every step below would leave as it is. */
+const isPlain = (s: string) => /^[\0-\x7f]*$/.test(s) && !/[^\S \n]| [ \n]|\n /.test(s);
 
 /**
  * The ways to read a text, the closest first. An invisible gap may stand inside a word or between two, and a short dash
- * may join two words or part them ("our guarantee–always"), so a text with one of these has two. Whatever is looked for
- * is there when one of them has it.
+ * may join two words or part them ("our guarantee–always"), so a text with one of these has two. Whatever is looked for is there when one of them has it.
+ *
+ * A run of spaces and tabs is one space. Line breaks stay, without the spaces around them: whether two lines are one
+ * sentence is for the check to say.
  */
 export function readings(original: string): Reading[] {
-  if (PLAIN.test(original))
+  if (isPlain(original))
     return [
       {
         text: original,
@@ -109,7 +115,8 @@ export function readings(original: string): Reading[] {
     m = rewrite(m, ACCENTED, (s) => s.normalize("NFC"));
     m = rewrite(m, APOSTROPHES, () => "'");
     m = rewrite(m, QUOTATION_MARKS, () => '"');
-    return rewrite(m, HYPHENS, () => "-");
+    m = rewrite(m, HYPHENS, () => "-");
+    return rewrite(m, RUNS, (s) => s.replace(/[^\n]/g, "") || " ");
   };
   const joined = rewrite(forms(""), DASHES, () => "-");
   const parted = forms(" ");

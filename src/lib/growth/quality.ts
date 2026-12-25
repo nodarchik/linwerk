@@ -81,8 +81,9 @@ interface ClaimPattern {
   ours?: boolean;
 }
 
+/** A space in a pattern stands for one line break as well: "founded" at the end of a line, "in 2021" on the next. */
 const claim = (source: string, what: string, o: { ours?: boolean; flags?: string } = {}) => ({
-  re: new RegExp(source, o.flags ?? "gi"),
+  re: new RegExp(source.replaceAll(" ", "\\s"), o.flags ?? "gi"),
   what,
   ours: o.ours,
 });
@@ -910,9 +911,15 @@ function isTheirMoney(sentence: string, at: number, hit: string): boolean {
  * Prices and rates: an amount in a currency, or a number per hour, day or month. A price is a commitment only a
  * person makes, so each one has to stand on the fact sheet in the same words. An amount from the research record (a
  * funding round) is the other party's own and may be quoted back. In a sentence about costs it reads as a price of
- * ours, unless the sentence is plainly about them and their money.
+ * ours, unless the sentence is plainly about them and their money. Each line is read by itself; with `wrapped`, also
+ * the sentences that run on in the next one.
  */
-export function priceProblems(text: string, facts: FactSheet, context = ""): string[] {
+export function priceProblems(
+  text: string,
+  facts: FactSheet,
+  context = "",
+  wrapped = false,
+): string[] {
   const approved = approvedText(facts);
   const known = everyReading(context);
   const record = norm(known);
@@ -932,7 +939,8 @@ export function priceProblems(text: string, facts: FactSheet, context = ""): str
       onRecord && word ? `; it reads as our price because of the word "${word.toLowerCase()}"` : "",
     ]);
   };
-  for (const sentence of text.split(/\n+|(?<=[.!?])\s+/).flatMap(readings)) {
+  const texts = wrapped ? [text, unwrapped(text)] : [text];
+  for (const sentence of texts.flatMap((t) => t.split(/\n+|(?<=[.!?])\s+/)).flatMap(readings)) {
     for (const m of sentence.text.matchAll(PRICE)) {
       const g = m.groups ?? {};
       const figure = g.bare ? null : figureOf(g);
@@ -993,6 +1001,17 @@ function contentClaimProblems(text: string, facts: FactSheet): string[] {
   }
   return [...claimMessages(found), ...new Set(prices), ...forbiddenProblems(text, facts)];
 }
+
+/**
+ * A text with the sentences that a mail program broke into lines in one line again; every character keeps its place.
+ * Not joined: what ends a sentence or announces a list, an item of a list, and a line that starts with a capital behind
+ * a short one, which is more likely a line of its own.
+ */
+const unwrapped = (text: string): string =>
+  text.replace(
+    /(?<=([^\n]*)[^\s.!?:;][^\S\n]*)\n(?=[^\S\n]*(?![-*+•‣▪·–—]|\d+[.)]\s)(\S))/gu,
+    (_, line: string, next: string) => (line.length >= 30 || !/\p{Lu}/u.test(next) ? " " : "\n"),
+  );
 
 export interface EmailDraft {
   subject: string;
@@ -1082,6 +1101,7 @@ export function lintEmail(
   if (TRACKING.test(body)) {
     blocks.push("Tracking parameters on a link (the privacy policy promises no tracking)");
   }
+  const running = unwrapped(body);
   if (holds(body, /\b(?:attached|attachment|see the attached)\b/i))
     warnings.push("Mentions an attachment; none is sent");
 
@@ -1097,7 +1117,7 @@ export function lintEmail(
   }
 
   // Somebody who has written to us may have been spoken to as well, so an answer is left alone.
-  if (!reply && holds(body, EARLIER_MEETING))
+  if (!reply && holds(running, EARLIER_MEETING))
     warnings.push("Speaks of an earlier meeting or talk; make sure that it took place");
 
   // "Hi Anna" or "Hi, Anna," but not "Hi, saw you are hiring".
@@ -1124,9 +1144,9 @@ export function lintEmail(
   if (d.senderName && norm(tail).includes(norm(d.senderName))) {
     warnings.push("The body ends with the sender's name; the signature is added automatically");
   }
-  if (holds(body, /unsubscribe|opt[- ]out/i))
+  if (holds(running, /unsubscribe|opt[- ]out/i))
     warnings.push("Mentions unsubscribing; the footer already carries the opt-out");
-  if (holds(body, CLICHES)) warnings.push("Contains a stock phrase that reads as a template");
+  if (holds(running, CLICHES)) warnings.push("Contains a stock phrase that reads as a template");
   if ((body.match(/\?/g) ?? []).length > 2)
     warnings.push("More than two questions; ask for one thing");
 
@@ -1138,15 +1158,21 @@ export function lintEmail(
   const all = apart(subject, claimed);
   const theirs = new Set<string>();
   const found = findClaims(all, facts, d.context, d.companyName, theirs);
+  // Text pasted from a mail program has its sentences broken into lines. Whatever either way of reading finds counts.
+  for (const [hit, c] of findClaims(unwrapped(all), facts, d.context, d.companyName, theirs))
+    if (!found.has(hit)) found.set(hit, c);
   blocks.push(
     ...claimMessages(found),
     ...forbiddenProblems(all, facts, d.companyName),
-    ...priceProblems(all, facts, d.context),
+    ...priceProblems(all, facts, d.context, true),
   );
-  for (const sentence of theirs)
+  for (const sentence of theirs) {
+    // The first line of a sentence says nothing that the whole of it does not.
+    if ([...theirs].some((s) => s !== sentence && s.includes(sentence))) continue;
     warnings.push(
       `"${sentence}": their record mentions it, and Linwerk may not claim it; check there that they hold it, and make sure it says this of them and not of us`,
     );
+  }
   return { blocks, warnings, ...(theirs.size ? { needsReview: true } : {}) };
 }
 
@@ -1187,15 +1213,15 @@ export function connectionNoteProblems(
     out.push(`${text.length} characters; LinkedIn cuts a note at ${CONNECTION_NOTE_LIMIT}`);
   if (ANY_LINK.test(text)) out.push("A link or an address; a connection request carries none");
   // An approved price is still a price, so the fact sheet's approvals do not count here.
-  if (priceProblems(text, { ...facts, approvedClaims: [], offers: [] }, context).length)
+  if (priceProblems(text, { ...facts, approvedClaims: [], offers: [] }, context, true).length)
     out.push("An amount of money or a rate; a connection request states no price");
   const isName = nameOf(recipient);
-  const read = readings(text);
+  const read = readings(unwrapped(text));
   const pitch = PITCHES.flatMap((re) => {
     const hit = matchesIn(read, new RegExp(re.source, "gi")).find(
       ({ m, text: t }) => !isName(t, m.index, m[0]),
     );
-    return hit ? [hit.written(hit.m.index, hit.m[0].length)] : [];
+    return hit ? [hit.written(hit.m.index, hit.m[0].length).replace(/[\r\n]+/g, "")] : [];
   });
   if (pitch.length) {
     out.push(

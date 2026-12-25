@@ -41,6 +41,7 @@ import {
   type Feedback,
 } from "../store/metrics";
 import { listRuns, logEvent } from "../store/runs";
+import { isKilled } from "../store/settings";
 import {
   CLOSING,
   enabledSegments,
@@ -48,6 +49,7 @@ import {
   json,
   learnedBlock,
   segmentBlock,
+  STOPPED_MEANWHILE,
   today,
   UNTRUSTED,
   type RunPlan,
@@ -237,8 +239,9 @@ const retireLesson = defineTool({
     if (!lesson) throw new ToolError(`There is no lesson with id ${id}.`);
     if (lesson.status === "retired") throw new ToolError(`Lesson ${id} is already retired.`);
     if (!reason.trim()) throw new ToolError("Give the reason, so a person can judge it.");
+    const auto = isAuto(ctx) && !(await isKilled());
     // A lesson that waits is the coach's own proposal: nobody works by it yet, so taking it back needs no approval.
-    if (lesson.status === "active" && !isAuto(ctx)) {
+    if (lesson.status === "active" && !auto) {
       if (lesson.retire_proposed) {
         throw new ToolError(
           `Retiring lesson ${id} has been proposed already and waits for a person.`,
@@ -337,6 +340,7 @@ const startExperiment = defineTool({
       [input.hypothesis, input.variable, ...input.variants.map((v) => v.description)].join("\n"),
       ctx.settings,
     );
+    doubt.push(...(await stoppedMeanwhile(ctx)));
 
     const experiment = await addExperiment({
       name: input.name,
@@ -380,7 +384,8 @@ const concludeTool = defineTool({
     const experiment = (await listExperiments("running")).find((e) => e.id === id);
     if (!experiment) throw new ToolError(`There is no running experiment with id ${id}.`);
     if (!result.trim()) throw new ToolError("Say what the experiment showed.");
-    if (experiment.proposed_result && !isAuto(ctx)) {
+    const auto = isAuto(ctx) && !(await isKilled());
+    if (experiment.proposed_result && !auto) {
       throw new ToolError(`A conclusion for experiment ${id} is waiting for a person already.`);
     }
     const counts = await variantCounts(experiment, new Date());
@@ -389,7 +394,7 @@ const concludeTool = defineTool({
         (v) => `${v.key}: ${v.contacted} contacted, ${v.replied} replied, ${v.positive} positive`,
       )
       .join("; ");
-    if (!isAuto(ctx)) {
+    if (!auto) {
       const text = `${result.trim()}\n\nCounts when this was proposed, on ${dateOf(new Date())}: ${tally}.`;
       if (!(await proposeConclusion(id, text)))
         throw new ToolError(`Experiment ${id} is not running any more.`);
@@ -459,6 +464,7 @@ function teachingTools(): ToolDef[] {
         throw new ToolError("confidence must be between 0 and 1.");
       }
       const doubt = checkTeaching(text, ctx.settings);
+      doubt.push(...(await stoppedMeanwhile(ctx)));
 
       const { agent } = input;
       const reaches =
@@ -544,6 +550,7 @@ function teachingTools(): ToolDef[] {
         );
       }
       const doubt = checkTeaching(text, ctx.settings);
+      doubt.push(...(await stoppedMeanwhile(ctx)));
       const held = isAuto(ctx) && doubt.length > 0;
 
       const playbook = await addPlaybook({
@@ -573,6 +580,10 @@ function teachingTools(): ToolDef[] {
 }
 
 const isAuto = (ctx: RunCtx) => ctx.settings.agents.coach.autonomy === "auto";
+
+/** Why a person looks first at what the last answer of a run brings after everything was stopped. */
+const stoppedMeanwhile = async (ctx: RunCtx) =>
+  isAuto(ctx) && (await isKilled()) ? [STOPPED_MEANWHILE] : [];
 
 /** Results of an experiment since it began, with a zero for a variant nobody has been sent yet. */
 async function variantCounts(e: Experiment, now: Date): Promise<Breakdown[]> {

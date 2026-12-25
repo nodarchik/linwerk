@@ -525,6 +525,79 @@ test("on auto an experiment has a stopping point, runs alone, and is concluded w
   );
 });
 
+test("on auto, what the coach decides while everything is being stopped waits for a person", async () => {
+  const { coachRun, runLoop, settings, learning } = await modules();
+  const { saveSettings } = await import("@/lib/server/growth/store/settings");
+  await corrections();
+  await learning.addPlaybook({
+    agent: "outreach",
+    body: "- signal-first: open with the signal.\n- offer-first: open with the offer.",
+    change_note: "Seed",
+    created_by: "seed",
+    activate: true,
+  });
+  const old = await inForce("Old rule.");
+  const variants = ["signal-first", "offer-first"].map((key) => ({ key, description: "One way" }));
+  const comparison = {
+    name: "Opening line",
+    hypothesis: "A signal first gets more replies.",
+    metric: "reply_rate" as const,
+    variants,
+  };
+  const stopDuring = async (calls: Block[]) => {
+    await saveSettings({ killSwitch: false });
+    const plan = (await coachRun(await settings("auto"), soon()))!;
+    const result = await runLoop({
+      ...plan,
+      trigger: "test",
+      deadline: Date.now() + 60_000,
+      client: {
+        async send() {
+          await saveSettings({ killSwitch: true });
+          return reply(calls);
+        },
+      },
+    });
+    assert.equal(result.status, "stopped");
+  };
+  try {
+    await stopDuring([
+      lesson(RULE),
+      call("propose_playbook", { agent: "inbox", body: "Answer briefly.", change_note: "Shorter" }),
+      call("retire_lesson", { id: old.id, reason: "Drafts 1 and 2 say otherwise" }),
+      call("start_experiment", {
+        ...comparison,
+        variable: "The first sentence",
+        people_per_variant: 100,
+      }),
+    ]);
+    const lessons = await learning.listLessons();
+    const added = lessons.find((l) => l.lesson === RULE)!;
+    assert.equal(added.status, "proposed");
+    assert.match(added.evidence, /Everything was stopped while this was written/);
+    const kept = lessons.find((l) => l.id === old.id)!;
+    assert.equal(kept.status, "active");
+    assert.ok(kept.retire_proposed);
+    const [playbook] = await learning.listPlaybooks("inbox");
+    assert.equal(playbook.status, "proposed");
+    assert.match(playbook.change_note, /Everything was stopped while this was written/);
+    const [experiment] = await learning.listExperiments();
+    assert.equal(experiment.status, "proposed");
+
+    // One that runs is not ended either.
+    const { q } = await modules();
+    await q("truncate growth.runs, growth.experiments restart identity cascade");
+    await corrections();
+    const running = await learning.addExperiment({ ...comparison, status: "running" });
+    await stopDuring([call("conclude_experiment", { id: running.id, result: "No difference." })]);
+    const [now] = await learning.listExperiments();
+    assert.equal(now.status, "running");
+    assert.match(now.proposed_result ?? "", /^No difference/);
+  } finally {
+    await saveSettings({ killSwitch: false });
+  }
+});
+
 test("the coach's own playbook is short and would pass its own checks", async () => {
   const { seedPlaybook, settings } = await modules();
   const { claimProblems, wordCount } = await import("@/lib/growth/quality");

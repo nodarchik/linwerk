@@ -427,7 +427,7 @@ Then: Settings, "Targeting", "Contacting named people", "Switch on", type "a law
 
 ### Stopping everything
 
-Settings, "Operations", "Stop everything", and confirm. No agent runs, and nothing is sent or published. What is under way ends first: an answer a model is already writing, whose work is kept, the one email or post being handed over, and one round of reading mail. Work that an agent on "Auto" finishes in that moment waits for a person instead of going out. No morning report or alert is emailed, and the daily clean-up of old details waits. Drafts and data stay. Check that the label at the top right says "All stopped".
+Settings, "Operations", "Stop everything", and confirm. No agent runs, and nothing is sent or published. What is under way ends first: an answer a model is already writing, whose work is kept, the one email or post being handed over, and one round of reading mail. An email, answer, article, lesson, playbook or experiment that an agent on "Auto" finishes in that moment waits for a person. Companies the scout saves in that moment are kept as usual. No morning report or alert is emailed, and the daily clean-up of old details waits. Drafts and data stay. Check that the label at the top right says "All stopped".
 
 Incoming mail is **not read** while everything is stopped, so a "please stop" sent as a reply is not recorded until you press "Start again". The website and the unsubscribe link in our emails keep working.
 

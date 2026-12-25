@@ -566,7 +566,7 @@ insert into growth.settings (key, value) values ('main', '{"killSwitch": true}')
 on conflict (key) do update set value = growth.settings.value || excluded.value, updated_at = now();
 ```
 
-It is on in a new installation, also while nothing has been saved in the settings. The kill switch stops agents at their next step and email before the next message. What is under way ends first: an answer a model is already writing, whose work is kept, the one email or post being handed over, and one round of reading mail. Work that an agent on "Auto" finishes in that moment waits for a person instead of going out. It also stops reading mail and the daily erasure. **Opt-outs sent as a reply are therefore not recorded until it is off again;** the unsubscribe link keeps working. To stop only email, switch sending off in Settings, Operations: replies and opt-outs are still read.
+It is on in a new installation, also while nothing has been saved in the settings. The kill switch stops agents at their next step and email before the next message. What is under way ends first: an answer a model is already writing, whose work is kept, the one email or post being handed over, and one round of reading mail. An email, answer, article, lesson, playbook or experiment that an agent on "Auto" finishes in that moment waits for a person. Companies the scout saves in that moment are kept as usual. It also stops reading mail and the daily erasure. **Opt-outs sent as a reply are therefore not recorded until it is off again;** the unsubscribe link keeps working. To stop only email, switch sending off in Settings, Operations: replies and opt-outs are still read.
 
 ### Symptoms
 

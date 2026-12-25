@@ -4,7 +4,7 @@ For the people who run the company. It names screens, buttons and columns as the
 
 Read these five points first:
 
-- Sending is **off** when the system is new. Nothing reaches a prospect until a person turns it on.
+- A new system is **stopped**: the kill switch is on until somebody presses "Start again" in Settings. Sending is **off** as well. Nothing reaches a prospect until a person turns it on.
 - An email you approve while sending is off **waits, and leaves when sending goes live**. Do not approve practice drafts you would not send.
 - "Auto" on an agent means that something goes out, or takes effect, without a person reading it. The agents that send, publish or teach start on "Review". The scout starts on "Auto"; it sends nothing.
 - "Stop everything" also stops the reading of incoming mail. To stop only the emails, set sending to "Off".
@@ -14,13 +14,15 @@ Read these five points first:
 
 ### Signing in
 
-Open `/admin` on the website. Enter the password in "Password" and press "Sign in". There is one password for everyone.
+Open `/admin` on the website. Enter the password and, if asked, the six-digit code from your authenticator app; a code works once. Then press "Sign in". There is one password for everyone.
 
-- You stay signed in for seven days. "Sign out", at the bottom of the left menu, signs out only the browser you are using.
-- "Wrong password" means what it says. After five attempts from one place the next one has to wait: "Too many attempts. Wait ..., then try again". The wait grows from seconds to at most five minutes.
-- "The panel is closed" means that no password has been set, or one shorter than 10 characters. A developer has to set it.
+- You stay signed in for 12 hours. "Sign out", at the bottom of the left menu, ends that sign-in for good. Other browsers stay signed in.
+- After five tries from one place within 15 minutes the panel says "Too many tries. Wait 15 minutes."
+- "The panel is off" means that no password has been set. A developer has to set it.
+- "The database cannot be reached" means that nobody can sign in until it is back. Tell the developer if it lasts.
 - Changing the password signs everyone out.
-- The panel records whether a person or the system approved something, not which person.
+- The [Activity log](#activity-log) shows what was done in which sign-in, not by which person.
+- The panel needs JavaScript. Only the sign-in works without it.
 
 ### The menu
 
@@ -35,6 +37,7 @@ Open `/admin` on the website. Enter the password in "Password" and press "Sign i
 | Reports          | Morning reports, and your questions                          | -                                                            |
 | Learning         | How the agents change over time                              | Lessons, playbooks and experiments that wait for your answer |
 | Website messages | What visitors sent through the website's forms               | Unread messages                                              |
+| Activity log     | What was done in the panel, and in which sign-in             | -                                                            |
 | Settings         | Stop, sending, agents, sender, targets, facts, health checks | -                                                            |
 | Guide            | This text                                                    | -                                                            |
 
@@ -47,7 +50,7 @@ Labels at the top right open Settings when pressed:
 - "Demo data" ("Demo" on a phone) is shown while the fictional data is loaded.
 - The other label is the sending state: "Sending off", "Dry run", "Sending live", or "All stopped" when the kill switch is on.
 
-A coloured banner under it tells you when the kill switch is on, when demo data is loaded, or when the database has a problem.
+A coloured banner under it tells you when the kill switch is on, when demo data is loaded, or when the database has a problem. "The growth system's data cannot be read" means that only that part is in trouble: Website messages and the Activity log still work, the other pages may fail. Tell the developer.
 
 ### Things that work the same everywhere
 
@@ -67,10 +70,11 @@ Do these in this order.
 2. **Settings, "Sender".** Name, title, postal address. A dry run and live sending are refused without the name and the postal address.
 3. **Settings, "Facts".** Read the approved claims and the offers. Confirm only claims you can prove.
 4. **Settings, "Targeting".** The panel comes with four regions and all five segments on. Under the plan only the United States and the first two segments, "Funded scale-ups hiring engineers" and "Agencies and consultancies short of capacity", are on until 1 March 2027. Check that the others are off, and switch off what is not. Leave "Contacting named people" off.
-5. **Pipeline.** If demo data is loaded, press "Clear demo data". Press "Import starter list". With the settings of step 4 the box offers 11 of the 66 companies. The others are left out because nobody in their country may be emailed under the present settings, or because their segment is switched off; the box names both. That is intended: press the button again each time a region or a segment is switched on. Then add the domains of clients, past clients, partners, competitors and anyone else who must not get a sales email under "Do not contact".
-6. **Settings, "Operations", "Start a dry run".** Only with a test company of your own. See [starting to send](#starting-to-send).
-7. **Have the mailboxes set up** by the developer, each for sending and for reading.
-8. **Go live**, when the lawyer has answered in writing and the checklist in [compliance.md](compliance.md#10-before-sending-is-switched-on) is done.
+5. **Settings, "Agents" and "Operations".** Switch the scout off until the starter list is in. Then press "Start again" beside "Kill switch". From then on the agents start by themselves at their set times and spend model budget. Sending stays off.
+6. **Pipeline.** If demo data is loaded, press "Clear demo data". Press "Import starter list". With the settings of step 4 the box offers 11 of the 66 companies. The others are left out because nobody in their country may be emailed under the present settings, or because their segment is switched off; the box names both. That is intended: press the button again each time a region or a segment is switched on. Then add the domains of clients, past clients, partners, competitors and anyone else who must not get a sales email under "Do not contact".
+7. **Settings, "Operations", "Start a dry run".** Only with a test company of your own. See [starting to send](#starting-to-send).
+8. **Have the mailboxes set up** by the developer, each for sending and for reading.
+9. **Go live**, when the lawyer has answered in writing and the checklist in [compliance.md](compliance.md#10-before-sending-is-switched-on) is done.
 
 The buttons for a dry run and for going live stay greyed out while something is missing, and the list of what is missing stands beside them, with links to "Sender" and "Health".
 
@@ -326,9 +330,23 @@ Three tabs. This is how the agents improve. With the coach on "Review", as it st
 
 ### Website messages
 
-What visitors sent through the forms on the website. Tabs "All" and "Unread", a search box and a "Topic" filter. Each message has its topic, the sender's email link, the text and any "CV:" file to download. "Mark read" and "Mark unread" do what they say. "Delete" removes the message and its CV for good.
+What visitors sent through the contact, request and job application forms on the website. Tabs "All" and "Unread", a "Topic" filter and a search.
 
-Answer from your own mail program; the panel does not record the answer. "The notification email for this message was not sent" means you may be seeing it here for the first time.
+Each message has its topic, the sender's email link, the answers they gave in the form, the text and any "CV:" file to download. "Kept until" names the day after which it is due to be deleted; where there is no such day, delete it by hand when it is no longer needed. "Mark read" and "Mark unread" do what they say. "Delete" asks first, and then removes the message and its CV for good.
+
+Answer from your own mail program; the panel does not record the answer. "The notification email was not sent" means you may be seeing the message here for the first time; the line also says if it will be tried again.
+
+**Searching.** Enter a name, an email address or a part of one under "Name or email" and press "Search". The text of the messages is not searched. "Show all" ends the search. The search never appears in the address of the page, so nobody finds an email address in the browser's history.
+
+**When a person asks for their data.** Search their whole email address. Two buttons appear: "Export everything from this address" and "Erase everything from this address". Both cover the messages from the website and nothing else; CVs are downloaded one by one. See [the answer below](#someone-asks-us-to-delete-their-data-what-do-we-do).
+
+### Activity log
+
+What was done in the panel: every sign-in, refused ones too, and every action on a button. The tab "All" shows everything, "Sign-ins and personal data" only who came in and whose data was searched for, opened, exported, marked or erased. A page has 100 entries, newest first. Entries are kept for one year.
+
+- "Session" stands for one sign-in. Entries with the same session were made in the same sign-in. The log does not know which person that was.
+- An entry is written before the action is done. So it says what was asked for, not that it worked: starting an agent while everything is stopped leaves an entry too, and no agent runs.
+- No name and no email address stands in the log. "No." leads to the website message, if it is still there.
 
 ### Settings
 
@@ -336,7 +354,7 @@ Seven tabs. Each part has its own save button. If the same part was changed mean
 
 **Operations**
 
-- "Kill switch": "Stop everything" and "Start again". See [section 4](#stopping-everything).
+- "Kill switch": "Stop everything" and "Start again". It is on in a new installation. See [section 4](#stopping-everything).
 - "Sending": "Off", "Dry run" or "Live". See [section 4](#starting-to-send).
 - "Model budget and time zone": the most the agents may spend on the model in a day (25 US dollars unless changed), and the time zone.
 - "Mailboxes": how many emails each mailbox may send a day at present, and when its warm-up began.
@@ -360,7 +378,7 @@ With the scout on "Review", every company it finds waits in Pipeline until a per
 
 **Facts.** What the agents may say about the company.
 
-- "Approved claims": add, edit or remove. "Unconfirmed claims" are statements on the website that the agents must not repeat until a person presses "Confirm" and answers "Yes, approve it". Confirm only what you can prove to a client who asks.
+- "Approved claims": add, edit or remove. "Unconfirmed claims" are statements that were taken off the website, or that nobody has confirmed. The agents must not make them until a person presses "Confirm" and answers "Yes, approve it". Confirm only what you can prove to a client who asks.
 - Also: "The company in short", "Words and stack" (including words the agents never use), "Booking link" and "Offers". The agents state the offers as fact, as they do the claims. They are told to offer the booking link when they answer someone who showed interest, not in a first email or a follow-up.
 - After a change, emails that wait or are approved are checked again, and those that no longer pass are blocked. An approved email that no person read returns to "Needs approval" when its turn to leave comes, if only the recipient's own record now speaks for a certificate, a partnership or an award in it. The checks recognise figures about the company, prices, client names, certificates and awards, not every promise: read what waits.
 - "Published, but not carried by the fact sheet" and "Removed, but still said elsewhere" appear when there is something to clean up. See [the answer below](#a-published-article-states-something-we-no-longer-claim-what-now).
@@ -543,9 +561,14 @@ These figures are the model's cost as the system calculates it from its price li
 
 ### Someone asks us to delete their data. What do we do?
 
-Pipeline, open the company, and press "Erase details" beside the person or mailbox (the same button is on a task about their data). Type "erase" and press "Erase for good". Leave "Never write to them again" on: it keeps the address on the do-not-contact list and nothing else, and stops writing to their company until a person lifts that stop. Switch it off only when they want none of this.
+Look in two places. The erasure in one leaves the other's records alone, so do both:
 
-Erasing removes their name, address, profile and messages from the system, also from the agents' notes. It does not reach your mail accounts or database backups: delete their mail yourself and tell the developer. The founder decides and answers, within the date on the task; the website promises an answer within 30 days.
+1. **Pipeline,** if we may have written to them. The steps are below.
+2. **Website messages,** if they may have used a form on the website. Search their whole email address and press "Erase everything from this address". If they asked for a copy too, export it first.
+
+In Pipeline, open the company, and press "Erase details" beside the person or mailbox (the same button is on a task about their data). Type "erase" and press "Erase for good". Leave "Never write to them again" on: it keeps the address on the do-not-contact list and nothing else, and stops writing to their company until a person lifts that stop. Switch it off only when they want none of this.
+
+This removes their name, address, profile and messages from the growth system, also from the agents' notes. Neither erasure reaches your mail accounts or database backups: delete their mail yourself and tell the developer. The founder decides and answers, within the date on the task; the website promises an answer within 30 days.
 
 ### The panel names something like CRON_SECRET. Who does that?
 

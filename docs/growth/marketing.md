@@ -5,7 +5,7 @@ Written 23 December 2026 for the owners of Linwerk. It covers the twelve weeks f
 ## Summary
 
 1. **Content is here to earn trust, not traffic.** Someone gets a cold email or a referral and looks the company up. What they find decides whether they answer. Judge every piece by whether it would help that person.
-2. **Fix the website before publishing more.** The site states a headcount, client names, certifications, partnerships and awards that nobody has confirmed. A buyer who checks one and finds it wrong will not believe the articles. Confirm each one with a document or take it down. This is the first job, and only people can do it.
+2. **Keep the website free of claims that nobody can prove.** The headcount, client names, certifications, partnerships and awards that nobody had confirmed were taken off in December 2026. A buyer who checks one and finds it wrong will not believe the articles. Do not bring one back, on a page or in an article, without a document behind it. Only people can find that proof.
 3. **Publish one article and three LinkedIn posts a week.** The marketing agent drafts them and people approve them. Keep the agent in "review" mode for the full twelve weeks.
 4. **Founders post from their own profiles as well.** The evidence favours people over company pages for engagement, and less firmly for reach. Nobody has shown that either brings clients to a firm like this one.
 5. **Publish LinkedIn posts by hand for now.** LinkedIn's terms on automated posting are unclear, and the system's API route sends text only, which is the weakest format on a company page.
@@ -14,16 +14,16 @@ Written 23 December 2026 for the owners of Linwerk. It covers the twelve weeks f
 
 ### What to do first
 
-| Order | Action                                                                                                                                   | Who                                                                           | By                                                    |
-| ----- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------- |
-| 1     | Decide on every unconfirmed claim on the site ([list](#what-cannot-be-claimed-until-confirmed)): confirm it with a document or remove it | Founder decides, developer changes the site                                   | Decisions by 8 January, website changed by 15 January |
-| 2     | Name one technical reviewer and one final approver for content                                                                           | Founder                                                                       | 8 January                                             |
-| 3     | Complete the founders' LinkedIn profiles and the company page, with real photographs                                                     | Founder                                                                       | 8 January                                             |
-| 4     | Fix the article page and links ([list](#site-fixes-before-11-january))                                                                   | Developer                                                                     | 8 January                                             |
-| 5     | Ask two past clients whether a prospect may call them                                                                                    | Founder                                                                       | Ask by 15 January, agreed by 29 January               |
-| 6     | Ask past clients for an honest review on Clutch                                                                                          | Sales lead                                                                    | Requests sent by 22 January                           |
-| 7     | Set up the growth system, so that the marketing agent writes and the Content screen works ([runbook](runbook.md))                        | Developer                                                                     | 8 January                                             |
-| 8     | Publish the first article and posts                                                                                                      | Marketing agent drafts, people approve; the founder posts to LinkedIn by hand | Week of 11 January                                    |
+| Order | Action                                                                                                                                                             | Who                                                                           | By                                      |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- | --------------------------------------- |
+| 1     | Done in December 2026: the unconfirmed claims ([list](#what-cannot-be-claimed-until-confirmed)) are off the site. Decide whether any can be proved with a document | Founder                                                                       | 8 January                               |
+| 2     | Name one technical reviewer and one final approver for content                                                                                                     | Founder                                                                       | 8 January                               |
+| 3     | Complete the founders' LinkedIn profiles and the company page, with real photographs                                                                               | Founder                                                                       | 8 January                               |
+| 4     | Fix the article page and links ([list](#site-fixes-before-11-january))                                                                                             | Developer                                                                     | 8 January                               |
+| 5     | Ask two past clients whether a prospect may call them                                                                                                              | Founder                                                                       | Ask by 15 January, agreed by 29 January |
+| 6     | Ask past clients for an honest review on Clutch                                                                                                                    | Sales lead                                                                    | Requests sent by 22 January             |
+| 7     | Set up the growth system, so that the marketing agent writes and the Content screen works ([runbook](runbook.md))                                                  | Developer                                                                     | 8 January                               |
+| 8     | Publish the first article and posts                                                                                                                                | Marketing agent drafts, people approve; the founder posts to LinkedIn by hand | Week of 11 January                      |
 
 ### How far to trust the evidence
 
@@ -32,7 +32,7 @@ Written 23 December 2026 for the owners of Linwerk. It covers the twelve weeks f
 - No survey was found on how buyers choose a software outsourcing or staff augmentation provider. This document borrows from surveys of B2B buyers in general.
 - Nothing was found on how Gulf buyers use content. Everything here about the Gulf rests on less evidence than the rest.
 - "Assumption:" marks a statement with no source behind it. Titles, workloads, review steps and targets are recommendations, not findings.
-- What the software does was read in its code on 24 December 2026. Nothing has been run against a real model or LinkedIn, and no article has been published on the real site yet.
+- What the software does was read in its code on 25 December 2026. Nothing has been run against a real model or LinkedIn, and no article has been published on the real site yet.
 
 ## The audience and what it needs to see
 
@@ -77,7 +77,7 @@ This is a proposal for the founders to accept or change. It rests on approved fa
 
 | Theme                             | What may be said today (approved facts)                                                                                                                                      | What would make it stronger                             |
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| **A low-risk start**              | Each engineer starts with a risk-free trial, on the terms set out in the contract. There is no recruitment fee.                                                              | The trial terms on the website, in full                 |
+| **A low-risk start**              | Each engineer starts with a trial period, on the terms set out in the contract. There is no recruitment fee.                                                                 | The trial terms on the website, in full                 |
 | **Stated times**                  | Matched CVs within two business days; engineers working in two weeks; a project quote within two business days; an audit report in two weeks after the repository is shared. | The agency's own record of how often it met these times |
 | **Responsibility after delivery** | Delivered projects carry a 90-day warranty after launch. Projects start with one to two weeks of discovery.                                                                  | One client who will say how the warranty worked         |
 | **Judgement you can read**        | The articles themselves, including the ones that tell a buyer to hire instead                                                                                                | Named engineers behind them                             |
@@ -96,11 +96,11 @@ The fact sheet lists these as unverified, and the agents may not repeat them:
 - awards and rankings
 - client names and logos
 
-The list also names two more awards from the website, Awwwards and The Manifest, and the claim check blocks both names. The website shows one item that the list leaves out: a staff turnover figure. Treat it the same way. The agents cannot state it, because the check refuses any percentage about the agency that is not approved.
+The list also names two more awards, Awwwards and The Manifest, and the claim check blocks both names. It holds a staff turnover figure, a number of experts in one industry, and three wordings that the website once used: "risk-free trial", that code and IP belong to the client "from day one", and "no lock-in". All of these were taken off the website in December 2026. "Risk-free" is also on the list of words the agents never use.
 
-**The launch article contradicts two of these claims.** "We're open: senior engineers, on your terms", dated 3 November 2026, presents the company as newly opened. The same site says that it was founded in 2021 and has delivered 300 projects. A buyer who reads both will doubt both. The founder confirms the founding date by 8 January. Then either the article is rewritten, or the claims come off the site.
+**A founding year may only be published if it fits the launch article.** "We're open: senior engineers, on your terms", dated 3 November 2026, presents the company as newly opened. A buyer who also reads of a much earlier founding year will doubt both.
 
-The site also says that code and IP belong to the client from day one, while its terms say the rights pass once the related fees are paid. The founder agrees one wording with the lawyer by 22 January, then adds it in Settings, Facts (`/admin/settings?section=facts`), with "Add a claim". Buyers ask about ownership, and at present the agents may not answer.
+The site and its terms now agree that the code and the rights pass to the client once the related fees are paid. The agents may not say so yet, because it is not among the approved claims. The founder agrees the wording with the lawyer by 22 January, then adds it in Settings, Facts (`/admin/settings?section=facts`), with "Add a claim". Buyers ask about ownership, and at present the agents may not answer.
 
 **To confirm a claim:** the founder finds the document (certificate, contract, partner listing, signed permission), files it, and then presses Confirm next to the claim in Settings, Facts (`/admin/settings?section=facts`). This moves the sentence to the approved list, and the agents may state it from then on. No document means it comes off the website.
 
@@ -262,7 +262,7 @@ How the system behaves:
 - **A rejected or archived piece is replaced in the same week.** The agent writes a new article at 09:00 on the next working day, or a new post at 10:00, two extra tries a week at most for each. What is rejected on Friday is not replaced by itself. "Write an article" and "Write LinkedIn posts" for Marketing on the Agents screen (`/admin/agents`) do it by hand at any time.
 - **A published article can be withdrawn and corrected.** Unpublish takes it off the website and returns it to Needs approval. Edit it, save it and approve it again; it then carries the new date. A published LinkedIn post can only be changed or removed on LinkedIn.
 - **A person's edits get fewer checks.** Saving and approving run the claim check and the checks of form. They do not ask for a source behind a new figure, do not recognise an invented client story and refuse an article for its length only under 600 words. The list of sources cannot be edited in the panel.
-- **The panel does not record who approved.** Everyone signs in with one shared password. The approver's own list is the only record of who reviewed a piece, and the point about EU rules above depends on it.
+- **The panel does not record who approved.** Everyone signs in with one shared password, plus an authenticator code when that is switched on. The Activity log ties an action to a sign-in, not to a person. The approver's own list is the only record of who reviewed a piece, and the point about EU rules above depends on it.
 - **"Auto" would affect articles only.** An article that passed the checks and a second reading by the model would be scheduled for 10:00 Tbilisi time on the next free weekday, never the same day. **Nobody would compare its figures with the sources,** and a claim in unusual words could pass. Read the [known limits](runbook.md#known-limits) before you switch. To stop an article, reject or archive it in the Approved view before then. LinkedIn posts wait for a person in either mode.
 
 ### Reusing an article
@@ -279,13 +279,13 @@ The last row has some support: pages cited by AI assistants were on average [25.
 
 ### Site fixes before 11 January
 
-Found in the code on 23 December 2026. The developer should check each one, since the site is being changed.
+Found in the code on 23 December 2026, and checked against it again on 25 December.
 
-- The launch article and the claims about 2021 and 300 projects cannot both stay ([why](#what-cannot-be-claimed-until-confirmed)). This one waits for the founder's decision and is done by 15 January.
+- Done: the claims about 2021 and 300 projects, which contradicted the launch article, are off the site ([why it matters](#what-cannot-be-claimed-until-confirmed)).
 - The article page shows no author. The list of sources was added on 23 December. The author should be the named reviewer who takes responsibility, with a link to their profile.
-- Done: the home page now shows the two newest articles and links to `/blog`.
-- The LinkedIn link in the footer goes to linkedin.com, not to the company page.
-- The people cards on the home page carry placeholder roles and skills. Use real people or remove the cards.
+- Done: the home page shows the two newest articles from the article list, newest first, with a link to all articles.
+- The footer has no LinkedIn link. Once the company page is ready, the developer adds a link to it.
+- The people cards on the home page are labelled "Example profiles". Real people would be better proof.
 - Articles written by the agent have no cover picture of their own, and the panel has no field for one. The site shows one of the two pictures of the first two articles, chosen by the article's address. To give an article its own, the developer puts the file in `public/blog` and sets the article's `img` field in the database. Nobody needs to do this before 11 January.
 
 ## LinkedIn
@@ -476,7 +476,7 @@ These sources are already in the research. The agent and the reviewer must still
 
 ### The constraint
 
-The privacy and cookie policies say that the website uses no analytics, advertising or social media trackers and sets no cookies. The code also refuses links with tracking parameters. Keep it that way. It is a promise to visitors, and breaking it would undo what the content is for. We will know less about who reads what, and we will ask people instead.
+The privacy and cookie policies say that the website uses no analytics, advertising or social media trackers and sets no cookies for visitors. The code also refuses links with tracking parameters. Keep it that way. It is a promise to visitors, and breaking it would undo what the content is for. We will know less about who reads what, and we will ask people instead.
 
 ### What to track
 
@@ -549,7 +549,7 @@ The agents cannot do these. Without them, the content has nothing behind it.
 
 | Task                                                                                                                                              | Who                                            | Done when                                                                                                   |
 | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| **Confirm or remove the claims on the site.** One document per claim                                                                              | Founder                                        | Decided by 8 January. Every number, badge and logo on the site has a file behind it by 15 January           |
+| **Keep the site free of unproven claims.** They were taken off in December 2026. One document per claim that returns                              | Founder                                        | Every number, badge and logo that goes on the site has a file behind it                                     |
 | **Case studies.** Choose two projects, get written permission, agree which facts and numbers may be used, and have the client read the final text | Founder, with the engineer who did the work    | First by 5 March, second by 2 April                                                                         |
 | **References.** Ask two past clients whether a prospect may call them                                                                             | Founder                                        | Two names agreed by 29 January                                                                              |
 | **Reviews.** Ask past clients, offer nothing, and suggest no wording                                                                              | Sales lead                                     | Requests sent by 22 January, three live by 12 March                                                         |
@@ -558,7 +558,7 @@ The agents cannot do these. Without them, the content has nothing behind it.
 | **Opinions.** An engineer tells the reviewer, in a few minutes, what they disagree with in the draft                                              | Technical reviewer asks one engineer each week | Every article carries at least one point a person added                                                     |
 | **Conversations.** Comments, connection notes, calls                                                                                              | Founder                                        | As set out above                                                                                            |
 | **The coach's lessons.** Accept or reject the proposed lessons and playbooks in Learning (`/admin/learning`). Until then they change nothing      | Sales lead                                     | Every Friday                                                                                                |
-| **Decisions.** The one-line message, the trial terms, the wording on IP, and which claims are true                                                | Founder                                        | The message and the claims by 8 January; the trial terms and the IP wording, with the lawyer, by 22 January |
+| **Decisions.** The one-line message, the trial terms, the wording on IP, and whether any unconfirmed claim can be proved                          | Founder                                        | The message and the claims by 8 January; the trial terms and the IP wording, with the lawyer, by 22 January |
 
 ### Time it takes
 

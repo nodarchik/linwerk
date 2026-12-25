@@ -39,6 +39,7 @@ denial-of-service faults; remove it when `npm audit` is clean without it.
 | `/api/growth/unsubscribe` | POST unsubscribes (one-click and the page's button); GET only shows the page |
 | `/admin`                  | Admin panel, behind a password and an optional code: the overview            |
 | `/admin/messages`         | Messages from all website forms                                              |
+| `/admin/activity`         | Activity log: what was done in the panel, in which sign-in                   |
 | `/admin/pipeline`         | Companies and contacts                                                       |
 | `/admin/outreach`         | Outreach emails and their approval                                           |
 | `/admin/inbox`            | Replies                                                                      |
@@ -67,7 +68,7 @@ A role appears in Google Jobs once it has `posted` in `src/data/jobs.ts` (and `c
 Six agents find companies, draft outreach emails, sort the replies, write articles and LinkedIn posts, learn from the
 results and send a morning report. A schedule in `vercel.json` calls `/api/growth/tick` every five minutes, and people
 approve the work in `/admin`; with the shipped settings no email is sent and nothing is published without a person. It
-needs at least `DATABASE_URL`, `ANTHROPIC_API_KEY`, `CRON_SECRET`, `GROWTH_SECRET`, `OUTREACH_MAILBOXES` and
+ships stopped: the kill switch is on until somebody releases it in Settings. To work, it needs at least `DATABASE_URL`, `ANTHROPIC_API_KEY`, `CRON_SECRET`, `GROWTH_SECRET`, `OUTREACH_MAILBOXES` and
 `ADMIN_PASSWORD`. The strategy and the rules are in [docs/growth/README.md](docs/growth/README.md); setup, going live
 and faults are in [docs/growth/runbook.md](docs/growth/runbook.md).
 
@@ -155,5 +156,8 @@ What to do when something breaks: `docs/runbook.md`.
 Point `TEST_DATABASE_URL` at an empty database (default `postgres://postgres:postgres@127.0.0.1:5432/linwerk_test`),
 never at a real one. CI does the same for every pull request.
 
-`npm run test:growth` runs the growth system's tests against another database: never the same one, because they delete
-what is in it. Vercel does not wait for CI: require `check` and `test` in the branch settings.
+`npm run test:growth` runs the growth system's tests. They need a database of their own in `TEST_DATABASE_URL`, whose
+name contains `test`, and they empty it completely.
+
+Vercel does not wait for CI: it deploys what is merged into `main` even when a check fails. So require `check` and
+`test` in the branch settings.

@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { cache } from "react";
+import { cache, Suspense } from "react";
 import { ArticleView } from "@/components/blog/ArticleView";
 import { PageFx } from "@/components/fx/PageFx";
+import { NotFoundContent } from "@/components/layout/NotFoundContent";
 import { PageScope } from "@/components/layout/PageScope";
 import { BreadcrumbLd, JsonLd } from "@/components/JsonLd";
 import { ARTICLES, isoDate } from "@/data/articles";
@@ -24,7 +25,7 @@ const load = cache(findPost);
 
 export async function generateMetadata({ params }: PageProps<"/blog/[slug]">): Promise<Metadata> {
   const post = await load((await params).slug);
-  // What the page's notFound() shows. Without it the tab would be called just "Linwerk" once the page has loaded.
+  // The metadata of the page's 404. Without it the tab would be called just "Linwerk".
   if (!post) return { title: "Page not found" };
   const { article, publishedAt } = post;
   const { title, summary: description } = article;
@@ -48,9 +49,27 @@ export async function generateMetadata({ params }: PageProps<"/blog/[slug]">): P
   };
 }
 
+function Missing(): never {
+  notFound();
+}
+
+/**
+ * The 404 of an address without an article. When the page itself throws notFound(), Next sends an empty body and only a
+ * script fills it in. Thrown inside a Suspense boundary, it leaves the fallback in the HTML, so the fallback is the 404
+ * page. The status is still 404, because Next finishes a page that it is going to cache before it sends any of it. A
+ * page rendered for each request would have begun with 200 by then, which is what `next dev` answers here.
+ */
+function NoArticle() {
+  return (
+    <Suspense fallback={<NotFoundContent />}>
+      <Missing />
+    </Suspense>
+  );
+}
+
 export default async function ArticlePage({ params }: PageProps<"/blog/[slug]">) {
   const post = await load((await params).slug);
-  if (!post) notFound();
+  if (!post) return <NoArticle />;
   const { article, sources } = post;
   const all = await articlesInAnyCase();
   const next = all[(all.findIndex(({ slug }) => slug === article.slug) + 1) % all.length];

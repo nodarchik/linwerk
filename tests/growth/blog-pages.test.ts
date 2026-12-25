@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
-import type { ReactElement, ReactNode } from "react";
+import { Suspense, type ReactElement, type ReactNode } from "react";
 import { ARTICLES } from "@/data/articles";
 import { q } from "@/lib/server/growth/db";
 import { createContent, markPublished } from "@/lib/server/growth/store/content";
@@ -111,6 +111,17 @@ async function open(slug: string) {
   return ArticleView(shown.props as unknown as Parameters<typeof ArticleView>[0]);
 }
 
+/** An address without an article: notFound() is thrown inside a boundary whose fallback, the 404 page, stays in the HTML. */
+async function missing(slug: string) {
+  const { NotFoundContent } = await import("@/components/layout/NotFoundContent");
+  const [page404] = elements(await (await page()).default(props(slug)));
+  const boundary = (page404.type as () => Element)();
+  assert.equal(boundary.type, Suspense);
+  assert.equal((boundary.props.fallback as Element).type, NotFoundContent);
+  const [inside] = elements(boundary.props.children);
+  assert.throws(inside.type as () => never, /NOT_FOUND/);
+}
+
 test("the footer, the home page's Blog section and the breadcrumb lead to /blog", async () => {
   const { SiteFooter } = await import("@/components/layout/SiteFooter");
   const { Blog } = await import("@/components/sections/home/Blog");
@@ -173,7 +184,7 @@ test("sources stored in an unexpected shape do not break the article", async () 
 
 test("an article that does not exist is not found, and a failing database is an error instead", async () => {
   await publish("there", []);
-  await assert.rejects(open("not-there"), /NOT_FOUND/);
+  await missing("not-there");
   await q("alter table growth.content rename to content_gone");
   try {
     // A 404 here would be cached over a page that exists.
@@ -254,7 +265,7 @@ test("an address no article can have is not found without a query, and its tab s
   await q("alter table growth.content rename to content_gone");
   try {
     for (const slug of ["x\0y", "\0", "Capital", "a b", "a--b", "-a", "", "a/b", "a".repeat(71)]) {
-      await assert.rejects(open(slug), /NOT_FOUND/, JSON.stringify(slug));
+      await missing(slug);
       assert.deepEqual(await generateMetadata(props(slug)), { title: "Page not found" });
     }
   } finally {

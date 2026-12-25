@@ -33,8 +33,7 @@ const headers = [
 // Cache Components is left off on purpose: with it, an unknown /careers/<slug> is answered from a prerendered shell
 // with status 200 before notFound() runs; without it, `dynamicParams = false` makes that a real 404. /blog/<slug> cannot
 // use that setting, because articles are published from the database without a redeploy: an unknown slug is rendered on
-// request and gets its 404 from notFound(). Next sends that one with an empty body and draws the page in the browser, so
-// without JavaScript it stays blank.
+// request and gets its 404 from notFound(), thrown where the HTML keeps the page (src/app/(site)/blog/[slug]/page.tsx).
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   // The site and the admin panel are two root layouts, so a URL that matches no route has no layout to render a 404

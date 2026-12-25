@@ -353,6 +353,41 @@ test("a question that is closed gives the focus back to its button", async ({ pa
   }
 });
 
+test("only an approval asks to confirm the figures, not a change of the time", async ({ page }) => {
+  await page.setExtraHTTPHeaders(visitor());
+  await page.goto(links.login);
+  await signIn(page);
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  // While everything is stopped the button does not open its question, but the page already carries the text.
+  for (const [status, title, confirms] of [
+    ["pending_approval", "Approve", true],
+    ["approved", "Change when", false],
+  ] as const) {
+    const { rows } = await db.query<{ id: number }>(
+      `insert into growth.content (channel, status, title, slug, summary, body, guard, scheduled_at)
+       values ('blog', $1, 'A trial', $2, 'About trials.', '["It took 12 days."]', $3, now() + interval '9 days')
+       returning id`,
+      [
+        status,
+        address("trial").replace(/\W/g, "-"),
+        {
+          ok: true,
+          blocks: [],
+          warnings: ['Compare "12 days" with https://source.example/a: "It took 12 days."'],
+        },
+      ],
+    );
+    try {
+      const response = await page.goto(links.contentItem(rows[0].id));
+      const html = await response!.text();
+      expect(html).toContain(`${title} \\\\\\"A trial\\\\\\"`);
+      expect(html.includes("By approving you confirm"), status).toBe(confirms);
+    } finally {
+      await db.query("delete from growth.content where id = $1", [rows[0].id]);
+    }
+  }
+});
+
 test("the question of a settings form gives the focus back to its button", async ({ page }) => {
   await page.setExtraHTTPHeaders(visitor());
   await page.goto(links.login);

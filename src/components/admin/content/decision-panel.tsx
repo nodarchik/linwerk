@@ -165,7 +165,7 @@ function Buttons({ detail }: { detail: ContentDetail }) {
                         ? "It is posted to LinkedIn at the next run."
                         : "LinkedIn is not connected: after this you copy the text and post it yourself."}
                   </p>
-                  {compared > 0 && (
+                  {!approved && compared > 0 && (
                     <p className="mt-2 font-medium text-foreground">
                       By approving you confirm that you compared{" "}
                       {compared === 1

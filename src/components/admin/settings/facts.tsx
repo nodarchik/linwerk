@@ -322,7 +322,7 @@ function CompanyTexts({ settings }: { settings: Settings }) {
               label="Words the agents never use, one per line"
               rows={6}
               defaultValue={forbiddenTerms.join("\n")}
-              hint="An email, post or article with one of them is blocked. A word that stands in an approved claim or an offer cannot be on this list."
+              hint="An email, post or article with one of them is blocked. A word that stands in an approved claim, an offer or the description of the company cannot be on this list."
             />
             <TextField
               name="stack"

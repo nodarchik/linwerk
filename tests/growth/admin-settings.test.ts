@@ -450,7 +450,7 @@ test("a segment is edited without touching what the form does not show, or the o
 // ---------------------------------------------------------------------------------------------------------------------
 // Facts
 
-test("no word is on the list of words not to use and in an approved claim or an offer at once", async () => {
+test("no word is on the list of words not to use and in an approved claim, an offer or the description at once", async () => {
   const { forms } = await load();
   const { claimProblems } = await import("@/lib/growth/quality");
   const before = (await settings()).facts;
@@ -470,17 +470,30 @@ test("no word is on the list of words not to use and in an approved claim or an 
     name: offer.name,
     pitch: "The cheapest engineers.",
   });
+  await refused(/“guarantee”/, forms.about, {
+    seen: forms.versionOf("about", await settings()),
+    oneLiner: "We guarantee good software.",
+    location: before.location,
+  });
   const words = (terms: string[]) => ({
     forbiddenTerms: terms.join("\n"),
     stack: before.stack.join("\n"),
   });
   const seen = forms.versionOf("words", await settings());
   await refused(
-    /“recruitment fee” stands in an approved claim or an offer: “.*fee\.” Change/,
+    /“recruitment fee” stands in an approved claim, an offer or the description of the company: “.*fee\.” Change/,
     forms.vocabulary,
     {
       seen,
       ...words([...before.forbiddenTerms, "recruitment fee"]),
+    },
+  );
+  await refused(
+    /“runs the whole product” stands in .*: “A software engineering/,
+    forms.vocabulary,
+    {
+      seen,
+      ...words([...before.forbiddenTerms, "runs the whole product"]),
     },
   );
   const kept = (await settings()).facts;

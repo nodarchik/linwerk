@@ -907,7 +907,7 @@ function mustBeNew(s: Settings, text: string, except?: string) {
     throw new Refusal("This claim is on the unconfirmed list. Confirm it there if it is true.");
 }
 
-/** `next` puts no word onto the list of words not to use and into an approved text at once. */
+/** `next` puts no word onto the list of words not to use and into a text the agents state as fact at once. */
 function mustNotClash(s: Settings, next: Partial<Settings["facts"]>) {
   const before = forbiddenInFacts(s.facts);
   // What clashed already, for example through the shell function, does not stand in the way of another change.
@@ -918,7 +918,7 @@ function mustNotClash(s: Settings, next: Partial<Settings["facts"]>) {
   throw new Refusal(
     s.facts.forbiddenTerms.includes(clash.term)
       ? `“${clash.term}” is on the list of words the agents never use, under Words and stack. Word this differently, or take the word off that list first.`
-      : `“${clash.term}” stands in an approved claim or an offer: “${clash.text}” Change that text first, or leave the word off this list.`,
+      : `“${clash.term}” stands in an approved claim, an offer or the description of the company: “${clash.text}” Change that text first, or leave the word off this list.`,
   );
 }
 
@@ -1190,7 +1190,7 @@ export const about = spec({
   run: async ({ seen, ...next }) => {
     const note = await narrow("The description of the company was changed", (s) => {
       mustMatch(seen, versionOf("about", s));
-      return { facts: next };
+      return mustNotClash(s, next);
     });
     return withNote("Description saved", note);
   },

@@ -752,11 +752,12 @@ function forbiddenProblems(text: string, facts: FactSheet): string[] {
 }
 
 /**
- * Words not to use that stand in an approved claim or an offer. Such a word would be allowed in every text, whatever
- * it says there, while the agents are told both to use it and not to.
+ * Words not to use that stand in an approved claim, an offer or the description of the company. The agents are told
+ * both to use such a word and not to. In a claim or an offer it would also be allowed in every text, whatever it says
+ * there; from the description it would block every text that repeats it.
  */
 export const forbiddenInFacts = (facts: FactSheet): { term: string; text: string }[] =>
-  [...facts.approvedClaims, ...facts.offers.map((o) => o.pitch)].flatMap((text) =>
+  [...facts.approvedClaims, ...facts.offers.map((o) => o.pitch), facts.oneLiner].flatMap((text) =>
     facts.forbiddenTerms.filter((term) => usesTerm(text, term)).map((term) => ({ term, text })),
   );
 

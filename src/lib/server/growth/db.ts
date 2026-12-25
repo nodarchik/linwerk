@@ -25,6 +25,7 @@ const migrate = async () => {
       create table if not exists growth.migrations
         (id integer primary key, applied_at timestamptz not null default now())`,
     steps: MIGRATIONS,
+    timeoutMs: LONG_TIMEOUT_MS,
   });
 };
 

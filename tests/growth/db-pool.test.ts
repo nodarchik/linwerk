@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { after, before, test } from "node:test";
-import { getPool } from "@/lib/server/db";
+import { Client } from "pg";
+import { db, getPool } from "@/lib/server/db";
 import { TEST_DB } from "./helpers";
 
 /* The app's one pool against a real Postgres, reached through a relay that can stop answering or drop its
@@ -97,6 +98,46 @@ test("a dropped idle connection is logged without the password, and the pool car
   assert.ok(!password || !logged.includes(`:${password}@`));
   assert.ok(log.mock.calls.every((call) => call.arguments.every((a) => typeof a === "string")));
   assert.equal((await getPool().query("select 2 as n")).rows[0].n, 2);
+});
+
+/* The next two come before anything that brings the schema up to date: db() remembers a success. A visitor's request
+   waits for that first run, and the platform ends it after 60 seconds. */
+
+/** Holds the lock of the website's migrations, as another instance would, while `fn` runs. */
+async function withMigrationsLocked(fn: () => Promise<void>) {
+  const other = new Client({ connectionString: TEST_DB });
+  await other.connect();
+  try {
+    await other.query("select pg_advisory_lock(7204118)");
+    await fn();
+  } finally {
+    await other.end();
+  }
+}
+
+test("the website does not wait long for another instance's migrations, and tries again", async () => {
+  await withMigrationsLocked(async () => {
+    const started = Date.now();
+    await assert.rejects(db(), /statement timeout/);
+    const waited = Date.now() - started;
+    assert.ok(waited >= 14_000 && waited < 20_000, `waited ${waited} ms`);
+  });
+});
+
+test("a database that stalls during the website's migrations fails the call in time", async (t) => {
+  t.mock.method(console, "error", () => {});
+  await withMigrationsLocked(async () => {
+    const started = Date.now();
+    const call = assert.rejects(db(), /Query read timeout/);
+    await new Promise((done) => setTimeout(done, 1000));
+    freeze();
+    await call;
+    const waited = Date.now() - started;
+    assert.ok(waited < 30_000, `waited ${waited} ms`);
+  });
+  dropAll();
+  const { rows } = await (await db()).query("select count(*)::int as n from schema_migrations");
+  assert.ok(rows[0].n > 0, "the next call brought the schema up to date");
 });
 
 /** Transactions through growth/db.ts, on a pool that holds no connection from before. */

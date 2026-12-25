@@ -17,7 +17,7 @@ const QUERY_TIMEOUT_MS = 15_000;
 
 /** How long the server may work on one statement of a transaction, unless the caller asks for more. */
 export const STATEMENT_TIMEOUT_MS = 30_000;
-/** For work that may take minutes: a migration that waits for another one, or a clean-up of many rows. */
+/** For work that may take minutes: a growth migration that waits for another one, or a clean-up of many rows. */
 export const LONG_TIMEOUT_MS = 300_000;
 /** Added on the client's side, so that the server's own limit, which leaves the connection usable, comes first. */
 export const CLIENT_GRACE_MS = 5000;
@@ -114,10 +114,12 @@ export interface MigrationList {
   /** Run before the ledger is made, such as the making of its schema. */
   prepare?: string;
   steps: { id: number; sql: string }[];
+  /** How long one statement may take, the wait for the lock included. */
+  timeoutMs: number;
 }
 
 /** Runs the steps of one list that have not run yet, all in one transaction, one instance at a time. */
-export async function runMigrations({ ledger, lock, prepare, steps }: MigrationList) {
+export async function runMigrations({ ledger, lock, prepare, steps, timeoutMs }: MigrationList) {
   // A build is not a release: it must not change a database that the running site uses.
   if (process.env.NEXT_PHASE === PHASE_PRODUCTION_BUILD) return;
   await transaction(async (client) => {
@@ -131,7 +133,7 @@ export async function runMigrations({ ledger, lock, prepare, steps }: MigrationL
       await client.query(step.sql);
       await client.query(`insert into ${ledger} (id) values ($1)`, [step.id]);
     }
-  }, LONG_TIMEOUT_MS);
+  }, timeoutMs);
 }
 
 /** The database with the website's own tables brought up to date. Throws when DATABASE_URL is not set. */
@@ -142,6 +144,9 @@ export async function db(): Promise<Pool> {
     // The number the releases before this one used, so that an old and a new instance still take turns.
     lock: "select pg_advisory_xact_lock(7204118)",
     steps: MIGRATIONS,
+    // Forms, the sign-in and /api/health wait for this. They have to fail while there is still time to answer and to
+    // raise the alarm, before the platform ends the function after 60 seconds.
+    timeoutMs: QUERY_TIMEOUT_MS,
   }).catch((err) => {
     ready = undefined; // try again on the next request
     throw err;

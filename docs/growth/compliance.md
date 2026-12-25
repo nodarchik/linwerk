@@ -247,7 +247,7 @@ These settings are recommendations of desk research put into code. They are not 
 
 **The system cannot see spam complaints**, because mailbox providers do not report them to it. If replies stop altogether or several people object to being written to, stop sending and investigate.
 
-**The kill switch** is in Settings, Operations (`/admin/settings`): "Stop everything". It is on in a new installation, until somebody releases it. While it is on, every agent stops at its next step, and nothing is sent or published. The daily erasure waits too. The founder and the sales lead should both know where it is.
+**The kill switch** is in Settings, Operations (`/admin/settings`): "Stop everything". It is on in a new installation, until somebody releases it. While it is on, no agent runs and nothing is sent or published. What is under way ends first: an answer a model is already writing, whose work is kept, the one email or post being handed over, and one round of reading mail. The daily erasure waits too. The founder and the sales lead should both know where it is.
 
 ## 6. The GDPR in practice
 

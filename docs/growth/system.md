@@ -240,7 +240,7 @@ After an outreach email has passed the checks in code, a separate model call rea
 
 If the call fails, the draft is saved with a warning and waits for a person, in auto mode too.
 
-In auto mode, answers to replies and articles are read a second time as well, with a rubric of their own. The one for articles looks only at what the text says about the company, not at its figures. In review mode these have no second reading, and LinkedIn notes and posts never have one. The checks in code and a person cover them. **Before you switch an agent to auto, read the [known limits](runbook.md#known-limits).**
+In auto mode, answers to replies and articles are read a second time as well, with a rubric of their own. The one for articles looks only at what the text says about the company, not at its figures. If the kill switch goes on while a text is being written, there is no second reading, and the text waits for a person, also in auto mode. In review mode these have no second reading, and LinkedIn notes and posts never have one. The checks in code and a person cover them. **Before you switch an agent to auto, read the [known limits](runbook.md#known-limits).**
 
 ## 4. The orchestrator
 
@@ -668,7 +668,7 @@ Earlier playbook versions are kept, so a person can go back to one.
 
 ## 10. Reports
 
-**The morning report** covers the previous local day. The chief receives the numbers, what waits for a person and what each agent did, may look things up, and hands in the text. It is stored first and then emailed. It also lists experiments and conclusions to decide, qualified companies without an address, and the number of enquiries and unread messages from the website. If the chief has stored nothing an hour after the report's time, or at once when there is no key or no budget, code writes a plain report with the key numbers (`morning.ts`). No report comes while the chief is switched off, on the system's first day, or while the system is stopped.
+**The morning report** covers the previous local day. The chief receives the numbers, what waits for a person and what each agent did, may look things up, and hands in the text. It is stored first and then emailed. If everything is stopped while the chief writes, the report is stored only, and it is emailed after the release if that comes within 16 hours of its time. It also lists experiments and conclusions to decide, qualified companies without an address, and the number of enquiries and unread messages from the website. If the chief has stored nothing an hour after the report's time, or at once when there is no key or no budget, code writes a plain report with the key numbers (`morning.ts`). No report comes while the chief is switched off, on the system's first day, or while the system is stopped.
 
 **The email** goes through Resend to `report.recipients`, or, if that list is empty, to the people who receive the website's forms. `report.email` switches it off. Each report is emailed once. If the email fails, the event `report.email_failed` says why, and it is tried again after 15, 30 and 60 minutes and then every 120, up to 16 hours after the report's time. The report is in Reports (`/admin/reports`) in any case.
 

@@ -54,6 +54,9 @@ export async function Operations({ settings }: { settings: Settings }) {
 /** What the switch holds, and what goes on all the same: the tick does nothing at all while it is on. */
 const STOPS =
   "No agent runs, nothing is sent or published, and the mailboxes are not read, so a reply or an opt-out sent by email is noted only after you switch it off. No morning report or alert is emailed, and the daily clean-up of old details waits.";
+/** What the switch does not cut off in the middle. */
+const UNDER_WAY =
+  "What is under way ends first: an answer a model is already writing, whose work is kept, the one email or post being handed over, and one round of reading mail.";
 const GOES_ON =
   "The website, its blog and its forms stay up, and the unsubscribe link in emails already sent works as before.";
 
@@ -65,7 +68,7 @@ function KillSwitch({ settings }: { settings: Settings }) {
         <p className="max-w-prose text-sm text-muted-foreground">
           {on
             ? `On. ${STOPS} ${GOES_ON}`
-            : "Off. Switching it on stops every agent, all sending, all publishing and the reading of mail at once. Nothing is deleted."}
+            : `Off. Switching it on stops every agent, all sending, all publishing and the reading of mail. ${UNDER_WAY} Nothing is deleted.`}
         </p>
         {on ? (
           <ConfirmAction
@@ -96,7 +99,9 @@ function KillSwitch({ settings }: { settings: Settings }) {
               title: "Stop everything?",
               description: (
                 <div className="flex flex-col gap-2 text-left">
-                  <p>Every agent stops at its next step. {STOPS}</p>
+                  <p>
+                    {UNDER_WAY} {STOPS}
+                  </p>
                   <p>{GOES_ON} Drafts, approvals and data stay as they are.</p>
                 </div>
               ),

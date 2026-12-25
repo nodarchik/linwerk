@@ -759,6 +759,8 @@ test("a LinkedIn post that breaks a rule is refused with the reason", async () =
     [{ text: `${POST}\n\nLinwerk has delivered 300 projects.` }, /300 projects/],
     [{ text: `${POST}\n\nOne of our clients learned this late.` }, /client story/],
     [{ text: `${POST}\n\nRepost this if you agree.` }, /likes, comments/],
+    [{ text: `${POST}\n\nFollow us\u00a0for more.` }, /likes, comments/],
+    [{ text: `${POST}\n\nTag a col\u00adleague.` }, /likes, comments/],
     [{ text: `${POST}\n\n🚀🚀🚀` }, /emoji/],
     [{ text: `${POST}\n\nhttps://linwerk.com/blog/does-not-exist` }, /not a published article/],
     [{ article_slug: "does-not-exist" }, /no published article/],

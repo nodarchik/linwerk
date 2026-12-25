@@ -663,7 +663,7 @@ const savePost = (run: { saved: boolean }, now?: Date): ToolDef =>
       const lint = lintLinkedIn(text, settings.facts);
       problems.push(...lint.blocks);
       if ((text.match(EMOJI) ?? []).length > 2) problems.push("More than two emoji");
-      if (BAIT.test(text))
+      if (holds(text, BAIT))
         problems.push(
           "Asks for likes, comments, shares or follows. End on the point, or on a question you want answered",
         );

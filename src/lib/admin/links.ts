@@ -111,7 +111,14 @@ export function messageOr(path: string, params: { m?: string | string[] }): stri
 }
 
 /**
- * A path inside the panel to go to after signing in; anything else becomes the overview. What counts is where a browser
+ * Not pages to be led to: the sign-in itself, and the two addresses that answer with a file. Those write a line in the
+ * activity log whenever they are called, so only a click on the panel's own download link may call them, never a
+ * redirect or a prefetch.
+ */
+const NOT_A_PAGE = /^\/admin\/(?:login|export|cv)(?:\/|$)/;
+
+/**
+ * A page of the panel to go to after signing in; anything else becomes the overview. What counts is where a browser
  * would go, so the text is resolved the way a browser does it and the result is returned, never the input: a check of
  * the first characters lets "/admin/..//evil.example" through, which leads to another site.
  */
@@ -121,14 +128,15 @@ export function safeReturnPath(to: unknown): string {
   if (/[\\\s\u0000-\u001f\u007f]/.test(to)) return links.overview;
   const origin = "http://panel.invalid";
   let url: URL;
+  let decoded: string;
   try {
     url = new URL(to, origin);
+    decoded = decodeURIComponent(url.pathname);
   } catch {
     return links.overview;
   }
   const { pathname, search } = url;
   if (url.origin !== origin || pathname.includes("//")) return links.overview;
-  if (!/^\/admin(?:\/|$)/.test(pathname) || /^\/admin\/login(?:\/|$)/.test(pathname))
-    return links.overview;
+  if (!/^\/admin(?:\/|$)/.test(pathname) || NOT_A_PAGE.test(decoded)) return links.overview;
   return pathname + search;
 }

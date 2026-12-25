@@ -1369,10 +1369,18 @@ test("the route works only for the holder of CRON_SECRET", async () => {
         headers: authorization ? { authorization } : {},
       }),
     );
+  // One answer to every refused call, that of /api/cron: a stranger must not learn how good the secret is.
+  const refused = async (authorization?: string) => {
+    const res = await get(authorization);
+    assert.deepEqual([res.status, await res.text()], [404, "Not found"], String(authorization));
+  };
 
-  assert.equal((await get()).status, 503);
-  assert.equal((await get("Bearer undefined")).status, 503, "unset is not a secret to guess");
-  assert.equal((await get("Bearer ")).status, 503);
+  await refused();
+  await refused("Bearer undefined");
+  await refused("Bearer ");
+  process.env.CRON_SECRET = "short";
+  await refused();
+  await refused("Bearer short");
 
   process.env.CRON_SECRET = "synthetic-cron-secret";
   for (const wrong of [
@@ -1382,7 +1390,7 @@ test("the route works only for the holder of CRON_SECRET", async () => {
     "synthetic-cron-secret",
     "Bearer synthetic-cron-secret2",
   ])
-    assert.equal((await get(wrong)).status, 401, String(wrong));
+    await refused(wrong);
   assert.equal(await api.lastTick(), null, "none of these started a tick");
 
   const res = await get("Bearer synthetic-cron-secret");

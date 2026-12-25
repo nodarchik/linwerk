@@ -18,20 +18,20 @@ const digest = (s: string) => createHash("sha256").update(s).digest();
 /**
  * One turn of the growth system. Vercel calls it every five minutes (vercel.json) and sends CRON_SECRET as a bearer
  * token; without that variable, or with one that could be guessed, the route refuses to work at all, because it spends
- * money and sends mail.
+ * money and sends mail. Whoever is refused gets the same 404 as from /api/cron: that the secret is missing or short is
+ * for the log and the panel (Settings, Health), not for strangers, because the same secret opens the daily job.
  *
  * It answers as soon as the mail is read and what was due has been sent and published. Next refreshes the pages of a
  * new article only when a route has answered, and the agents' runs, which follow, can take many minutes.
  */
 export async function GET(request: Request) {
-  if (!hasCronSecret())
-    return Response.json(
-      { error: "CRON_SECRET is not set, or shorter than 16 characters" },
-      { status: 503 },
-    );
+  if (!hasCronSecret()) {
+    console.error("growth tick: refused, CRON_SECRET is not set or shorter than 16 characters");
+    return new Response("Not found", { status: 404 });
+  }
   const given = request.headers.get("authorization") ?? "";
   if (!timingSafeEqual(digest(given), digest(`Bearer ${process.env.CRON_SECRET}`)))
-    return Response.json({ error: "unauthorised" }, { status: 401 });
+    return new Response("Not found", { status: 404 });
 
   // The budget covers both parts: what runs after the answer shares this function's limit.
   const { report, finish } = await startTick({ budgetMs: (maxDuration - RESERVE_SECONDS) * 1000 });

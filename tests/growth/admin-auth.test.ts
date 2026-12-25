@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
 import { z } from "zod";
 import { IDLE } from "@/lib/admin/action-state";
-import { safeReturnPath } from "@/lib/admin/links";
+import { links, safeReturnPath } from "@/lib/admin/links";
 import { connectTestDatabase, resetDatabase } from "./helpers";
 
 /* Signing in to the panel, and what is written down about it. next/headers, next/navigation and next/cache need a
@@ -480,4 +480,20 @@ test("the address after signing in stays inside the panel, however it is written
     assert.equal(safeReturnPath(bad), "/admin", JSON.stringify(bad));
 
   assert.equal(await target(() => signIn(PASSWORD, "/admin/..//evil.example/phish")), "/admin");
+});
+
+test("signing in never leads to a download, which would be logged although nobody asked for it", async () => {
+  for (const file of [
+    links.export,
+    links.cv(5),
+    "/admin/export/",
+    "/admin/export?x=1",
+    "/admin/x/../cv/5",
+    "/admin/%65xport",
+    "/admin/c%76/5",
+    "/admin/%",
+  ])
+    assert.equal(safeReturnPath(file), "/admin", file);
+  assert.equal(await target(() => signIn(PASSWORD, links.cv(5))), "/admin");
+  assert.equal(await target(() => signIn("wrong", links.export)), "/admin/login?wrong=1");
 });

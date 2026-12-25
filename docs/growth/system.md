@@ -140,7 +140,7 @@ Secrets are never in settings. They are environment variables:
 | ---------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
 | `DATABASE_URL`                                 | Postgres                                                                 | Nothing works; the public site shows only its built-in articles            |
 | `ANTHROPIC_API_KEY`                            | The model                                                                | No agent runs. Mail is still read, approved mail still goes out            |
-| `CRON_SECRET`                                  | Proves that a call to the tick comes from Vercel. At least 16 characters | The tick answers 503, also when it is shorter                              |
+| `CRON_SECRET`                                  | Proves that a call to the tick comes from Vercel. At least 16 characters | The tick answers 404, also when it is shorter                              |
 | `GROWTH_SECRET`                                | Signs the unsubscribe links. At least 16 characters                      | No email leaves                                                            |
 | `OUTREACH_MAILBOXES`                           | A JSON list of mailboxes ([section 7](#7-sending-and-receiving-mail))    | Nothing is sent live, no replies are read                                  |
 | `ADMIN_PASSWORD`                               | The panel. At least 10 characters                                        | Nobody can sign in                                                         |
@@ -238,7 +238,7 @@ In auto mode, answers to replies and articles are read a second time as well, wi
 
 ### The tick
 
-`GET /api/growth/tick` requires `Authorization: Bearer <CRON_SECRET>`. It answers 503 when the secret is not set or too short, and 401 when it is wrong. A tick may take 755 of the function's 800 seconds. **The route answers after step 8,** which is when Next refreshes the pages of a new article, and does the rest in `after()`. So the answer shows the first part only; the whole report is on Agents (`/admin/agents`), "Scheduler". The steps, in order:
+`GET /api/growth/tick` requires `Authorization: Bearer <CRON_SECRET>`. It answers 404, as `/api/cron` does, when the secret is wrong, not set or too short; in the last two cases the server log says so. A tick may take 755 of the function's 800 seconds. **The route answers after step 8,** which is when Next refreshes the pages of a new article, and does the rest in `after()`. So the answer shows the first part only; the whole report is on Agents (`/admin/agents`), "Scheduler". The steps, in order:
 
 1. **Setup.** Run migrations, store missing first playbooks, read the settings. With the kill switch on, or with demo data loaded, the tick ends here.
 2. **Recover.** Jobs and runs that have been "running" for more than 20 minutes belong to a function that died. The job is queued again if it has a try left, else it fails. Scheduled jobs that waited more than four hours are cancelled.

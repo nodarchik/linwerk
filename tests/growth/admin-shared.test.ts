@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { linkTarget } from "@/lib/admin/link-target";
+import { links } from "@/lib/admin/links";
 import { refusalWatch } from "@/lib/admin/refusal";
 import { headings, parseInline } from "@/lib/growth/markdown";
 import { resetDatabase } from "./helpers";
@@ -50,6 +51,16 @@ test("a link in a model's text shows where it leads, and nothing else becomes on
     "mailto:a@b.example",
     "//evil.example",
     "https://",
+  ])
+    assert.equal(target(`[here](${href})`), null, href);
+  // Shown as a link, these would be prefetched, and the log would say that somebody downloaded a file.
+  for (const href of [
+    links.export,
+    links.cv(5),
+    "/admin/export?x=1",
+    "/admin/cv/5#top",
+    "/admin/x/../cv/5",
+    "/admin/c%76/5",
   ])
     assert.equal(target(`[here](${href})`), null, href);
 });

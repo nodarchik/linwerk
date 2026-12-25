@@ -71,8 +71,8 @@ test("a secret that could be guessed opens nothing", async () => {
       )
     ).status;
   };
-  assert.equal(await get(""), 503);
-  assert.equal(await get("fifteen-letters"), 503);
+  assert.equal(await get(""), 404);
+  assert.equal(await get("fifteen-letters"), 404);
 });
 
 test("the route answers after the short work, and the agents' work follows within the same limit", async () => {

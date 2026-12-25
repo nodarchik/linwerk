@@ -130,15 +130,16 @@ export function safeReturnPath(to: unknown): string {
   if (/[\\;\s\u0000-\u001f\u007f]/.test(to)) return links.overview;
   const origin = "http://panel.invalid";
   let url: URL;
-  let decoded: string;
   try {
     url = new URL(to, origin);
-    decoded = decodeURIComponent(url.pathname);
   } catch {
     return links.overview;
   }
   const { pathname, search } = url;
-  if (url.origin !== origin || pathname.includes("//")) return links.overview;
-  if (!/^\/admin(?:\/|$)/.test(pathname) || NOT_A_PAGE.test(decoded)) return links.overview;
+  // No page of the panel has an encoded character in its path. One that does, such as /admin/%2Fexport, is a spelling
+  // that somebody on the way may decode, once or twice, into an address that is refused here.
+  if (url.origin !== origin || pathname.includes("//") || pathname.includes("%"))
+    return links.overview;
+  if (!/^\/admin(?:\/|$)/.test(pathname) || NOT_A_PAGE.test(pathname)) return links.overview;
   return pathname + search;
 }

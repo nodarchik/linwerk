@@ -505,6 +505,17 @@ test("signing in never leads to a download, which would be logged although nobod
     "/admin/login.rsc",
     "/admin/inbox;/../export",
     "/admin/inbox?q=a;b",
+    // An encoded slash, dot or per cent sign: whoever decodes the path once more, or twice, arrives at the file.
+    "/admin/%2Fexport",
+    "/admin/%2fcv/1",
+    "/admin/%2F%2Fexport",
+    "/admin/%2565xport",
+    "/admin/%252Fexport",
+    "/admin/.%2Fexport",
+    "/admin/x%2F..%2Fexport",
+    "/admin/inbox/%2e%2e%2fcv/1",
+    "/admin/%09export",
+    "/admin/%5Cexport",
   ])
     assert.equal(safeReturnPath(file), "/admin", file);
   // No page of the panel is refused with them, nor one whose name only begins like theirs.

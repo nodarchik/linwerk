@@ -496,15 +496,19 @@ test("a stream that breaks off three times ends the run", async () => {
   near(stored.cost_usd, 3 * 0.00404);
 });
 
-test("no request is repeated once the time or the money is used up", async () => {
+test("no request is repeated once the time or the money is used up", async (t) => {
   const { settings } = await load();
   const half: StubReply = { content: [text("Half")], cut: "drop" };
+  // The clock stands still while the timers run, so the wait always ends before the clock shows the last moment. With
+  // a real clock that happens now and then, by a millisecond.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   api.answers(half, half);
   const late = (await run({ deadline: Date.now() + 12_300, retryWaitsMs: [60_000, 60_000] }))
     .result;
   assert.equal(late.status, "stopped");
   assert.match(late.error!, /out of time/);
   assert.equal(api.requests.length, 1);
+  t.mock.timers.reset();
 
   const poor = await settings.saveSettings({ dailyBudgetUsd: 0.01 });
   api.answers(half, half, half);
@@ -512,6 +516,51 @@ test("no request is repeated once the time or the money is used up", async () =>
   assert.equal(broke.status, "stopped");
   assert.match(broke.error!, /budget/);
   assert.equal(api.requests.length, 2, "the half reply of the first run counts too");
+});
+
+test("a wait that ends before the last moment is followed by the retry, one that reaches it is not", async (t) => {
+  const half: StubReply = { content: [text("Half")], cut: "drop" };
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const deadline = Date.now() + 12_300;
+  api.answers(half, { content: [text("Done.")] });
+  const fits = (await run({ deadline, retryWaitsMs: [299] })).result;
+  assert.equal(fits.status, "ok", fits.error);
+  assert.equal(api.requests.length, 2);
+
+  api.answers(half, { content: [text("never asked")] });
+  const { result, steps } = await run({ deadline, retryWaitsMs: [300] });
+  assert.equal(result.status, "stopped");
+  assert.match(result.error!, /out of time/);
+  assert.equal(api.requests.length, 1);
+  assert.equal(steps.filter((s) => s.name === "retry").length, 1);
+});
+
+test("no request starts at the last moment, also when it comes during the checks", async (t) => {
+  const { getPool } = await import("@/lib/server/db");
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now });
+  api.answers({ content: [text("never asked")] });
+  const { result } = await run({ deadline: now + 12_000 });
+  assert.equal(result.status, "stopped");
+  assert.match(result.error!, /out of time/);
+  assert.equal(api.requests.length, 0);
+
+  // The clock moves on to the last moment while the loop asks what the day has cost, the last of its checks.
+  const pool = getPool();
+  const query = pool.query.bind(pool) as (...args: unknown[]) => unknown;
+  let asked = 0;
+  t.mock.method(pool, "query", (...args: unknown[]) => {
+    if (/sum\(cost_usd\)/.test(String(args[0]))) {
+      asked += 1;
+      t.mock.timers.setTime(now + 300);
+    }
+    return query(...args);
+  });
+  const during = (await run({ deadline: now + 12_300 })).result;
+  assert.equal(asked, 1);
+  assert.equal(during.status, "stopped");
+  assert.match(during.error!, /out of time/);
+  assert.equal(api.requests.length, 0);
 });
 
 test("the SDK repeats a request the API was too busy for; the loop adds no tries to those", async () => {

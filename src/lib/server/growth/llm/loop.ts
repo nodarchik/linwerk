@@ -291,6 +291,8 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
     let retries = 0;
     let schemaFailures = 0;
     let cutOffs = 0;
+    /** The wait before a retry reached to the last moment. A timer may fire just before the clock gets there. */
+    let timeUp = false;
     /** Where the web tools keep the pages they have filtered. Without it they would open them again after a pause. */
     let container: string | undefined;
     /** Server-side calls without a result: while there are any, a user message may hold nothing but tool results. */
@@ -302,7 +304,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
         stop("Stopped by the kill switch");
         break;
       }
-      if (Date.now() > lastMoment) {
+      if (timeUp || Date.now() >= lastMoment) {
         stop(OUT_OF_TIME);
         break;
       }
@@ -321,6 +323,11 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
       }
 
       const started = Date.now();
+      // The checks above ask the database, and the last moment may have come while they waited for it.
+      if (started >= lastMoment) {
+        stop(OUT_OF_TIME);
+        break;
+      }
       let msg: ModelMessage;
       try {
         msg = await metered.send({
@@ -353,7 +360,9 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
         await again();
         const wait = retryWaits[retries];
         retries += 1;
-        await sleep(Math.max(0, Math.min(wait, lastMoment - Date.now())));
+        const left = lastMoment - Date.now();
+        timeUp = wait >= left;
+        await sleep(Math.max(0, Math.min(wait, left)));
         continue;
       }
       retries = 0;

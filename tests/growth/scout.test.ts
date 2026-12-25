@@ -916,3 +916,26 @@ test("the email finder's word is taken only with a public page, a good score and
   ]);
   for (const r of out.results[0]) assert.match(r.content, /email finder is not a source/);
 });
+
+test("no address is looked up once everything is stopped", async (t) => {
+  const { scoutTools } = await load();
+  const { saveSettings } = await import("@/lib/server/growth/store/settings");
+  const c = await imported("one.example", "US", { fit_score: 80 });
+  const before = process.env.HUNTER_API_KEY;
+  process.env.HUNTER_API_KEY = "synthetic-key";
+  t.after(async () => {
+    if (before === undefined) delete process.env.HUNTER_API_KEY;
+    else process.env.HUNTER_API_KEY = before;
+    await saveSettings({ killSwitch: false });
+  });
+  const finder = t.mock.method(globalThis, "fetch", async () => Response.json({ data: {} }));
+  const settings = await settingsWith(true);
+  const tool = scoutTools(settings).find((x) => x.name === "find_email")!;
+  const look = () =>
+    tool.run({ company_id: c.id, first_name: "Jane", last_name: "Sample" }, { settings } as never);
+  await look();
+  assert.equal(finder.mock.callCount(), 1);
+  await saveSettings({ killSwitch: true });
+  await assert.rejects(look(), /Everything is stopped; no lookup was made/);
+  assert.equal(finder.mock.callCount(), 1);
+});

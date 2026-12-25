@@ -4,6 +4,7 @@ import type { Company, ContentSource } from "@/lib/growth/types";
 import { textOf } from "../llm/model";
 import { strictSchema, type RunCtx } from "../llm/tools";
 import { addStep } from "../store/runs";
+import { isKilled } from "../store/settings";
 import { factsBlock, json } from "./shared";
 import { logFailure } from "../redact";
 
@@ -76,6 +77,8 @@ async function read(
   subject: string,
 ): Promise<Review | null> {
   try {
+    // Stopped since the writer's turn: no further model call. The writers leave the piece to a person then.
+    if (await isKilled()) return null;
     const msg = await ctx.client.send({
       model: ctx.model,
       system: `${rubric}\n\n${factsBlock(ctx.settings)}`,

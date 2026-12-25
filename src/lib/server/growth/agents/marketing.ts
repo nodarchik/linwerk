@@ -16,6 +16,7 @@ import {
   slugTaken,
 } from "../store/content";
 import { logEvent } from "../store/runs";
+import { isKilled } from "../store/settings";
 import { reviewArticle } from "./review";
 import {
   CLOSING,
@@ -27,6 +28,7 @@ import {
   today,
   UNTRUSTED,
   type RunPlan,
+  STOPPED_MEANWHILE,
 } from "./shared";
 
 type Channel = "blog" | "linkedin";
@@ -543,6 +545,10 @@ const saveArticle = defineTool({
           doubts.push("The second reading did not let this article pass");
         else doubts.push(...review.issues.map((issue) => `Second reading: ${issue}`));
       }
+    }
+    if (settings.agents.marketing.autonomy === "auto" && (await isKilled())) {
+      auto = false;
+      doubts.push(STOPPED_MEANWHILE);
     }
     const scheduledAt = auto ? await nextArticleSlot(settings.timezone) : null;
     const article = await createContent({

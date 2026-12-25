@@ -1034,3 +1034,51 @@ test("the prompt is the same for every reply, carries the playbook, and the thre
   assert.doesNotMatch(a.task, /SIGNED/);
   assert.ok(seedPlaybook.split(/\s+/).length <= 400);
 });
+
+test("in auto mode an answer written while everything is being stopped waits, and so does its handoff", async () => {
+  const { settings } = await modules();
+  const stopping = async (content: ModelMessage["content"]) => {
+    await settings.saveSettings({ killSwitch: true });
+    return reply(content as never);
+  };
+  const both = blocks(classification("question"), answer(SAFE));
+  try {
+    for (const [name, turns, asked] of [
+      ["before the second reading", [() => stopping(both)], 1],
+      ["during it", [both, () => stopping(verdict("pass"))], 2],
+    ] as const) {
+      await settings.saveSettings({ killSwitch: false });
+      const s = await scene("Where are you based?");
+      const { requests, result } = await triage(s.email, [...turns], "auto");
+      assert.equal(result.status, "stopped", name);
+      assert.equal(requests.length, asked, `${name}: no model call after the stop`);
+      const now = await state(s);
+      assert.deepEqual(
+        [now.drafts[0].status, now.drafts[0].approved_by],
+        ["pending_approval", null],
+        name,
+      );
+      assert.match(now.drafts[0].guard!.warnings.join(), /Everything was stopped while/);
+      assert.equal(now.handoffs[0].status, "open", name);
+      assert.equal(now.handoffs[0].draft, SAFE, name);
+    }
+  } finally {
+    await settings.saveSettings({ killSwitch: false });
+  }
+});
+
+test("an opt-out in an answer that was on its way when everything was stopped is still recorded", async () => {
+  const { settings } = await modules();
+  const s = await scene("Please leave me alone.");
+  try {
+    await triage(s.email, [
+      async () => {
+        await settings.saveSettings({ killSwitch: true });
+        return reply(blocks(classification("unsubscribe")) as never);
+      },
+    ]);
+    assert.ok((await state(s)).suppressed);
+  } finally {
+    await settings.saveSettings({ killSwitch: false });
+  }
+});

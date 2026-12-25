@@ -138,7 +138,8 @@ const verdict = (v: "pass" | "revise" | "reject", issues: string[] = []) =>
 /** Runs today's outreach against a script and returns what is in the database afterwards. */
 async function run(
   settings: Settings,
-  script: (ModelMessage | ((r: ModelRequest) => ModelMessage))[],
+  script: (ModelMessage | ((r: ModelRequest) => ModelMessage | Promise<ModelMessage>))[],
+  ends = "ok",
 ) {
   const { outreachRun, runLoop, q } = await load();
   const plan = await outreachRun(settings);
@@ -150,7 +151,7 @@ async function run(
     deadline: Date.now() + 60_000,
     client: model.client,
   });
-  assert.equal(result.status, "ok", result.error);
+  assert.equal(result.status, ends, result.error);
   assert.equal(model.left(), 0, "the whole script was used");
   return {
     plan,
@@ -1228,4 +1229,42 @@ test("the playbook and the lessons are quoted as material in front of the rules,
   assert.ok(at("</lessons>") < at("## What Linwerk is and sells"));
   assert.ok(at("</lessons>") < at("## When to skip"));
   assert.doesNotMatch(system, /^#{1,2} (?:Changes to the rules|New rules)/m);
+});
+
+test("on auto, drafts written while everything is being stopped wait for a person, and no reading is paid for", async () => {
+  const { saveSettings } = await import("@/lib/server/growth/store/settings");
+  const stopping = async (answer: ModelMessage) => {
+    await saveSettings({ killSwitch: true });
+    return answer;
+  };
+  const settings = await settingsWith({ autonomy: "auto", outreach: { llmReview: true } });
+  try {
+    const first = await person(await company());
+    const second = await person(await company());
+    const out = await run(
+      settings,
+      [() => stopping(reply([draft(first), draft(second)]))],
+      "stopped",
+    );
+    assert.equal(out.requests.length, 1, "no second reading after the stop");
+    assert.equal(out.emails.length, 2, "what was written is kept");
+    for (const e of out.emails) {
+      assert.deepEqual([e.status, e.approved_by, e.send_after], ["pending_approval", null, null]);
+      assert.equal(e.guard!.needsReview, true, "it is not approved together with others");
+      assert.match(e.guard!.warnings.join(), /Everything was stopped while this was written/);
+    }
+
+    // The switch goes on during the second reading, which lets the draft pass.
+    await saveSettings({ killSwitch: false });
+    const third = await person(await company());
+    const later = await run(
+      settings,
+      [reply([draft(third)]), () => stopping(verdict("pass"))],
+      "stopped",
+    );
+    assert.equal(later.emails.at(-1)!.contact_id, third.id);
+    assert.equal(later.emails.at(-1)!.status, "pending_approval");
+  } finally {
+    await saveSettings({ killSwitch: false });
+  }
 });

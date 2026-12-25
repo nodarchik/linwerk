@@ -38,6 +38,7 @@ import {
   upsertContact,
 } from "../store/crm";
 import { logEvent } from "../store/runs";
+import { isKilled } from "../store/settings";
 import {
   approachFor,
   CLOSING,
@@ -738,6 +739,8 @@ const findEmailTool = defineTool({
         note: "Named people at this company are not emailed; no lookup was made.",
       };
     }
+    // Each lookup costs money and hands a name to the finder.
+    if (await isKilled()) throw new ToolError("Everything is stopped; no lookup was made.");
     const hit = await findEmail(company.domain, first_name, last_name);
     // "risky" is the finder's word for an address nobody could confirm: a guess with a source.
     if (!hit || hit.score < 70 || hit.status === "risky") return { found: false };

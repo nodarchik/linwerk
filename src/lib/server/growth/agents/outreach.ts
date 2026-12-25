@@ -50,6 +50,7 @@ import {
   thread,
 } from "../store/emails";
 import { logEvent } from "../store/runs";
+import { isKilled } from "../store/settings";
 import { reviewDraft, type DraftSetting, type SentThere } from "./review";
 import {
   approachFor,
@@ -60,6 +61,7 @@ import {
   today,
   UNTRUSTED,
   type RunPlan,
+  STOPPED_MEANWHILE,
 } from "./shared";
 
 /** Drafts of one email the model may have refused in a run before the last one is left for a person. */
@@ -628,8 +630,13 @@ const saveDraft = (items: Item[]): ToolDef =>
         // Also when the text speaks of a certificate or an award of theirs, which must not read as one of ours.
         needsReview: recipient.needsReview || copy.needsReview,
       };
-      const auto =
+      let auto =
         settings.agents.outreach.autonomy === "auto" && !guard.needsReview && !reviewMissing;
+      if (!blocks.length && settings.agents.outreach.autonomy === "auto" && (await isKilled())) {
+        auto = false;
+        guard.needsReview = true;
+        warnings.push(STOPPED_MEANWHILE);
+      }
       const status: EmailStatus = blocks.length
         ? "blocked"
         : auto

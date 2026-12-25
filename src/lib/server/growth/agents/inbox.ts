@@ -43,8 +43,18 @@ import {
   updateHandoff,
 } from "../store/emails";
 import { logEvent } from "../store/runs";
+import { isKilled } from "../store/settings";
 import { reviewAnswer } from "./review";
-import { CLOSING, factsBlock, json, learnedBlock, today, UNTRUSTED, type RunPlan } from "./shared";
+import {
+  CLOSING,
+  factsBlock,
+  json,
+  learnedBlock,
+  STOPPED_MEANWHILE,
+  today,
+  UNTRUSTED,
+  type RunPlan,
+} from "./shared";
 
 /** The classes that are followed by an answer. Everyone else hears nothing more. */
 const ANSWERED: ReplyClass[] = ["interested", "question", "referral", "not_now"];
@@ -497,6 +507,11 @@ function draftReplyTool(c: Case): ToolDef {
           verdict.needsReview = true;
           if (!verdict.warnings.includes(WROTE_AGAIN)) verdict.warnings.unshift(WROTE_AGAIN);
         }
+      }
+      if (ctx.settings.agents.inbox.autonomy === "auto" && (await isKilled())) {
+        unattended = false;
+        verdict.needsReview = true;
+        verdict.warnings.unshift(STOPPED_MEANWHILE);
       }
       const saved = await createOutbound({
         contact_id: contact.id,

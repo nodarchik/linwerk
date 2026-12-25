@@ -849,3 +849,43 @@ test("the tools' schemas are closed, including the article's blocks", async () =
   for (const tool of plans.flatMap((p) => p!.tools)) walk(strictSchema(tool.input), tool.name);
   assert.deepEqual(open, []);
 });
+
+test("in auto mode an article written while everything is being stopped waits for a person", async () => {
+  const { marketing, store } = await load();
+  const { runLoop } = await import("@/lib/server/growth/llm/loop");
+  const { saveSettings } = await import("@/lib/server/growth/store/settings");
+  try {
+    for (const [slug, during, readings] of [
+      ["stopped-before-the-reading", false, 0],
+      ["stopped-during-the-reading", true, 1],
+    ] as const) {
+      await saveSettings({ killSwitch: false });
+      const settings = await settingsWith({ ...auto, marketing: { blogPerWeek: 9 } });
+      const plan = await marketing.blogRun(settings);
+      let read = 0;
+      const result = await runLoop({
+        ...plan!,
+        deadline: Date.now() + 60_000,
+        trigger: "test",
+        client: {
+          async send(req) {
+            if (Boolean(req.format) === during) await saveSettings({ killSwitch: true });
+            if (!req.format)
+              return reply([...PAGES, call("save_article", article({ slug }))] as Parameters<
+                typeof reply
+              >[0]);
+            read += 1;
+            return reader.answer();
+          },
+        },
+      });
+      assert.equal(result.status, "stopped", slug);
+      assert.equal(read, readings, `${slug}: no model call after the stop`);
+      const saved = (await store.listContent({ channel: "blog" })).find((c) => c.slug === slug)!;
+      assert.deepEqual([saved.status, saved.scheduled_at], ["pending_approval", null], slug);
+      assert.match(saved.guard!.warnings.join(), /Everything was stopped while this was written/);
+    }
+  } finally {
+    await saveSettings({ killSwitch: false });
+  }
+});

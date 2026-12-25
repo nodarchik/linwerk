@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, beforeEach, test } from "node:test";
 import { parseView } from "@/lib/admin/view";
+import { AGENT_IDS } from "@/lib/growth/types";
 import { resetDatabase } from "./helpers";
 
 // A key that is not one, and an address nothing listens on: no test here may reach the model.
@@ -73,6 +75,27 @@ test("run now is refused, with the reason, while nothing may run", async () => {
   await q(`insert into growth.jobs (agent, kind, payload) values ('scout', 'prospect', '{}')`);
   await assert.rejects(prospect(), /Demo data is loaded/);
   await q(`delete from growth.companies where is_demo`);
+});
+
+test("a start whose result leaves the system without an approval asks first", async () => {
+  const { MANUAL_RUNS } = await load();
+  const { runQuestion, WRITE_REPORT } = await import("@/lib/admin/run-question");
+  const asked = (autonomy: "review" | "auto") =>
+    AGENT_IDS.flatMap((agent) =>
+      MANUAL_RUNS[agent]
+        .filter((kind) => runQuestion(agent, kind, autonomy))
+        .map((kind) => `${agent}/${kind}`),
+    );
+  assert.deepEqual(asked("review"), ["chief/daily"]);
+  assert.deepEqual(asked("auto"), ["outreach/draft", "marketing/blog", "chief/daily"]);
+  // The button on Agents asks through the same words as the one on Reports.
+  assert.equal(runQuestion("chief", "daily", "auto"), WRITE_REPORT);
+  for (const file of ["agents/run-buttons.tsx", "reports/report-buttons.tsx"])
+    assert.match(
+      readFileSync(`src/components/admin/${file}`, "utf8"),
+      /confirm=\{(?:WRITE_REPORT|runQuestion\(agent, kind, autonomy\))\}/,
+      file,
+    );
 });
 
 test("run now queues exactly one job, however often it is pressed", async () => {

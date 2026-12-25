@@ -2,6 +2,7 @@ import { Mail, PenLine } from "lucide-react";
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { Button } from "@/components/ui/button";
 import type { PanelAction } from "@/lib/admin/action-state";
+import { WRITE_REPORT } from "@/lib/admin/run-question";
 import type { Settings } from "@/lib/growth/settings";
 
 const WRITE = (
@@ -19,18 +20,7 @@ export function WriteToday({ action, blocked }: { action: PanelAction; blocked: 
         {WRITE}
       </Button>
     );
-  return (
-    <ConfirmAction
-      action={action}
-      trigger={WRITE}
-      confirm={{
-        title: "Write today's report now?",
-        description:
-          "The chief of staff writes the report on yesterday, which takes a few minutes and model budget. Where report email is set up, it is also emailed to the team.",
-        label: "Write the report",
-      }}
-    />
-  );
+  return <ConfirmAction action={action} trigger={WRITE} confirm={WRITE_REPORT} />;
 }
 
 export function EmailToTeam({

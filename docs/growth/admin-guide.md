@@ -293,7 +293,7 @@ The system reads the inbox of the outreach mailboxes, not the spam folder, and s
 
 The number of scout runs, the report hour and the number of articles and posts can be changed in Settings. The marketing days are those for one article and three posts a week. A piece that is still missing is tried again on later working days.
 
-Each card shows its autonomy, when it runs next, the last seven days (runs, cost, failures), its last run and "Open the trace". A run button that cannot be used says why.
+Each card shows its autonomy, when it runs next, the last seven days (runs, cost, failures), its last run and "Open the trace". A run button that cannot be used says why. "Write the morning report" asks first, because the report is then emailed to the team if that is set up. "Write drafts" and "Write an article" ask first when the agent is on "Auto", because the result can go out without your approval.
 
 **An agent's page** shows its setup ("Change in Settings"), charts of runs and spend, a table of "Runs", its playbook and its active lessons. **A run's page** shows why it ended, what it cost, its closing summary, what it produced and every step it took. A run "Stopped at a limit" reached a limit on turns, time or money; "Stopped by the kill switch" means that somebody pressed "Stop everything" while it ran; "Refused by the model" means the model declined; "Failed" means an error.
 

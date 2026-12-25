@@ -1,7 +1,8 @@
 import { Play } from "lucide-react";
-import { ActionForm, SubmitButton, type Confirmation } from "@/components/admin/action-form";
+import { ActionForm, SubmitButton } from "@/components/admin/action-form";
 import { SelectField } from "@/components/admin/form-fields";
 import { count } from "@/lib/admin/format";
+import { runQuestion } from "@/lib/admin/run-question";
 import type { AgentSettings } from "@/lib/growth/settings";
 import type { AgentId } from "@/lib/growth/types";
 import {
@@ -11,30 +12,6 @@ import {
   NEXT_SEGMENT,
 } from "@/lib/server/growth/admin/agents";
 import { runNowAction } from "@/app/(admin)/admin/(panel)/agents/actions";
-
-/** Asked first only where the run's result may leave the company without anyone looking at it. */
-function confirmation(
-  agent: AgentId,
-  kind: string,
-  autonomy: AgentSettings["autonomy"],
-): Confirmation | undefined {
-  if (autonomy !== "auto") return undefined;
-  if (agent === "outreach")
-    return {
-      title: "Write drafts now?",
-      description:
-        "Outreach is set to act on its own: drafts that pass the checks are sent without your approval.",
-      label: "Write drafts",
-    };
-  if (agent === "marketing" && kind === "blog")
-    return {
-      title: "Write an article now?",
-      description:
-        "Marketing is set to act on its own: an article that passes the checks is published without your approval.",
-      label: "Write an article",
-    };
-  return undefined;
-}
 
 /** The "run now" buttons of one agent, with the reason under them when they cannot be used. */
 export function RunButtons({
@@ -65,7 +42,7 @@ export function RunButtons({
       size="sm"
       disabled={blocked !== null}
       aria-describedby={blocked ? reasonId : undefined}
-      confirm={confirmation(agent, kind, autonomy)}
+      confirm={runQuestion(agent, kind, autonomy)}
     >
       <Play aria-hidden />
       {kindLabel(agent, kind)}

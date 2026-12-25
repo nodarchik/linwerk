@@ -807,7 +807,7 @@ export const seedPlaybook = `### By class
 ### Common questions
 - Rates: no figure and no range. Say the price depends on the role and seniority and will come from a person. For a project, a quote takes two business days. There is no recruitment fee.
 - Location and time zone: Tbilisi, Georgia, UTC+4.
-- The trial: each engineer starts with a risk-free trial, on the terms set out in the contract. Leave its length and conditions to a person.
+- The trial: each engineer starts with a trial period, on the terms set out in the contract. Leave its length and conditions to a person.
 - Speed: matched CVs within two business days, engineers working in two weeks. Give it as the general rule, not as a commitment for their role.
 - Who manages the engineers: the client does. For a project built end to end, Linwerk does.
 - After launch: delivered projects carry a 90-day warranty.

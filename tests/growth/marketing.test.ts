@@ -138,7 +138,7 @@ const article = (o: Record<string, unknown> = {}) => ({
     ...Array.from({ length: 16 }, () => PARAGRAPH),
     { list: ["Agree on the task before the start.", "Name the person who reviews the work."] },
     { quote: "Decide on the evidence of the work." },
-    "Linwerk engineers start with a risk-free trial, and delivered projects carry a 90-day warranty after launch.",
+    "Linwerk engineers start with a trial period, and delivered projects carry a 90-day warranty after launch.",
   ],
   sources: [
     SOURCE,

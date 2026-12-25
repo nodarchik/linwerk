@@ -118,7 +118,7 @@ const BODY = `Hello Test,
 
 I saw that you have four backend roles open while the planner is moving to a new platform. I suppose that leaves the current team covering both the move and the everyday work.
 
-We place senior engineers in a client's team, under its own management. Each one starts with a risk-free trial, and there is no recruitment fee.
+We place senior engineers in a client's team, under its own management. Each one starts with a trial period, and there is no recruitment fee.
 
 Would a pair of extra hands be useful while you hire?`;
 

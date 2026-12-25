@@ -23,9 +23,10 @@ export const PROSPECT_NOTICE: LegalDoc = {
   title: "How we handle business contact details",
   summary:
     "What Linwerk records about the business contacts it writes to, where the details come from, and how to stop it.",
-  updated: "24 December 2026",
+  updated: "25 December 2026",
   body: [
     "This page is for people we contact, or may contact, because of their work. You did not give us your details yourself, so here is what we hold, why, and how to make us stop.",
+    "What you send us through this website is covered by our privacy policy.",
     { h: "You can stop this at any time" },
     "You have the right to object to our use of your details to offer you our services. You do not need to give a reason and it costs nothing. Use the unsubscribe link in any of our emails, or write to info@linwerk.com. We then stop writing to you for good.",
     { h: "Who we are" },

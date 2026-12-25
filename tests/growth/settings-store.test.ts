@@ -4,7 +4,7 @@ import { usableChannel } from "@/lib/growth/compliance";
 import { claimProblems } from "@/lib/growth/quality";
 import { DEFAULT_SETTINGS, mergeSettings, type Settings } from "@/lib/growth/settings";
 import { teachingProblems } from "@/lib/growth/teaching";
-import { resetDatabase } from "./helpers";
+import { resetDatabase, SHIPPED_KILL_SWITCH } from "./helpers";
 
 before(resetDatabase);
 after(async () => {
@@ -41,6 +41,22 @@ test("settings stored before a field existed get its default, and keep what they
     mergeSettings(DEFAULT_SETTINGS, { sender: { commercialLine: "" } }).sender.commercialLine,
     "",
   );
+});
+
+test("the system is shipped stopped, and says so while nothing is saved about it", async () => {
+  const { getSettings, isKilled, saveSettings } = await store();
+  assert.equal(SHIPPED_KILL_SWITCH, true);
+  DEFAULT_SETTINGS.killSwitch = SHIPPED_KILL_SWITCH;
+  try {
+    assert.deepEqual([(await getSettings()).killSwitch, await isKilled()], [true, true]);
+    // A saved row that says nothing about the switch leaves it on.
+    await saveSettings({ dailyBudgetUsd: 30 });
+    assert.equal(await isKilled(), true);
+    await saveSettings({ killSwitch: false });
+    assert.deepEqual([(await getSettings()).killSwitch, await isKilled()], [false, false]);
+  } finally {
+    DEFAULT_SETTINGS.killSwitch = false;
+  }
 });
 
 test("a save does not undo another one made at the same moment", async () => {

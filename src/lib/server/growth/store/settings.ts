@@ -58,5 +58,6 @@ export async function isKilled(): Promise<boolean> {
     "select (value->>'killSwitch')::boolean as k from growth.settings where key = $1",
     [KEY],
   );
-  return row?.k === true;
+  // With nothing saved the default is in force, as in getSettings.
+  return row?.k ?? DEFAULT_SETTINGS.killSwitch;
 }

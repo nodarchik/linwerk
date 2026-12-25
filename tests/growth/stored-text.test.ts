@@ -7,10 +7,13 @@ import { resetDatabase } from "./helpers";
 
 const KEY = "synthetic-resend-value-1";
 const MAILBOX_PASSWORD = "synthetic app password";
+// An address that lets whoever holds it post to a chat: the whole of it is the credential.
+const WEBHOOK = "https://chat.example/hooks/synthetic-hook-value";
 
 before(async () => {
   await resetDatabase();
   process.env.RESEND_API_KEY = KEY;
+  process.env.ALERT_WEBHOOK_URL = WEBHOOK;
   process.env.OUTREACH_MAILBOXES = JSON.stringify([
     {
       address: "team@outreach.example",
@@ -21,6 +24,7 @@ before(async () => {
 });
 after(async () => {
   delete process.env.RESEND_API_KEY;
+  delete process.env.ALERT_WEBHOOK_URL;
   delete process.env.OUTREACH_MAILBOXES;
   const { getPool } = await import("@/lib/server/db");
   await getPool().end();
@@ -30,6 +34,7 @@ test("credentials are taken out by value and by form, and ordinary text stays", 
   const cases: [string, string][] = [
     [`535 rejected ${MAILBOX_PASSWORD} for team`, "535 rejected [hidden] for team"],
     [`Resend answered 401 to ${KEY}`, "Resend answered 401 to [hidden]"],
+    [`POST ${WEBHOOK} answered 404`, "POST [hidden] answered 404"],
     ["postgres://user:pa55word-x@db.example/x", "postgres://[hidden]@db.example/x"],
     [
       "GET https://api.example/v2?domain=a&api_key=abc123",

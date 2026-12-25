@@ -124,12 +124,12 @@ test("the sitemap lists a post once it is published, and nothing that robots.txt
   const listed = await urls();
   assert.ok(listed.includes(address));
   assert.ok(listed.includes("https://linwerk.com/blog/agency-launch"));
-  assert.ok(listed.includes("https://linwerk.com/"));
+  assert.ok(listed.includes("https://linwerk.com"));
   assert.equal(new Set(listed).size, listed.length);
 
   const { rules } = robots();
   const closed = Array.isArray(rules) ? [] : [rules.disallow ?? []].flat();
-  assert.deepEqual(closed, ["/admin", "/api", "/unsubscribe"]);
+  assert.deepEqual(closed, ["/admin", "/api/", "/unsubscribe"]);
   for (const url of listed) {
     assert.ok(!closed.some((path) => new URL(url).pathname.startsWith(path)), url);
   }

@@ -46,7 +46,10 @@ export interface FactSheet {
   offers: { key: Offer; name: string; pitch: string }[];
   /** Statements an agent may make in an email, a post or an article. */
   approvedClaims: string[];
-  /** Statements on the website that an agent must not repeat until a person has confirmed them and moved them up. */
+  /**
+   * Statements that were taken off the website, or that nobody has confirmed. An agent must not make them until a
+   * person has confirmed them and moved them up.
+   */
   unverifiedClaims: string[];
   /** Words and names that must never appear in outbound copy. */
   forbiddenTerms: string[];
@@ -199,7 +202,7 @@ export const DEFAULT_SEGMENTS: Segment[] = [
       "A public launch date, migration or new product line",
     ],
     angle:
-      "Senior engineers inside their team in two weeks, on a risk-free trial, with no recruitment fee, while the permanent hires are still being interviewed.",
+      "Senior engineers inside their team in two weeks, with a trial period and no recruitment fee, while the permanent hires are still being interviewed.",
   },
   {
     key: "agency-overflow",
@@ -300,7 +303,9 @@ export const DEFAULT_PILLARS: Pillar[] = [
 ];
 
 export const DEFAULT_SETTINGS: Settings = {
-  killSwitch: false,
+  // Shipped stopped: a new installation runs no agent and sends nothing until a person releases the switch in Settings.
+  // The schedule that drives the agents can start with a deployment, before anybody has opened the panel.
+  killSwitch: true,
   model: "claude-opus-5-6",
   effort: "medium",
   dailyBudgetUsd: 25,
@@ -364,7 +369,7 @@ export const DEFAULT_SETTINGS: Settings = {
         key: "outstaffing",
         name: "Engineers in your team",
         pitch:
-          "Vetted senior engineers who work under the client's management. Matched CVs in two business days, working in two weeks. Each engineer starts with a risk-free trial on the terms set out in the contract. No recruitment fee.",
+          "Vetted senior engineers who work under the client's management. Matched CVs in two business days, working in two weeks. Each engineer starts with a trial period on the terms set out in the contract. No recruitment fee.",
       },
       {
         key: "delivery",
@@ -382,7 +387,7 @@ export const DEFAULT_SETTINGS: Settings = {
     approvedClaims: [
       "Senior engineers join the client's team within weeks.",
       "Matched CVs within two business days; engineers working in two weeks.",
-      "Each engineer starts with a risk-free trial, on the terms set out in the contract.",
+      "Each engineer starts with a trial period, on the terms set out in the contract.",
       "There is no recruitment fee.",
       "Delivered projects carry a 90-day warranty after launch.",
       "A quote for a project within two business days.",
@@ -401,7 +406,13 @@ export const DEFAULT_SETTINGS: Settings = {
       "Clutch and GoodFirms awards",
       "Awwwards",
       "The Manifest",
-      "Work for LVMH group brands (Bulgari, Dior, Hennessy, Louis Vuitton, Moët & Chandon, Sephora, TAG Heuer, Tiffany & Co.)",
+      "Work for LVMH group brands (Bulgari (Bvlgari), Dior, Hennessy, Louis Vuitton, Moët & Chandon, Sephora, TAG Heuer, Tiffany & Co.)",
+      // In small letters on purpose: a capitalised word of a claim here counts as a name the agents may not use.
+      "8% annual staff turnover",
+      "40+ experts in one industry",
+      "risk-free trial",
+      "code and intellectual property are the client’s from day one",
+      "no lock-in",
     ],
     forbiddenTerms: [
       "guarantee",
@@ -412,6 +423,7 @@ export const DEFAULT_SETTINGS: Settings = {
       "rockstar",
       "ninja",
       "synergy",
+      "risk-free",
     ],
     stack: [
       "React, Next.js, TypeScript",

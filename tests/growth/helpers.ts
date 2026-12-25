@@ -1,4 +1,11 @@
 import { Pool } from "pg";
+import { DEFAULT_SETTINGS } from "@/lib/growth/settings";
+
+/** The kill switch as the system is shipped: on, so that nothing runs before a person releases it. */
+export const SHIPPED_KILL_SWITCH = DEFAULT_SETTINGS.killSwitch;
+
+// The tests describe a system that has been released.
+DEFAULT_SETTINGS.killSwitch = false;
 
 /**
  * The tests need a Postgres database they may wipe. TEST_DATABASE_URL names it; nothing here ever touches

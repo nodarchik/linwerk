@@ -304,6 +304,20 @@ test("forbidden words are caught with their plurals and hyphens", () => {
   assert.deepEqual(claimProblems("The ninjaesque style.", sheet), []);
 });
 
+test("the withdrawn trial wording and either spelling of a client's name are refused in an email", () => {
+  const refused = (sentence: string) => blocks({ body: body(sentence), step: null });
+  assert.match(
+    refused("Each engineer starts with a risk-free trial."),
+    /"risk-free" is on the list/,
+  );
+  assert.match(
+    refused("We have built shops like the one of Bvlgari."),
+    /"bvlgari" is a client name/i,
+  );
+  assert.match(refused("Bulgari is a name you may know."), /"bulgari" is a client name/i);
+  assert.equal(refused("Each engineer starts with a trial period."), "");
+});
+
 const article = (over: Partial<BlogDraft> = {}): BlogDraft => ({
   title: "What a trial period should prove",
   slug: "what-a-trial-should-prove",

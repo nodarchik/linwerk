@@ -562,7 +562,7 @@ function copy(firm: Firm, who: Person, step: number, variant: string) {
   const subject = step === 0 ? `${firm.short}: ${topic}` : `Re: ${firm.short}: ${topic}`;
   const saw = `I read that ${firm.signal} at ${firm.short}.`;
   const offer =
-    "Linwerk is a software engineering company in Tbilisi (UTC+4). Senior engineers join your team within weeks, each starts with a risk-free trial on the terms in the contract, and there is no recruitment fee.";
+    "Linwerk is a software engineering company in Tbilisi (UTC+4). Senior engineers join your team within weeks, each starts with a trial period on the terms in the contract, and there is no recruitment fee.";
   const body = [
     hello,
     step === 0
@@ -675,7 +675,7 @@ const REPLIES: Record<string, Reply> = {
     after: 0,
     text: "Interested. Send me what a trial would look like.",
     answered:
-      "Each engineer starts with a risk-free trial on the terms set out in the contract. Shall we go through them on a call?",
+      "Each engineer starts with a trial period on the terms set out in the contract. Shall we go through them on a call?",
   },
   Cobalt: {
     class: "interested",

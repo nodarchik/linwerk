@@ -11,7 +11,7 @@ const HIDDEN = "[hidden]";
 const MIN_SECRET = 8;
 
 /** Names of variables that hold a credential. Connection strings are found by their form, whatever they are called. */
-const SECRET_NAME = /KEY|TOKEN|SECRET|PASS|CREDENTIAL|MAILBOX|DATABASE_URL/i;
+const SECRET_NAME = /KEY|TOKEN|SECRET|PASS|CREDENTIAL|MAILBOX|WEBHOOK|DATABASE_URL/i;
 
 /** The credentials this server holds, longest first, so that one that contains another is removed whole. */
 function secretValues(): string[] {

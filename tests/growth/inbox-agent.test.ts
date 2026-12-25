@@ -124,7 +124,7 @@ const verdict = (v: "pass" | "revise" | "reject", ...issues: string[]) =>
   blocks({ type: "text", text: JSON.stringify({ verdict: v, issues }) });
 
 const SAFE =
-  "Hi Test,\n\nWe are in Tbilisi, Georgia, at UTC+4. Each engineer starts with a risk-free trial.";
+  "Hi Test,\n\nWe are in Tbilisi, Georgia, at UTC+4. Each engineer starts with a trial period.";
 
 /** Runs the agent on one reply with a scripted model and returns what the model was told by each tool. */
 async function triage(

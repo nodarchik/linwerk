@@ -169,7 +169,7 @@ function Claims({ settings }: { settings: Settings }) {
       </Panel>
       <Panel
         title="Unconfirmed claims"
-        description="Statements on the website that the agents must not repeat. Confirm one only when you can prove it."
+        description="Statements that were taken off the website, or that nobody has confirmed. The agents must not make them. Confirm one only when you can prove it."
         flush
       >
         {unverifiedClaims.length ? (
@@ -206,7 +206,7 @@ function Claims({ settings }: { settings: Settings }) {
         ) : (
           <EmptyState
             title="Nothing left to confirm"
-            description="Every claim found on the website has been confirmed."
+            description="Every claim on this list has been confirmed."
           />
         )}
       </Panel>

@@ -705,7 +705,7 @@ test("the search for a claim finds the other places and not every text with a nu
   const where = (claim: string) => forms.statedElsewhere(s, claim).map((p) => p.label);
   assert.ok(where("There is no recruitment fee.").includes("the offer “Engineers in your team”"));
   assert.ok(
-    where("Each engineer starts with a risk-free trial, on the terms set out in the contract.")
+    where("Each engineer starts with a trial period, on the terms set out in the contract.")
       .length >= 2,
   );
   assert.ok(

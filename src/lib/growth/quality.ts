@@ -123,7 +123,7 @@ const CLAIMS: ClaimPattern[] = [
     "a partnership",
   ),
   claim(
-    String.raw`\b(?:LVMH|Bulgari|Dior|Hennessy|Louis Vuitton|Mo[eë]t|Sephora|TAG Heuer|Tiffany)\b`,
+    String.raw`\b(?:LVMH|B(?:ul|vl)gari|Dior|Hennessy|Louis Vuitton|Mo[eë]t|Sephora|TAG Heuer|Tiffany)\b`,
     "a client name",
   ),
   claim(

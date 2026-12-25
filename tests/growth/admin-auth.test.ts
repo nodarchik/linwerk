@@ -492,8 +492,29 @@ test("signing in never leads to a download, which would be logged although nobod
     "/admin/%65xport",
     "/admin/c%76/5",
     "/admin/%",
+    "/admin/export.rsc",
+    "/admin/cv/5.rsc",
+    "/admin/cv.rsc",
+    "/admin/export;a",
+    "/admin/export%3Ba",
+    "/admin/export.segments/_tree.segment.rsc",
+    "/admin/export,a",
+    "/admin/export%20",
+    "/admin/export~",
+    "/admin/cv;a/5",
+    "/admin/login.rsc",
+    "/admin/inbox;/../export",
+    "/admin/inbox?q=a;b",
   ])
     assert.equal(safeReturnPath(file), "/admin", file);
+  // No page of the panel is refused with them, nor one whose name only begins like theirs.
+  const pages = Object.values(links).flatMap((to) =>
+    typeof to === "string" ? [to] : [(to as (part: string) => string)("1")],
+  );
+  for (const page of [...pages, "/admin/exports", "/admin/export-list", "/admin/pipeline/new"]) {
+    if ([links.login, links.export, links.cv(1)].includes(page)) continue;
+    assert.equal(safeReturnPath(page), page);
+  }
   assert.equal(await target(() => signIn(PASSWORD, links.cv(5))), "/admin");
   assert.equal(await target(() => signIn("wrong", links.export)), "/admin/login?wrong=1");
 });

@@ -61,6 +61,11 @@ test("a link in a model's text shows where it leads, and nothing else becomes on
     "/admin/cv/5#top",
     "/admin/x/../cv/5",
     "/admin/c%76/5",
+    "/admin/export.rsc",
+    "/admin/cv/5.rsc",
+    "/admin/export;a",
+    "/admin/export%3Ba",
+    "/admin/inbox;a",
   ])
     assert.equal(target(`[here](${href})`), null, href);
 });

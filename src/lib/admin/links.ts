@@ -113,9 +113,10 @@ export function messageOr(path: string, params: { m?: string | string[] }): stri
 /**
  * Not pages to be led to: the sign-in itself, and the two addresses that answer with a file. Those write a line in the
  * activity log whenever they are called, so only a click on the panel's own download link may call them, never a
- * redirect or a prefetch.
+ * redirect or a prefetch. Whatever ends the name counts, not only a slash: Next and the hosting have addresses of their
+ * own for the same route, such as /admin/export.rsc.
  */
-const NOT_A_PAGE = /^\/admin\/(?:login|export|cv)(?:\/|$)/;
+const NOT_A_PAGE = /^\/admin\/(?:login|export|cv)(?![\w-])/;
 
 /**
  * A page of the panel to go to after signing in; anything else becomes the overview. What counts is where a browser
@@ -124,8 +125,9 @@ const NOT_A_PAGE = /^\/admin\/(?:login|export|cv)(?:\/|$)/;
  */
 export function safeReturnPath(to: unknown): string {
   if (typeof to !== "string" || to.length > 500 || !to.startsWith("/")) return links.overview;
-  // Browsers read a backslash as a slash and drop line breaks and tabs, so none of them belongs in here.
-  if (/[\\\s\u0000-\u001f\u007f]/.test(to)) return links.overview;
+  // Browsers read a backslash as a slash and drop line breaks and tabs, so none of them belongs in here. Next ends a
+  // redirect at a semicolon, so that it would lead elsewhere than what is checked here.
+  if (/[\\;\s\u0000-\u001f\u007f]/.test(to)) return links.overview;
   const origin = "http://panel.invalid";
   let url: URL;
   let decoded: string;

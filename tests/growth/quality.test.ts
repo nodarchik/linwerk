@@ -1207,6 +1207,24 @@ test("an email wrapped at a fixed width is read like the same email in one line"
   assert.match(warnings[0], /^"I read that you are SOC 2 certified and that you hire in spring\."/);
 });
 
+test("a warning about a certificate in the subject quotes the subject as it is written", () => {
+  const context = "They are SOC 2 certified and hold a SOC 2 report.";
+  for (const [subject, text] of [
+    ["Your SOC 2 report", "I read about it."],
+    ["You are SOC 2 certified", "we read about it."],
+    ["You got your SOC 2 report this year and hire now", "I read about it."],
+  ])
+    for (const step of [0, null]) {
+      const { warnings } = lintEmail(
+        draft({ subject, body: `Hi Test,\n\n${text}`, step, context }),
+        sheet,
+      );
+      const about = warnings.filter((w) => w.includes("their record mentions it"));
+      assert.equal(about.length, 1, subject);
+      assert.ok(about[0].startsWith(`"${subject}": `), about[0]);
+    }
+});
+
 test("ranges are read as before", () => {
   for (const [sentence, what] of [
     ["We have 10\u201320 engineers.", ['"20 engineers" is a company figure']],

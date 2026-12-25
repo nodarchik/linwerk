@@ -1,7 +1,8 @@
 name: CI
 on:
   push:
-    branches: [main]
+    # The second branch is here for one run, to see the merged tree pass before a pull request exists. It goes again.
+    branches: [main, claude/charming-lamport-7ph5hn]
   pull_request:
 
 permissions:

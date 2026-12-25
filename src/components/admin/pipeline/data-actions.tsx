@@ -102,7 +102,7 @@ export function ClearDemoButton() {
         confirm={{
           title: "Clear the demo data?",
           description:
-            "Removes every fictional company, person, email, article and report, along with anything you did to them. Real data stays. The agents can run again once it is gone.",
+            "Removes every fictional company, person, email, article and report, and the demo’s own lessons, playbook versions and experiments, along with anything you did to them. What you wrote or set yourself stays and applies to the real agents: a playbook written by hand (Learning, Playbooks), changed settings (Settings) and your entries on the do-not-contact list (Pipeline). The agents can run again once it is gone.",
           label: "Clear demo data",
         }}
       >

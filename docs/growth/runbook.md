@@ -387,7 +387,7 @@ The scout researches imported companies first, six at a time, four times a day, 
 Demo data fills every screen with invented companies. **While it is loaded nothing runs:** no agent, no mail, no publishing. It can be loaded only into a pipeline without real companies, so use a separate database, or do it before step 9.
 
 - **Load:** the button on Pipeline (`/admin/pipeline`) when it is empty, or `growth 'import { loadDemoData } from "@/lib/server/growth/demo"; console.log(await loadDemoData())'`. Tested: 40 companies.
-- **Clear:** the button on the same page, or `growth 'import { clearDemoData } from "@/lib/server/growth/demo"; await clearDemoData()'`. It removes the demo and nothing else.
+- **Clear:** the button on the same page, or `growth 'import { clearDemoData } from "@/lib/server/growth/demo"; await clearDemoData()'`. It removes the demo and nothing else. A playbook written by hand, changed settings and entries on the do-not-contact list stay, also when they were made while the demo was loaded.
 
 **Check:** the header of the panel shows "Demo data" while it is loaded, and no longer after clearing.
 

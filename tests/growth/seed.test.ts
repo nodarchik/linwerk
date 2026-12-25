@@ -852,6 +852,26 @@ test("clearing removes every demo row and leaves real ones exactly as they were"
   assert.equal(await count("growth.kv where key = 'demo'"), 0);
 });
 
+test("what a person wrote or set while the demo was loaded stays, as the question before clearing says", async () => {
+  await wipe();
+  const crm = await import("@/lib/server/growth/store/crm");
+  const learning = await import("@/lib/server/growth/store/learning");
+  const { saveByHand } = await import("@/lib/server/growth/admin/learning");
+  const { getSettings, saveSettings } = await import("@/lib/server/growth/store/settings");
+  const { loadDemoData, clearDemoData } = await demo();
+  await loadDemoData();
+  const base = (await learning.activePlaybook("outreach"))?.version ?? 0;
+  await saveByHand({ agent: "outreach", body: "Written by hand", note: "", base });
+  const { dailyBudgetUsd } = await getSettings();
+  await saveSettings({ dailyBudgetUsd: dailyBudgetUsd + 1 });
+  await crm.suppress("email", "someone@elsewhere.example", "manual");
+  await clearDemoData();
+  assert.equal((await learning.activePlaybook("outreach"))?.body, "Written by hand");
+  assert.equal((await getSettings()).dailyBudgetUsd, dailyBudgetUsd + 1);
+  assert.equal(await crm.isSuppressed("someone@elsewhere.example"), "manual");
+  await saveSettings({ dailyBudgetUsd });
+});
+
 test("a load that fails or is cut off leaves nothing behind that cannot be cleared", async () => {
   await wipe();
   const { q } = await db();

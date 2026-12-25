@@ -532,7 +532,7 @@ The email is plain text: the approved body, then a footer that `compose.ts` adds
 3. How to stop: reply "unsubscribe", or a personal link.
 4. For recipients in the EEA, Switzerland and the UK: the website where the address was found, and a link to `/privacy/prospects`. An answer to another address than the one on record says "You wrote to us from this address." instead.
 
-An email that no person read before it was approved, in auto mode or in bulk, opens with a line saying that an AI assistant wrote it and that a person reads the replies. The setting `sender.aiDisclosure` can extend this to all emails (`always`) or remove it (`never`). The record says only whether a person or an agent approved an email, not which person.
+An email that no person read before it was approved, in auto mode or in bulk, opens with a line saying that an AI assistant wrote it and that a person is responsible for what the assistant sends. It promises nothing about the replies, because the inbox agent reads them first and a "not interested" goes to nobody. The setting `sender.aiDisclosure` can extend this to all emails (`always`) or remove it (`never`). The record says only whether a person or an agent approved an email, not which person.
 
 Headers: the system's own Message-ID, by which replies are matched, `In-Reply-To` for threads, and `List-Unsubscribe` with one-click support. There is no HTML and no tracking of opens or clicks, so the system does not know whether an email was read.
 

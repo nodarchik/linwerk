@@ -85,7 +85,7 @@ test("an email records whether a person or an agent on its own approved it", asy
 
 test("the AI line opens the emails the setting asks for, and only the text that is sent", async () => {
   const LINE =
-    /^This email was written by an AI assistant working for Linwerk\. A person reads the replies\.\n\nHi Test, a short note\. .+\?\n\nTest Sender\n/;
+    /^This email was written by an AI assistant working for Linwerk\. A person is responsible for what it sends\.\n\nHi Test, a short note\. .+\?\n\nTest Sender\n/;
   const PLAIN = /^Hi Test, a short note\. .+\?\n\nTest Sender\n/;
   for (const [aiDisclosure, byAgent, byPerson] of [
     ["auto_only", LINE, PLAIN],

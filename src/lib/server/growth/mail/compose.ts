@@ -81,7 +81,7 @@ export function disclosure(settings: Settings, approvedBy: Email["approved_by"])
   const { aiDisclosure, company, name } = settings.sender;
   const unread = approvedBy === "auto" || approvedBy === "bulk";
   if (aiDisclosure === "never" || (aiDisclosure === "auto_only" && !unread)) return null;
-  return `${WRITTEN_BY_AI}${company.trim() || name.trim()}. A person reads the replies.`;
+  return `${WRITTEN_BY_AI}${company.trim() || name.trim()}. A person is responsible for what it sends.`;
 }
 
 /** A sent email without that line, for whoever reads the thread as a model: it would learn to write the line itself. */

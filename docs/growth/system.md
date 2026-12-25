@@ -747,8 +747,8 @@ TEST_DATABASE_URL=postgres://user:password@127.0.0.1:5432/linwerk_test npm test
 
 On 25 December 2026, on a developer's machine:
 
-- `npm run test:growth`: all 1008 tests passed, in about five minutes. The files run one after another, because they share the database.
-- `npm test`, the browser tests of the website and the panel against the built site: 199 of 201 passed and two are skipped on purpose, in about three minutes.
+- `npm run test:growth`: all 1009 tests passed, in about five minutes. The files run one after another, because they share the database.
+- `npm test`, the browser tests of the website and the panel against the built site: 201 of 203 passed and two are skipped on purpose, in about three minutes.
 
 GitHub runs all of it for every pull request and every push to `main` (`.github/workflows/ci.yml`). The job `check` looks at format, lint, types and the packages; the job `test` builds the site and runs both suites on Node 26, with a limit of 25 minutes. **This workflow has not yet run on GitHub with the merged code.** Vercel does not wait for it: it deploys what is merged unless branch protection requires `check` and `test`.
 

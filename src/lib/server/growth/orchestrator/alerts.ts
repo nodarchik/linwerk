@@ -92,9 +92,10 @@ export async function raiseAlerts(o: {
   sendTeam?: TeamSender;
   silentSince: Date | null;
 }): Promise<{ sent: string[] }> {
-  // Read again: sending may have switched itself off a moment ago.
+  // Read again: sending may have switched itself off a moment ago, or a person may have stopped everything.
   const settings = await getSettings();
-  if (!settings.report.email || !canMailTeam(o.sendTeam)) return { sent: [] };
+  if (settings.killSwitch || !settings.report.email || !canMailTeam(o.sendTeam))
+    return { sent: [] };
   const now = o.now ?? new Date();
   const day = dayIn(settings.timezone, now);
   const clock = (d: Date) =>

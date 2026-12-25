@@ -66,6 +66,7 @@ import {
   spendToday,
   type EventGroup,
 } from "../store/runs";
+import { isKilled } from "../store/settings";
 import { siteOf, teamMail, type TeamSender } from "../team-mail";
 import { CLOSING, json, learnedBlock, today, UNTRUSTED, type RunPlan } from "./shared";
 
@@ -1083,6 +1084,14 @@ export async function storePlainReport(
 }
 
 /**
+ * The email of the morning report, unless everything was stopped while the chief was writing. The report stays stored,
+ * and the ticks after the release mail it while it is still of use (orchestrator/morning.ts).
+ */
+async function mailUnlessStopped(id: number, settings: Settings, send?: TeamSender) {
+  if (!(await isKilled())) await emailReport(id, settings, send);
+}
+
+/**
  * The run that writes the report on the previous local day. Null when that day already has a written report, so a
  * job that is tried again never sends the owners a second one. A report built in code does not count: a later try
  * may still deliver the real one.
@@ -1097,7 +1106,7 @@ export async function dailyReportRun(
   const done = earlier.find((r) => !r.metrics.fallback);
   if (done) {
     // The function may have been cut off between storing the report and mailing it.
-    await emailReport(done.id, settings, send);
+    await mailUnlessStopped(done.id, settings, send);
     return null;
   }
 
@@ -1151,7 +1160,7 @@ ${json(facts.data)}`,
         reportId = (plain ?? (await storePlain(facts, settings, whyNothing(result), result.runId)))
           .id;
       }
-      if (reportId !== null) await emailReport(reportId, settings, send);
+      if (reportId !== null) await mailUnlessStopped(reportId, settings, send);
     },
   };
 }

@@ -127,3 +127,13 @@ test("the owners are told when cold email stands still because a mailbox is neve
   });
   assert.deepEqual(await alert(), []);
 });
+
+test("no alert leaves once everything is stopped, and it is told after the release", async () => {
+  const since = new Date(Date.now() - 180 * MINUTE).toISOString();
+  const trouble = { since, reason: "The sign-in failed", nextTry: null, side: "read" };
+  await kvSet(`mailbox:${A.address}:trouble:read`, trouble);
+  await saveSettings({ killSwitch: true });
+  assert.deepEqual(await alert(), []);
+  await saveSettings({ killSwitch: false });
+  assert.match((await alert())[0].subject, /a mailbox does not work/);
+});

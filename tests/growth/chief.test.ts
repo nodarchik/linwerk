@@ -421,6 +421,48 @@ test("a run stopped by a limit or a refusal leaves the plain report with the rea
   assert.match((await listReports())[0].body_md, /The model declined the request/);
 });
 
+test("a report that was being written when everything was stopped is stored, and mailed after the release", async () => {
+  const { dailyReportRun } = await chief();
+  const { listReports } = await reports();
+  const { saveSettings } = await import("@/lib/server/growth/store/settings");
+  const { settleReport } = await import("@/lib/server/growth/orchestrator/morning");
+  const box = outbox();
+  for (const [day, called, stored] of [
+    [0, call("submit_report", REPORT), REPORT.title],
+    [1, call("read_settings", {}), "Key numbers for 2026-03-10 (no written summary)"],
+  ] as const) {
+    const now = new Date(NOW.getTime() + day * 86_400_000);
+    const settings = await saveSettings({ killSwitch: false });
+    const result = await carryOut(
+      (await dailyReportRun(settings, now, box.send))!,
+      scripted([
+        async () => {
+          await saveSettings({ killSwitch: true });
+          return reply([called]);
+        },
+      ]).client,
+    );
+    assert.equal(result.status, "stopped");
+    const [report] = await listReports();
+    assert.equal(report.title, stored);
+    assert.equal(box.mails.length, 0, "nothing is mailed while everything is stopped");
+    if (day === 0) {
+      // The same job tried again finds the report and does not mail it either.
+      assert.equal(await dailyReportRun(settings, now, box.send), null);
+      assert.equal(box.mails.length, 0);
+    }
+    const later = new Date(now.getTime() + 2 * 3_600_000);
+    await settleReport({ now: later, sendTeam: box.send });
+    assert.equal(box.mails.length, 0);
+    await saveSettings({ killSwitch: false });
+    await settleReport({ now: later, sendTeam: box.send });
+    assert.deepEqual(
+      box.mails.splice(0).map((m) => m.subject),
+      [`Linwerk growth: ${stored}`],
+    );
+  }
+});
+
 test("emailReport sends nothing when email is off or there is no text, and logs a failed send", async () => {
   const { dailyReportRun, emailReport } = await chief();
   const { addReport, getReport, listReports } = await reports();

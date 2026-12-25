@@ -26,47 +26,47 @@ import {
 /** The two answers to a proposal of the coach's. */
 const answer = choice(["accept", "reject"]).transform((v) => v === "accept");
 
-export const acceptLessonAction = adminAction({
+export const acceptLessonAction = adminAction("decided on what the agents learned", {
   input: z.object({ id }),
   run: ({ id }) => acceptLesson(id),
 });
 
-export const rewordLessonAction = adminAction({
+export const rewordLessonAction = adminAction("decided on what the agents learned", {
   input: z.object({ id, lesson: text(MAX_LESSON_CHARS, "the lesson") }),
   run: ({ id, lesson }) => rewordLesson(id, lesson),
 });
 
-export const rejectLessonAction = adminAction({
+export const rejectLessonAction = adminAction("decided on what the agents learned", {
   input: z.object({ id }),
   run: ({ id }) => rejectLesson(id),
 });
 
-export const retireLessonAction = adminAction({
+export const retireLessonAction = adminAction("decided on what the agents learned", {
   input: z.object({ id }),
   run: ({ id }) => retireLesson(id),
 });
 
-export const restoreLessonAction = adminAction({
+export const restoreLessonAction = adminAction("decided on what the agents learned", {
   input: z.object({ id }),
   run: ({ id }) => restoreLesson(id),
 });
 
-export const answerRetireAction = adminAction({
+export const answerRetireAction = adminAction("decided on what the agents learned", {
   input: z.object({ id, answer }),
   run: ({ id, answer }) => answerRetire(id, answer),
 });
 
-export const activatePlaybookAction = adminAction({
+export const activatePlaybookAction = adminAction("decided on what the agents learned", {
   input: z.object({ id }),
   run: ({ id }) => activateVersion(id),
 });
 
-export const rejectPlaybookAction = adminAction({
+export const rejectPlaybookAction = adminAction("decided on what the agents learned", {
   input: z.object({ id }),
   run: ({ id }) => rejectVersion(id),
 });
 
-export const savePlaybookAction = adminAction({
+export const savePlaybookAction = adminAction("decided on what the agents learned", {
   input: z.object({
     agent: choice(AGENT_IDS),
     base: z.coerce.number().int().min(0),
@@ -80,17 +80,17 @@ export const savePlaybookAction = adminAction({
   },
 });
 
-export const concludeExperimentAction = adminAction({
+export const concludeExperimentAction = adminAction("decided on what the agents learned", {
   input: z.object({ id, result: text(1000, "what it showed") }),
   run: ({ id, result }) => concludeByHand(id, result),
 });
 
-export const answerExperimentAction = adminAction({
+export const answerExperimentAction = adminAction("decided on what the agents learned", {
   input: z.object({ id, answer }),
   run: ({ id, answer }) => answerExperiment(id, answer),
 });
 
-export const answerConclusionAction = adminAction({
+export const answerConclusionAction = adminAction("decided on what the agents learned", {
   input: z.object({ id, answer }),
   run: ({ id, answer }) => answerConclusion(id, answer),
 });

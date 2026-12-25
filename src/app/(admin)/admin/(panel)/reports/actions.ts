@@ -13,7 +13,7 @@ import { runQueuedJob } from "@/lib/server/growth/orchestrator/api";
 // the four minutes a report needs to be started at all.
 const BUDGET_MS = 270_000;
 
-export const askAction = adminAction({
+export const askAction = adminAction("asked for a report", {
   input: z.object({ question: text(1000, "a question") }),
   run: async ({ question }) => {
     const { reportId, jobId } = await askQuestion(question);
@@ -23,7 +23,7 @@ export const askAction = adminAction({
   },
 });
 
-export const writeTodayAction = adminAction({
+export const writeTodayAction = adminAction("asked for a report", {
   input: z.object({}),
   run: async () => {
     const job = await requestTodaysReport();
@@ -33,7 +33,7 @@ export const writeTodayAction = adminAction({
   },
 });
 
-export const emailReportAction = adminAction({
+export const emailReportAction = adminAction("asked for a report", {
   input: z.object({ id }),
   run: ({ id }) => emailToTeam(id),
 });

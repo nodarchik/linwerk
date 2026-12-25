@@ -172,14 +172,14 @@ test("the sign-in check reads the request before anything else, also when no pas
   const path = require.resolve("next/navigation");
   const stub = { id: path, filename: path, loaded: true, exports: { redirect: assert.fail } };
   require.cache[path] = stub as unknown as NodeJS.Module;
-  const { isSignedIn, requireAdmin } = await import("@/lib/server/admin-auth");
+  const { currentSession, isSignedIn, requireAdmin } = await import("@/lib/server/admin-auth");
   const set = process.env.ADMIN_PASSWORD;
   try {
     for (const password of [undefined, "a password"]) {
       if (password) process.env.ADMIN_PASSWORD = password;
       else delete process.env.ADMIN_PASSWORD;
       // There is no request here, as there is none in a build: cookies() throws, and nothing may answer before it.
-      for (const check of [isSignedIn, requireAdmin])
+      for (const check of [isSignedIn, requireAdmin, currentSession])
         await assert.rejects(async () => check(), /outside a request scope/, check.name);
     }
   } finally {
@@ -211,6 +211,19 @@ test("the frame, the sign-in page and every title ask the sign-in check first", 
   }
   const helper = readFileSync("src/lib/server/growth/admin/title.ts", "utf8");
   assert.equal(firstAwait(helper), "isSignedIn");
+});
+
+test("a download checks the session before anything else, and is written to the log before it is sent", () => {
+  const dir = "src/app/(admin)/admin";
+  const routes = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) =>
+    f.endsWith("route.ts"),
+  );
+  assert.deepEqual(routes.sort(), ["cv/[id]/route.ts", "export/route.ts"]);
+  for (const route of routes) {
+    const body = readFileSync(`${dir}/${route}`, "utf8").split("export async function GET")[1];
+    assert.equal(body.match(/\bawait\s+(\w+)/)?.[1], "currentSession", route);
+    assert.match(body, /await record\([\s\S]*return new Response\((?!"Not found")/, route);
+  }
 });
 
 test("no loading.tsx stands above the catch-all, so that an unknown address can answer 404", () => {
@@ -318,7 +331,7 @@ test("codes are shown as words, and what is no code stays as it is", () => {
   assert.equal(policyText("Reply to a message they sent"), "Reply to a message they sent");
 });
 
-test("every server action of the panel is made with adminAction", () => {
+test("every server action of the panel is made with adminAction, and names what the log says", () => {
   const dir = "src/app/(admin)/admin/(panel)";
   const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) =>
     /\.tsx?$/.test(f),
@@ -333,6 +346,8 @@ test("every server action of the panel is made with adminAction", () => {
     );
     for (const [, name, value] of source.matchAll(/^export (?:const|async function) (\w+)(.*)$/gm))
       assert.match(value, /=\s*adminAction\(/, `${file}: ${name} must be made with adminAction()`);
+    for (const [call, first] of source.matchAll(/adminAction\(\s*([^\s])[^\n]*/g))
+      assert.equal(first, '"', `${file}: ${call} must begin with the event`);
   }
 });
 
@@ -440,9 +455,9 @@ test("work is refused while the kill switch is on", async () => {
 // Website messages
 
 test("website messages: none at first, then listed, filtered, read and deleted", async () => {
-  const { countUnread, findMessages, markMessage, removeMessage, MESSAGE_FILTERS } =
+  const { findMessages, markMessage, removeMessage, MESSAGE_FILTERS } =
     await import("@/lib/server/growth/admin/messages");
-  const { addMessage, getCv } = await import("@/lib/server/messages");
+  const { addMessage, countUnread, getCv } = await import("@/lib/server/messages");
   const find = (params: Record<string, string> = {}, perPage = 25) =>
     findMessages(parseView(params, { filters: MESSAGE_FILTERS, perPage }));
 
@@ -539,7 +554,7 @@ test("the frame's state counts what waits and never throws", async () => {
      values ('scout', 'x', 'y', 'z', 0.5, 'proposed')`,
   );
   const state = await panelState();
-  assert.equal(state.database, "ok");
+  assert.deepEqual([state.database, state.growth], ["ok", "ok"]);
   assert.equal(state.demo, false);
   assert.equal(state.sendingMode, "off");
   assert.equal(state.waiting.learning, 1);

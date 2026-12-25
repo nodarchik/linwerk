@@ -38,16 +38,22 @@ const CHOOSE = { error: "Choose one of the options" };
 /** An empty field of a form is a value nobody has given. */
 const orNull = (max: number) => optionalText(max).transform((v) => v || null);
 
-export const importStarterAction = adminAction({
+export const importStarterAction = adminAction("changed the pipeline", {
   input: z.object({}),
   run: () => importStarter(),
 });
 
-export const loadDemoAction = adminAction({ input: z.object({}), run: () => loadDemo() });
+export const loadDemoAction = adminAction("changed the pipeline", {
+  input: z.object({}),
+  run: () => loadDemo(),
+});
 
-export const clearDemoAction = adminAction({ input: z.object({}), run: () => clearDemo() });
+export const clearDemoAction = adminAction("changed the pipeline", {
+  input: z.object({}),
+  run: () => clearDemo(),
+});
 
-export const moveStageAction = adminAction({
+export const moveStageAction = adminAction("changed the pipeline", {
   input: z
     .object({
       id,
@@ -63,12 +69,12 @@ export const moveStageAction = adminAction({
   run: ({ id, move, reason, seen }) => moveStage(id, move, reason, seen),
 });
 
-export const stopContactAction = adminAction({
+export const stopContactAction = adminAction("changed who may be written to", {
   input: z.object({ id, why }),
   run: ({ id, why }) => stopPerson(id, why),
 });
 
-export const eraseContactAction = adminAction({
+export const eraseContactAction = adminAction("erased a contact", {
   input: z.object({
     id,
     suppress: flag,
@@ -79,22 +85,22 @@ export const eraseContactAction = adminAction({
   run: ({ id, suppress }) => eraseContact(id, suppress),
 });
 
-export const blockCompanyAction = adminAction({
+export const blockCompanyAction = adminAction("changed who may be written to", {
   input: z.object({ id, why }),
   run: ({ id, why }) => blockCompany(id, why),
 });
 
-export const stopOutreachAction = adminAction({
+export const stopOutreachAction = adminAction("changed who may be written to", {
   input: z.object({ id, reason: text(300, "a reason") }),
   run: ({ id, reason }) => stopOutreach(id, reason),
 });
 
-export const resumeOutreachAction = adminAction({
+export const resumeOutreachAction = adminAction("changed who may be written to", {
   input: z.object({ id, seen: z.string().max(2000) }),
   run: ({ id, seen }) => resumeOutreach(id, seen),
 });
 
-export const addSuppressionAction = adminAction({
+export const addSuppressionAction = adminAction("changed who may be written to", {
   input: z.object({
     value: text(254, "an email address or a domain"),
     why,
@@ -103,12 +109,12 @@ export const addSuppressionAction = adminAction({
   run: ({ value, note, why }) => addSuppression(value, note, why),
 });
 
-export const removeSuppressionAction = adminAction({
+export const removeSuppressionAction = adminAction("changed who may be written to", {
   input: z.object({ id }),
   run: ({ id }) => removeSuppression(id),
 });
 
-export const addCompanyAction = adminAction({
+export const addCompanyAction = adminAction("changed the pipeline", {
   input: z.object({
     name: text(200, "the name of the company"),
     domain: text(254, "its website"),
@@ -144,7 +150,7 @@ export const addCompanyAction = adminAction({
   },
 });
 
-export const addContactAction = adminAction({
+export const addContactAction = adminAction("changed the pipeline", {
   input: z.object({
     company_id: id,
     full_name: orNull(200),
@@ -157,7 +163,7 @@ export const addContactAction = adminAction({
   run: (entry) => addContact(entry),
 });
 
-export const correctRecordAction = adminAction({
+export const correctRecordAction = adminAction("changed the pipeline", {
   input: z.object({
     id,
     country: optionalText(2),
@@ -169,7 +175,7 @@ export const correctRecordAction = adminAction({
   run: ({ id, ...record }) => correctRecord(id, record),
 });
 
-export const researchAgainAction = adminAction({
+export const researchAgainAction = adminAction("changed the pipeline", {
   input: z.object({ id }),
   run: async ({ id }) => {
     const { jobId, message } = await researchAgain(id);

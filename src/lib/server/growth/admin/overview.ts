@@ -4,13 +4,14 @@ import { localDay, shiftDay } from "@/lib/admin/format";
 import { links } from "@/lib/admin/links";
 import type { Settings } from "@/lib/growth/settings";
 import { AGENT_IDS, type AgentId, type Report, type Run } from "@/lib/growth/types";
+import { countUnread } from "../../messages";
 import { one } from "../db";
 import { mailboxTrouble } from "../mail/sender";
 import { clip } from "../redact";
 import { lastTick, schedulePreview } from "../orchestrator/api";
 import { standstill } from "../orchestrator/runner";
 import { publishedStating, type StatedClaims } from "../publish/claims";
-import { countUnread, enquiries, enquiryCount } from "../store/enquiries";
+import { enquiries, enquiryCount } from "../store/enquiries";
 import {
   daily,
   dryRunSent,

@@ -16,7 +16,8 @@ import { links } from "@/lib/admin/links";
 import { parseView, viewHref } from "@/lib/admin/view";
 import { topicLabel } from "@/lib/contact";
 import { requireAdmin } from "@/lib/server/admin-auth";
-import { countUnread, findMessages, MESSAGE_FILTERS } from "@/lib/server/growth/admin/messages";
+import { findMessages, MESSAGE_FILTERS } from "@/lib/server/growth/admin/messages";
+import { countUnread } from "@/lib/server/messages";
 import type { Message } from "@/lib/server/messages";
 import { deleteMessageAction, markMessageAction } from "./actions";
 

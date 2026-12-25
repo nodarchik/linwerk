@@ -14,6 +14,7 @@ import {
   type Run,
 } from "@/lib/growth/types";
 import { sendTeamEmail } from "../../mail";
+import { countUnread } from "../../messages";
 import type { LoopResult } from "../llm/loop";
 import { defineTool, ToolError, type RunCtx, type ToolDef } from "../llm/tools";
 import { readMailboxes } from "../mail/mailboxes";
@@ -29,7 +30,7 @@ import {
   listHandoffs,
   type HandoffRow,
 } from "../store/emails";
-import { countUnread, enquiries, enquiryCount, type Enquiries } from "../store/enquiries";
+import { enquiries, enquiryCount, type Enquiries } from "../store/enquiries";
 import { listExperiments, listLessons, listPlaybooks } from "../store/learning";
 import {
   agentStatsBetween,

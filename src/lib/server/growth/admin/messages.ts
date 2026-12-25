@@ -6,8 +6,6 @@ import { Refusal } from "./perform";
 
 /* The messages from the website's forms, for the panel. */
 
-export { countUnread } from "../store/enquiries";
-
 export const MESSAGE_FILTERS = { view: ["unread"], topic: null } as const;
 
 const WHERE = `where ($1 = '' or name ilike $2 or email ilike $2 or message ilike $2)

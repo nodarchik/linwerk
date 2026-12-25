@@ -153,6 +153,14 @@ export async function listMessages(q: string, page: number, id = 0) {
   };
 }
 
+/** Every message nobody has opened yet, job applications included: each of them waits for a person. */
+export async function countUnread(): Promise<number> {
+  const { rows } = await (
+    await db()
+  ).query("select count(*)::int as n from contact_messages where not read");
+  return rows[0].n;
+}
+
 /** Everything held about one address, for a person who asks for their data. CV files are listed by name. */
 export async function allFrom(email: string): Promise<Message[]> {
   const { rows } = await (

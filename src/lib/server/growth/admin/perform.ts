@@ -33,6 +33,8 @@ export interface ActionSpec<S extends z.ZodType> {
   run: (input: z.output<S>) => Promise<string>;
   /** Pages of the public site that change with it, for example /blog. The whole panel is refreshed in any case. */
   revalidate?: (input: z.output<S>) => string[];
+  /** For the log: the message from the website's forms that this is about. Never the id of anything else. */
+  messageId?: (input: z.output<S>) => number;
 }
 
 /** FormData as a plain object: a repeated name becomes an array, and line breaks are \n as everywhere else. */

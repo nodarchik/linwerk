@@ -73,6 +73,28 @@ export async function tx<T>(
   return transaction(fn, o.timeoutMs ?? STATEMENT_TIMEOUT_MS);
 }
 
+/** How long a page may wait for the growth system's data when it has something to show without it. */
+const READ_TIMEOUT_MS = 5000;
+
+/**
+ * Gives up on a read after five seconds. The queries here may take far longer, and the first one of an instance may wait
+ * minutes for a migration: that must hold neither a public page open nor the frame of the panel. The read itself goes on.
+ */
+export async function inTime<T>(query: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("The database did not answer in time")),
+      READ_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([query, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** A value kept between ticks, or null. */
 export async function kvGet<T>(key: string): Promise<T | null> {
   const row = await one<{ value: T }>("select value from growth.kv where key = $1", [key]);

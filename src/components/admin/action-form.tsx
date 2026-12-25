@@ -132,6 +132,8 @@ export function ActionForm({
     <Context value={{ state, pending, pressed }}>
       <form
         ref={form}
+        // Only for a form sent before the page's script has started: its fields must not end up in the address.
+        method="post"
         onSubmit={submit}
         className={cn("flex min-w-0 flex-col gap-4", className)}
         {...rest}

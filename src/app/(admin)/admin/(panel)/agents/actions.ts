@@ -7,7 +7,7 @@ import { AGENT_IDS } from "@/lib/growth/types";
 import { adminAction } from "@/lib/server/growth/admin/action";
 import { runNow, startRun } from "@/lib/server/growth/admin/agents";
 
-export const runNowAction = adminAction({
+export const runNowAction = adminAction("started an agent", {
   input: z.object({
     agent: choice(AGENT_IDS),
     kind: z.string().max(40),

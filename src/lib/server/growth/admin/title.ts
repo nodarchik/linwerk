@@ -1,5 +1,6 @@
 import "server-only";
 import type { Metadata } from "next";
+import { unstable_rethrow } from "next/navigation";
 import { isSignedIn } from "../../admin-auth";
 
 /**
@@ -13,7 +14,12 @@ export async function detailTitle(
   kind: string,
   name: () => string | null | undefined | Promise<string | null | undefined>,
 ): Promise<Metadata> {
-  if (!(await isSignedIn())) return {};
+  try {
+    if (!(await isSignedIn())) return {};
+  } catch (err) {
+    unstable_rethrow(err);
+    return {}; // the frame reports it
+  }
   try {
     return { title: (await name()) || "Not found" };
   } catch {

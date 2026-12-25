@@ -3,6 +3,7 @@ import { PHASE_PRODUCTION_BUILD } from "next/constants";
 import { ARTICLES, getArticle, type Article } from "@/data/articles";
 import type { ArticleBlock, ContentItem, ContentSource } from "@/lib/growth/types";
 import { hasDatabase } from "../db";
+import { inTime } from "./db";
 import { publishedPost, publishedPosts } from "./store/content";
 
 /*
@@ -16,8 +17,6 @@ import { publishedPost, publishedPosts } from "./store/content";
  */
 
 const COVERS = ["/blog/agency-launch.webp", "/blog/going-digital.webp"];
-/** A database that does not answer must not hold a public page open. */
-const READ_TIMEOUT_MS = 5000;
 const WARN_EVERY_MS = 10 * 60_000;
 
 const DATE = new Intl.DateTimeFormat("en-GB", {
@@ -26,21 +25,6 @@ const DATE = new Intl.DateTimeFormat("en-GB", {
   year: "numeric",
   timeZone: "Asia/Tbilisi",
 });
-
-async function inTime<T>(query: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error("The database did not answer in time")),
-      READ_TIMEOUT_MS,
-    );
-  });
-  try {
-    return await Promise.race([query, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 let warnedAt = 0;
 

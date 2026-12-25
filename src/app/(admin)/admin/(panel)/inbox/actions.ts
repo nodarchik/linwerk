@@ -27,37 +27,37 @@ const days = z.coerce
   .min(1, "At least 1 day")
   .max(730, "At most 730 days");
 
-export const finishHandoffAction = adminAction({
+export const finishHandoffAction = adminAction("handled a reply", {
   input: z.object({ id, outcome: choice(OUTCOME_KEYS), note: optionalText(300) }),
   run: ({ id, outcome, note }) => finishHandoff(id, outcome, note),
 });
 
-export const dismissHandoffAction = adminAction({
+export const dismissHandoffAction = adminAction("handled a reply", {
   input: z.object({ id }),
   run: ({ id }) => dismissHandoff(id),
 });
 
-export const reopenHandoffAction = adminAction({
+export const reopenHandoffAction = adminAction("handled a reply", {
   input: z.object({ id }),
   run: ({ id }) => reopenHandoff(id),
 });
 
-export const markNoteSentAction = adminAction({
+export const markNoteSentAction = adminAction("handled a reply", {
   input: z.object({ id }),
   run: ({ id }) => markNoteSent(id),
 });
 
-export const notInterestedAction = adminAction({
+export const notInterestedAction = adminAction("handled a reply", {
   input: z.object({ id }),
   run: ({ id }) => markNotInterested(id),
 });
 
-export const interestedAction = adminAction({
+export const interestedAction = adminAction("handled a reply", {
   input: z.object({ id }),
   run: ({ id }) => markInterested(id),
 });
 
-export const correctOptOutAction = adminAction({
+export const correctOptOutAction = adminAction("corrected an opt-out", {
   input: z.object({
     id,
     typed: z
@@ -70,17 +70,17 @@ export const correctOptOutAction = adminAction({
   run: ({ id }) => correctOptOut(id),
 });
 
-export const comeBackAction = adminAction({
+export const comeBackAction = adminAction("handled a reply", {
   input: z.object({ id, days }),
   run: ({ id, days }) => comeBackIn(id, days),
 });
 
-export const stopWritingAction = adminAction({
+export const stopWritingAction = adminAction("handled a reply", {
   input: z.object({ id, why: choice(STOP_REASONS) }),
   run: ({ id, why }) => stopWriting(id, why),
 });
 
-export const raiseComeBackAction = adminAction({
+export const raiseComeBackAction = adminAction("handled a reply", {
   input: z.object({ id }),
   run: ({ id }) => raiseComeBack(id),
 });

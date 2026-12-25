@@ -17,18 +17,18 @@ import {
   unpublishInput,
 } from "@/lib/server/growth/admin/content";
 
-export const approveContentAction = adminAction(approveSpec);
-export const rejectContentAction = adminAction(rejectSpec);
-export const archiveContentAction = adminAction(archiveSpec);
-export const restoreContentAction = adminAction(restoreSpec);
-export const saveResultsAction = adminAction(saveResultsSpec);
-export const markPostedAction = adminAction(markPostedSpec);
-export const saveArticleAction = adminAction(saveArticleSpec);
-export const savePostAction = adminAction(savePostSpec);
-export const promoteIdeaAction = adminAction(promoteIdeaSpec);
-export const discardIdeaAction = adminAction(discardIdeaSpec);
+export const approveContentAction = adminAction("approved content", approveSpec);
+export const rejectContentAction = adminAction("changed content", rejectSpec);
+export const archiveContentAction = adminAction("changed content", archiveSpec);
+export const restoreContentAction = adminAction("changed content", restoreSpec);
+export const saveResultsAction = adminAction("changed content", saveResultsSpec);
+export const markPostedAction = adminAction("approved content", markPostedSpec);
+export const saveArticleAction = adminAction("changed content", saveArticleSpec);
+export const savePostAction = adminAction("changed content", savePostSpec);
+export const promoteIdeaAction = adminAction("changed content", promoteIdeaSpec);
+export const discardIdeaAction = adminAction("changed content", discardIdeaSpec);
 
-export const unpublishArticleAction = adminAction({
+export const unpublishArticleAction = adminAction("changed content", {
   input: unpublishInput,
   run: async (input) => {
     const { slug, message } = await unpublishArticle(input);

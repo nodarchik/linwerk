@@ -9,6 +9,8 @@ import { ReloadButton } from "./reload";
 /** The state of the system in the header, on every page and at every scroll position. */
 export function StateBadges({ state }: { state: PanelState }) {
   if (state.database !== "ok") return <ToneBadge tone="danger">No database</ToneBadge>;
+  // Neither the kill switch nor the sending mode is known then, so nothing is said about them.
+  if (state.growth !== "ok") return <ToneBadge tone="danger">Growth system down</ToneBadge>;
   return (
     <Link
       href={links.settings}
@@ -31,6 +33,17 @@ export function StateBadges({ state }: { state: PanelState }) {
 
 /** What keeps the system from working, in a sentence, above the page. */
 export function SystemBanners({ state }: { state: PanelState }) {
+  if (state.growth !== "ok")
+    return (
+      <Banner
+        tone="danger"
+        title="The growth system's data cannot be read"
+        actions={<ReloadButton />}
+      >
+        Website messages and the Activity log work as usual. The other pages may fail, and agents
+        and sending may stand still. The server log has the error.
+      </Banner>
+    );
   return (
     <>
       {state.killSwitch && (

@@ -3,10 +3,11 @@ import { cache } from "react";
 import { DEFAULT_SETTINGS, type Settings } from "@/lib/growth/settings";
 import type { SectionKey } from "@/lib/admin/links";
 import { hasDatabase } from "../../db";
+import { countUnread } from "../../messages";
+import { inTime } from "../db";
 import { hasDemoData } from "../demo";
 import { pending, type Pending } from "../store/metrics";
 import { getSettings } from "../store/settings";
-import { countUnread } from "./messages";
 
 /** The settings, read once per request however many components ask. */
 export const panelSettings: () => Promise<Settings> = cache(getSettings);
@@ -20,6 +21,11 @@ export const TROUBLE_SIDE = { send: "cannot send", read: "cannot be read" } as c
 export interface PanelState {
   /** missing: DATABASE_URL is not set. down: it is set, but the database does not answer. */
   database: "ok" | "missing" | "down";
+  /**
+   * down: the website's tables can be read, but the growth system's cannot. The parts of the panel that need only the
+   * website's work as usual. What is said here about the growth system is then a default and must not be shown.
+   */
+  growth: "ok" | "down";
   timezone: string;
   /** When this was read, in milliseconds: the first "now" of every relative time on the page. */
   readAt: number;
@@ -30,8 +36,10 @@ export interface PanelState {
   waiting: Partial<Record<SectionKey, number>>;
 }
 
-const closed = (database: "missing" | "down"): PanelState => ({
+/** What is said while the growth system's tables cannot be read. */
+const withoutGrowth = (database: PanelState["database"]): PanelState => ({
   database,
+  growth: "down",
   timezone: DEFAULT_SETTINGS.timezone,
   readAt: Date.now(),
   killSwitch: false,
@@ -40,18 +48,26 @@ const closed = (database: "missing" | "down"): PanelState => ({
   waiting: {},
 });
 
-/** What the frame around every page shows. Never throws: without a database the panel says so instead of a page. */
+/**
+ * What the frame around every page shows. Never throws: without a database the panel says so instead of a page. A fault
+ * in the growth system's tables alone does not close it: messages from the website still have to be answered.
+ */
 export async function panelState(): Promise<PanelState> {
-  if (!hasDatabase()) return closed("missing");
+  if (!hasDatabase()) return withoutGrowth("missing");
+  let messages: number;
   try {
-    const [settings, p, demo, unread] = await Promise.all([
-      panelSettings(),
-      panelPending(),
-      hasDemoData(),
-      countUnread(),
-    ]);
+    messages = await countUnread();
+  } catch (err) {
+    console.error("[admin] the database could not be read", err);
+    return withoutGrowth("down");
+  }
+  try {
+    const [settings, p, demo] = await inTime(
+      Promise.all([panelSettings(), panelPending(), hasDemoData()]),
+    );
     return {
       database: "ok",
+      growth: "ok",
       timezone: settings.timezone,
       readAt: Date.now(),
       killSwitch: settings.killSwitch,
@@ -62,11 +78,11 @@ export async function panelState(): Promise<PanelState> {
         inbox: p.handoffs,
         content: p.content,
         learning: p.lessons + p.playbooks + p.experiments,
-        messages: unread,
+        messages,
       },
     };
   } catch (err) {
-    console.error("[admin] the database could not be read", err);
-    return closed("down");
+    console.error("[admin] the growth system's data could not be read", err);
+    return { ...withoutGrowth("ok"), waiting: { messages } };
   }
 }

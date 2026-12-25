@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { unstable_rethrow } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { AppSidebar } from "@/components/admin/shell/app-sidebar";
 import { CrumbProvider, Crumbs } from "@/components/admin/shell/crumbs";
@@ -11,6 +12,7 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import { links } from "@/lib/admin/links";
 import { isSignedIn } from "@/lib/server/admin-auth";
+import { hasDatabase } from "@/lib/server/db";
 import { panelState } from "@/lib/server/growth/admin/shell";
 import { signOutAction } from "./actions";
 
@@ -19,7 +21,20 @@ import { signOutAction } from "./actions";
  * again when the person moves between pages, so its sign-in check is not enough: every page has its own.
  */
 export default async function PanelLayout({ children }: { children: ReactNode }) {
-  if (!(await isSignedIn()))
+  let signedIn: boolean;
+  try {
+    signedIn = await isSignedIn();
+  } catch (err) {
+    unstable_rethrow(err);
+    console.error("[admin] the session could not be checked", err);
+    // Nobody knows who this is, so nothing of the panel is shown. error.tsx does not cover this layout.
+    return (
+      <main className="p-6">
+        <DatabaseProblem database={hasDatabase() ? "down" : "missing"} />
+      </main>
+    );
+  }
+  if (!signedIn)
     return (
       <Suspense fallback={<SignInLink href={links.login} />}>
         <ToSignIn />
@@ -51,6 +66,7 @@ export default async function PanelLayout({ children }: { children: ReactNode })
               tabIndex={-1}
               className="mx-auto flex w-full max-w-7xl min-w-0 flex-1 flex-col gap-6 px-4 py-6 outline-none md:px-6"
             >
+              <noscript>This panel needs JavaScript.</noscript>
               {state.database === "ok" ? (
                 <>
                   <SystemBanners state={state} />

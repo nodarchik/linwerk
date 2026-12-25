@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
 import { resetDatabase } from "./helpers";
 
-/* What the hosting is told to do has to match what the code offers: the schedule, the time limit and the checks. */
+/* What the hosting is told to do has to match what the code offers: the schedules, the time limits and the checks. */
 
 // Next's server sets this before it loads a route. The routes are loaded inside the tests, so this comes first.
 Object.assign(globalThis, { AsyncLocalStorage });
@@ -13,16 +13,15 @@ Object.assign(globalThis, { AsyncLocalStorage });
 /** The most seconds a function gets on the Pro plan without the beta for longer runs. */
 const PLAN_LIMIT = 800;
 
-interface Schedule {
-  schedule: string;
-  path: string;
-  requestMethod: string;
-}
 const config = JSON.parse(readFileSync("vercel.json", "utf8")) as {
-  crons?: unknown;
-  schedules: Record<string, Schedule>;
+  crons: { path: string; schedule: string }[];
+  schedules: Record<string, { schedule: string; path: string; requestMethod: string }>;
 };
-const schedules = Object.entries(config.schedules);
+// Both lists start work. A cron job always calls with GET.
+const jobs = [
+  ...config.crons.map(({ path }) => ({ name: "cron", path, requestMethod: "GET" })),
+  ...Object.entries(config.schedules).map(([name, s]) => ({ name, ...s })),
+];
 type Route = { maxDuration?: number } & Record<string, (request: Request) => Promise<Response>>;
 const routeOf = (path: string) => import(`@/app${path}/route`) as Promise<Route>;
 
@@ -38,17 +37,24 @@ beforeEach(() => {
   }
 });
 
-test("every schedule calls a route that exists, with a method it answers", async () => {
-  assert.ok(schedules.length > 0, "without a schedule nothing runs");
-  assert.equal(config.crons, undefined, "one list only, or the work would be started twice");
-  for (const [name, { path, requestMethod }] of schedules) {
+test("the daily job is a cron job and the tick a schedule, and no path stands in both", () => {
+  assert.deepEqual(config.crons, [{ path: "/api/cron", schedule: "17 3 * * *" }]);
+  assert.deepEqual(config.schedules, {
+    "growth-tick": { schedule: "*/5 * * * *", path: "/api/growth/tick", requestMethod: "GET" },
+  });
+  // Both lists are honoured side by side: a path in both would have its work started twice.
+  assert.equal(new Set(jobs.map((j) => j.path)).size, jobs.length);
+});
+
+test("every job calls a route that exists, with a method it answers", async () => {
+  for (const { name, path, requestMethod } of jobs) {
     const route = await routeOf(path);
     assert.equal(typeof route[requestMethod], "function", `${name}: ${requestMethod} ${path}`);
   }
 });
 
 test("a scheduled route has the time its work takes, within what the plan allows", async () => {
-  for (const [name, { path }] of schedules) {
+  for (const { name, path } of jobs) {
     const { maxDuration } = await routeOf(path);
     assert.ok(maxDuration && maxDuration <= PLAN_LIMIT, `${name}: ${maxDuration} seconds`);
   }
@@ -116,8 +122,9 @@ test("the route answers after the short work, and the agents' work follows withi
 test("the checks run on every change, without a secret and without the hosting", () => {
   const files = readdirSync(".github/workflows");
   const text = files.map((f) => readFileSync(`.github/workflows/${f}`, "utf8")).join("\n");
-  for (const script of ["typecheck", "lint", "test"]) {
-    assert.match(text, new RegExp(`npm (?:run )?${script}\\b`), script);
+  // The browser tests are "npm test"; the node tests of the growth system have a script of their own.
+  for (const run of ["run types", "run lint", "run test:growth", "test --"]) {
+    assert.match(text, new RegExp(`run: npm ${run}(?:\\s|$)`, "m"), run);
   }
   assert.match(text, /pull_request/);
   assert.doesNotMatch(text, /secrets\.|vercel deploy/i);

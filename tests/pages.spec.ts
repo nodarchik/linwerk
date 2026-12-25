@@ -16,12 +16,13 @@ const PAGES = [
   "/technologies",
   "/security-compliance",
   "/privacy",
+  "/privacy/prospects",
   "/terms",
   "/terms-of-use",
   "/cookies",
 ];
 
-for (const path of [...PAGES, "/admin", "/thanks"])
+for (const path of [...PAGES, "/admin/login", "/thanks"])
   test(`${path} is accessible, fits the screen and logs no errors`, async ({ page }) => {
     const problems: string[] = [];
     page.on("console", (m) => m.type() === "error" && problems.push(m.text()));

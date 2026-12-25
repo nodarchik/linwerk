@@ -62,14 +62,14 @@ export async function RepliesView({ params }: { params: SearchParams }) {
               sort: "from",
               cell: (r) => (
                 <div className="flex flex-col items-start gap-0.5">
-                  <TextLink href={`${links.inbox}/${r.id}`} className="font-medium">
+                  <TextLink href={`${links.inbox}/${r.id}`} className="py-0.5 font-medium">
                     {r.name}
                     {r.kind === "bounce" && " (delivery failed)"}
                   </TextLink>
                   {r.companyId !== null && r.companyName && (
                     <TextLink
                       href={links.company(r.companyId)}
-                      className="text-xs text-muted-foreground"
+                      className="py-1 text-xs text-muted-foreground"
                     >
                       {r.companyName}
                     </TextLink>

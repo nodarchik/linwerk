@@ -17,14 +17,30 @@ const env = {
 
 export default defineConfig({
   testDir: "tests",
+  testMatch: "**/*.spec.ts", // the *.test.ts files are the node tests (npm run test:growth)
   fullyParallel: true,
   workers: 3,
   forbidOnly: Boolean(process.env.CI),
   reporter: "list",
   use: { baseURL: "http://localhost:3200", trace: "retain-on-failure" },
   projects: [
-    { name: "desktop", use: { ...devices["Desktop Chrome"] } },
+    { name: "desktop", testIgnore: /panel\.spec\.ts/, use: { ...devices["Desktop Chrome"] } },
     { name: "phone", testMatch: /(pages|journeys)\.spec\.ts/, use: { ...devices["Pixel 7"] } },
+    // The panel's screens are only worth looking at when they are filled, so the demo data is loaded first. Only the
+    // panel projects wait for it: the website's tests neither depend on it nor fall with it.
+    { name: "demo", testMatch: /demo\.setup\.ts/, use: { ...devices["Desktop Chrome"] } },
+    {
+      name: "panel",
+      testMatch: /panel\.spec\.ts/,
+      dependencies: ["demo"],
+      use: { ...devices["Desktop Chrome"] },
+    },
+    {
+      name: "panel-phone",
+      testMatch: /panel\.spec\.ts/,
+      dependencies: ["demo"],
+      use: { ...devices["Pixel 7"] },
+    },
   ],
   webServer: [
     { command: "node tests/stub.mjs", url: `${STUB}/emails` },

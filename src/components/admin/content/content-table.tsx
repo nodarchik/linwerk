@@ -58,7 +58,7 @@ export function ContentTable({
           {/* The page of the piece leads back to this list, so it is told which one it was. */}
           <TextLink
             href={viewHref(links.contentItem(item.id), view.params, { page: view.page })}
-            className="font-medium"
+            className="py-0.5 font-medium"
           >
             {item.title}
           </TextLink>

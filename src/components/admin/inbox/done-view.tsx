@@ -64,7 +64,7 @@ export async function DoneView({ params }: { params: SearchParams }) {
               cell: (r) => (
                 <div className="flex flex-col items-start gap-0.5">
                   {r.emailId !== null ? (
-                    <TextLink href={`${links.inbox}/${r.emailId}`} className="font-medium">
+                    <TextLink href={`${links.inbox}/${r.emailId}`} className="py-0.5 font-medium">
                       {r.title}
                     </TextLink>
                   ) : (
@@ -73,7 +73,7 @@ export async function DoneView({ params }: { params: SearchParams }) {
                   {r.companyId !== null && r.companyName && (
                     <TextLink
                       href={links.company(r.companyId)}
-                      className="text-xs text-muted-foreground"
+                      className="py-1 text-xs text-muted-foreground"
                     >
                       {r.companyName}
                     </TextLink>

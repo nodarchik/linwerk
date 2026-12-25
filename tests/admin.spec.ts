@@ -1,15 +1,20 @@
 import { createHmac } from "node:crypto";
 import { type Browser, expect, test } from "@playwright/test";
-import { application, contact, db, saved, visitor } from "./helpers";
+import { application, contact, db, request as engineers, saved, visitor } from "./helpers";
 
 async function open(browser: Browser, password = "test-password") {
   const context = await browser.newContext({ extraHTTPHeaders: visitor() });
   const page = await context.newPage();
-  await page.goto("/admin");
+  await page.goto("/admin/messages");
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   return { context, page };
 }
+
+const logged = async (id: number) =>
+  (await db.query("select event from admin_log where message_id = $1", [id])).rows.map(
+    (r) => r.event,
+  );
 
 test("a copied cookie is worthless after signing out", async ({ browser }) => {
   const { context, page } = await open(browser);
@@ -63,6 +68,7 @@ test("the panel finds, exports, serves and erases an application", async ({ brow
   await page.getByLabel("Name or email").fill(a.email);
   await page.getByRole("button", { name: "Search" }).click();
   await expect(page.getByText("1 found")).toBeVisible();
+  expect(page.url()).not.toContain("example.com");
   await expect(page.getByText("<script>alert(1)</script>")).toBeVisible();
   const cv = await context.request.get(`/admin/cv/${id}`);
   expect((await cv.body()).toString()).toBe("%PDF-1.4 test");
@@ -89,6 +95,28 @@ test("deleting one message asks first", async ({ browser, request }) => {
   await sure.click();
   await expect(page.getByText("Nothing found.")).toBeVisible();
   expect(await saved(c.email)).toHaveLength(0);
+  expect(await logged(id)).toContain("deleted a message");
+});
+
+test("an engineer request shows its answers, and marking it is logged", async ({
+  browser,
+  request,
+}) => {
+  const r = engineers({ count: "7", start: "Within a month" });
+  await request.post("/api/request", { data: r, headers: visitor() });
+  const [{ id }] = await saved(r.email);
+  const { page } = await open(browser);
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  await page.goto(`/admin/messages?m=${id}`);
+  for (const [label, value] of [
+    ["Role or stack", r.role],
+    ["Engineers", "7"],
+    ["Start", "Within a month"],
+  ])
+    await expect(page.locator(`dt:text-is("${label}") + dd`)).toHaveText(value);
+  await page.getByRole("button", { name: "Mark read" }).click();
+  await expect(page.getByRole("button", { name: "Mark unread" })).toBeVisible();
+  expect(await logged(id)).toContain("marked a message");
 });
 
 test("with a second factor, the password alone does not open the panel", async ({ browser }) => {
@@ -101,7 +129,7 @@ test("with a second factor, the password alone does not open the panel", async (
   const code = String((mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1_000_000).padStart(6, "0");
   const attempt = async (given: string) => {
     const page = await (await browser.newContext({ extraHTTPHeaders: visitor() })).newPage();
-    await page.goto("http://localhost:3201/admin");
+    await page.goto("http://localhost:3201/admin/messages");
     await page.getByLabel("Password").fill("test-password");
     await page.getByLabel("Code").fill(given);
     await page.getByRole("button", { name: "Sign in" }).click();

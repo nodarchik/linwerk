@@ -1003,8 +1003,11 @@ function contentClaimProblems(text: string, facts: FactSheet): string[] {
   return [...claimMessages(found), ...new Set(prices), ...forbiddenProblems(text, facts)];
 }
 
-/** The start of an item of a list: a bullet, or a number or a letter such as "1.", "2)", "a)", "(b)" or "iii)". */
-const ITEM = String.raw`[-*+•‣▪·–—→]|\p{So}|\(?(?:\d+|\p{L}|[ivx]{2,4})[.)]\s`;
+/**
+ * The start of an item of a list or of a row of a table: a bullet, a bar, or a number or a letter such as "1.", "2)",
+ * "a)", "(b)" or "iii)".
+ */
+const ITEM = String.raw`[-*+•‣▪·–—→|]|\p{So}|\(?(?:\d+|\p{L}|[ivx]{2,4})[.)]\s`;
 
 const BROKEN_LINE = new RegExp(
   String.raw`(?<=([^\n]*)[^\s.!?:;][^\S\n]*)(?<!\p{L}[-\u2010-\u2013\u2212])\n(?=[^\S\n]*(?!\.\n|${ITEM})(\S))`,

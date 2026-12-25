@@ -7,6 +7,7 @@ import { ExternalLink } from "@/components/admin/text-link";
 import { Time } from "@/components/admin/time";
 import {
   approveContentAction,
+  changeTimeAction,
   archiveContentAction,
   markPostedAction,
   rejectContentAction,
@@ -144,7 +145,7 @@ function Buttons({ detail }: { detail: ContentDetail }) {
       <div className="flex flex-wrap gap-2">
         {canApprove && (
           <ConfirmAction
-            action={approveContentAction}
+            action={approved ? changeTimeAction : approveContentAction}
             hidden={hidden}
             variant={approved ? "outline" : "default"}
             size="default"

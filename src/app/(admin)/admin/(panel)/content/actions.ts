@@ -5,6 +5,7 @@ import { adminAction } from "@/lib/server/growth/admin/action";
 import {
   approveSpec,
   archiveSpec,
+  changeTimeSpec,
   discardIdeaSpec,
   markPostedSpec,
   promoteIdeaSpec,
@@ -18,11 +19,12 @@ import {
 } from "@/lib/server/growth/admin/content";
 
 export const approveContentAction = adminAction("approved content", approveSpec);
+export const changeTimeAction = adminAction("changed content", changeTimeSpec);
 export const rejectContentAction = adminAction("changed content", rejectSpec);
 export const archiveContentAction = adminAction("changed content", archiveSpec);
 export const restoreContentAction = adminAction("changed content", restoreSpec);
 export const saveResultsAction = adminAction("changed content", saveResultsSpec);
-export const markPostedAction = adminAction("approved content", markPostedSpec);
+export const markPostedAction = adminAction("changed content", markPostedSpec);
 export const saveArticleAction = adminAction("changed content", saveArticleSpec);
 export const savePostAction = adminAction("changed content", savePostSpec);
 export const promoteIdeaAction = adminAction("changed content", promoteIdeaSpec);

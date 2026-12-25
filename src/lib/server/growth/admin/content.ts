@@ -333,9 +333,19 @@ function publicationTime(local: string, tz: string, now: Date): Date {
 
 async function approve({ id: contentId, version, at }: z.output<typeof approveInput>) {
   const item = await current(contentId, EDITABLE, version);
-  if (item.channel === "linkedin" && item.status === "approved") {
-    throw new Refusal("This post has been approved already.");
-  }
+  if (item.status === "approved") throw new Refusal("This has been approved already.");
+  return schedule(item, at);
+}
+
+/** Another time for an article that is approved and not out yet. It is checked again as for the approval. */
+async function changeTime({ id: contentId, version, at }: z.output<typeof approveInput>) {
+  const item = await current(contentId, ["approved"], version);
+  if (item.channel !== "blog") throw new Refusal("Only an article has a time to choose.");
+  return schedule(item, at);
+}
+
+async function schedule(item: ContentItem, at: string) {
+  const again = item.status === "approved";
   if (item.author === DEMO_AUTHOR) throw new Refusal(DEMO_REFUSAL);
   await refuseWhileStopped();
   const settings = await getSettings();
@@ -345,11 +355,13 @@ async function approve({ id: contentId, version, at }: z.output<typeof approveIn
   const now = new Date();
   const when = publicationTime(at, settings.timezone, now);
   await change(item, "status = 'approved', scheduled_at = $4, reject_reason = null", [when]);
-  await log(item, "content.approved", `Approved: "${item.title}"`);
+  if (again) await log(item, "content.rescheduled", `Time changed: "${item.title}"`);
+  else await log(item, "content.approved", `Approved: "${item.title}"`);
+  const done = again ? "Time saved" : "Approved";
   if (when > now && (item.channel === "blog" || hasLinkedIn()))
-    return `Approved. It is published ${exactTime(when, settings.timezone)}.`;
+    return `${done}. It is published ${exactTime(when, settings.timezone)}.`;
   if (item.channel === "blog") {
-    return "Approved. It goes on the website at the next run, within five minutes.";
+    return `${done}. It goes on the website at the next run, within five minutes.`;
   }
   return hasLinkedIn()
     ? "Approved. It is posted to LinkedIn at the next run, within five minutes."
@@ -640,6 +652,7 @@ const resultsInput = z.object({
 });
 
 export const approveSpec = { input: approveInput, run: approve };
+export const changeTimeSpec = { input: approveInput, run: changeTime };
 export const rejectSpec = { input: rejectInput, run: reject };
 export const archiveSpec = { input: versionInput, run: archive };
 export const restoreSpec = { input: versionInput, run: restore };

@@ -66,7 +66,7 @@ export const rejectPlaybookAction = adminAction("decided on what the agents lear
   run: ({ id }) => rejectVersion(id),
 });
 
-export const savePlaybookAction = adminAction("decided on what the agents learned", {
+export const savePlaybookAction = adminAction("wrote a playbook", {
   input: z.object({
     agent: choice(AGENT_IDS),
     base: z.coerce.number().int().min(0),

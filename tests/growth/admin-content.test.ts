@@ -169,6 +169,7 @@ async function act(name: keyof typeof specs, fields: Record<string, string | num
 
 const specs = {
   approve: "approveSpec",
+  changeTime: "changeTimeSpec",
   reject: "rejectSpec",
   archive: "archiveSpec",
   posted: "markPostedSpec",
@@ -225,6 +226,32 @@ test("approve sets the status and the time, in the settings time zone", async ()
     (await read(later.id)).scheduled_at!.toISOString(),
     content.zonedTime(at, "Asia/Tbilisi")!.toISOString(),
   );
+
+  // Another time is no second approval, and does not stand in the records as one.
+  const next = new Date(Date.now() + 9 * 86_400_000).toISOString().slice(0, 16);
+  const waiting = await read(later.id);
+  assert.match(
+    (await act("approve", { ...version(waiting), at: next })).message,
+    /approved already/,
+  );
+  const moved = await act("changeTime", { ...version(waiting), at: next });
+  assert.match(moved.message, /^Time saved\. It is published /);
+  assert.equal(
+    (await read(later.id)).scheduled_at!.toISOString(),
+    content.zonedTime(next, "Asia/Tbilisi")!.toISOString(),
+  );
+  const { q } = await import("@/lib/server/growth/db");
+  const events = await q<{ type: string }>(
+    `select type from growth.events where ref_type = 'content' and ref_id = $1 order by id`,
+    [later.id],
+  );
+  assert.deepEqual(
+    events.map((e) => e.type),
+    ["content.approved", "content.rescheduled"],
+  );
+  const unapproved = await make({ slug: "a-waiting-one" });
+  assert.equal((await act("changeTime", { ...version(unapproved), at: next })).status, "error");
+  assert.equal((await read(unapproved.id)).status, "pending_approval");
 
   const past = await make({ slug: "a-past-one" });
   const refused = await act("approve", { ...version(past), at: "2020-01-01T10:00" });

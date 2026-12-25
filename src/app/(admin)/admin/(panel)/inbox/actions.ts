@@ -27,22 +27,22 @@ const days = z.coerce
   .min(1, "At least 1 day")
   .max(730, "At most 730 days");
 
-export const finishHandoffAction = adminAction("handled a reply", {
+export const finishHandoffAction = adminAction("handled a to-do", {
   input: z.object({ id, outcome: choice(OUTCOME_KEYS), note: optionalText(300) }),
   run: ({ id, outcome, note }) => finishHandoff(id, outcome, note),
 });
 
-export const dismissHandoffAction = adminAction("handled a reply", {
+export const dismissHandoffAction = adminAction("handled a to-do", {
   input: z.object({ id }),
   run: ({ id }) => dismissHandoff(id),
 });
 
-export const reopenHandoffAction = adminAction("handled a reply", {
+export const reopenHandoffAction = adminAction("handled a to-do", {
   input: z.object({ id }),
   run: ({ id }) => reopenHandoff(id),
 });
 
-export const markNoteSentAction = adminAction("handled a reply", {
+export const markNoteSentAction = adminAction("handled a to-do", {
   input: z.object({ id }),
   run: ({ id }) => markNoteSent(id),
 });
@@ -75,12 +75,12 @@ export const comeBackAction = adminAction("handled a reply", {
   run: ({ id, days }) => comeBackIn(id, days),
 });
 
-export const stopWritingAction = adminAction("handled a reply", {
+export const stopWritingAction = adminAction("changed who may be written to", {
   input: z.object({ id, why: choice(STOP_REASONS) }),
   run: ({ id, why }) => stopWriting(id, why),
 });
 
-export const raiseComeBackAction = adminAction("handled a reply", {
+export const raiseComeBackAction = adminAction("handled a to-do", {
   input: z.object({ id }),
   run: ({ id }) => raiseComeBack(id),
 });

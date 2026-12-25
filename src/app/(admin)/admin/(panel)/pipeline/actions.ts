@@ -175,7 +175,7 @@ export const correctRecordAction = adminAction("changed the pipeline", {
   run: ({ id, ...record }) => correctRecord(id, record),
 });
 
-export const researchAgainAction = adminAction("changed the pipeline", {
+export const researchAgainAction = adminAction("started an agent", {
   input: z.object({ id }),
   run: async ({ id }) => {
     const { jobId, message } = await researchAgain(id);

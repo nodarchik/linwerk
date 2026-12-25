@@ -26,14 +26,8 @@ export const confirmClaimAction = adminAction(
   "changed what the agents may say",
   forms.confirmClaim,
 );
-export const dismissWithdrawnAction = adminAction(
-  "changed what the agents may say",
-  forms.dismissWithdrawn,
-);
-export const acceptClaimsAction = adminAction(
-  "changed what the agents may say",
-  forms.acceptClaims,
-);
+export const dismissWithdrawnAction = adminAction("left a text as it is", forms.dismissWithdrawn);
+export const acceptClaimsAction = adminAction("left a text as it is", forms.acceptClaims);
 export const offerAction = adminAction("changed what the agents may say", forms.offer);
 export const aboutAction = adminAction("changed what the agents may say", forms.about);
 export const vocabularyAction = adminAction("changed what the agents may say", forms.vocabulary);

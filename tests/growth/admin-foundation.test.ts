@@ -386,6 +386,60 @@ test("every server action of the panel is made with adminAction, and names what 
   }
 });
 
+/** The words of the Activity log, and the actions that are listed under them. */
+const LOGGED: Record<string, string> = {
+  "approved an email": "approveClean approveDraft approveEdited",
+  "approved content": "approveContent",
+  "asked for a report": "ask writeToday",
+  "changed an email":
+    "cancelScheduled rejectDraft rejectSelected reopenFailed setAnswerAddress setAside",
+  "changed content":
+    "archiveContent changeTime discardIdea markPosted promoteIdea rejectContent restoreContent saveArticle savePost saveResults unpublishArticle",
+  "changed the pipeline":
+    "addCompany addContact clearDemo correctRecord importStarter loadDemo moveStage",
+  "changed the sending mode": "sendingMode",
+  "changed the settings":
+    "addPillar agent booking budget defaultModel limits marketing namedContacts outreachReview pillar regions removePillar report retention segment segmentSwitch sender sendingLimits",
+  "changed what the agents may say":
+    "about addClaim confirmClaim editClaim offer removeClaim vocabulary",
+  "changed who may be written to":
+    "addSuppression blockCompany removeSuppression resumeOutreach stopContact stopOutreach stopWriting",
+  "corrected an opt-out": "correctOptOut",
+  "decided on what the agents learned":
+    "acceptLesson activatePlaybook answerConclusion answerExperiment answerRetire concludeExperiment rejectLesson rejectPlaybook restoreLesson retireLesson rewordLesson",
+  "deleted a message": "deleteMessage",
+  "emailed a report": "emailReport",
+  "erased a contact": "eraseContact",
+  "erased a person's data": "eraseMessages",
+  "handled a reply": "comeBack interested notInterested",
+  "handled a to-do": "dismissHandoff finishHandoff markNoteSent raiseComeBack reopenHandoff",
+  "left a text as it is": "acceptClaims dismissWithdrawn",
+  "marked a message": "markMessage",
+  "started an agent": "researchAgain runNow",
+  "used the kill switch": "killSwitch",
+  "wrote a playbook": "savePlaybook",
+};
+
+test("the activity log calls every action what it is", () => {
+  const dir = "src/app/(admin)/admin/(panel)";
+  const found: Record<string, string[]> = {};
+  for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+    if (!file.endsWith("actions.ts")) continue;
+    const source = readFileSync(`${dir}/${file}`, "utf8");
+    for (const [, name, event] of source.matchAll(
+      /export const (\w+)Action = adminAction\(\s*"([^"]+)"/g,
+    ))
+      (found[event] ??= []).push(name);
+  }
+  // A new action needs its place here: read the event as a sentence about what the button does.
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(found).map(([event, names]) => [event, names.sort().join(" ")]),
+    ),
+    LOGGED,
+  );
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Actions
 

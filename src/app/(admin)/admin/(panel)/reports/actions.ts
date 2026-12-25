@@ -33,7 +33,7 @@ export const writeTodayAction = adminAction("asked for a report", {
   },
 });
 
-export const emailReportAction = adminAction("asked for a report", {
+export const emailReportAction = adminAction("emailed a report", {
   input: z.object({ id }),
   run: ({ id }) => emailToTeam(id),
 });

@@ -1027,6 +1027,33 @@ test("a listed word is not put together from two separate pieces", () => {
   );
 });
 
+test("a listed word is found when the line ends behind its hyphen", () => {
+  for (const [s, term] of [
+    ["We are best-in-\nclass.", "best in class"],
+    ["We are best-\nin-class.", "best in class"],
+    ["We are best-\r\nin-class.", "best in class"],
+    ["Our trial is risk-\nfree.", "risk free"],
+    ["Our trial is risk- \nfree.", "risk free"],
+    ["A world-\nclass team.", "world class"],
+    ["No lock-\nin.", "lock-in"],
+    ...["\u2010", "\u2011", "\u2012", "\u2013", "\u2212"].flatMap((c) => [
+      [`Our trial is risk${c}\nfree.`, "risk free"],
+      [`No lock${c}\nin.`, "lock-in"],
+    ]),
+  ])
+    assert.match(claimProblems(s, sheet).join(), listed(term), JSON.stringify(s));
+  for (const fine of [
+    "You take no risk -\nfree of charge you can stop.",
+    "You take no risk\u2014\nfree of charge you can stop.",
+    "You take no risk-\n\nfree of charge you can stop.",
+    "What you get:\n- less risk\n- free capacity",
+  ])
+    assert.deepEqual(claimProblems(fine, sheet), [], JSON.stringify(fine));
+  assert.deepEqual(claimProblems("An award-\nwinning team.", sheet), [
+    '"award-winning" is a superlative that is not on the approved fact sheet',
+  ]);
+});
+
 test("the recipient's own name is no use of a listed word", () => {
   const to = (companyName: string, sentence: string, subject = "Your open roles") =>
     blocks({ subject, body: body(sentence), step: null, companyName });

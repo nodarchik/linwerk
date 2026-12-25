@@ -33,8 +33,15 @@ test("what is found is given back as it was written, wherever it stands", () => 
   assert.deepEqual(phrasesIn("plain risk-free", /risk-free/g), ["risk-free"]);
 });
 
-test("a run of spaces is one space, and a line break stays", () => {
+test("a run of spaces is one space, and a line break stays unless it is in the middle of a word", () => {
   assert.equal(fold("SOC  2,\tfounded \t in \r\n 2021"), "SOC 2, founded in\n2021");
   assert.equal(fold("one\n \n\ntwo"), "one\n\n\ntwo");
+  assert.equal(fold("risk-\nfree, a -\nb, c-\n\nd"), "risk-free, a -\nb, c-\n\nd");
   assert.deepEqual(phrasesIn("We are SOC  2 certified", /SOC 2/), ["SOC  2"]);
+  const text = "A  risk-\nfree \t trial";
+  const [joined, parted] = readings(text);
+  assert.equal(joined.origin(joined.text.indexOf("trial")), text.indexOf("trial"));
+  assert.equal(joined.written(2, "risk-free".length), "risk-\nfree");
+  // The other way to read it is kept: the hyphen may end the line.
+  assert.equal(parted.text, "A risk-\nfree trial");
 });

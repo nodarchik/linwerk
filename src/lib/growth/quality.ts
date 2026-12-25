@@ -403,6 +403,7 @@ const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ");
 const quoted = (s: string) =>
   s
     .toLowerCase()
+    .replace(/(?<=[\p{L}\p{N}]\p{Pd})\r?\n(?=[\p{L}\p{N}])/gu, "")
     .replace(/[^\S\ufeff]+/g, " ")
     .trim();
 /** The form in which two wordings are compared. */
@@ -1005,11 +1006,11 @@ function contentClaimProblems(text: string, facts: FactSheet): string[] {
 /**
  * A text with the sentences that a mail program broke into lines in one line again; every character keeps its place.
  * Not joined: what ends a sentence or announces a list, an item of a list, and a line that starts with a capital behind
- * a short one, which is more likely a line of its own.
+ * a short one, which is more likely a line of its own. A word broken behind its hyphen is put together in fold.ts.
  */
 const unwrapped = (text: string): string =>
   text.replace(
-    /(?<=([^\n]*)[^\s.!?:;][^\S\n]*)\n(?=[^\S\n]*(?![-*+•‣▪·–—]|\d+[.)]\s)(\S))/gu,
+    /(?<=([^\n]*)[^\s.!?:;][^\S\n]*)(?<!\p{L}[-\u2010-\u2013\u2212])\n(?=[^\S\n]*(?![-*+•‣▪·–—]|\d+[.)]\s)(\S))/gu,
     (_, line: string, next: string) => (line.length >= 30 || !/\p{Lu}/u.test(next) ? " " : "\n"),
   );
 

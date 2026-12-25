@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { blocksText, claimProblems } from "@/lib/growth/quality";
+import { apart, blocksText, claimProblems } from "@/lib/growth/quality";
 import { AGENT_LABELS, type Settings } from "@/lib/growth/settings";
 import { taughtPrices, teachingProblems } from "@/lib/growth/teaching";
 import {
@@ -337,7 +337,7 @@ const startExperiment = defineTool({
       );
     }
     const doubt = checkTeaching(
-      [input.hypothesis, input.variable, ...input.variants.map((v) => v.description)].join("\n"),
+      apart(input.hypothesis, input.variable, ...input.variants.map((v) => v.description)),
       ctx.settings,
     );
     doubt.push(...(await stoppedMeanwhile(ctx)));

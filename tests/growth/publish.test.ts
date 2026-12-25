@@ -618,3 +618,16 @@ test("a database that does not answer does not hold the page", async (t) => {
     locker.release();
   }
 });
+
+test("no claim is put together from a title, a summary and the items of a list", async () => {
+  const { claimsOf } = await import("@/lib/server/growth/publish/claims");
+  const item = await add("blog", { slug: "separate-pieces", title: "Ship with less risk" });
+  const { facts } = DEFAULT_SETTINGS;
+  const summary = "Free teams from releases";
+  const list = { list: ["Less risk", "Free evenings", "A bench of 40", "Engineers who sleep"] };
+  assert.deepEqual(await claimsOf({ ...item, summary, body: [list] }, facts), []);
+  assert.match(
+    (await claimsOf({ ...item, summary, body: ["A trial that is risk\nfree."] }, facts)).join(),
+    /"risk free" is on the list/,
+  );
+});

@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { isEchoable } from "@/lib/growth/quality";
+import { apart, isEchoable } from "@/lib/growth/quality";
 import type { Settings } from "@/lib/growth/settings";
 import {
   REPLY_CLASSES,
@@ -380,7 +380,7 @@ async function judgeReply(
   // Certifications, client names and dates get no such benefit of the doubt.
   const known = check({
     ...company,
-    summary: `${company.summary ?? ""}\n${email.subject}\n${email.body_text}`,
+    summary: apart(company.summary ?? "", email.subject, email.body_text),
   }).blocks;
   const echoed = copy.blocks.filter((b) => isEchoable(b) && !known.includes(b));
 

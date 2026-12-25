@@ -2,7 +2,14 @@ import "server-only";
 import { z } from "zod";
 import { ARTICLES, getArticle } from "@/data/articles";
 import { fold, holds, phrasesIn } from "@/lib/growth/fold";
-import { blocksText, claimProblems, lintBlog, lintLinkedIn, wordCount } from "@/lib/growth/quality";
+import {
+  articleWords,
+  blocksText,
+  claimProblems,
+  lintBlog,
+  lintLinkedIn,
+  wordCount,
+} from "@/lib/growth/quality";
 import type { FactSheet, Settings } from "@/lib/growth/settings";
 import type { ContentItem, ContentSource, GuardVerdict } from "@/lib/growth/types";
 import { defineTool, ToolError, type RunCtx, type ToolDef } from "../llm/tools";
@@ -534,7 +541,9 @@ const saveArticle = defineTool({
         "A web address in the text; it would not be a link. Name the publication and put the address in sources",
       );
     }
-    problems.push(...supportProblems([title, summary, text].join("\n"), settings.facts, cited));
+    problems.push(
+      ...supportProblems(articleWords({ title, summary, body }), settings.facts, cited),
+    );
     refuse(problems);
 
     let auto = settings.agents.marketing.autonomy === "auto" && !unread;
@@ -652,10 +661,7 @@ const savePost = (run: { saved: boolean }, now?: Date): ToolDef =>
             `There is no published article with the slug "${input.article_slug}".`,
           );
         // The article's figures were checked when it was saved, and a reader of the post can follow them there.
-        for (const f of figuresIn(
-          [article.title, article.summary ?? "", blocksText(article.body)].join("\n"),
-        ))
-          cited.add(f.key);
+        for (const f of figuresIn(articleWords(article))) cited.add(f.key);
         links.unshift({ title: article.title, url: articleUrl(settings, article.slug!) });
       }
 

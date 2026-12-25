@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fold } from "@/lib/growth/fold";
 import {
+  articleWords,
   claimProblems,
   connectionNoteProblems,
   foreignHosts,
@@ -995,6 +996,33 @@ test("a dash or a gap between two words still parts them", () => {
     "You take no risk \u2013 free of charge you can stop.",
   ])
     assert.deepEqual(claimProblems(fine, sheet), [], fine);
+});
+
+const listed = (term: string) => new RegExp(`"${term}" is on the list`);
+
+test("a listed word is not put together from two separate pieces", () => {
+  const items = ["Less risk", "Free trials are common", "A better world", "Class sizes stay small"];
+  const inArticle = (over: Partial<BlogDraft>) => lintBlog(article(over), sheet).blocks;
+  assert.deepEqual(inArticle({ body: [{ h: "H" }, words(600), { list: items }] }), []);
+  const summary = "Free teams from releases that take a whole weekend, and let them sleep again.";
+  assert.deepEqual(inArticle({ title: "Ship with less risk", summary }), []);
+  assert.equal(blocks({ subject: "Less release risk", body: "Free on Thursday?", step: null }), "");
+  assert.deepEqual(claimProblems("Less risk\n\nFree trials are common.", sheet), []);
+  // What the agents and the publisher put together for the claim check.
+  const text = articleWords({ title: "Ship with less risk", summary, body: [{ list: items }] });
+  assert.deepEqual(claimProblems(text, sheet), []);
+  // Nor is it approved by two claims that stand below each other on the fact sheet.
+  const facts = { ...sheet, approvedClaims: ["You carry less risk", "Free onboarding"] };
+  assert.match(claimProblems("A risk free trial.", facts).join(), listed("risk free"));
+  // Within one piece it is found, on two lines as well.
+  const wrapped = "Our engineers start with a trial that is risk\nfree for you.";
+  assert.match(claimProblems(wrapped, sheet).join(), listed("risk free"));
+  assert.match(blocks({ body: body(wrapped), step: null }), listed("risk free"));
+  assert.match(inArticle({ body: [{ h: "H" }, words(600), wrapped] }).join(), listed("risk free"));
+  assert.match(
+    inArticle({ body: [{ h: "H" }, words(600), { list: ["A risk free trial"] }] }).join(),
+    listed("risk free"),
+  );
 });
 
 test("ranges are read as before", () => {

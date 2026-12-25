@@ -12,6 +12,9 @@ import type { ArticleBlock, GuardVerdict } from "./types";
  * the text as it was written.
  */
 
+/** Separate pieces of a whole, such as a subject and a body, so that no word or claim is read across two of them. */
+export const apart = (...pieces: string[]): string => pieces.join("\n.\n");
+
 /** Thousands, millions and billions as they are written behind a number: 20k, 1.5M, 3 million. */
 const MAGNITUDE = String.raw`(?:\s?(?:thousand|million|billion)|k|mn?|bn?)\b`;
 
@@ -430,7 +433,7 @@ const hasPhrase = (text: string, phrase: string) => phraseRe(phrase).test(text);
 
 const approvedStatements = (facts: FactSheet) =>
   [...facts.approvedClaims, ...facts.offers.map((o) => o.pitch)].map((s) => norm(everyReading(s)));
-const approvedText = (facts: FactSheet) => approvedStatements(facts).join(" \n ");
+const approvedText = (facts: FactSheet) => apart(...approvedStatements(facts));
 
 const CURRENCIES: [RegExp, string][] = [
   [/^(?:[a-z]{0,3}\$|usd|dollars?)$/i, "$"],
@@ -761,14 +764,16 @@ export const isEchoable = (block: string): boolean =>
 /** Whether a block of checkEmailCopy is about the name in the greeting. It reads the wording in lintEmail. */
 export const isGreeting = (block: string): boolean => /^Greets "/.test(block);
 
+/** Between two words: spaces, one line break or one hyphen, but no empty line. */
+const GAP = "(?:(?!\\s*\\n\\s*\\n)\\s+|-)";
+
 /**
- * Plurals count, and "best-in-class" is "best in class", but not across an empty line. Between digits a hyphen keeps
- * its form, so any will do.
+ * Plurals count, and "best-in-class" is "best in class". Between digits a hyphen keeps its form, so any will do.
  */
 const usesTerm = (text: string, term: string, ending = "(?:s|es)?") => {
   const t = escapeRe(plain(term).trim())
     .replace(/[-\u2010-\u2013\u2212]/g, "[-\\u2010-\\u2013\\u2212]")
-    .replace(/ /g, "(?:(?!\\s*\\n\\s*\\n)\\s+|-)");
+    .replace(/ /g, GAP);
   return t !== "" && holds(text, new RegExp(`(?<![\\w-])${t}${ending}(?![\\w-])`, "i"));
 };
 
@@ -1087,10 +1092,11 @@ export function lintEmail(
     greeting && rightName
       ? body.slice(greeting[0].length - greeting[1].length + d.firstName!.length)
       : body;
-  const all = `${subject}\n${claimed}`;
+  const all = apart(subject, claimed);
   const theirs = new Set<string>();
+  const found = findClaims(all, facts, d.context, d.companyName, theirs);
   blocks.push(
-    ...claimMessages(findClaims(all, facts, d.context, d.companyName, theirs)),
+    ...claimMessages(found),
     ...forbiddenProblems(all, facts),
     ...priceProblems(all, facts, d.context),
   );
@@ -1143,7 +1149,7 @@ export function connectionNoteProblems(note: string, facts: FactSheet, context =
   return out;
 }
 
-/** The plain text of an article's blocks. */
+/** The plain text of an article's blocks, to read and to count. For a check see articleWords. */
 export function blocksText(blocks: ArticleBlock[]): string {
   return blocks
     .map((b) =>
@@ -1151,6 +1157,23 @@ export function blocksText(blocks: ArticleBlock[]): string {
     )
     .join("\n\n");
 }
+
+/**
+ * What an article says, as the checks read it. Its title, its summary and the items of a list are pieces of their own:
+ * "less risk" above "Free trials" has no "risk free" in it.
+ */
+export const articleWords = (a: {
+  title: string;
+  summary: string | null;
+  body: ArticleBlock[];
+}): string =>
+  apart(
+    a.title,
+    a.summary ?? "",
+    a.body
+      .map((b) => (typeof b === "object" && "list" in b ? apart(...b.list) : blocksText([b])))
+      .join("\n\n"),
+  );
 
 export interface BlogDraft {
   title: string;
@@ -1193,7 +1216,7 @@ export function lintBlog(
     if (!/^https:\/\/[^\s/]+\.[^\s/]+/.test(s.url))
       blocks.push(`The source "${s.title}" has no valid https link`);
   }
-  blocks.push(...contentClaimProblems(`${d.title}\n${d.summary}\n${text}`, facts));
+  blocks.push(...contentClaimProblems(articleWords(d), facts));
   return { blocks, warnings };
 }
 

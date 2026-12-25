@@ -306,7 +306,17 @@ test("in auto mode an article is approved and scheduled on a later weekday morni
   const settings = await settingsWith({ ...auto, marketing: { blogPerWeek: 2 } });
   const { results } = await drive(await marketing.blogRun(settings), [
     ["save_article", article()],
-    ["save_article", article({ slug: "second-article" })],
+    [
+      "save_article",
+      // Pieces that end and start with the halves of a listed word.
+      article({
+        slug: "second-article",
+        title: "How do you hire with less risk",
+        summary:
+          "Free capacity is rare. What a trial should prove, and the signs that tell you to stop it early.",
+        blocks: [...article().blocks, { list: ["Less risk", "Free evenings"] }],
+      }),
+    ],
     ["save_article", article({ slug: "third-article" })],
   ]);
   assert.deepEqual(

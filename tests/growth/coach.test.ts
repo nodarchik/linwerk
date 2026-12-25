@@ -488,8 +488,9 @@ test("on auto an experiment has a stopping point, runs alone, and is concluded w
   const start = (keys: string[], people = 100, description = "Open with the signal") =>
     call("start_experiment", {
       name: "Opening line",
-      hypothesis: "A signal first gets more replies.",
-      variable: "The first sentence",
+      // Two fields that end and start with the halves of a listed word.
+      hypothesis: "A signal first gets more replies at less risk",
+      variable: "Free choice of the first sentence",
       metric: "reply_rate",
       variants: keys.map((key) => ({ key, description })),
       people_per_variant: people,

@@ -1,7 +1,7 @@
 import "server-only";
 import { judgeRecipient } from "@/lib/growth/compliance";
 import { mailboxKind } from "@/lib/growth/compliance-rules";
-import { isEchoable, isGreeting, lintEmail } from "@/lib/growth/quality";
+import { apart, isEchoable, isGreeting, lintEmail } from "@/lib/growth/quality";
 import type { Settings } from "@/lib/growth/settings";
 import { signedName } from "@/lib/growth/sign-off";
 import type { Company, Contact, Email, GuardVerdict } from "@/lib/growth/types";
@@ -82,9 +82,11 @@ export function namesToGreet(
 export function researchContext(
   c: Pick<Company, "name" | "industry" | "summary" | "signals" | "fit_reason">,
 ): string {
-  return [c.name, c.industry, c.summary, c.fit_reason, ...c.signals.map((s) => s.detail)]
-    .filter(Boolean)
-    .join("\n");
+  return apart(
+    ...[c.name, c.industry, c.summary, c.fit_reason, ...c.signals.map((s) => s.detail)].filter(
+      (s): s is string => !!s,
+    ),
+  );
 }
 
 /**
@@ -148,7 +150,7 @@ export async function judgeStoredCopy(
   let echoed: string[] = [];
   if (theirs) {
     const { company } = target;
-    const summary = `${company.summary ?? ""}\n${theirs.subject}\n${theirs.body_text}`;
+    const summary = apart(company.summary ?? "", theirs.subject, theirs.body_text);
     const known = checkEmailCopy(
       draft,
       { ...target, company: { ...company, summary } },

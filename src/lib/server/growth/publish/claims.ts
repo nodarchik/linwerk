@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { getArticle } from "@/data/articles";
 import { splitWarnings } from "@/lib/growth/article-text";
 import { everyReading, fold, holds } from "@/lib/growth/fold";
-import { blocksText, claimProblems } from "@/lib/growth/quality";
+import { articleWords, claimProblems } from "@/lib/growth/quality";
 import type { FactSheet } from "@/lib/growth/settings";
 import type { ContentItem } from "@/lib/growth/types";
 import { kvGet, kvSet } from "../db";
@@ -37,7 +37,7 @@ async function sourceArticle(item: ContentItem, stored: typeof publishedPost): P
     const slug = source.url.match(/\/blog\/([a-z0-9-]+)$/)?.[1];
     if (!slug) continue;
     const article = getArticle(slug) ?? (await stored(slug));
-    if (article) return [article.title, article.summary ?? "", blocksText(article.body)].join("\n");
+    if (article) return articleWords(article);
   }
   return "";
 }
@@ -53,7 +53,7 @@ export const citedBy = (item: ContentItem) => cited(item, publishedPost);
 const wordsOf = (item: ContentItem) =>
   item.channel === "linkedin"
     ? item.body.filter((b) => typeof b === "string").join("\n\n")
-    : [item.title, item.summary ?? "", blocksText(item.body)].join("\n");
+    : articleWords(item);
 
 /** What a piece claims that the fact sheet does not carry now. */
 export async function claimsOf(item: ContentItem, facts: FactSheet): Promise<string[]> {

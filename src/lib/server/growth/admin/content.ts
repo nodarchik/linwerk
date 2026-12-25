@@ -6,7 +6,7 @@ import { exactTime, plural } from "@/lib/admin/format";
 import { statusOf } from "@/lib/admin/status";
 import type { View } from "@/lib/admin/view";
 import { splitWarnings, textToBlocks, type FigureCheck } from "@/lib/growth/article-text";
-import { blocksText, lintBlog, lintLinkedIn, wordCount } from "@/lib/growth/quality";
+import { articleWords, blocksText, lintBlog, lintLinkedIn, wordCount } from "@/lib/growth/quality";
 import type { FactSheet, Settings } from "@/lib/growth/settings";
 import type { ArticleBlock, ContentItem, ContentStatus } from "@/lib/growth/types";
 import { one, q } from "../db";
@@ -174,8 +174,7 @@ function reviewArticle(item: ContentItem, draft: ArticleDraft, facts: FactSheet)
   if (!draft.tag.trim() || draft.tag.length > 40) {
     blocks.push("The tag must be a label of one to 40 characters");
   }
-  const all = [draft.title, draft.summary, body].join("\n");
-  blocks.push(...claimsIn(all, facts, citedFigures(item)));
+  blocks.push(...claimsIn(articleWords(draft), facts, citedFigures(item)));
   return { blocks: [...new Set(blocks)], warnings: lint.warnings };
 }
 

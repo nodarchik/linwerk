@@ -178,14 +178,14 @@ test("the sign-in check reads the request before anything else, also when no pas
   const path = require.resolve("next/navigation");
   const stub = { id: path, filename: path, loaded: true, exports: { redirect: assert.fail } };
   require.cache[path] = stub as unknown as NodeJS.Module;
-  const { denyUnlessAdmin, isSignedIn, requireAdmin } = await import("@/lib/server/admin-auth");
+  const { isSignedIn, requireAdmin } = await import("@/lib/server/admin-auth");
   const set = process.env.ADMIN_PASSWORD;
   try {
     for (const password of [undefined, "a password"]) {
       if (password) process.env.ADMIN_PASSWORD = password;
       else delete process.env.ADMIN_PASSWORD;
       // There is no request here, as there is none in a build: cookies() throws, and nothing may answer before it.
-      for (const check of [isSignedIn, requireAdmin, denyUnlessAdmin])
+      for (const check of [isSignedIn, requireAdmin])
         await assert.rejects(async () => check(), /outside a request scope/, check.name);
     }
   } finally {
@@ -460,12 +460,14 @@ test("website messages: none before the table exists, then listed, filtered, rea
     name: "A",
     email: "a@a.example",
     topic: "project",
+    details: [],
     message: "100% sure",
   });
   const b = await addMessage({
     name: "B",
     email: "b@b.example",
     topic: "application",
+    details: [],
     message: "hello",
     cv: { name: "cv.pdf", data: Buffer.from("x") },
   });
@@ -507,6 +509,7 @@ test("website messages: none before the table exists, then listed, filtered, rea
     name: "C",
     email: "c@c.example",
     topic: "request",
+    details: [],
     message: "engineers",
   });
   await q("update contact_messages set created_at = '2026-03-09T21:00:00Z' where id = $1", [a]);

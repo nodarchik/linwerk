@@ -8,17 +8,11 @@ npm install
 npm run dev
 ```
 
-Other scripts: `npm run build`, `npm run start`, `npm run format`, and the three checks:
+Other scripts: `npm run build`, `npm run start`, `npm run lint`, `npm run format`, `npm run types`, `npm test`,
+`npm run test:growth`.
 
-```bash
-npm run typecheck
-npm run lint
-TEST_DATABASE_URL=postgres://user:password@127.0.0.1:5432/linwerk_test npm test
-```
-
-The tests need a Postgres database of their own: they wipe its schema `growth`. They call no outside service. All three
-run on GitHub on every push and pull request (`.github/workflows/checks.yml`). The build does not wait for them, so a
-push to the production branch goes live even when they fail, unless the repository requires the job `checks`.
+`overrides` in `package.json` holds `domutils` at 4.1.2, because mailparser still pulls in a version with known
+denial-of-service faults; remove it when `npm audit` is clean without it.
 
 ## Routes
 
@@ -27,9 +21,6 @@ push to the production branch goes live even when they fail, unless the reposito
 | `/`                       | Home, with the two newest articles; refreshed hourly                         |
 | `/services`               | Services, integrations sphere, FAQ schema                                    |
 | `/industries`             | Industries, FAQ schema                                                       |
-| `/technologies`           | What the engineers work with                                                 |
-| `/pricing`                | Pricing models, FAQ                                                          |
-| `/security-compliance`    | Security and compliance                                                      |
 | `/about`                  | About us, dot globe                                                          |
 | `/careers`                | Open roles board (filters and search), FAQ schema                            |
 | `/careers/[slug]`         | A role, statically generated from `src/data/jobs.ts`                         |
@@ -37,15 +28,16 @@ push to the production branch goes live even when they fail, unless the reposito
 | `/blog/[slug]`            | An article: from `src/data/articles.ts`, or from the database with sources   |
 | `/request`                | Request engineers form; posts to `/api/request`                              |
 | `/contact`                | Contact form; posts to `/api/contact`                                        |
-| `/privacy`, `/cookies`    | Privacy policy, cookie policy                                                |
-| `/terms`, `/terms-of-use` | Terms and conditions, terms of use                                           |
+| `/thanks`                 | After a form sent without JavaScript                                         |
 | `/privacy/prospects`      | The notice for business contacts, linked from outreach email                 |
 | `/unsubscribe`            | Confirmation page behind the unsubscribe link in outreach email              |
-| `/api/growth/unsubscribe` | POST unsubscribes (one-click and the page's button); GET only shows the page |
-| `/api/growth/tick`        | One turn of the growth system; Vercel calls it with `CRON_SECRET`            |
 | `/sitemap.xml`            | Public pages, roles and articles, written on each request                    |
-| `/robots.txt`             | Keeps crawlers out of `/admin`, `/api` and `/unsubscribe`                    |
-| `/admin`                  | Admin panel, behind a password: the overview                                 |
+| `/robots.txt`             | Keeps crawlers out of `/admin`, `/api/` and `/unsubscribe`                   |
+| `/api/health`             | For an uptime monitor: 503 when the database is unreachable                  |
+| `/api/cron`               | The daily job: waiting emails, and deletion past the date                    |
+| `/api/growth/tick`        | One turn of the growth system; Vercel calls it with `CRON_SECRET`            |
+| `/api/growth/unsubscribe` | POST unsubscribes (one-click and the page's button); GET only shows the page |
+| `/admin`                  | Admin panel, behind a password and an optional code: the overview            |
 | `/admin/messages`         | Messages from all website forms                                              |
 | `/admin/pipeline`         | Companies and contacts                                                       |
 | `/admin/outreach`         | Outreach emails and their approval                                           |
@@ -57,6 +49,9 @@ push to the production branch goes live even when they fail, unless the reposito
 | `/admin/settings`         | Settings of the growth system                                                |
 | `/admin/guide`            | How to use the panel: shows `docs/growth/admin-guide.md`                     |
 
+`/pricing`, `/technologies` and `/security-compliance` come from `src/data/info-pages.ts`; `/privacy`, `/terms`,
+`/terms-of-use` and `/cookies` from `src/data/legal.ts`.
+
 Most pages are prerendered when the site is built. These are not, or not only:
 
 - `/`, `/blog` and the built-in articles are prerendered and then regenerated hourly; publishing an article also
@@ -64,6 +59,8 @@ Most pages are prerendered when the site is built. These are not, or not only:
 - An article from the database is rendered on its first request and cached the same way, so publishing needs no
   redeploy. An unknown article slug gets a 404.
 - `/unsubscribe`, `/sitemap.xml`, the admin panel and everything under `/api` run on each request.
+
+A role appears in Google Jobs once it has `posted` in `src/data/jobs.ts` (and `countries` for a remote role).
 
 ## Growth system
 
@@ -77,15 +74,20 @@ and faults are in [docs/growth/runbook.md](docs/growth/runbook.md).
 ## Layout of the code
 
 ```
-src/app                 routes, root layout, fonts, globals.css
+src/app/(site)          the public pages, with their own root layout and globals.css
+src/app/(admin)         the admin panel, with its own root layout and stylesheet (Tailwind)
+src/app                 what belongs to neither: API routes, robots, sitemap, the global 404, fonts
 src/components/sections one server component per page section (the markup)
 src/components/fx       client components that attach motion to that markup; they render nothing
 src/components/layout   header (client), footer, PageScope
 src/components/careers  roles board, role page sections, apply dialog
 src/components/forms    request form, shared field-validation hook
+src/components/admin    the panel's own components; src/components/ui holds the shadcn/ui ones as shipped
+src/lib/server          server code: database, forms, mail, sign-in; src/lib/server/growth is the growth system
 src/lib                 framework-free motion code (reveal, appear, scenes, accordion, trail)
 src/data                jobs, articles, FAQs, team, globe points, image previews
 src/fonts               self-hosted woff2 files
+tests                   browser tests; tests/growth holds the growth system's
 ```
 
 ### Server markup, client effects
@@ -121,17 +123,37 @@ article covers are there as JPEG too, for the preview of a shared link; a new co
 
 ## Deploying
 
-The project deploys to Vercel with the default Next.js settings. The three forms (contact, request engineers, and
-the apply dialog on each role page, which posts to `/api/apply`) and the admin panel run on the server and need these
-environment variables. All three forms save into the same table and the same inbox; a job application keeps its CV
-(PDF or Word, up to 4 MB) in the table and attaches it to the email.
+The project deploys to Vercel with the default Next.js settings. The pages are static; the forms and the admin
+panel run on the server. A form message is saved in Postgres first, and the emails (to the team, and a receipt to
+the sender) follow; a failed email is tried up to six times. A CV stays in the database and is opened in the panel.
+The schema is brought up to date on first use, never during a build: first the website's tables
+(`src/lib/server/migrations.ts`), then the growth system's (`src/lib/server/growth/schema.ts`).
 
-| Variable         | For                                                                                  |
-| ---------------- | ------------------------------------------------------------------------------------ |
-| `DATABASE_URL`   | Postgres connection string (Neon); the `contact_messages` table is made on first use |
-| `RESEND_API_KEY` | Resend key for the notification email; without it messages are saved but not emailed |
-| `ADMIN_PASSWORD` | The password of `/admin`, at least 10 characters; without it nobody can sign in      |
-| `CONTACT_TO`     | Optional: comma-separated recipients instead of the two in `src/lib/server/mail.ts`  |
-| `CONTACT_FROM`   | Optional: sender instead of `Linwerk website <website@linwerk.com>`                  |
+| Variable                         | For                                                                               |
+| -------------------------------- | --------------------------------------------------------------------------------- |
+| `DATABASE_URL`                   | Postgres connection string (Neon)                                                 |
+| `RESEND_API_KEY`                 | Resend key, also for the morning report and warnings; verify the sender's domain  |
+| `ADMIN_PASSWORD`                 | The password of `/admin`; changing it signs everyone out                          |
+| `ADMIN_TOTP_SECRET`              | Optional: base32 secret; the panel then also asks for an authenticator code       |
+| `CRON_SECRET`                    | At least 16 random characters; turns on the daily job and the growth schedule     |
+| `ALERT_WEBHOOK_URL`              | Optional: Slack-style webhook for failures; without it they are only logged       |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Optional, with the next one: Cloudflare Turnstile on the forms; needs a build     |
+| `TURNSTILE_SECRET_KEY`           | Optional: set both or neither, or every form message is refused                   |
+| `RETENTION_DELETE`               | `1` lets the daily job delete messages past their date; until then it counts      |
+| `APPLICATION_RETENTION_DAYS`     | Days to keep an application whose sender did not agree to 12 months               |
+| `CONTACT_TO`                     | Optional: comma-separated recipients instead of those in `src/lib/server/mail.ts` |
+| `CONTACT_FROM`                   | Optional: sender instead of `Linwerk website <website@linwerk.com>`               |
+| `TRUST_PROXY`                    | `1` only behind another proxy that sets `x-forwarded-for`; not needed on Vercel   |
 
-The sender's domain must be verified in Resend. A message whose email did not go out is marked in the panel.
+The growth system's own variables are in [docs/growth/runbook.md](docs/growth/runbook.md), section 2.
+
+What to do when something breaks: `docs/runbook.md`.
+
+## Tests
+
+`npm test` runs the production build in a browser against a local Postgres, with stand-ins for Resend and Turnstile.
+Point `TEST_DATABASE_URL` at an empty database (default `postgres://postgres:postgres@127.0.0.1:5432/linwerk_test`),
+never at a real one. CI does the same for every pull request.
+
+`npm run test:growth` runs the growth system's tests against another database: never the same one, because they delete
+what is in it. Vercel does not wait for CI: require `check` and `test` in the branch settings.

@@ -21,6 +21,11 @@ export interface Job {
   type: string;
   level: string;
   summary: string;
+  /** When the role was published and when it closes, as 2026-12-31. Google Jobs lists only roles with `posted`. */
+  posted?: string;
+  closes?: string;
+  /** For a remote role: the countries people may work from, as ISO codes. */
+  countries?: string[];
   about: JobBlock;
   work: JobBlock;
   you: JobBlock;

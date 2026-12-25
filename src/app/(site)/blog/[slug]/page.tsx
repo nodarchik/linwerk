@@ -4,8 +4,11 @@ import { cache } from "react";
 import { ArticleView } from "@/components/blog/ArticleView";
 import { PageFx } from "@/components/fx/PageFx";
 import { PageScope } from "@/components/layout/PageScope";
-import { ARTICLES } from "@/data/articles";
+import { BreadcrumbLd, JsonLd } from "@/components/JsonLd";
+import { ARTICLES, isoDate } from "@/data/articles";
+import { organization } from "@/lib/seo";
 import { articlesInAnyCase, findPost } from "@/lib/server/growth/blog";
+import { SITE } from "@/lib/site";
 import { shareImage } from "../../../site-metadata";
 
 // The articles built into the site are prerendered. One published from the database is rendered on its first request
@@ -55,6 +58,24 @@ export default async function ArticlePage({ params }: PageProps<"/blog/[slug]">)
   return (
     <>
       <PageScope page="article" />
+      <JsonLd
+        data={{
+          "@type": "Article",
+          headline: article.title,
+          description: article.summary,
+          image: `${SITE}${article.img}`,
+          datePublished: isoDate(article.date),
+          author: organization,
+          publisher: organization,
+          mainEntityOfPage: `${SITE}/blog/${article.slug}`,
+        }}
+      />
+      <BreadcrumbLd
+        trail={[
+          { name: "Blog", path: "/blog" },
+          { name: article.title, path: `/blog/${article.slug}` },
+        ]}
+      />
       <main>
         <ArticleView article={article} next={next} sources={sources} />
       </main>

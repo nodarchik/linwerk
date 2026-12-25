@@ -18,12 +18,8 @@ export function Hero() {
             </li>
           </ol>
         </nav>
-        <h1 id="hero-title" data-reveal="">
-          One team for the whole product.
-        </h1>
-        <p className="sub" data-reveal="">
-          AI, product, cloud, integration, design and quality, under one roof.
-        </p>
+        <h1 id="hero-title">One team for the whole product.</h1>
+        <p className="sub">AI, product, cloud, integration, design and quality, under one roof.</p>
         <div className="ctas">
           <Link className="btn btn-primary" href="/request">
             Request engineers

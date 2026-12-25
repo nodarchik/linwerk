@@ -6,10 +6,7 @@ export function Locations() {
           <h2 id="loc-title" data-reveal="">
             Based in Tbilisi, working worldwide
           </h2>
-          <p>
-            Our home is Tbilisi. We hire engineers and work with clients around the world, maisons
-            across the LVMH group among them.
-          </p>
+          <p>Our home is Tbilisi. We hire engineers and work with clients around the world.</p>
           <ul className="geo-rows">
             <li>
               <span className="mono">Headquarters</span>

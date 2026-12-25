@@ -6,7 +6,7 @@ import { useEffect } from "react";
 function toTop() {
   const id = decodeURIComponent(window.location.hash.slice(1));
   if (id && document.getElementById(id)) return;
-  window.lenis?.scrollTo(0, { immediate: true, force: true });
+  window.smoothScroll?.scrollTo(0, { immediate: true, force: true });
   window.scrollTo(0, 0);
 }
 
@@ -24,7 +24,7 @@ export function SmoothScroll() {
     let cancelled = false;
     import("lenis").then(({ default: Lenis }) => {
       if (cancelled) return;
-      const lenis = (window.lenis = new Lenis({ lerp: 0.1 }));
+      const lenis = (window.smoothScroll = new Lenis({ lerp: 0.1 }));
       const raf = (t: number) => {
         lenis.raf(t);
         frame = requestAnimationFrame(raf);
@@ -34,8 +34,8 @@ export function SmoothScroll() {
     return () => {
       cancelled = true;
       cancelAnimationFrame(frame);
-      window.lenis?.destroy();
-      window.lenis = undefined;
+      window.smoothScroll?.destroy();
+      window.smoothScroll = undefined;
     };
   }, []);
 

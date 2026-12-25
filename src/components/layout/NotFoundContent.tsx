@@ -20,8 +20,8 @@ export function NotFoundContent() {
               </ol>
             </nav>
             <div className="rq-side">
-              <h1 id="nf-title">This page isn’t here yet</h1>
-              <h2>The link you followed has no page behind it.</h2>
+              <h1 id="nf-title">Page not found</h1>
+              <h2>The address is wrong, or the page has moved.</h2>
               <div className="ctas">
                 <Link className="btn btn-primary" href="/">
                   Back to home

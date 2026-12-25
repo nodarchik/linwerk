@@ -1013,6 +1013,7 @@ test("the chief knows how many enquiries the website brought, and nothing of who
       name: "Ilse Visitor",
       email: "ilse@visitor.example",
       topic,
+      details: [],
       message: "Our secret project",
     });
     await q("update contact_messages set created_at = $2, read = $3 where id = $1", [id, at, read]);

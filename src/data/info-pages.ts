@@ -22,9 +22,9 @@ export const INFO_PAGES = {
   pricing: {
     title: "Pricing",
     description:
-      "Three ways to pay for Linwerk: a monthly rate per engineer, a fixed price, or time and materials. No recruitment fee, risk-free trial.",
+      "Three ways to pay for Linwerk: a monthly rate per engineer, a fixed price, or time and materials. No recruitment fee, and a trial period.",
     heading: "Pay for the work, not for the hiring",
-    sub: "Three pricing models, no recruitment fee, and a risk-free trial for every engineer.",
+    sub: "Three pricing models, no recruitment fee, and a trial period for every engineer.",
     sections: [
       {
         id: "models",
@@ -36,7 +36,7 @@ export const INFO_PAGES = {
             text: "One monthly rate per engineer, set by seniority and stack.",
             list: [
               "No recruitment fee",
-              "Risk-free trial",
+              "Trial period",
               "Start with one engineer",
               "Add or remove people as you grow",
             ],
@@ -71,12 +71,12 @@ export const INFO_PAGES = {
         cards: [
           {
             title: "You own everything",
-            text: "Code, IP, documentation and infrastructure accounts are yours from day one, and in writing.",
+            text: "Code, IP, documentation and infrastructure accounts are yours once the work is paid for, and in writing.",
             list: [],
           },
           {
-            title: "No lock-in",
-            text: "Pause or stop, and you keep everything delivered. You can switch between models without renegotiating from scratch.",
+            title: "Free to change",
+            text: "Pause or stop with the notice in your contract, and keep everything delivered and paid for. You can switch between models without renegotiating from scratch.",
             list: [],
           },
           {
@@ -99,7 +99,7 @@ export const INFO_PAGES = {
         answer: ["No. You pay for the engineers’ work, not for finding them."],
       },
       {
-        question: "How does the risk-free trial work?",
+        question: "How does the trial period work?",
         answer: [
           "Each engineer starts with a trial period. The exact terms are set out in your contract.",
         ],
@@ -119,36 +119,10 @@ export const INFO_PAGES = {
   "security-compliance": {
     title: "Security and compliance",
     description:
-      "The certifications Linwerk holds, the agreements we sign and how we protect your code and data.",
-    heading: "Security your auditors can check",
-    sub: "Certified processes, the agreements your sector needs, and code that stays yours.",
+      "The agreements Linwerk signs, how we protect your code and data, and the regulated sectors we build for.",
+    heading: "Your code and data stay yours",
+    sub: "The agreements your sector needs, and code and accounts under your control.",
     sections: [
-      {
-        id: "certifications",
-        title: "Certifications",
-        cards: [
-          {
-            title: "ISO 27001",
-            text: "Information security management.",
-            list: [],
-          },
-          {
-            title: "SOC 2 Type II",
-            text: "Security controls, audited over time.",
-            list: [],
-          },
-          {
-            title: "ISO 9001",
-            text: "Quality management.",
-            list: [],
-          },
-          {
-            title: "Cyber Essentials",
-            text: "UK baseline for cyber security.",
-            list: [],
-          },
-        ],
-      },
       {
         id: "agreements",
         title: "Agreements and how we work",
@@ -186,7 +160,7 @@ export const INFO_PAGES = {
     ],
     banner: {
       title: "Need our documents?",
-      text: "We share certificates, policies and completed security questionnaires under NDA.",
+      text: "Send us your security questionnaire. We answer it under NDA.",
       href: "/contact?type=project",
       label: "Discuss a project",
     },
@@ -201,11 +175,11 @@ export const INFO_PAGES = {
       },
       {
         question: "Who owns the code and the intellectual property?",
-        answer: ["You do, from the first commit."],
+        answer: ["You do, once the related fees are paid. It is written into the contract."],
       },
       {
         question: "Do you subcontract any of the work?",
-        answer: ["No. Our own team delivers."],
+        answer: ["No. The people on your work are employed or contracted by us directly."],
       },
     ],
   },

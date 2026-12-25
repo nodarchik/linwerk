@@ -1,21 +1,10 @@
 import Link from "next/link";
+import { HiringStrip } from "@/components/layout/HiringStrip";
 
 export function SiteFooter() {
   return (
     <footer className="site-footer">
-      <Link className="hiring" href="/careers" aria-label="We are hiring — see open roles">
-        {" "}
-        <div className="hiring-track" aria-hidden="true">
-          <span>We are hiring</span>
-          <span>We are hiring</span>
-          <span>We are hiring</span>
-          <span>We are hiring</span>
-          <span>We are hiring</span>
-          <span>We are hiring</span>
-          <span>We are hiring</span>
-          <span>We are hiring</span>
-        </div>{" "}
-      </Link>
+      <HiringStrip />
       <div className="wrap">
         <div className="footer-main">
           <div className="footer-brand">
@@ -39,6 +28,12 @@ export function SiteFooter() {
                 <Link href="/industries">Industries</Link>
               </li>
               <li>
+                <Link href="/technologies">Technologies</Link>
+              </li>
+              <li>
+                <Link href="/security-compliance">Security</Link>
+              </li>
+              <li>
                 <Link href="/about">About us</Link>
               </li>
               <li>
@@ -58,6 +53,9 @@ export function SiteFooter() {
               <li>
                 <Link href="/contact?type=project">Discuss a project</Link>
               </li>
+              <li>
+                <Link href="/pricing">Pricing</Link>
+              </li>
             </ul>
           </nav>
           <div className="footer-col">
@@ -65,16 +63,6 @@ export function SiteFooter() {
             <ul aria-labelledby="f-contact">
               <li>
                 <a href="mailto:info@linwerk.com">Email</a>
-              </li>
-              <li>
-                <a href="https://x.com/" rel="noopener">
-                  X (Twitter)
-                </a>
-              </li>
-              <li>
-                <a href="https://www.linkedin.com/" rel="noopener">
-                  LinkedIn
-                </a>
               </li>
             </ul>
           </div>

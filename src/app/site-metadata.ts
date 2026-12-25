@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 
 const description =
-  "Senior engineers on your team within weeks, or a full product planned, built and run. Risk-free trial, no recruitment fee.";
+  "Senior engineers on your team within weeks, or a full product planned, built and run. A trial period, and no recruitment fee.";
 
 const thumbnail = {
   url: "/brand/thumbnail.png",

@@ -18,11 +18,9 @@ export function Hero() {
             </li>
           </ol>
         </nav>
-        <h1 id="hero-title" data-reveal="">
-          Build systems that matter, with senior engineers
-        </h1>
-        <p className="sub" data-reveal="">
-          150+ specialists, 70% of them senior. Real products, real decisions.
+        <h1 id="hero-title">Build systems that matter, with senior engineers</h1>
+        <p className="sub">
+          Real products, real decisions, and colleagues who have shipped before.
         </p>
         <div className="ctas">
           <a className="btn btn-primary" href="#open-roles">

@@ -4,13 +4,14 @@ import { FaqList, FaqSchema } from "@/components/FaqList";
 import { PageFx } from "@/components/fx/PageFx";
 import { PageScope } from "@/components/layout/PageScope";
 import { GetStarted } from "@/components/sections/shared/GetStarted";
+import { pageMeta } from "@/lib/seo";
 import { INFO_PAGES, type InfoPageData, type InfoSlug } from "@/data/info-pages";
 
 const TRAILS = ["get-started", "hero"] as const;
 
 export function infoMetadata(slug: InfoSlug): Metadata {
   const { title, description } = INFO_PAGES[slug];
-  return { title, description };
+  return pageMeta({ title, description, path: `/${slug}` });
 }
 
 /** A page of cards in the Industries layout: hero, card sections, a banner, an optional FAQ and the closing. */
@@ -37,12 +38,8 @@ export function InfoPage({ slug }: { slug: InfoSlug }) {
                 </li>
               </ol>
             </nav>
-            <h1 id="hero-title" data-reveal="">
-              {page.heading}
-            </h1>
-            <p className="sub" data-reveal="">
-              {page.sub}
-            </p>
+            <h1 id="hero-title">{page.heading}</h1>
+            <p className="sub">{page.sub}</p>
             <div className="ctas">
               <Link className="btn btn-primary" href="/request">
                 Request engineers

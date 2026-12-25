@@ -1,31 +1,25 @@
 import type { MetadataRoute } from "next";
+import { isoDate } from "@/data/articles";
+import { INFO_PAGES } from "@/data/info-pages";
 import { JOBS } from "@/data/jobs";
+import { LEGAL } from "@/data/legal";
 import { listArticles } from "@/lib/server/growth/blog";
-import { siteMetadata } from "./site-metadata";
+import { SITE } from "@/lib/site";
 
 // Rendered per request: crawlers ask rarely, and a cached copy would miss the articles published since.
 export const dynamic = "force-dynamic";
 
 const PAGES = [
-  "/",
+  "",
   "/services",
   "/industries",
-  "/technologies",
-  "/pricing",
-  "/security-compliance",
   "/about",
   "/careers",
   "/blog",
   "/request",
   "/contact",
-  "/privacy",
   "/privacy/prospects",
-  "/terms",
-  "/terms-of-use",
-  "/cookies",
 ];
-
-const url = (path: string) => new URL(path, siteMetadata.metadataBase ?? undefined).href;
 
 /**
  * Every public page. /admin, /api and /unsubscribe are left out here and closed to crawlers in robots.ts.
@@ -35,11 +29,13 @@ const url = (path: string) => new URL(path, siteMetadata.metadataBase ?? undefin
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const articles = await listArticles();
   return [
-    ...PAGES.map((path) => ({ url: url(path) })),
-    ...JOBS.map(({ slug }) => ({ url: url(`/careers/${slug}`) })),
-    ...articles.map(({ slug, date }) => ({
-      url: url(`/blog/${slug}`),
-      lastModified: new Date(`${date} UTC`),
-    })),
-  ];
+    ...PAGES,
+    ...Object.keys(INFO_PAGES).map((slug) => `/${slug}`),
+    ...JOBS.map((job) => `/careers/${job.slug}`),
+    ...Object.keys(LEGAL).map((slug) => `/${slug}`),
+  ]
+    .map((path): MetadataRoute.Sitemap[number] => ({ url: `${SITE}${path}` }))
+    .concat(
+      articles.map((a) => ({ url: `${SITE}/blog/${a.slug}`, lastModified: isoDate(a.date) })),
+    );
 }

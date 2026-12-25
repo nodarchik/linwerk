@@ -18,11 +18,9 @@ export function Hero() {
             </li>
           </ol>
         </nav>
-        <h1 id="hero-title" data-reveal="">
-          Engineers who own the outcome
-        </h1>
-        <p className="sub" data-reveal="">
-          Founded in 2021. 150+ specialists, building software for clients in 20+ countries.
+        <h1 id="hero-title">Engineers who own the outcome</h1>
+        <p className="sub">
+          Senior engineers, designers and delivery leads, based in Tbilisi and working worldwide.
         </p>
         <div className="ctas">
           <Link className="btn btn-primary" href="/request">

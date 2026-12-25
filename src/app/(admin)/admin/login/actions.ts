@@ -1,23 +1,22 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import type { ActionState } from "@/lib/admin/action-state";
-import { safeReturnPath } from "@/lib/admin/links";
-import { trySignIn } from "@/lib/server/admin-auth";
+import { links, safeReturnPath } from "@/lib/admin/links";
+import { signIn } from "@/lib/server/admin-auth";
 
-/** Signs in and goes to the page that was asked for. */
-export async function signInAction(_: ActionState, form: FormData): Promise<ActionState> {
-  const password = String(form.get("password") ?? "").slice(0, 1000);
-  const result = await trySignIn(password);
-  if (!result.ok) {
-    const wait =
-      result.waitMs > 60_000
-        ? `${Math.ceil(result.waitMs / 60_000)} minutes`
-        : `${Math.ceil(result.waitMs / 1000)} seconds`;
-    const why = result.waitMs
-      ? `Too many attempts. Wait ${wait}, then try again`
-      : "Wrong password";
-    return { status: "error", message: "", fields: { password: why } };
+const text = (form: FormData, name: string) => String(form.get(name) ?? "");
+
+/** Signs in and goes to the page that was asked for; otherwise back to the form, which says why. */
+export async function login(form: FormData) {
+  const to = safeReturnPath(form.get("to"));
+  let result: Awaited<ReturnType<typeof signIn>> | "down";
+  try {
+    result = await signIn(text(form, "password"), text(form, "code"));
+  } catch (err) {
+    console.error("admin: signing in failed", err);
+    result = "down";
   }
-  redirect(safeReturnPath(form.get("to")));
+  if (result === "ok") redirect(to);
+  const back = to === links.overview ? "" : `&to=${encodeURIComponent(to)}`;
+  redirect(`${links.login}?${result}=1${back}`);
 }

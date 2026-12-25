@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { FormFoot } from "@/components/forms/FormFoot";
 import { EMAIL, useFieldErrors, value } from "@/components/forms/useFieldErrors";
 import { useModal } from "@/components/Modal";
 import { TOPICS } from "@/lib/contact";
@@ -24,7 +25,9 @@ const RULES = {
 type FieldName = keyof typeof RULES;
 
 const FAILED = {
-  busy: "We are getting a lot of messages right now. Please try again in an hour or write to info@linwerk.com.",
+  busy: "You have sent several messages already. Please try again in an hour or write to info@linwerk.com.",
+  robot:
+    "We could not check that you are a person. Wait a moment and try again, or write to info@linwerk.com.",
   other: "Your message was not sent. Please try again or write to info@linwerk.com.",
 };
 
@@ -39,6 +42,7 @@ export function ContactForm() {
   const topicRef = useRef<HTMLSelectElement>(null);
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState("");
+  const [tries, setTries] = useState(0);
 
   // /contact?type=project and ?type=consultation arrive with the topic already chosen
   useEffect(() => {
@@ -49,6 +53,8 @@ export function ContactForm() {
   return (
     <form
       className="rq-form"
+      action="/api/contact"
+      method="post"
       noValidate
       onSubmit={async (e) => {
         e.preventDefault();
@@ -69,9 +75,14 @@ export function ContactForm() {
           });
           if (!res.ok) throw new Error(String(res.status));
           form.reset();
+          setTries((n) => n + 1);
           open();
         } catch (err) {
-          setFailed(err instanceof Error && err.message === "429" ? FAILED.busy : FAILED.other);
+          const status = err instanceof Error ? err.message : "";
+          setFailed(
+            status === "429" ? FAILED.busy : status === "403" ? FAILED.robot : FAILED.other,
+          );
+          setTries((n) => n + 1);
         } finally {
           setSending(false);
         }
@@ -130,6 +141,7 @@ export function ContactForm() {
         Message
         <textarea
           rows={5}
+          maxLength={10_000}
           placeholder="Tell us what you are building and where you need help"
           required
           {...field("message")}
@@ -139,15 +151,7 @@ export function ContactForm() {
           {errors.message}
         </span>
       </label>{" "}
-      {/* a trap for bots: people neither see nor reach it */}
-      <input
-        type="text"
-        name="website"
-        tabIndex={-1}
-        autoComplete="off"
-        aria-hidden="true"
-        hidden
-      />
+      <FormFoot tries={tries} />
       <p className="rq-fail" role="alert">
         {failed}
       </p>

@@ -1,59 +1,32 @@
 import "server-only";
-import type { PoolClient, QueryResultRow } from "pg";
-import { getPool, isClientTimeout, STATEMENT_TIMEOUT_MS, type TimedClient } from "../db";
+import type { PoolClient, QueryConfig, QueryResultRow } from "pg";
+import {
+  CLIENT_GRACE_MS,
+  db,
+  getPool,
+  LONG_TIMEOUT_MS,
+  runMigrations,
+  STATEMENT_TIMEOUT_MS,
+  transaction,
+} from "../db";
 import { MIGRATIONS } from "./schema";
 
 let ready: Promise<void> | undefined;
 
-/** For work that may take minutes: a migration that waits for another one, or a clean-up of many rows. */
-export const LONG_TIMEOUT_MS = 300_000;
+export { LONG_TIMEOUT_MS };
 
-/**
- * Runs `fn` in a transaction on one connection, with a limit on each of its statements. After a failure the connection
- * goes back to the pool only when the rollback has shown that it still works.
- */
-async function transaction<T>(fn: (client: PoolClient) => Promise<T>, timeoutMs: number) {
-  const client = await getPool().connect();
-  const timed = client as unknown as TimedClient;
-  let broken = false;
-  try {
-    timed.limitQueries(timeoutMs);
-    // "set local" ends with the transaction, so the limit never stays behind on a connection that a pooler shares.
-    await client.query(`begin; set local statement_timeout = ${Math.round(timeoutMs)}`);
-    const out = await fn(client);
-    await client.query("commit");
-    return out;
-  } catch (err) {
-    // After the driver gave up on an answer, a rollback would only wait behind the same statement.
-    if (isClientTimeout(err)) broken = true;
-    else {
-      await client.query("rollback").catch(() => {
-        broken = true;
-      });
-    }
-    throw err;
-  } finally {
-    timed.limitQueries(STATEMENT_TIMEOUT_MS);
-    client.release(broken);
-  }
-}
-
-/** Runs the migrations that have not run yet. Concurrent callers (two cold functions) queue on one advisory lock. */
-const migrate = () =>
-  transaction(async (client) => {
-    await client.query("select pg_advisory_xact_lock(hashtext('linwerk.growth.migrate'))");
-    await client.query("create schema if not exists growth");
-    await client.query(
-      "create table if not exists growth.migrations (id integer primary key, applied_at timestamptz not null default now())",
-    );
-    const { rows } = await client.query<{ id: number }>("select id from growth.migrations");
-    const done = new Set(rows.map((r) => r.id));
-    for (const m of MIGRATIONS) {
-      if (done.has(m.id)) continue;
-      await client.query(m.sql);
-      await client.query("insert into growth.migrations (id) values ($1)", [m.id]);
-    }
-  }, LONG_TIMEOUT_MS);
+/** The website's own tables first, because the panel and the reports read them; then the growth schema. */
+const migrate = async () => {
+  await db();
+  await runMigrations({
+    ledger: "growth.migrations",
+    lock: "select pg_advisory_xact_lock(hashtext('linwerk.growth.migrate'))",
+    prepare: `create schema if not exists growth;
+      create table if not exists growth.migrations
+        (id integer primary key, applied_at timestamptz not null default now())`,
+    steps: MIGRATIONS,
+  });
+};
 
 /** Makes the growth tables on first use. A failure is not remembered, so the next call tries again. */
 export function ensureSchema(): Promise<void> {
@@ -70,7 +43,12 @@ export async function q<T extends QueryResultRow = QueryResultRow>(
   params: unknown[] = [],
 ): Promise<T[]> {
   await ensureSchema();
-  const { rows } = await getPool().query<T>(text, params);
+  const { rows } = await getPool().query<T>({
+    text,
+    values: params,
+    // more than a page's query gets; the types of pg do not know this option of a single query
+    query_timeout: STATEMENT_TIMEOUT_MS + CLIENT_GRACE_MS,
+  } as QueryConfig);
   return rows;
 }
 

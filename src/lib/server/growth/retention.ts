@@ -3,7 +3,6 @@ import type { PoolClient } from "pg";
 import { isRoleAddress } from "@/lib/growth/compliance-rules";
 import type { Settings } from "@/lib/growth/settings";
 import type { Email } from "@/lib/growth/types";
-import { forgetAddresses } from "../sign-in-limit";
 import { kvGet, kvSet, LONG_TIMEOUT_MS, one, q, tx } from "./db";
 import { hasDemoData } from "./demo";
 import { ADDRESS, EMPTY_EMAIL, ERASED, erasePeople, type Person } from "./erase";
@@ -407,7 +406,6 @@ export async function purgeContacts(
   const { neverContacted, noResponse, answered } = counts;
   const total = neverContacted + noResponse + answered;
   const done = finished && (await clearRecords(limits, until));
-  if (done) await forgetAddresses();
 
   const groups = [
     `${neverContacted} never written to`,

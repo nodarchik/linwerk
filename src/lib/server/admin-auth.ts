@@ -1,127 +1,115 @@
 import "server-only";
-import { createHash, createHmac, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { cache } from "react";
 import { links, safeReturnPath } from "@/lib/admin/links";
-import { admitAttempt, forgetAttempts, noteWrongPassword } from "./sign-in-limit";
+import { record } from "@/lib/server/admin-log";
+import { alertTeam } from "@/lib/server/alert";
+import { db } from "@/lib/server/db";
+import { matchCode } from "@/lib/server/totp";
+import { allow, forget, visitorKey } from "@/lib/server/rate-limit";
 
-/*
- * Sign-in for the admin panel: one password, shared by the owners, in ADMIN_PASSWORD. Without it the panel is closed
- * for everyone. The session is a signed cookie that only the /admin paths receive; there is no session table, so
- * signing out clears the cookie in that browser and changing the password signs everyone out.
- */
-
-const COOKIE = "lw_admin";
-const DAYS = 7;
-const WRONG_PASSWORD_MS = 800;
-
-/** One password protects everything here, so a short one does not count as a password at all. */
-export const MIN_PASSWORD_LENGTH = 10;
+// a browser only takes a __Secure- cookie over HTTPS
+const COOKIE = process.env.NODE_ENV === "production" ? "__Secure-lw_admin" : "lw_admin";
+/** A session ends after a working day, however much it is used. */
+const HOURS = 12;
+const TRIES = 5;
+const WAIT = 15 * 60;
+/** Wrong passwords from everyone together in an hour that are worth telling the team about. */
+const MANY = 50;
 
 const password = () => process.env.ADMIN_PASSWORD ?? "";
+export const hasPassword = () => password().length > 0;
+const totpSecret = () => process.env.ADMIN_TOTP_SECRET ?? "";
+/** Whether signing in also takes a code from an authenticator app. */
+export const asksForCode = () => totpSecret().length > 0;
 
-/** Why nobody can sign in at the moment, or null. */
-export function passwordProblem(): "missing" | "short" | null {
-  if (!password()) return "missing";
-  return password().length < MIN_PASSWORD_LENGTH ? "short" : null;
-}
-export const hasPassword = () => passwordProblem() === null;
-
-// Hashed first, so that both sides have the same length and the comparison takes the same time whatever was given.
 const same = (a: string, b: string) =>
   timingSafeEqual(createHash("sha256").update(a).digest(), createHash("sha256").update(b).digest());
 
-let derived: { from: string; key: Buffer } | undefined;
+// Only this hash is stored. It is keyed with the password, so changing the password signs everyone out.
+const hash = (token: string) => createHmac("sha256", password()).update(token).digest("hex");
 
-/** The signing key. A slow hash of the password, so that a stolen cookie is no quick way to guess the password. */
-function key(): Buffer {
-  const from = password();
-  if (derived?.from !== from)
-    derived = { from, key: scryptSync(from, "linwerk.admin.session", 32) };
-  return derived.key;
-}
-
-const sign = (exp: string) => createHmac("sha256", key()).update(`lw-admin.${exp}`).digest("hex");
-
-export function passwordMatches(given: string) {
-  return hasPassword() && same(given, password());
-}
-
-const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** What stands for an address in the count of attempts: enough to know it again, not enough to read it. */
-export function addressId(address: string): string {
-  let from = address.trim().toLowerCase();
-  // An IPv4 address in IPv6 dress is the same address.
-  if (from.includes(".")) from = from.slice(from.lastIndexOf(":") + 1);
-  else if (from.includes(":")) {
-    // One IPv6 connection has 2^64 addresses to choose from: the first half names the connection.
-    const [head, tail = ""] = from.split("::");
-    const parts = head.split(":").filter(Boolean);
-    const rest = tail.split(":").filter(Boolean);
-    const zeros = from.includes("::") ? Math.max(0, 8 - parts.length - rest.length) : 0;
-    from = [...parts, ...Array<string>(zeros).fill("0"), ...rest]
-      .slice(0, 4)
-      .map((p) => p.replace(/^0+(?=.)/, ""))
-      .join(":");
+/** Tries to sign in. Every try is counted before the password is looked at, so parallel guesses do not help. */
+export async function signIn(given: string, code: string): Promise<"ok" | "wrong" | "wait"> {
+  if (!hasPassword()) return "wrong";
+  const key = `login:${visitorKey(await headers())}`;
+  if (!(await allow(key, TRIES, WAIT))) return "wait";
+  // both are always checked, and the answer never says which one was wrong
+  const known = same(given, password());
+  const step = asksForCode() ? matchCode(totpSecret(), code) : 0;
+  // a code works once, so one read over a shoulder is worth nothing
+  const passed =
+    known && step !== null && (!asksForCode() || (await allow(`code:${step}`, 1, 120)));
+  if (!passed) {
+    await record("sign-in refused", null);
+    // no lock for everyone: that would let a stranger keep the team out
+    if (!(await allow("login:all", MANY, 3600)) && (await allow("login:alert", 1, 3600)))
+      await alertTeam(`more than ${MANY} wrong admin passwords in an hour`);
+    return "wrong";
   }
-  return createHmac("sha256", key()).update(`lw-admin.address.${from}`).digest("hex").slice(0, 24);
-}
-
-/** The address of the visitor. The hosting platform sets both headers itself; the last entry is the nearest hop. */
-async function visitor(): Promise<string> {
-  const h = await headers();
-  return h.get("x-real-ip") || h.get("x-forwarded-for")?.split(",").at(-1) || "unknown";
-}
-
-export type SignIn = { ok: true } | { ok: false; /** 0 for a wrong password. */ waitMs: number };
-
-/**
- * Signs in when the password is right. A wrong one is answered late, and after several from one address the next is
- * refused for a while without being looked at, so that the answer tells a guesser nothing.
- */
-export async function trySignIn(given: string): Promise<SignIn> {
-  const wrong = { ok: false, waitMs: 0 } as const;
-  if (!hasPassword()) {
-    await pause(WRONG_PASSWORD_MS);
-    return wrong;
-  }
-  const from = addressId(await visitor());
-  const { waitMs, delayMs } = await admitAttempt(from);
-  if (waitMs) return { ok: false, waitMs };
-  if (delayMs) await pause(delayMs);
-  if (!passwordMatches(given)) {
-    await Promise.all([pause(WRONG_PASSWORD_MS), noteWrongPassword()]);
-    return wrong;
-  }
-  await forgetAttempts(from);
-  const exp = String(Date.now() + DAYS * 86_400_000);
-  (await cookies()).set(COOKIE, `${exp}.${sign(exp)}`, {
+  await forget(key);
+  const token = randomBytes(32).toString("base64url");
+  await (
+    await db()
+  ).query(
+    "insert into admin_sessions (token_hash, expires_at) values ($1, now() + make_interval(hours => $2))",
+    [hash(token), HOURS],
+  );
+  await record("signed in", hash(token).slice(0, 8));
+  (await cookies()).set(COOKIE, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    // Lax, not strict: the links in the morning email must open the panel signed in.
     sameSite: "lax",
     path: "/admin",
-    maxAge: DAYS * 86_400,
+    maxAge: HOURS * 3600,
   });
-  return { ok: true };
+  return "ok";
 }
 
+/** Ends the session on the server too, so a copy of the cookie is worth nothing. */
 export async function signOut() {
-  (await cookies()).set(COOKIE, "", { path: "/admin", maxAge: 0 });
+  const jar = await cookies();
+  const token = jar.get(COOKIE)?.value;
+  jar.set(COOKIE, "", {
+    path: "/admin",
+    maxAge: 0,
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+  });
+  if (!token) return;
+  const { rowCount } = await (
+    await db()
+  ).query("delete from admin_sessions where token_hash = $1", [hash(token)]);
+  if (rowCount) await record("signed out", hash(token).slice(0, 8));
 }
+
+/** The signed-in session as the log names it, or null when nobody is signed in. */
+export async function currentSession(): Promise<string | null> {
+  const token = (await cookies()).get(COOKIE)?.value;
+  if (!hasPassword() || !token) return null;
+  const { rowCount } = await (
+    await db()
+  ).query("select 1 from admin_sessions where token_hash = $1 and expires_at > now()", [
+    hash(token),
+  ]);
+  return rowCount === 1 ? hash(token).slice(0, 8) : null;
+}
+
+/** One look at the database per render, although the layout, the page and its title all ask. */
+const sessionOnce = cache(currentSession);
 
 /**
- * Whether this request carries a valid session. adminAction() uses it; pages use requireAdmin.
+ * Whether this request carries a valid session; for pages, layouts and titles. Server actions and route handlers ask
+ * currentSession() themselves: `cache` remembers nothing there, and they need the session for the log.
  *
- * The cookie is read first, whatever the answer will be. Reading it is what tells Next that the page depends on the
- * request. An answer given before that, such as "no password is set", would let `next build` prerender the page and
- * keep the answer of the build machine in it.
+ * The cookie is read first, whatever the answer will be; currentSession() does so. Reading it is what tells Next that
+ * the page depends on the request. An answer given before that, such as "no password is set", would let `next build`
+ * prerender the page and keep the answer of the build machine in it.
  */
-export async function isSignedIn() {
-  const [exp, mac] = ((await cookies()).get(COOKIE)?.value ?? "").split(".");
-  if (!hasPassword()) return false;
-  return Boolean(exp && mac) && Number(exp) > Date.now() && same(mac, sign(exp));
+export async function isSignedIn(): Promise<boolean> {
+  return (await sessionOnce()) !== null;
 }
 
 /**
@@ -132,12 +120,4 @@ export async function requireAdmin(returnTo: string = links.overview): Promise<v
   if (await isSignedIn()) return;
   const to = safeReturnPath(returnTo);
   redirect(to === links.overview ? links.login : `${links.login}?to=${encodeURIComponent(to)}`);
-}
-
-/**
- * For route handlers: the response to return when nobody is signed in, or null to go on. It is a 404, so that the
- * address does not tell a stranger whether the file exists.
- */
-export async function denyUnlessAdmin(): Promise<Response | null> {
-  return (await isSignedIn()) ? null : new Response("Not found", { status: 404 });
 }

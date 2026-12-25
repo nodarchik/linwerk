@@ -350,7 +350,7 @@ This review is not a formality, for two reasons:
 **What the Content screen shows.** `/admin/content` has seven views: Needs approval, Drafts, Ideas, Approved, Published, Rejected and Archived. A piece that waits for approval opens with a preview, its sources, the checks and the buttons Edit, Approve, Reject and Archive. The checks come in three kinds:
 
 - **Rules that stop it.** Approve is unavailable until the text is fixed. This is where the claim check reports a certification, a partnership, a review platform, a client name, a superlative, a forbidden word or an unconfirmed figure about the agency. The check goes by the wording and [misses some things](runbook.md#known-limits), so read for them yourself.
-- **Figures to compare.** Each figure is shown with the sentence the agent says it read and a link to the page. The code compares the figure with that sentence, not with the page, so the reviewer opens the page.
+- **Figures to compare.** Each figure is shown with the sentence the agent quoted and a link to the page. The code checks that this sentence contains the figure and stands on the page the agent opened. It cannot judge whether the article uses the figure rightly, and a page without readable text is only flagged, so the reviewer opens the page.
 - **Warnings.** They do not stop anything. Examples: a title over 62 characters, a stock phrase, fewer than two sources, a post over 1,900 characters or with a link.
 
 How the system behaves:
@@ -361,7 +361,7 @@ How the system behaves:
 - **A published article can be withdrawn and corrected.** Unpublish takes it off the website and returns it to Needs approval. Edit it, save it and approve it again; it then carries the new date. A published LinkedIn post can only be changed or removed on LinkedIn.
 - **A person's edits get fewer checks.** Saving and approving run the claim check and the checks of form. They do not ask for a source behind a new figure, do not recognise an invented client story and refuse an article for its length only under 600 words. The list of sources cannot be edited in the panel.
 - **The panel does not record who approved.** Everyone signs in with one shared password, plus an authenticator code when that is switched on. The Activity log ties an action to a sign-in, not to a person. The approver's own list is the only record of who reviewed a piece, and the point about EU rules above depends on it.
-- **"Auto" would affect articles only.** An article that passed the checks and a second reading by the model would be scheduled for 10:00 Tbilisi time on the next free weekday, never the same day. **Nobody would compare its figures with the sources,** and a claim in unusual words could pass. Read the [known limits](runbook.md#known-limits) before you switch. To stop an article, reject or archive it in the Approved view before then. LinkedIn posts wait for a person in either mode.
+- **"Auto" would affect articles only.** An article that passed the checks and a second reading by the model would be scheduled for 10:00 Tbilisi time on the next free weekday, never the same day. **No person would judge whether it uses its figures rightly,** and a claim in unusual words could pass. Read the [known limits](runbook.md#known-limits) before you switch. To stop an article, reject or archive it in the Approved view before then. LinkedIn posts wait for a person in either mode.
 
 ### Reusing an article
 

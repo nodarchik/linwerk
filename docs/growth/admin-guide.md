@@ -243,7 +243,7 @@ The system reads the inbox of the outreach mailboxes, not the spam folder, and s
 
 **Decisions made here**
 
-- **Is every figure and fact right?** Open each source under "Compare each figure with its source". Nothing has checked that the page says what the text says. That is your job.
+- **Is every figure and fact right?** Open each source under "Compare each figure with its source". The code has checked that the quoted sentence stands on the page the agent opened, unless a note says that the page could not be read. It has not checked that the text uses the figure rightly. That is your job.
 - **Would you put your name to it?** Check for claims about us, about clients and about competitors. A piece that says nothing useful should be rejected with a reason, not polished.
 - **When to publish** an article.
 

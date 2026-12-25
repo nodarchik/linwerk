@@ -636,7 +636,7 @@ If a publication fails, the post goes back to a person. If it may have gone thro
 - no sentence about the company contains a figure that is not on the fact sheet, sourced or not;
 - there is no certification, partnership, client name, superlative or client story that is not approved.
 
-**Code compares the figure with the quote, not with the page.** Each article carries notes such as "Compare 40% with this page", and the person who approves it opens the source.
+The agent must have opened the page in the same run, and the quote must stand in the text of that page. A page without readable text, such as a scanned PDF, is let through with a note, and the article then waits for a person, also in auto mode. **Code cannot judge whether the article uses the figure rightly.** Each article carries notes such as "Compare 40% with this page", and the person who approves it opens the source.
 
 ### Published pieces and withdrawn claims
 

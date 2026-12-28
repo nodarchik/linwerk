@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { everyReading, fold } from "@/lib/growth/fold";
+import { withoutLegalForm } from "@/lib/growth/legal-forms";
 import { certificatesIn, figuresIn as figuresWithUnits } from "@/lib/growth/quality";
 import type { Settings } from "@/lib/growth/settings";
 import type {
@@ -16,6 +17,12 @@ import { defineTool, LINKEDIN_SITES, ToolError, type RunCtx, type ToolDef } from
 import { addBrief, briefsByIds } from "../store/briefs";
 import { listContacts } from "../store/crm";
 import { ErasedContact, thread } from "../store/emails";
+import {
+  figuresInEnglish,
+  lawsInEnglish,
+  unsupportedStatements,
+  withoutCountryOfMoney,
+} from "./languages";
 import {
   dateOnPage,
   figuresIn,
@@ -226,11 +233,25 @@ function sourcesOf(pages: Map<string, Page>, titles: BriefInput["source_titles"]
   return sources;
 }
 
+/** The number of an ISO standard is part of its name. Names are compared by themselves. */
+function withoutCertificates(text: string): string {
+  let out = everyReading(text);
+  for (let named = certificatesIn(out); named.size; named = certificatesIn(out))
+    for (const name of named.values()) out = out.replaceAll(name, " ");
+  return out;
+}
+
 /**
  * The figures of a text that stand in none of the sources, as they are written: in digits or in words, and with the
- * same currency or percent sign. A bare year is no figure here.
+ * same currency or percent sign. A source counts as it stands and in the form that English gives its figures. A bare
+ * year is no figure here.
  */
-function missingFigures(text: string, sources: string[]): string[] {
+function missingFigures(statement: string, pages: string[]): string[] {
+  const text = withoutCountryOfMoney(withoutCertificates(statement));
+  const sources = pages.flatMap((page) => {
+    const asWritten = withoutCountryOfMoney(withoutCertificates(page));
+    return [asWritten, figuresInEnglish(asWritten)];
+  });
   const read = sources.flatMap((s) => figuresWithUnits(everyReading(s)));
   const known = new Set([
     ...sources.flatMap((s) => figuresIn(s).map((f) => f.key)),
@@ -313,10 +334,16 @@ function readFindings(
       );
     for (const figure of missingFigures(fact, [quote]))
       problems.push(`${about}: the figure "${figure}" is not in the quote you give for it`);
-    const certified = certificatesIn(quote);
+    const certified = certificatesIn(lawsInEnglish(quote));
     for (const [key, name] of certificatesIn(fact))
       if (!certified.has(key))
         problems.push(`${about}: "${name}" is not in the quote you give for it`);
+    // The company's own name is no statement: "Sample Partners opened a depot".
+    const said = fact.replaceAll(withoutLegalForm(company.name), " ");
+    for (const word of unsupportedStatements(said, quote, certified.size > 0))
+      problems.push(
+        `${about}: it says "${word}", and the quote you give for it has no such word. Say what the sentence says, or leave the finding out`,
+      );
     const years = yearsIn(`${page.text}\n${quote}\n${page.url.replace(/[/_-]/g, " ")}`);
     for (const year of yearsIn(fact))
       if (!years.includes(year))
@@ -475,7 +502,7 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
       const texts = [...pages.values()].map((p) => p.text);
       for (const figure of missingFigures(whatTheyDo, texts))
         problems.push(`The figure "${figure}" in what_they_do is on no page you opened`);
-      const certificates = certificatesIn(texts.join("\n"));
+      const certificates = certificatesIn(lawsInEnglish(texts.join("\n")));
       for (const [key, name] of certificatesIn(whatTheyDo))
         if (!certificates.has(key))
           problems.push(`"${name}" in what_they_do is on no page you opened`);

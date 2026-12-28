@@ -1,0 +1,196 @@
+import "server-only";
+
+/**
+ * What pages in other languages say about figures and certificates, in the languages that the companies we write to
+ * publish in (see LANGUAGES in sources.ts) and in Arabic. An agent writes its findings in English, and the sentence it
+ * quotes stays as it is on the page. This is for the page and the quotation only. A message is never read this way:
+ * what is unusual there is to be refused and not understood.
+ */
+
+/** The end of a word. \b knows only the letters of English. */
+const END = String.raw`(?![\p{L}\p{M}])`;
+const either = (words: string) =>
+  `(?:${words
+    .trim()
+    .split(/\s*\n\s*/)
+    .join("|")})`;
+
+const THOUSAND = either(String.raw`thousand
+  tausend|tsd\.
+  mille|mila
+  duizend
+  tusen|tusind
+  tuhat(?:ta)?
+  tysiąc|tysiące|tysięcy|tys\.
+  ألف|الف|آلاف`);
+/** Before the short words for a million: "mil millones" and "milliard" are more. */
+const BILLION = either(String.raw`billion
+  mil\s(?:millones|milhões)
+  milliarden?|milliarder|milliards?
+  miljard(?:en|er)?|miljardi[an]?
+  miliard[oi]|miliard(?:y|ów|a)?
+  bilhão|bilhões
+  (?:mrd|mld)\.?|mia\.
+  مليار(?:ات)?`);
+const MILLION = either(String.raw`million
+  millionen|millions|millioner
+  millón|millones|milhão|milhões
+  miljoen|miljon(?:er)?|miljoona[an]?|milj\.
+  milione|milioni|milion(?:y|ów)?
+  (?:mio|mln)\.?
+  مليون(?:ا|ًا|اً)?|ملايين`);
+/** Whole words of languages in which a comma, and never a full stop, stands in front of the decimals. */
+const DECIMAL_COMMA =
+  /^(?:milliarden?|milliarder|milliards?|milj|mili|millionen|millions|millioner|millón|millones|milh|mil\s|bilh)/iu;
+
+/** The words for so many thousands, millions or billions behind a number, on a page in lower case. */
+export const SCALE_WORDS = `(?:${BILLION}|${MILLION}|${THOUSAND})${END}`;
+
+/** Each currency as English writes it, and the names it has. Behind the number and what scales it. */
+const MONEY: [string, string][] = [
+  ["euros", String.raw`euro[an]?|euros|يورو`],
+  [
+    "dollars",
+    String.raw`(?:US[\s-]|U\.S\.\s|amerikanische\s)?(?:dollar[io]?|dollars|dollaria|dólar(?:es)?|dolar(?:y|ów)|دولار(?:ا|ًا|اً)?)${END}(?!\s(?:[ck]anad|austral|singap|hong|n[eé]o|taiw|كند|أسترال))`,
+  ],
+  [
+    "pounds",
+    String.raw`(?:britische\s)?pfund|livres?\ssterling|libras?\sesterlinas?|sterline|جنيه\s[إا]سترليني`,
+  ],
+  [
+    "CHF",
+    String.raw`(?:schweizer\s)?franken|francs?\ssuisses?|franchi\ssvizzeri|francos\ssuizos|swiss\sfrancs?`,
+  ],
+  ["SEK", "kronor"],
+  ["PLN", "zł|złot(?:ych|y|e)"],
+  ["AED", String.raw`(?:درهم(?:ا|ًا|اً)?|دراهم)${END}(?!\sمغرب)`],
+  ["QAR", String.raw`qatari\sriyals?|ريال\sقطري`],
+  ["SAR", String.raw`ريال(?:ا|ًا|اً)?${END}(?!\s(?:عمان|يمن|[إا]يران|برازيل))`],
+];
+const MONEY_NAMES = MONEY.map(
+  ([english, names]) =>
+    [
+      english,
+      new RegExp(
+        String.raw`(\d|thousand|million|billion)[\s-]?(?:d['’]|de\s|di\s)?(?:${names})${END}`,
+        "giu",
+      ),
+    ] as const,
+);
+/** A sign or a name of money behind "M" or "k", without which the letter may be anything. */
+const BEFORE_MONEY = String.raw`(?=\s?(?:[€£$]|(?:EUR|USD|GBP|CHF|AED|SAR)\b|(?:d['’]|de\s)?euros?\b))`;
+
+const PERCENT = String.raw`[\s-]?(?:prozent(?:ige[nrsm]?)?|procent|prosent(?:tia|ti|in)?|pour\s?cent|por\s?cien?to|per\s?cento|proc\.|(?:ب|في\s)ال(?:مئة|مائة))${END}|\s?٪`;
+
+const CODE_AT_NUMBER =
+  /(?<![\p{L}\p{N}])(USD|EUR|GBP|GEL|AED|SAR|QAR|BHD|CAD|CHF|SEK|NOK|DKK|PLN|Dhs?|SR)\.?\s?(?=\d)/gu;
+/** Read from its first digit only, so that a long row of digits is not read again from each of them. */
+const DIGITS = String.raw`(?<!\d|\d[.,])\d+(?:[.,]\d+)*`;
+const SPACED_THOUSANDS =
+  /(?<![\p{L}\d.,]|\p{L}-)\d{1,3}(?:[ \u00a0\u2009\u202f'’]\d{3})+(?![\p{L}\d])/gu;
+/** Spanish or Portuguese. "20 mil" is 200 kilometres in Swedish, and 20 million in some English. */
+const MIL_IS_THOUSAND =
+  /(?<![\p{L}.])(?:el|los|las|una|del|con|por|más|sus|com|uma|dos|das|em|mais|seus)(?!\p{L})/iu;
+
+/** Arabic digits as the ones we use. Every character keeps its place. */
+export const latinDigits = (text: string): string =>
+  text
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) - 0x6f0));
+
+const withDecimalPoint = (digits: string) => digits.replace(/\./g, "").replace(",", ".");
+
+/**
+ * A text of a page with its figures in the form that English gives them: "20 Mio. Euro" is "20 million euros", "1 200"
+ * is "1200", "35 Prozent" is "35%". Everything else stays, so this is for comparing and not for reading.
+ */
+export function figuresInEnglish(text: string): string {
+  const scaled = (s: string, words: string, name: string, below: string) =>
+    s.replace(
+      new RegExp(String.raw`(${DIGITS})[\s-]?(${words})${END}`, "giu"),
+      (_, digits: string, word: string) => {
+        if (!DECIMAL_COMMA.test(word) || !/^(?:\d+,\d+|\d{1,3}(?:\.\d{3})+(?:,\d+)?)$/.test(digits))
+          return `${digits} ${name}`;
+        const plainly = withDecimalPoint(digits);
+        // Three decimals would be read as thousands: "1,250 Milliarden" is 1250 million.
+        return /\.\d{3}$/.test(plainly)
+          ? `${plainly.replace(".", "")} ${below}`
+          : `${plainly} ${name}`;
+      },
+    );
+  let out = latinDigits(text)
+    .replace(/(?<=\d)٫(?=\d)/g, ".")
+    .replace(/(?<=\d)٬(?=\d)/g, ",")
+    .replace(/\bUS\s?\$/g, "$")
+    .replace(CODE_AT_NUMBER, "$1 ")
+    .replace(SPACED_THOUSANDS, (s) => s.replace(/\D/g, ""))
+    // "1.234,56" is written in no English text.
+    .replace(/(?<![\d.,])\d{1,3}(?:\.\d{3})+,\d+(?![\d.,]\d)/g, withDecimalPoint);
+  out = scaled(out, BILLION, "billion", "million");
+  out = scaled(out, MILLION, "million", "thousand");
+  out = scaled(out, THOUSAND, "thousand", "");
+  if (MIL_IS_THOUSAND.test(out))
+    out = out.replace(
+      new RegExp(String.raw`(?<![$€£]\s?|[\d.,])(${DIGITS})\smil${END}`, "giu"),
+      "$1 thousand",
+    );
+  out = out
+    .replace(new RegExp(String.raw`(\d)\s?Mds?${BEFORE_MONEY}`, "g"), "$1 billion")
+    .replace(new RegExp(String.raw`(\d)\s?MM?${BEFORE_MONEY}`, "g"), "$1 million")
+    .replace(new RegExp(String.raw`(\d)\s?k${BEFORE_MONEY}`, "g"), "$1 thousand");
+  for (const [english, names] of MONEY_NAMES) out = out.replace(names, `$1 ${english}`);
+  return out.replace(new RegExp(String.raw`(\d)(?:${PERCENT})`, "giu"), "$1%");
+}
+
+/** "20 million US dollars" as "20 million dollars": the word between a sum and its currency hides that it is money. */
+export const withoutCountryOfMoney = (text: string): string =>
+  text.replace(
+    /(?<=(?:\d|thousand|million|billion)\s)(?:(?:US|U\.S\.)\s(?=dollars?\b)|(?:UAE|Emirati)\s(?=dirhams?\b)|Saudi(?:\sArabian)?\s(?=riyals?\b)|British\s(?=pounds?\b))/gi,
+    "",
+  );
+
+/** What the law that is GDPR in English is called elsewhere. "Avg" in small letters is an average. */
+export const lawsInEnglish = (text: string): string =>
+  text.replace(/(?<!\p{L})(?:DS-?GVO|RGPD|AVG|RODO)(?!\p{L})/gu, "GDPR");
+
+/** One form for words with and without accents. */
+const plain = (s: string) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+
+/**
+ * Kinds of statement that make a company look better than it is when they are wrong: how English says them, and the
+ * words of that kind on a page. A word of the kind proves little, but a quotation without any proves nothing.
+ */
+const STATEMENTS: { said: RegExp; words: RegExp }[] = [
+  {
+    said: /\b(?:certifi(?:ed|cations?|cates?)|accredit(?:ed|ations?)|authori[sz]ed)\b/i,
+    words:
+      /certif|zertif|sertif|certyfik|accredit|akkredit|ackredit|acredit|akredyt|authori[sz]|autori[sz]|zugelassen|zulassung|erkend|(?<!\p{L})agreee?s?(?!\p{L})|godk[aej]|hyvaksy|homolog|شهاد|معتمد|اعتماد|مرخص|ترخيص/u,
+  },
+  {
+    said: /\bpartner(?:s|ships?|ed|ing)?\b/i,
+    words:
+      /partner|parten|parceir|parceri|(?<!\p{L})soci[oae]s?(?!\p{L})|allian|alianz|alianc|alleanz|kooper|cooper|collabor|colabor|zusammenarbeit|samenwerk|samarbe|yhteisty|kumppan|wspolprac|شريك|شراك|شركاء/u,
+  },
+  {
+    said: /\bawards?\b|\bawarded\b/i,
+    words:
+      /award|prize|prix|(?:preis|prij[sz]|palkin)|(?<!\p{L})pris(?:et|en|er)?(?!\p{L})|premi[ao](?!\p{L}*um)|premie(?!r)|nagrod|wyrozn|auszeichn|ausgezeichn|recompens|laureat|onderscheid|bekroond|troph|trofe|medal|honou?r|zuschlag|(?<!\p{L})(?:win|wins|won|winn\p{L}*|gewonn\p{L}*|gewinn\p{L}*|sieger|gagn\p{L}*|remport\p{L}*|gana\p{L}*|gano|ganh\p{L}*|vinc\p{L}*|vinto|venc\p{L}*|vann|vunnit|vundet|vant|voitt\p{L}*|wygra\p{L}*)(?!\p{L})|جائز|جوائز|فاز/u,
+  },
+  {
+    said: /\bclients?\b/i,
+    words:
+      /client|klient|customer|(?<!se)kund|klant|asiak|auftraggeb|opdrachtgever|mandant|referen|عميل|عملاء|زبون|زبائن/u,
+  },
+];
+
+/**
+ * The words of these kinds in a fact that its quotation has nothing of, as they are written. `named` are other names
+ * that stand for the first kind: who says that it meets ISO 27001 says that it is certified.
+ */
+export function unsupportedStatements(fact: string, quote: string, named: boolean): string[] {
+  const words = plain(quote);
+  return STATEMENTS.flatMap(({ said, words: any }, i) => {
+    const word = said.exec(fact)?.[0];
+    return word && !any.test(words) && !(i === 0 && named) ? [word] : [];
+  });
+}

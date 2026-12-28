@@ -194,3 +194,138 @@ test("the agent is told which pages about a person are meant, and that LinkedIn 
   assert.match(plan.system, /LinkedIn and [^.]*are closed to you/);
   assert.doesNotMatch(plan.system, /professional profile/);
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Figures and certificates on pages in other languages
+
+test("a figure is read on the page in the way its language writes it", async () => {
+  const same: [string, string][] = [
+    ["Raised 20 million euros", "Die Firma sammelt 20 Millionen Euro ein."],
+    ["Raised €20 million", "Die Firma erhält 20 Mio. Euro von Investoren."],
+    ["Raised €20 million", "Die Firma schließt eine 20-Millionen-Euro-Runde ab."],
+    ["Raised €20 million", "L'entreprise lève 20 millions d'euros."],
+    ["Raised €20 million", "L'entreprise lève 20 M€ auprès de fonds."],
+    ["Raised €20 million", "La empresa recauda 20 millones de euros."],
+    ["Raised €20 million", "A empresa recebe 20 milhões de euros."],
+    ["Raised €20 million", "Het bedrijf haalt 20 miljoen euro op."],
+    ["Raised €20 million", "L'azienda raccoglie 20 milioni di euro."],
+    ["Raised €20 million", "Yritys kerää 20 miljoonaa euroa."],
+    ["Raised €20 million", "The firm raises 20 mln EUR."],
+    ["Raised €20 million", "The firm raises EUR20m."],
+    ["Raised €1.5 million", "Die Firma erhält 1,5 Millionen Euro."],
+    ["Sales of €1.25 billion", "Der Umsatz lag bei 1,250 Milliarden Euro."],
+    ["Sales of €1.25 billion", "Der Umsatz lag bei 1.250 Millionen Euro."],
+    ["Sales of €2 billion", "Las ventas llegaron a 2 mil millones de euros."],
+    ["Raised SEK 20 million", "Bolaget tar in 20 miljoner kronor."],
+    ["Raised PLN 3 million", "Firma pozyskała 3 mln zł od funduszy."],
+    ["Raised $20 million", "Die Firma erhält 20 Millionen US-Dollar."],
+    ["Raised $20 million", "The firm raises 20 million US dollars."],
+    ["Raised 20 million US dollars", "The firm raises US$20 million."],
+    ["Raised SAR 100 million", "The firm raises 100 million Saudi riyals."],
+    ["Raised AED 50 million", "The firm raises Dh50 million."],
+    ["Raised AED 50 million", "The firm raises AED50 million."],
+    ["Raised 50 million dirhams", "جمعت الشركة 50 مليون درهم من المستثمرين"],
+    ["Raised AED 50 million", "جمعت الشركة ٥٠ مليون درهم من المستثمرين"],
+    ["Employs 40 engineers", "لدى الشركة ٤٠ مهندسا في دبي"],
+    ["Employs 1,200 people", "L'entreprise compte 1 200 salariés en France."],
+    ["Employs 1,200 people", "L'entreprise compte 1\u202f200 salariés en France."],
+    ["Employs 1,200 people", "Die Firma beschäftigt 1'200 Leute in Zug."],
+    ["Serves 40,000 customers", "La empresa atiende a 40 mil clientes en el país."],
+    ["Grew 35%", "Der Umsatz wuchs um 35 Prozent im Jahr."],
+    ["Grew 35%", "Le chiffre d'affaires a progressé de 35 pour cent."],
+    ["Grew 35%", "ارتفعت المبيعات بنسبة ٣٥ في المئة"],
+  ];
+  for (const [fact, quote] of same)
+    assert.equal((await one(quote, { fact, quote })).fact, fact, `${fact} | ${quote}`);
+});
+
+test("reading other languages makes no figure out of another", async () => {
+  const other: [string, string][] = [
+    ["Raised €20 billion", "Die Firma sammelt 20 Millionen Euro ein."],
+    ["Raised €20 million", "La empresa recauda 20 mil millones de euros."],
+    ["Raised $20 million", "Die Firma sammelt 20 Millionen Euro ein."],
+    ["Raised $20 million", "L'entreprise lève 20 millions de dollars canadiens."],
+    ["Raised SAR 20 million", "جمعت الشركة 20 مليون ريال عماني من المستثمرين"],
+    ["Has 20 million customers", "Die Firma sammelt 20 Millionen Euro ein."],
+    ["Has 20 million customers", "The firm raises 20 million US dollars."],
+    ["Grew 35%", "Die Firma hat 35 Prozessoren im Einsatz."],
+    ["Grew 35%", "Der Anteil stieg um 35 Prozentpunkte im Jahr."],
+    ["Drove 20,000 miles", "Bilen gick 20 mil från Lund."],
+    ["Employs 2,026,300 people", "In 2026 300 people joined the firm."],
+  ];
+  for (const [fact, quote] of other)
+    await refused(one(quote, { fact, quote }), /is not in the quote you give for it/);
+  // The scale belongs to the number, in any language.
+  await refused(
+    one("Die Firma sammelt 20 Millionen Euro ein.", {
+      fact: "Has 20 depots",
+      quote: "Die Firma sammelt 20",
+    }),
+    /cut out of a longer word or number/,
+  );
+  // What the company does is compared with the pages in the same way.
+  const { save } = await saver({ [NEWS.url]: `${NEWS.text} Wir haben 3 Millionen Kunden.` });
+  await save({ what_they_do: "Plans routes for 3 million customers." });
+  await refused(save({ what_they_do: "Plans routes for 3 billion customers." }), /3 billion/);
+});
+
+test("a certificate is one in every spelling, and its number is no figure", async () => {
+  const iso = "The firm completed its ISO27001 audit.";
+  await one(iso, { fact: "Holds an ISO 27001 certificate", quote: iso });
+  await refused(one(iso, { fact: "Has 27001 depots", quote: iso }), /"27001" is not in the quote/);
+  const soc = "The firm completed its SOC2 audit.";
+  await one(soc, { fact: "Completed a SOC 2 audit", quote: soc });
+  for (const quote of [
+    "Die Firma arbeitet nach der DSGVO für Kunden.",
+    "L'entreprise respecte le RGPD pour ses clients.",
+    "Het bedrijf werkt volgens de AVG voor klanten.",
+  ])
+    await one(quote, { fact: "Works under GDPR", quote });
+  const { save } = await saver({ [NEWS.url]: `${NEWS.text} Wir arbeiten nach der DSGVO.` });
+  await save({ what_they_do: "Plans routes, under GDPR." });
+});
+
+test("a certificate, a partner, an award or a client in a fact needs such a word in its quote", async () => {
+  const depot = "The firm opened a depot in Leeds for hauliers.";
+  for (const [fact, word] of [
+    ["Is TISAX certified", "certified"],
+    ["Is FedRAMP authorised and CMMC certified", "authorised"],
+    ["Is an accredited laboratory", "accredited"],
+    ["Is an AWS partner", "partner"],
+    ["Won an award as best employer", "award"],
+    ["Tiffany is a client of theirs", "client"],
+  ])
+    await refused(
+      one(depot, { fact, quote: depot }),
+      new RegExp(`it says "${word}", and the quote you give for it has no such word`),
+    );
+  for (const [fact, quote] of [
+    ["Is TISAX certified", "Das Unternehmen ist nach TISAX zertifiziert."],
+    ["Is a certified bank", "La société est agréée et certifiée par l'État."],
+    ["Is ISO 27001 certified", "Die Firma erfüllt seit Mai ISO 27001 in allen Werken."],
+    ["Is an AWS partner", "L'entreprise est partenaire d'AWS depuis mai."],
+    ["Is an AWS partner", "La empresa es socio de AWS desde mayo."],
+    ["Won an award as best employer", "Die Firma wurde als bester Arbeitgeber ausgezeichnet."],
+    ["Won an award", "L'azienda ha vinto un premio per la logistica."],
+    ["Won an award", "فازت الشركة بجائزة في دبي هذا العام"],
+    ["Has 300 clients", "Die Firma hat 300 Großkunden in Europa."],
+    ["Has 300 clients", "Het bedrijf heeft 300 klanten in Europa."],
+  ])
+    assert.equal((await one(quote, { fact, quote })).fact, fact, quote);
+
+  // The company's own name may have such a word.
+  const { crm } = await load();
+  const { company } = await crm.upsertCompany({
+    name: "Sample Partners Ltd",
+    domain: `sample${++n}.example`,
+    country: "US",
+  });
+  const { contact } = await crm.upsertContact({ company_id: company.id, full_name: "Test Person" });
+  await one(
+    depot,
+    { fact: "Sample Partners opened a depot", quote: depot },
+    {
+      target: { company, contact },
+    },
+  );
+});

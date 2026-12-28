@@ -1,6 +1,7 @@
 import "server-only";
 import { withoutLegalForm } from "@/lib/growth/legal-forms";
 import { unwrapped } from "@/lib/growth/quality";
+import { SCALE_WORDS } from "./languages";
 
 /**
  * How what an agent says about a page is compared with the page: the figures in a text, one form for an address, and
@@ -124,7 +125,7 @@ const LINE = "\ue000";
 const END = new RegExp(`[.!?]["')\\]]* |${LINE}`);
 const NOT = /\b(?:not|never|no(?!\. ?\d)|cannot|nor|neither|without)\b|n't\b/;
 /** What makes "5" in "raised 5 million" or "5.4" another figure. */
-const GOES_ON = /^(?:[.,]\d| ?%| ?(?:per ?cent|percent|thousand|million|billion)\b)/;
+const GOES_ON = new RegExp(`^(?:[.,]\\d| ?%| ?(?:per ?cent|percent)\\b|[ -]?${SCALE_WORDS})`, "u");
 
 export type Quotation =
   | {

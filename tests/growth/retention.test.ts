@@ -209,6 +209,43 @@ test("drafts nobody sent are withdrawn, and a rehearsal does not count as writin
   }
 });
 
+test("a message that was still to be read or sent is not withdrawn in silence", async () => {
+  const { db, emails } = await load();
+  const waiting = await person({ age: 31 });
+  await email(waiting);
+  const approved = await person({ age: 31 });
+  await email(approved, { status: "approved" });
+  const noted = await person({ age: 31 });
+  await emails.createHandoff({
+    kind: "linkedin_touch",
+    contact_id: noted.id,
+    company_id: noted.company_id,
+    research_brief_id: null,
+    title: `LinkedIn note to ${noted.full_name}`,
+    brief: "x",
+    draft: "Hi Robin",
+  });
+  const blocked = await person({ age: 31 });
+  await email(blocked, { status: "blocked" });
+  await person({ age: 31 });
+
+  assert.deepEqual(await purge(), { neverContacted: 5, noResponse: 0 });
+  const tasks = await db.q<Handoff>(
+    "select * from growth.handoffs where status = 'open' order by id",
+  );
+  assert.deepEqual(
+    tasks.map((h) => [h.kind, h.contact_id, h.company_id]),
+    [waiting, approved, noted].map((p) => ["review", null, p.company_id]),
+  );
+  for (const h of tasks) {
+    assert.match(h.title, /^A message to Sample \d+ was withdrawn$/);
+    assert.match(h.brief, /Nothing was sent/);
+    assert.doesNotMatch(`${h.title} ${h.brief}`, /Robin|Testname/);
+  }
+  await purge();
+  assert.equal((await db.q("select 1 from growth.handoffs where status = 'open'")).length, 3);
+});
+
 test("a message that is going out, or was cut off and may have arrived, counts as written", async () => {
   const { emails } = await load();
   const going = await person({ age: 900 });

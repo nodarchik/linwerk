@@ -169,6 +169,29 @@ async function erasing<T>(work: (db: PoolClient) => Promise<T>): Promise<T> {
   }
 }
 
+/** SQL: the companies where a message to one of the people $1 waits for a decision or for its turn to leave. */
+const WITH_A_MESSAGE = `
+  select company_id from growth.emails
+  where contact_id = any($1) and direction = 'out' and status in ('pending_approval', 'approved')
+  union
+  select company_id from growth.handoffs
+  where contact_id = any($1) and kind = 'linkedin_touch' and status = 'open'`;
+
+/**
+ * Says that a message was withdrawn because the time was up for the person it was to. Somebody asked for it or was about
+ * to read it, so it may not go in silence. Who the person was is not said: that has just been erased.
+ */
+const tellWithdrawn = (db: PoolClient, companyIds: number[]) =>
+  db.query(
+    `insert into growth.handoffs (kind, company_id, title, brief)
+     select 'review', id, left('A message to ' || name || ' was withdrawn', 300),
+       'The time for which we may keep the details of the person it was to is over. The details were erased, and the '
+         || 'message with them. Nothing was sent. To write to this company, have it researched again on its page, or '
+         || 'add a contact there.'
+     from growth.companies where id = any($1) order by id`,
+    [companyIds],
+  );
+
 /**
  * Erases the personal details of people whose retention period is over, and says whether it got through all of them.
  * The row stays, marked and in a status no queue reads, so counts and history hold.
@@ -186,7 +209,15 @@ async function eraseDue(limits: CutOffs, now: Date, until: number) {
       if (!ids.length) return { seen, due: [] };
       await lockEmails(db, ids);
       const { rows: due } = await db.query<Due>(`${DUE} and k.id = any($5)`, [...params, ids]);
+      const { rows: withdrawn } = await db.query<{ company_id: number }>(WITH_A_MESSAGE, [
+        due.map((k) => k.id),
+      ]);
       await erasePeople(db, due, now);
+      if (withdrawn.length)
+        await tellWithdrawn(
+          db,
+          withdrawn.map((w) => w.company_id),
+        );
       return { seen, due };
     });
     for (const { why } of due) counts[why] += 1;

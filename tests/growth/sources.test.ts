@@ -234,6 +234,19 @@ test("a figure is read on the page in the way its language writes it", async () 
     ["Grew 35%", "Der Umsatz wuchs um 35 Prozent im Jahr."],
     ["Grew 35%", "Le chiffre d'affaires a progressé de 35 pour cent."],
     ["Grew 35%", "ارتفعت المبيعات بنسبة ٣٥ في المئة"],
+    ["Grew 35%", "As vendas cresceram 35 por cento no ano."],
+    // The short words of German have a comma in front of the decimals, too.
+    ["Raised €1.5 million", "Die Firma erhält 1,5 Mio. Euro."],
+    ["Raised €1.25 million", "Die Firma erhält 1,250 Mio. Euro."],
+    ["Raised €1.25 billion", "Die Firma erhält 1.250 Mio. Euro."],
+    ["Sales of €1.25 billion", "Der Umsatz lag bei 1,250 Mrd. Euro."],
+    ["Sales of DKK 1.25 billion", "Omsætningen var DKK 1,250 mia. i fjor."],
+    ["Raised €1.25 million", "The firm raises 1,25 mln euros."],
+    ["Raised £500 million", "Die Firma erhält 500 Millionen Pfund."],
+    ["Raised £500 million", "Die Firma schließt eine 500-Millionen-Pfund-Runde ab."],
+    ["Raised £500", "Die Firma erhält 500 Pfund Sterling."],
+    ["Raised £500", "Die Firma erhält 500 britische Pfund."],
+    ["Raised 20 million dollars", "La empresa recauda 20 millones de dólares de inversores."],
   ];
   for (const [fact, quote] of same)
     assert.equal((await one(quote, { fact, quote })).fact, fact, `${fact} | ${quote}`);
@@ -252,6 +265,24 @@ test("reading other languages makes no figure out of another", async () => {
     ["Grew 35%", "Der Anteil stieg um 35 Prozentpunkte im Jahr."],
     ["Drove 20,000 miles", "Bilen gick 20 mil från Lund."],
     ["Employs 2,026,300 people", "In 2026 300 people joined the firm."],
+    ["Raised €1,250 million", "Die Firma erhält 1,250 Mio. Euro."],
+    ["Raised €1.25 million", "Die Firma erhält 1.250 Mio. Euro."],
+    ["Sales of €1,250 billion", "Der Umsatz lag bei 1,250 Mrd. Euro."],
+    ["Sales of DKK 1,250 billion", "Omsætningen var DKK 1,250 mia. i fjor."],
+    // Several languages share these short words, and do not agree on what the sign means.
+    ["Raised €1,250 million", "Firma pozyskała 1,250 mln euro."],
+    ["Raised €1.25 million", "Firma pozyskała 1,250 mln euro."],
+    ["Raised €1.25 million", "Het bedrijf haalt 1.250 mln euro op."],
+    ["Sales of €1,250 billion", "Il fatturato era di 1,250 mld euro."],
+    // Dollars, but not those of the United States.
+    ["Raised 20 million dollars", "La empresa recauda 20 millones de dólares de Hong Kong."],
+    ["Raised 20 million dollars", "La empresa recauda 20 millones de dólares-Hong Kong."],
+    ["Raised 20 million dollars", "La empresa recauda 20 millones de dólares del Canadá."],
+    ["Raised 20 million dollars", "L'entreprise lève 20 millions de dollars de Singapour."],
+    ["Raised 20 million dollars", "L'entreprise lève 20 millions de dollars d'Australie."],
+    ["Raised 20 million dollars", "L'azienda raccoglie 20 milioni di dollari di Hong Kong."],
+    // A weight.
+    ["Raised £500", "Die Firma verschickt 500 Pfund Kaffee."],
   ];
   for (const [fact, quote] of other)
     await refused(one(quote, { fact, quote }), /is not in the quote you give for it/);
@@ -328,6 +359,189 @@ test("a certificate, a partner, an award or a client in a fact needs such a word
       target: { company, contact },
     },
   );
+});
+
+/** A sentence for each word that is listed for a kind of statement, with that word as it stands there. */
+const SAID_ELSEWHERE: Record<string, [word: string, sentence: string][]> = {
+  certified: [
+    ["certifiée", "La société est certifiée depuis mai."],
+    ["certificada", "La empresa está certificada desde mayo."],
+    ["zertifiziert", "Das Lager ist seit Mai zertifiziert."],
+    ["sertifisert", "Lageret er sertifisert siden mai."],
+    ["sertifioitu", "Varasto on sertifioitu toukokuussa."],
+    ["certyfikat", "Firma otrzymała certyfikat w maju."],
+    ["accréditée", "La société est accréditée depuis mai."],
+    ["akkreditiert", "Das Labor ist seit Mai akkreditiert."],
+    ["ackrediterat", "Laboratoriet är ackrediterat sedan maj."],
+    ["acreditado", "El laboratorio está acreditado desde mayo."],
+    ["akredytację", "Laboratorium uzyskało akredytację w maju."],
+    ["authorised", "The depot was authorised in May."],
+    ["authorized", "The depot was authorized in May."],
+    ["autorisée", "La société est autorisée depuis mai."],
+    ["autorizada", "La empresa está autorizada desde mayo."],
+    ["zugelassen", "Das Werk ist seit Mai zugelassen."],
+    ["Zulassung", "Das Werk erhielt im Mai die Zulassung."],
+    ["erkend", "Het bedrijf is sinds mei erkend."],
+    ["agréé", "Le laboratoire est agréé depuis mai."],
+    ["agréée", "La société est agréée depuis mai."],
+    ["agréés", "Les ateliers sont agréés depuis mai."],
+    ["godkänt", "Lagret blev godkänt i maj."],
+    ["godkendt", "Lageret blev godkendt i maj."],
+    ["godkjent", "Lageret ble godkjent i mai."],
+    ["hyväksytty", "Varasto on hyväksytty toukokuussa."],
+    ["homologada", "La planta está homologada desde mayo."],
+    ["شهادة", "حصلت الشركة على شهادة في مايو."],
+    ["معتمدة", "الشركة معتمدة في دبي منذ مايو."],
+    ["اعتماد", "حصلت الشركة على اعتماد في مايو."],
+    ["مرخصة", "الشركة مرخصة في دبي منذ مايو."],
+    ["ترخيص", "حصلت الشركة على ترخيص في مايو."],
+  ],
+  partner: [
+    ["Partner", "Die Firma ist seit Mai Partner der Sample Bank."],
+    ["partnerem", "Firma jest partnerem Sample Bank od maja."],
+    ["partenaire", "La société est partenaire de Sample Bank."],
+    ["parceira", "A empresa é parceira do Sample Bank."],
+    ["parceria", "A empresa fechou uma parceria com o Sample Bank."],
+    ["socio", "La empresa es socio de Sample Bank."],
+    ["socia", "L'azienda è socia di Sample Bank."],
+    ["socie", "Le due aziende sono socie di Sample Bank."],
+    ["alliance", "La société a formé une alliance avec Sample Bank."],
+    ["alianza", "La empresa formó una alianza con Sample Bank."],
+    ["aliança", "A empresa formou uma aliança com o Sample Bank."],
+    ["alleanza", "L'azienda ha stretto un'alleanza con Sample Bank."],
+    ["kooperiert", "Die Firma kooperiert mit der Sample Bank."],
+    ["cooperación", "La empresa inició una cooperación con Sample Bank."],
+    ["collabore", "La société collabore avec Sample Bank."],
+    ["colabora", "La empresa colabora con Sample Bank."],
+    ["Zusammenarbeit", "Die Firma beginnt eine Zusammenarbeit mit der Sample Bank."],
+    ["samenwerking", "Het bedrijf begint een samenwerking met Sample Bank."],
+    ["samarbete", "Bolaget inleder ett samarbete med Sample Bank."],
+    ["samarbejde", "Virksomheden indleder et samarbejde med Sample Bank."],
+    ["yhteistyön", "Yritys aloitti yhteistyön Sample Bankin kanssa."],
+    ["kumppani", "Yritys on Sample Bankin kumppani."],
+    ["współpracę", "Firma nawiązała współpracę z Sample Bank."],
+    ["شريك", "الشركة شريك لبنك دبي منذ مايو."],
+    ["شراكة", "وقعت الشركة شراكة مع بنك دبي."],
+    ["شركاء", "أصبحنا شركاء مع بنك دبي في مايو."],
+  ],
+  award: [
+    ["award", "The firm received an award in May."],
+    ["prize", "The firm received a prize in May."],
+    ["prix", "La société a reçu un prix en mai."],
+    ["Preis", "Die Firma erhielt im Mai einen Preis."],
+    ["prijs", "Het bedrijf kreeg in mei een prijs."],
+    ["prijzen", "Het bedrijf kreeg in mei twee prijzen."],
+    ["palkinnon", "Yritys sai palkinnon toukokuussa."],
+    ["pris", "Bolaget fick ett pris i maj."],
+    ["priset", "Bolaget fick priset i maj."],
+    ["prisen", "Virksomheden fik prisen i maj."],
+    ["priser", "Bolaget fick två priser i maj."],
+    ["premio", "La empresa recibió un premio en mayo."],
+    ["premia", "La feria premia a la empresa en mayo."],
+    ["premie", "Het bedrijf kreeg in mei een premie."],
+    ["nagrodę", "Firma otrzymała nagrodę w maju."],
+    ["nagród", "Firma otrzymała pięć nagród w maju."],
+    ["wyróżnienie", "Firma otrzymała wyróżnienie w maju."],
+    ["Auszeichnung", "Die Firma erhielt im Mai eine Auszeichnung."],
+    ["ausgezeichnet", "Die Firma wurde im Mai ausgezeichnet."],
+    ["récompensée", "La société a été récompensée en mai."],
+    ["lauréate", "La société est lauréate du concours."],
+    ["laureatem", "Firma jest laureatem konkursu."],
+    ["onderscheiding", "Het bedrijf kreeg in mei een onderscheiding."],
+    ["bekroond", "Het bedrijf werd in mei bekroond."],
+    ["trophée", "La société a reçu un trophée en mai."],
+    ["trofeo", "La empresa recibió un trofeo en mayo."],
+    ["medal", "Firma otrzymała medal w maju."],
+    ["honoured", "The firm was honoured in May."],
+    ["honored", "The firm was honored in May."],
+    ["Zuschlag", "Die Firma erhielt im Mai den Zuschlag."],
+    ["win", "The firm hopes to win in May."],
+    ["wins", "The firm wins in May."],
+    ["won", "The firm won in May."],
+    ["winnaar", "Het bedrijf is de winnaar van mei."],
+    ["gewonnen", "Die Firma hat im Mai gewonnen."],
+    ["gewinnt", "Die Firma gewinnt im Mai."],
+    ["Sieger", "Die Firma ist Sieger im Mai."],
+    ["gagné", "La société a gagné en mai."],
+    ["remporté", "La société a remporté le concours."],
+    ["ganadora", "La empresa es la ganadora de mayo."],
+    ["ganó", "La empresa ganó en mayo."],
+    ["ganhou", "A empresa ganhou em maio."],
+    ["vince", "L'azienda vince a maggio."],
+    ["vinto", "L'azienda ha vinto a maggio."],
+    ["venceu", "A empresa venceu em maio."],
+    ["vann", "Bolaget vann i maj."],
+    ["vunnit", "Bolaget har vunnit i maj."],
+    ["vundet", "Virksomheden har vundet i maj."],
+    ["vant", "Selskapet vant i mai."],
+    ["voitti", "Yritys voitti toukokuussa."],
+    ["wygrała", "Firma wygrała w maju."],
+    ["جائزة", "حصلت الشركة على جائزة في دبي."],
+    ["جوائز", "للشركة جوائز كثيرة في دبي."],
+    ["فازت", "فازت الشركة في دبي هذا العام."],
+  ],
+  client: [
+    ["cliente", "Sample Bank es cliente de la empresa."],
+    ["klientem", "Sample Bank jest klientem firmy."],
+    ["customer", "Sample Bank is a customer of the firm."],
+    ["Kunde", "Die Sample Bank ist Kunde der Firma."],
+    ["Großkunden", "Die Sample Bank zählt zu den Großkunden der Firma."],
+    ["klant", "Sample Bank is klant van het bedrijf."],
+    ["asiakas", "Sample Bank on yrityksen asiakas."],
+    ["Auftraggeber", "Die Sample Bank ist Auftraggeber der Firma."],
+    ["opdrachtgever", "Sample Bank is opdrachtgever van het bedrijf."],
+    ["Mandant", "Die Sample Bank ist Mandant der Kanzlei."],
+    ["Referenzen", "Die Sample Bank steht unter den Referenzen der Firma."],
+    ["عميل", "بنك دبي عميل للشركة منذ مايو."],
+    ["عملاء", "لدى الشركة عملاء في دبي."],
+    ["زبون", "بنك دبي زبون للشركة منذ مايو."],
+    ["زبائن", "لدى الشركة زبائن في دبي."],
+  ],
+};
+
+test("every word that is listed for a kind of statement is met in a sentence of its language", async () => {
+  const { unsupportedStatements } = await import("@/lib/server/growth/agents/languages");
+  for (const [kind, sentences] of Object.entries(SAID_ELSEWHERE))
+    for (const [word, sentence] of sentences) {
+      assert.ok(sentence.includes(word), `${word} | ${sentence}`);
+      const missing = (quote: string) => unsupportedStatements(`Is a ${kind}`, quote, false);
+      assert.deepEqual(missing(sentence), [], `${kind}: ${word}`);
+      // An accent that stands as a character of its own changes nothing.
+      assert.deepEqual(missing(sentence.normalize("NFD")), [], `${kind}: ${word}, taken apart`);
+      // It is this word that counts, and nothing else in the sentence.
+      const without = sentence.replaceAll(word, "...");
+      assert.deepEqual(missing(without), [kind], `${kind}: without ${word}`);
+    }
+});
+
+test("every word for a share of a hundred is read as the sign", async () => {
+  const { figuresInEnglish } = await import("@/lib/server/growth/agents/languages");
+  for (const sentence of [
+    "Der Umsatz wuchs um 35 Prozent im Jahr.",
+    "Die Firma meldet ein 35-prozentiges Wachstum.",
+    "Die Firma meldet eine 35-prozentige Steigerung.",
+    "Die Firma wirbt mit 35-prozentiger Steigerung.",
+    "Die Firma rechnet mit einer 35-prozentigen Steigerung.",
+    "Die Firma wirbt mit 35-prozentigem Wachstum.",
+    "Omsättningen ökade med 35 procent under året.",
+    "Omsetningen økte med 35 prosent i fjor.",
+    "Kasvu oli 35 prosenttia viime vuonna.",
+    "Yritys kasvoi 35 prosentin vauhtia.",
+    "Osuus oli 35 prosentti.",
+    "Le chiffre d'affaires a progressé de 35 pour cent.",
+    "Le chiffre d'affaires a progressé de 35 pourcent.",
+    "Las ventas crecieron 35 por ciento en el año.",
+    "As vendas cresceram 35 por cento no ano.",
+    "Le vendite sono cresciute del 35 per cento.",
+    "Le vendite sono cresciute del 35 percento.",
+    "Sprzedaż wzrosła o 35 proc. w ciągu roku.",
+    "ارتفعت المبيعات بنسبة 35 بالمئة",
+    "ارتفعت المبيعات بنسبة 35 بالمائة",
+    "ارتفعت المبيعات بنسبة 35 في المئة",
+    "ارتفعت المبيعات بنسبة 35 في المائة",
+    "ارتفعت المبيعات بنسبة ٣٥٪",
+  ])
+    assert.match(figuresInEnglish(sentence), /(?<!\d)35%/, sentence);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

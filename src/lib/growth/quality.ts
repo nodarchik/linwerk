@@ -482,10 +482,14 @@ const CURRENCIES: [RegExp, string][] = [
   [/^(?:sar|sr|riyals?)$/i, "SAR"],
 ];
 const CODES = "USD|EUR|GBP|GEL|AED|SAR|QAR|BHD|CAD|CHF|SEK|NOK|DKK|PLN";
-/** The code may stand right at the number: "EUR9,000". */
-const BEFORE = String.raw`(?:(?:[A-Z]{1,3})?\$|[€£₾]|(?:${CODES}|Dhs?|SR)(?:\b|(?=\d)))`;
-/** "2 Sr engineers" are senior, and no riyals. */
-const SR = String.raw`SR\b(?!\.?\s+(?:[\w-]+\s+)?(?:engineer|developer|specialist|expert)s?\b)`;
+/** No year stands here: "EUR2028" and "CAD2026" are names. 2000 is as likely a price. */
+const NO_YEAR = String.raw`(?!(?:19[6-9]\d|20(?:0[1-9]|[1-4]\d))(?!\d))`;
+/** Thousands and more. "SR" is a road, a release or a senior in front of or behind anything smaller. */
+const BIG = String.raw`(?:\d{1,3}(?:[.,]\d{3})+|${NO_YEAR}\d{4,}|\d+(?:[.,]\d+)?${MAGNITUDE})`;
+/** The code may stand right at the number, "EUR9,000", but "GEL4" and "USD3" are names. */
+const BEFORE = String.raw`(?:(?:[A-Z]{1,3})?\$|[€£₾]|(?:${CODES}|Dhs?)(?:\b|(?=${BIG}|${NO_YEAR}\d{2}))|SR(?=\s?${BIG}))`;
+/** "9,000 SR" are riyals. "3 Sr. Data Scientists" are senior, and so are "1,500 Sr engineers". */
+const SR = String.raw`(?<=(?:\d[.,]\d{3}|(?<!\d)${NO_YEAR}\d{4,}|\d${MAGNITUDE}|\b(?:hundred|thousand|million|billion))\s?)SR\b(?!\.?\s+(?:[\w-]+\s+)?(?:engineer|developer|specialist|expert)s?\b)`;
 const AFTER = String.raw`(?:[$€£₾](?!\s?\d)|(?:${CODES}|Dhs?|dollars?|euros?|pounds?|lari|dirhams?|riyals?)\b|${SR})`;
 /** A number with everything that gives it its meaning: the currency, the magnitude, the percent sign. */
 const NUMBER = String.raw`(?<![\p{L}\p{N}]|\p{N}[.,/])(?:(?<before>${BEFORE})\s?)?(?<digits>\d+(?:[.,]\d+)*)(?<magnitude>${MAGNITUDE})?(?:\s?(?<after>${AFTER})|\s?(?<percent>%|percent\b|per cent\b))?`;
@@ -1223,8 +1227,10 @@ export function claimProblems(
 }
 
 const PER = String.raw`(?:\s+(?:per|an?|each|every)\s+(?:[\w-]+\s+){0,2}?(?:(?:per|an?|each|every)\s+)?|\s?/\s?(?:[a-z]+\s?/\s?)?)`;
+/** Behind a price the clause ends or says what it is for. "Your engineers are 10k steps ahead" states none. */
+const PRICE_ENDS = String.raw`(?=\s*(?:[^\w\s]|$)|\s+(?:an?|per|each|every|for|in|at|on|all|and|or|plus|with|without|to|if|when|once|only|flat|net|gross|fixed|total|altogether|monthly|daily|hourly|weekly|yearly|annually|upfront|up|excl|excluding|incl|including|ex|before|after|by|as|from|but|which|because|so|until|less|more|of|is|max|maximum|month|today|now)\b)`;
 /** "The audit is 9k", "a senior engineer comes at 5k": a price without its currency. */
-const BARE_THOUSANDS = String.raw`(?<=\b(?:audit|engineer|developer|specialist)s?(?:\s+[\w-]+){0,3}?\s+(?:is|are|costs?|comes?\s+(?:in\s+)?(?:at|to))\s+(?:(?:about|around|only|just|roughly|from)\s+)*)(?<thousands>\d+(?:[.,]\d+)?\s?k)\b(?!\s?(?:${AFTER}|%))`;
+const BARE_THOUSANDS = String.raw`(?<=\b(?:audit|engineer|developer|specialist)s?(?:\s+[\w-]+){0,3}?\s+(?:is|are|costs?|comes?\s+(?:in\s+)?(?:at|to))\s+(?:(?:about|around|only|just|roughly|from)\s+)*)(?<thousands>\d+(?:[.,]\d+)?\s?k)\b(?!\s?(?:${AFTER}|%))${PRICE_ENDS}`;
 const PRICE = new RegExp(
   `${BARE_THOUSANDS}|${NUMBER}(?<rate>${PER}(?:hour|hr|h|day|month|mo)s?\\b)?|(?:hourly|daily|day|monthly)\\s+rates?\\s+(?:is |are |of |at |from |starts? at |starts? from ){0,2}(?<bare>\\d[\\d.,]*\\d|\\d)`,
   "giu",

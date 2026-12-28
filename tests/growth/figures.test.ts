@@ -296,6 +296,55 @@ test("more ways to make a claim about us are known", () => {
   assert.equal(claimProblems("We are SOC 2 certified.", sheet).length, 1, "said once");
 });
 
+test("riyals and currency codes are told from titles, roads and names by the size of the number", () => {
+  for (const text of [
+    "You are hiring 3 Sr. Data Scientists.",
+    "You are hiring 2 Sr product managers.",
+    "You are hiring two Sr product managers.",
+    "You are hiring 3 Sr. backend engineers.",
+    "You are hiring 2 Sr. Backend Platform Engineers.",
+    "You are hiring 1,500 Sr engineers.",
+    "You list 4 Sr roles.",
+    "Your depot off SR 520 opened in May.",
+    "Your depot on SR 99 opened in May.",
+    "Your SR22 aircraft is in the air.",
+    "Your site for UEFA EUR2028 is live.",
+    "Your CAD2026 plugin is out.",
+    "Your GEL4 series is out.",
+    "Your USD3 pipeline is long.",
+    "The depot is at SE1 9SR.",
+    "Your engineers are 10k steps ahead.",
+    "The developer is 10k miles away.",
+  ]) {
+    assert.deepEqual(lint(text, { context: nothing }).blocks, [], text);
+    assert.deepEqual(connectionNoteProblems(`Hello Test, ${text}`, sheet, nothing), [], text);
+  }
+  for (const price of [
+    "SR 9,000",
+    "SR9000",
+    "SR 12000",
+    "9,000 SR",
+    "12000 SR",
+    "nine thousand SR",
+    "SR 50 million",
+    "SR 500 a day",
+    "EUR9k",
+    "EUR2000",
+    "AED500",
+    "EUR80",
+    "9k",
+    "9k flat",
+    "9k plus VAT",
+    "9k per system",
+    "9k, all in",
+  ])
+    assert.match(
+      lint(`The audit is ${price}.`, { context: nothing }).blocks.join(),
+      /is a price or an amount/,
+      price,
+    );
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The way from the check to the card
 

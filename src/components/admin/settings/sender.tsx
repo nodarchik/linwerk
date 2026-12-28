@@ -7,7 +7,8 @@ import { SenderForm } from "./sender-form";
 
 export function Sender({ settings }: { settings: Settings }) {
   const base = settings.sending.publicBaseUrl.replace(/\/+$/, "");
-  const opening = disclosure(settings, "auto");
+  // A person approves every email, so only the choice "On every email" adds the line.
+  const opening = disclosure(settings, "person");
   // The real footer, for a recipient in Europe, whose version is the longest.
   const foot = footer(
     settings,
@@ -35,10 +36,8 @@ export function Sender({ settings }: { settings: Settings }) {
         </div>
         <p className="mt-4 border-t pt-3 text-sm text-muted-foreground">
           {opening
-            ? settings.sender.aiDisclosure === "always"
-              ? "The first line is on every email. "
-              : "The first line is only on emails no person approved. "
-            : ""}
+            ? "The first line is on every email. "
+            : "No line about an AI assistant is added, because a person approves every email. "}
           The unsubscribe sentence is fixed in the code, so that no email can leave without a
           working way out. Each link is personal to its recipient.
         </p>

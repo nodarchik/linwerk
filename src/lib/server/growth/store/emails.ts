@@ -23,8 +23,11 @@ export interface DraftInput {
   subject: string;
   body_text: string;
   to_addr: string;
-  status: EmailStatus;
+  /** Only a person approves, so a new message waits for one or is stopped by a rule. */
+  status: "pending_approval" | "blocked";
   guard: GuardVerdict;
+  /** The research it was written with. Without any, only an answer can be approved and sent. */
+  research_brief_id: number | null;
   in_reply_to?: string | null;
   send_after?: Date | null;
 }
@@ -32,7 +35,7 @@ export interface DraftInput {
 /** The person already has an email of this step, waiting or sent, so a second one is not stored. */
 export class DuplicateEmail extends Error {
   constructor(step: number) {
-    super(`Email ${step + 1} of the sequence has already been written for this person`);
+    super(`Email ${step + 1} to this person has already been written`);
     this.name = "DuplicateEmail";
   }
 }
@@ -46,15 +49,20 @@ export class ErasedContact extends Error {
 }
 
 /**
- * Stores a message. One created already approved was approved by no person: an agent in auto mode wrote it.
+ * Stores a message, which then waits for a person or is stopped by a rule. No other status is accepted.
  *
  * Throws DuplicateEmail for a second email of the same step to the same person, unless the earlier one was rejected or
  * withdrawn: two of them could both be approved, and both would go out. Throws ErasedContact when the person is no
  * longer on record: the address in `d` was read before a model wrote for a minute, and no clean-up looks at them again.
  */
-export function createOutbound(d: DraftInput): Promise<Email> {
+export async function createOutbound(d: DraftInput): Promise<Email> {
   const kind = d.kind ?? "sequence";
-  const approved = d.status === "approved";
+  // The type says so too, but a value may come from code that the types do not reach.
+  if (d.status !== "pending_approval" && d.status !== "blocked") {
+    throw new Error(
+      `A new message cannot be stored as "${String(d.status)}": a person approves it`,
+    );
+  }
   return tx(async (client) => {
     if (d.contact_id) {
       // The person's row is the lock: of two runs that write at the same moment, the second sees the first one's email,
@@ -76,8 +84,8 @@ export function createOutbound(d: DraftInput): Promise<Email> {
     const { rows } = await client.query<Email>(
       `insert into growth.emails
          (contact_id, company_id, campaign_id, run_id, direction, kind, step, variant, subject, original_subject,
-          body_text, original_body, approved_body, to_addr, status, guard, in_reply_to, send_after, approved_by)
-       values ($1, $2, $3, $4, 'out', $5, $6, $7, $8, $8, $9, $9, $10, $11, $12, $13::jsonb, $14, $15, $16)
+          body_text, original_body, to_addr, status, guard, in_reply_to, send_after, research_brief_id)
+       values ($1, $2, $3, $4, 'out', $5, $6, $7, $8, $8, $9, $9, $10, $11, $12::jsonb, $13, $14, $15)
        returning *`,
       [
         d.contact_id,
@@ -89,13 +97,12 @@ export function createOutbound(d: DraftInput): Promise<Email> {
         d.variant ?? null,
         d.subject.trim(),
         d.body_text.trim(),
-        approved ? d.body_text.trim() : null,
         d.to_addr,
         d.status,
         JSON.stringify(d.guard),
         d.in_reply_to ?? null,
         d.send_after ?? null,
-        approved ? "auto" : null,
+        d.research_brief_id,
       ],
     );
     return rows[0];
@@ -182,21 +189,20 @@ const changed = async (db: PoolClient | undefined, sql: string, params: unknown[
   db ? (await db.query(sql, params)).rows.length > 0 : (await one(sql, params)) !== null;
 
 /**
- * Approves a message for sending. Returns false when it was not waiting for approval. `by` says who read it: a person,
- * nobody because it was approved together with others ("bulk"), or nobody because the agent works in auto mode.
+ * Approves one message for sending, because a person has read it. Returns false when it was not waiting for approval.
+ * This and approveWithText are the only two places that approve anything.
  */
 export async function approveEmail(
   id: number,
   sendAfter: Date | null,
-  by: "person" | "auto" | "bulk" = "person",
   o: ApproveOptions = {},
 ): Promise<boolean> {
   return changed(
     o.db,
-    `update growth.emails set status = 'approved', approved_by = $3, approved_body = body_text,
+    `update growth.emails set status = 'approved', approved_by = 'person', approved_body = body_text,
        send_after = coalesce($2, send_after, now()), updated_at = now()
-     where id = $1 and status = 'pending_approval' and ($4::boolean or to_addr is not distinct from $5) returning id`,
-    [id, sendAfter, by, o.to === undefined, o.to ?? null],
+     where id = $1 and status = 'pending_approval' and ($3::boolean or to_addr is not distinct from $4) returning id`,
+    [id, sendAfter, o.to === undefined, o.to ?? null],
   );
 }
 
@@ -318,7 +324,7 @@ const FOLLOW_UP = `(coalesce(e.step, 0) > 0)`;
 
 /**
  * Approved messages whose time has come: answers to people who wrote to us, then follow-ups, then the rest, oldest
- * first. Were the answers not first, a queue of cold emails held back by the daily cap would fill the list and hide
+ * first. Were the answers not first, a queue of first emails held back by the daily cap would fill the list and hide
  * them. send_after decides only whether an email is due: it is moved each time an email misses its turn, so a queue
  * ordered by it would forget who has waited longest. Reading them does not claim them: see claimForSending. `offset`
  * reads further down the list; `answersOnly` leaves out every email of a sequence.
@@ -380,10 +386,13 @@ async function withRecipients(emails: Email[]): Promise<Sendable[]> {
   });
 }
 
+/** SQL: what an email needs to leave: a person approved it, and a first email or a follow-up rests on research. */
+const MAY_LEAVE = `(approved_by is not distinct from 'person' and (kind = 'reply' or research_brief_id is not null))`;
+
 /**
- * Marks one approved message as being sent, and counts the attempt. False means another tick took it first. The
- * mailbox is noted now, so that a send that is cut off still counts against that mailbox, and so is the Message-ID, so
- * that an answer to it or a notice of its failure still finds the person.
+ * Marks one approved message as being sent, and counts the attempt. False means another tick took it first, or that it
+ * may not leave (MAY_LEAVE). The mailbox is noted now, so that a send that is cut off still counts against that
+ * mailbox, and so is the Message-ID, so that an answer to it or a notice of its failure still finds the person.
  */
 export async function claimForSending(
   id: number,
@@ -392,7 +401,7 @@ export async function claimForSending(
   const row = await one(
     `update growth.emails set status = 'sending', attempts = attempts + 1, from_addr = $2, transport = $3,
        message_id = $4, updated_at = now()
-     where id = $1 and status = 'approved' returning id`,
+     where id = $1 and status = 'approved' and ${MAY_LEAVE} returning id`,
     [id, via.from ?? null, via.transport ?? null, via.messageId ?? null],
   );
   return row !== null;
@@ -406,12 +415,15 @@ export async function postponeSend(id: number, until: Date) {
 }
 
 /**
- * Puts a message that has not left back in the queue. With `refund` the attempt does not count, because the message
- * was not at fault. Never for one that may have left: see settleInterrupted.
+ * Puts a message that has not left back in the queue, or back to a person when it may not leave (MAY_LEAVE). With
+ * `refund` the attempt does not count, because the message was not at fault. Never for one that may have left: see
+ * settleInterrupted.
  */
 export async function unclaim(id: number, until: Date, o: { refund?: boolean } = {}) {
   await q(
-    `update growth.emails set status = 'approved', send_after = $2, from_addr = null, transport = null,
+    `update growth.emails set status = case when ${MAY_LEAVE} then 'approved' else 'pending_approval' end,
+       approved_by = case when ${MAY_LEAVE} then approved_by end,
+       approved_body = case when ${MAY_LEAVE} then approved_body end, send_after = $2, from_addr = null, transport = null,
        message_id = null, attempts = greatest(0, attempts - case when $3::boolean then 1 else 0 end),
        updated_at = now()
      where id = $1 and status = 'sending'`,
@@ -903,6 +915,8 @@ export function createHandoff(h: {
   title: string;
   brief: string;
   draft?: string | null;
+  /** The research a LinkedIn note was written with. */
+  research_brief_id?: number | null;
 }): Promise<Handoff> {
   return tx(async (client) => {
     // The lock lets an erasure that comes next wait until this task is there to be erased with the rest.
@@ -912,8 +926,9 @@ export function createHandoff(h: {
     );
     const erased = known.some((k) => k.purged_at !== null);
     const { rows } = await client.query<Handoff>(
-      `insert into growth.handoffs (kind, contact_id, company_id, email_id, run_id, title, brief, draft)
-       values ($1, $2, $3, $4, $5, $6, $7, $8) returning *`,
+      `insert into growth.handoffs (kind, contact_id, company_id, email_id, run_id, title, brief, draft,
+         research_brief_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning *`,
       [
         h.kind,
         erased ? null : (h.contact_id ?? null),
@@ -925,6 +940,7 @@ export function createHandoff(h: {
           ? "Their details were erased while this task was being written, so it says nothing more."
           : h.brief,
         erased ? null : (h.draft ?? null),
+        erased ? null : (h.research_brief_id ?? null),
       ],
     );
     return rows[0];
@@ -968,12 +984,29 @@ export async function closeHandoff(id: number, status: "done" | "dismissed") {
   await q(`update growth.handoffs set status = $2, closed_at = now() where id = $1`, [id, status]);
 }
 
-/** How many people at a company a LinkedIn note has been written for (notes a person dismissed do not count). */
-export async function linkedinTouchesAtCompany(companyId: number): Promise<number> {
+/**
+ * How many people at a company a LinkedIn note has been written for, `exceptContactId` left out. Notes a person
+ * dismissed do not count.
+ */
+export async function linkedinTouchesAtCompany(
+  companyId: number,
+  exceptContactId?: number,
+): Promise<number> {
   const row = await one<{ n: number }>(
     `select count(distinct contact_id)::int as n from growth.handoffs
-     where company_id = $1 and kind = 'linkedin_touch' and status <> 'dismissed'`,
-    [companyId],
+     where company_id = $1 and kind = 'linkedin_touch' and status <> 'dismissed'
+       and ($2::int is null or contact_id is distinct from $2)`,
+    [companyId, exceptContactId ?? null],
+  );
+  return row?.n ?? 0;
+}
+
+/** How many messages wait for a person to decide: first emails, follow-ups and LinkedIn notes, not answers. */
+export async function waitingForDecision(): Promise<number> {
+  const row = await one<{ n: number }>(
+    `select ((select count(*) from growth.emails
+               where direction = 'out' and status = 'pending_approval' and kind <> 'reply')
+           + (select count(*) from growth.handoffs where kind = 'linkedin_touch' and status = 'open'))::int as n`,
   );
   return row?.n ?? 0;
 }

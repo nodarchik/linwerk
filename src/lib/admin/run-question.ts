@@ -17,13 +17,6 @@ export function runQuestion(
 ): Confirmation | undefined {
   if (agent === "chief" && kind === "daily") return WRITE_REPORT;
   if (autonomy !== "auto") return undefined;
-  if (agent === "outreach")
-    return {
-      title: "Write drafts now?",
-      description:
-        "Outreach is set to act on its own: drafts that pass the checks are sent without your approval.",
-      label: "Write drafts",
-    };
   if (agent === "marketing" && kind === "blog")
     return {
       title: "Write an article now?",

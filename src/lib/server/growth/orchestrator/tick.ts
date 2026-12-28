@@ -52,7 +52,7 @@ interface Steps {
   plan: { queued: string[] };
   run: { jobs: number };
   report: ReportSettled;
-  leftovers: { repliesHandedOver: number; questionsClosed: number };
+  leftovers: { repliesHandedOver: number; questionsClosed: number; requestsHandedBack: number };
 }
 
 export interface TickReport {
@@ -266,7 +266,12 @@ async function settleLeftovers(settings: Settings): Promise<Steps["leftovers"]> 
       null,
     );
   }
-  return { repliesHandedOver: replies.length, questionsClosed: questions.length };
+  return {
+    repliesHandedOver: replies.length,
+    questionsClosed: questions.length,
+    // TODO(P2): takeEndedRequests
+    requestsHandedBack: 0,
+  };
 }
 
 /** The report of the tick that finished last, or null before the first. */

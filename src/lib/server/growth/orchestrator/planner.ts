@@ -1,5 +1,5 @@
 import "server-only";
-import type { Segment, Settings } from "@/lib/growth/settings";
+import { MAX_PREPARED_PER_DAY, type Segment, type Settings } from "@/lib/growth/settings";
 import { AGENT_IDS, type AgentId, type Job } from "@/lib/growth/types";
 import { enabledSegments } from "../agents/shared";
 import { kvGet, kvSet, one, q } from "../db";
@@ -28,7 +28,8 @@ export const MANUAL_PRIORITY = 9;
 
 const HOUR = 60;
 const SCOUT_DAY = { from: 6 * HOUR, to: 20 * HOUR };
-const OUTREACH_TIMES = [7 * HOUR, 11 * HOUR, 15 * HOUR];
+/** When the last message of the day is prepared. The others go before it, an hour apart. */
+const OUTREACH_LAST = 7 * HOUR + 30;
 const COACH_TIME = 2 * HOUR;
 /** In this order on a day that has several: what is written is taken from the ideas of the plan. */
 const MARKETING_TIMES = { plan: 8 * HOUR + 30, blog: 9 * HOUR, linkedin: 10 * HOUR };
@@ -157,7 +158,7 @@ function weeklySlots(day: string, settings: Settings): Slot[] {
  * has none.
  */
 export function slotsOn(day: string, settings: Settings): Slot[] {
-  const { agents, timezone, scout, report } = settings;
+  const { agents, timezone, scout, outreach, report } = settings;
   const weekday = weekdayOf(day);
   const slots: Slot[] = [];
   const add = (agent: Timed, kind: string, times: number[]) => {
@@ -180,7 +181,14 @@ export function slotsOn(day: string, settings: Settings): Slot[] {
     Array.from({ length: scoutRuns }, (_, i) => SCOUT_DAY.from + Math.floor(i * step)),
   );
 
-  if (weekday !== SAT && weekday !== SUN) add("outreach", "draft", OUTREACH_TIMES);
+  if (weekday !== SAT && weekday !== SUN) {
+    const messages = clamp(outreach.preparedPerDay, MAX_PREPARED_PER_DAY);
+    add(
+      "outreach",
+      "draft",
+      Array.from({ length: messages }, (_, i) => OUTREACH_LAST - (messages - 1 - i) * HOUR),
+    );
+  }
 
   add("coach", "nightly", [COACH_TIME]);
   add("chief", "daily", [clamp(report.hour, 23) * HOUR]);

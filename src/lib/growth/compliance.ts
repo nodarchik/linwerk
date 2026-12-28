@@ -62,7 +62,7 @@ export function countryName(country: string | null | undefined): string {
 }
 
 /** A region in the words of the settings page. */
-const regionLabel = (r: Region) => (r === "OTHER" ? "Everywhere else" : r);
+export const regionLabel = (r: Region) => (r === "OTHER" ? "Everywhere else" : r);
 
 /** What must be known about a recipient before a message to them is allowed. */
 export interface RecipientFacts {
@@ -70,6 +70,8 @@ export interface RecipientFacts {
   company: Pick<Company, "country" | "fit_score" | "stage" | "legal_form" | "legal_form_source"> & {
     /** When somebody there, or a person of the team, ended all outreach to the company. */
     outreach_stopped_at?: Date | string | null;
+    /** When a person asked for a message to it. */
+    chosen_at?: Date | string | null;
   };
   /** The name of a company on record under the same domain, one above or one below, to which outreach was stopped. */
   relatedStop?: string | null;
@@ -83,14 +85,15 @@ export interface RecipientFacts {
   isReply?: boolean;
 }
 
-const STOPPED: Record<string, string> = {
+/** Why nothing is written to a person of this status, for a first email, a follow-up or a LinkedIn note. */
+export const STOPPED: Record<string, string> = {
   unsubscribed: "They asked not to be contacted",
   bounced: "Their address bounced",
   do_not_contact: "Marked do-not-contact",
   not_interested: "They said they are not interested",
   replied: "They replied; a person or the inbox agent takes it from here",
-  interested: "They are in a conversation; no automated sequence",
-  finished: "The sequence is finished",
+  interested: "They are in a conversation; nothing is written to them by itself",
+  finished: "Nothing more is planned for this person",
 };
 
 /**
@@ -111,6 +114,12 @@ export function legalFormProblem(
   }
   return null;
 }
+
+/** Why nothing unasked is written to a company at this stage, or null. */
+export const stageProblem = (stage: Company["stage"]): string | null =>
+  ["won", "lost", "disqualified", "meeting"].includes(stage)
+    ? `The company is marked "${stage}"`
+    : null;
 
 /**
  * Decides whether one recipient may be emailed. Rules that cannot be argued with (suppression, the country's law,
@@ -187,20 +196,20 @@ export function judgeRecipient(f: RecipientFacts, settings: Settings): GuardVerd
 
   const touches = settings.outreach.sequenceDays.length;
   if (f.step >= touches)
-    blocks.push(`The sequence allows ${touches} emails; this would be number ${f.step + 1}`);
+    blocks.push(`At most ${touches} emails go to one person; this would be number ${f.step + 1}`);
   if (f.step === 0 && f.othersContacted >= settings.outreach.maxContactsPerCompany) {
     blocks.push(
       `${f.othersContacted} people at this company have already been contacted (the limit is ${settings.outreach.maxContactsPerCompany})`,
     );
   }
-  if ((f.company.fit_score ?? 0) < settings.scout.minFitScore) {
+  // The score decides what the system picks by itself, so it does not hold up a company a person chose.
+  if (!f.company.chosen_at && (f.company.fit_score ?? 0) < settings.scout.minFitScore) {
     blocks.push(
       `The fit score ${f.company.fit_score ?? "is missing"} is below the bar of ${settings.scout.minFitScore}`,
     );
   }
-  if (["won", "lost", "disqualified", "meeting"].includes(f.company.stage)) {
-    blocks.push(`The company is marked "${f.company.stage}"`);
-  }
+  const stage = stageProblem(f.company.stage);
+  if (stage) blocks.push(stage);
 
   return {
     ok: blocks.length === 0,

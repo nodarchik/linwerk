@@ -1015,16 +1015,16 @@ async function answerAddress(email: Email, contact: Contact): Promise<string | n
   return wrote ? to : null;
 }
 
-/** Why an email that nobody has read needs a person after all, or null. */
-function needsPerson(email: Email, verdict: GuardVerdict, settings: Settings): string | null {
-  if (verdict.needsReview && email.approved_by !== "person")
-    return "The rule for this country asks for a person's approval";
-  // "bulk" was a person's decision too, although an unread one.
-  if (email.approved_by !== "auto") return null;
-  const agent = email.kind === "reply" ? "inbox" : "outreach";
-  return settings.agents[agent].autonomy === "auto"
-    ? null
-    : `The ${agent} agent no longer sends on its own, so this one waits for you as well`;
+/**
+ * Why an approved email may not leave without going back to a person, or null. No setting changes this: a person has read
+ * it, and a first email or a follow-up rests on research. claimForSending asks for the same (MAY_LEAVE).
+ */
+function needsPerson(email: Email): string | null {
+  if (email.approved_by !== "person")
+    return "Nobody has read and approved this email, so it waits for you";
+  if (email.kind !== "reply" && email.research_brief_id === null)
+    return "No research was done for this message, so it waits for you";
+  return null;
 }
 
 async function sendOne(item: Sendable, x: SendContext): Promise<Outcome> {
@@ -1077,7 +1077,7 @@ async function sendOne(item: Sendable, x: SendContext): Promise<Outcome> {
   // a rehearsal was being undone must not reach someone who never got the first email.
   if (!isReply && email.step !== null) {
     if (email.step < contact.sequence_step || (await stepHasLeft(email)))
-      return cancel("This step of the sequence has already been sent");
+      return cancel("This email has already been sent");
     if (email.step > contact.sequence_step)
       return cancel("The email before this one has not been sent");
   }
@@ -1117,7 +1117,7 @@ async function sendOne(item: Sendable, x: SendContext): Promise<Outcome> {
     }
     return { result: "cancelled" };
   };
-  const person = needsPerson(email, verdict, settings);
+  const person = needsPerson(email);
   if (person) return handBack(person, { ...verdict, warnings: warnings([person]) });
 
   // Looked at with the others when the list was made; a person may have paused the work since.
@@ -1128,17 +1128,6 @@ async function sendOne(item: Sendable, x: SendContext): Promise<Outcome> {
   if (!copy.ok) {
     return block({ ...verdict, ok: false, blocks: copy.blocks, warnings: warnings(copy.warnings) });
   }
-  // The claim that let it through unread may be gone from the fact sheet, and only their own record speaks for it now.
-  if (copy.needsReview && email.approved_by !== "person") {
-    const why =
-      "It speaks of a certificate, a partnership or an award that Linwerk may not claim, so a person has to read it";
-    return handBack(why, {
-      ...verdict,
-      needsReview: true,
-      warnings: warnings([why, ...copy.warnings]),
-    });
-  }
-
   if (!isReply) {
     const when = nextSendTime(settings, contact.country ?? company.country, now);
     if (when.getTime() > now.getTime()) return wait(when);
@@ -1329,10 +1318,10 @@ async function lastLook(
   if (!e || !k || !c) return "again";
   // Another text than the one that was checked just now.
   if (e.body_text !== email.body_text || e.subject !== email.subject) return "again";
-  const { verdict, stops } = await judgeNow({ email: e, contact: k, company: c }, to, settings);
+  const { stops } = await judgeNow({ email: e, contact: k, company: c }, to, settings);
   if (stops.length) return stops.join("; ");
-  // Their country may have been corrected to one that asks for a person. The next look hands it back.
-  if (needsPerson(e, verdict, settings)) return "again";
+  // Its approval was taken back, or its research is gone. The next look hands it back to a person.
+  if (needsPerson(e)) return "again";
   if (e.kind === "reply" && (await laterAnswer(e))) return "again";
   return null;
 }

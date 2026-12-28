@@ -8,7 +8,6 @@ import type {
   ArticleBlock,
   CompanyStage,
   ContentStatus,
-  EmailStatus,
   Email,
   GuardVerdict,
   Handoff,
@@ -26,6 +25,7 @@ import {
   setContentStatus,
   setMetrics,
 } from "./store/content";
+import { addBrief } from "./store/briefs";
 import {
   ensureCampaign,
   getCompany,
@@ -585,7 +585,7 @@ interface Draft {
   campaign: number;
   run: number;
   step: number | null;
-  status: EmailStatus;
+  status: "pending_approval" | "blocked" | "approved";
   subject: string;
   body: string;
   variant?: string | null;
@@ -598,6 +598,16 @@ interface Draft {
 /** Stores a draft with what the checks say about it. One that is approved was approved by a person. */
 async function draft(d: Draft, at: Date) {
   const approved = d.status === "approved";
+  // TODO(P4): research as an agent would save it. Without any, no demo draft could be approved.
+  const brief =
+    d.kind === "reply"
+      ? null
+      : await addBrief({
+          company_id: d.firm.id,
+          contact_id: d.who.id,
+          run_id: d.run,
+          what_they_do: `${d.firm.name} is a made-up company for the demo.`,
+        });
   const email = await createOutbound({
     contact_id: d.who.id,
     company_id: d.firm.id,
@@ -609,7 +619,8 @@ async function draft(d: Draft, at: Date) {
     subject: d.subject,
     body_text: d.body,
     to_addr: d.who.email!,
-    status: approved ? "pending_approval" : d.status,
+    status: d.status === "approved" ? "pending_approval" : d.status,
+    research_brief_id: brief?.id ?? null,
     guard: { ok: true, blocks: [], warnings: [] },
     in_reply_to: d.inReplyTo,
     send_after: d.sendAfter,
@@ -926,7 +937,7 @@ async function seedQueue(
   const make = async (
     short: string,
     person: number,
-    status: EmailStatus,
+    status: Draft["status"],
     o: { extra?: string; sendAfter?: Date } = {},
   ) => {
     const firm = byShort.get(short)!;
@@ -947,13 +958,13 @@ async function seedQueue(
         sendAfter: o.sendAfter,
         settings,
       },
-      moment(now, status === "rejected" || status === "failed" ? 2 : 0, person),
+      moment(now, 0, person),
     );
   };
   const tomorrow = new Date(now.getTime() + DAY);
 
   await make("Orchard", 0, "pending_approval");
-  await make("Orchard", 1, "draft");
+  await make("Orchard", 1, "pending_approval");
   await make("Solmar", 0, "pending_approval");
   await make("Pearlbay", 0, "pending_approval");
   // The finder was not sure of this address, which is what the warning on the draft is about.

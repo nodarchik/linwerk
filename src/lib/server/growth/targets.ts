@@ -1,0 +1,161 @@
+import "server-only";
+import { regionLabel, stageProblem, STOPPED } from "@/lib/growth/compliance";
+import { regionOf } from "@/lib/growth/compliance-rules";
+import type { Settings } from "@/lib/growth/settings";
+import type { Company, Contact, Email } from "@/lib/growth/types";
+import { one } from "./db";
+import { checkRecipient, stoppedFamily } from "./guards";
+import { pausedWork } from "./mail/holds";
+import { contactedAtCompany, knownDomains, type Target } from "./store/crm";
+import { linkedinTouchesAtCompany } from "./store/emails";
+
+/**
+ * Whether a person may be written to, first or again, and how. The run that writes and the panel that offers it ask
+ * here, so both say the same. Not for answers: whoever wrote to us is judged by checkRecipient with isReply.
+ */
+
+export interface Way {
+  channel: "email" | "linkedin";
+  /** The touch to write: 0 is the first message. */
+  step: number;
+  /** Why a rule forbids it, in sentences; empty when none does. */
+  stops: string[];
+  /** A message of this step that exists already, so a second one could not be stored. */
+  inTheWay: { kind: "email" | "note"; id: number; status: string; text: string } | null;
+}
+
+export interface WayOptions {
+  /** A person chose the company: its fit score then does not count. */
+  chosen?: boolean;
+  /** The draft or note that is about to be rejected, so it is not in the way of the next. */
+  except?: { emailId?: number; handoffId?: number };
+}
+
+const NO_ADDRESS = "There is no email address on record";
+
+/** The touch a person is waiting for. */
+export const stepOf = (contact: Pick<Contact, "status" | "sequence_step">) =>
+  contact.status === "in_sequence" ? contact.sequence_step : 0;
+
+/**
+ * Why no LinkedIn note may be written to a person, in sentences. The rules for email do not apply to a note a person
+ * sends by hand, so a country closed to email is open here. A region that is off, a no, and the limit per company hold.
+ */
+export async function noteStops(target: Target, settings: Settings): Promise<string[]> {
+  const { contact, company } = target;
+  const [{ suppressed }, related, emailed, noted] = await Promise.all([
+    knownDomains([company.domain]),
+    stoppedFamily(contact, company),
+    contactedAtCompany(company.id, contact.id, { drafts: true }),
+    // Their own notes do not count, or nobody could be written another one.
+    linkedinTouchesAtCompany(company.id, contact.id),
+  ]);
+  const stops: string[] = [];
+  if (!settings.outreach.namedContacts)
+    stops.push('"Contacting named people" is switched off in Settings');
+  if (STOPPED[contact.status]) stops.push(STOPPED[contact.status]);
+  if (company.outreach_stopped_at) stops.push("Outreach to this company has been stopped");
+  if (suppressed.length) stops.push(`${company.domain} is on the suppression list`);
+  if (related) {
+    stops.push(
+      `Outreach to ${related.name} has been stopped, and by its web address this is the same company`,
+    );
+  }
+  const regions = [contact.country || company.country, company.country].map(regionOf);
+  for (const region of new Set(regions)) {
+    if (!settings.regions[region])
+      stops.push(`The region ${regionLabel(region)} is switched off in settings`);
+  }
+  const limit = settings.outreach.maxContactsPerCompany;
+  if (emailed + noted >= limit) {
+    stops.push(
+      `${emailed + noted} people at this company have already been contacted (the limit is ${limit})`,
+    );
+  }
+  const stage = stageProblem(company.stage);
+  if (stage) stops.push(stage);
+  return stops;
+}
+
+const WAITS = "A message to them is waiting under Outreach already.";
+
+/** What a person can do about an email of the same step. */
+function aboutEmail(e: Pick<Email, "status" | "sent_at">): string {
+  if (e.status === "blocked")
+    return "A message to them was blocked by a rule. Open it under Outreach, Blocked, and ask for it again or reject it.";
+  if (e.status === "failed" && !e.sent_at)
+    return "An email to them failed and never left. Choose Try again under Outreach, Failed; it then waits under Needs approval, where you can have it written again.";
+  if (["failed", "sent", "bounced"].includes(e.status))
+    return "The last email to them may have arrived, so it is not written a second time.";
+  return WAITS;
+}
+
+/** The email that createOutbound would take for a duplicate: the same step, whatever became of it. */
+async function emailInTheWay(contactId: number, step: number, except?: number) {
+  const row = await one<Pick<Email, "id" | "status" | "sent_at">>(
+    `select id, status, sent_at from growth.emails
+     where contact_id = $1 and direction = 'out' and kind = 'sequence' and step = $2
+       and status not in ('rejected', 'cancelled') and ($3::int is null or id <> $3) order by id desc limit 1`,
+    [contactId, step, except ?? null],
+  );
+  return row && { kind: "email" as const, id: row.id, status: row.status, text: aboutEmail(row) };
+}
+
+async function noteInTheWay(contactId: number, except?: number) {
+  const row = await one<{ id: number; status: string }>(
+    `select id, status from growth.handoffs
+     where contact_id = $1 and kind = 'linkedin_touch' and status = 'open' and ($2::int is null or id <> $2)
+     order by id desc limit 1`,
+    [contactId, except ?? null],
+  );
+  return (
+    row && {
+      kind: "note" as const,
+      ...row,
+      text: "A LinkedIn note to them is waiting in the Inbox already.",
+    }
+  );
+}
+
+/** What holds for every channel. */
+async function heldBack(company: Company, settings: Settings): Promise<string[]> {
+  const paused = (await pausedWork(settings)).company(company);
+  return [
+    ...(company.is_demo ? ["This company is demo data, so nothing is written to it"] : []),
+    ...(paused ? [paused] : []),
+  ];
+}
+
+/**
+ * How a person would be written to now, and what stands against it. An address on record means an email; without one a
+ * LinkedIn profile means a note, while named people may be contacted.
+ */
+export async function wayTo(target: Target, settings: Settings, o: WayOptions = {}): Promise<Way> {
+  const { contact } = target;
+  const company = o.chosen
+    ? { ...target.company, chosen_at: target.company.chosen_at ?? new Date() }
+    : target.company;
+  const step = stepOf(contact);
+  if (contact.email) {
+    const [verdict, held, inTheWay] = await Promise.all([
+      checkRecipient({ contact, company }, step, settings),
+      heldBack(company, settings),
+      emailInTheWay(contact.id, step, o.except?.emailId),
+    ]);
+    return { channel: "email", step, stops: [...verdict.blocks, ...held], inTheWay };
+  }
+  if (contact.linkedin_url && settings.outreach.namedContacts) {
+    const [stops, held, inTheWay] = await Promise.all([
+      noteStops({ contact, company }, settings),
+      heldBack(company, settings),
+      noteInTheWay(contact.id, o.except?.handoffId),
+    ]);
+    return { channel: "linkedin", step, stops: [...stops, ...held], inTheWay };
+  }
+  return {
+    channel: "email",
+    step,
+    stops: [NO_ADDRESS, ...(await heldBack(company, settings))],
+    inTheWay: null,
+  };
+}

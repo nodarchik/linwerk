@@ -94,6 +94,8 @@ export interface Job {
   dedupe_key: string | null;
   created_at: Date;
   finished_at: Date | null;
+  /** When a tick looked at what became of a job a person had asked for. */
+  settled_at: Date | null;
 }
 
 export interface Run {
@@ -166,6 +168,8 @@ export interface Company {
   /** When a person asked for the company to be researched again, and when that was last done. */
   research_requested_at: Date | null;
   researched_again_at: Date | null;
+  /** When a person asked for a message to this company. The fit score does not hold up a company a person chose. */
+  chosen_at: Date | null;
   is_demo: boolean;
   created_at: Date;
   updated_at: Date;
@@ -227,8 +231,8 @@ export interface Email {
   to_addr: string | null;
   status: EmailStatus;
   /**
-   * Null until approved. "person": read and approved in the admin panel. "bulk": approved there with others, unread.
-   * "auto": the agent runs in auto mode.
+   * Null until approved. "person": read and approved in the admin panel; nothing else is written now. Emails sent
+   * earlier may carry "bulk" (approved there with others, unread) or "auto" (approved by the agent itself).
    */
   approved_by: "person" | "auto" | "bulk" | null;
   /** How many times sending was tried. */
@@ -247,6 +251,8 @@ export interface Email {
   replied_at: Date | null;
   /** When a person set a failed email aside, so that it no longer counts as waiting for them. */
   settled_at: Date | null;
+  /** The research it was written with. Null for an answer without any, and for emails from before it was kept. */
+  research_brief_id: number | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -262,6 +268,10 @@ export interface Handoff {
   brief: string;
   draft: string | null;
   status: "open" | "done" | "dismissed";
+  /** The research a LinkedIn note was written with. */
+  research_brief_id: number | null;
+  /** Why a person rejected a LinkedIn note. */
+  reject_reason: string | null;
   created_at: Date;
   closed_at: Date | null;
 }
@@ -272,6 +282,45 @@ export type ArticleBlock = string | { h: string } | { list: string[] } | { quote
 export interface ContentSource {
   title: string;
   url: string;
+}
+
+/** One thing read on a page before a message was written. */
+export interface Finding {
+  fact: string;
+  /** YYYY, YYYY-MM or YYYY-MM-DD; null when the page gives none. */
+  date: string | null;
+  /** The sentence on the page that says it. */
+  quote: string;
+  url: string;
+  /** Whether code found the quote on the page. False for a page that came without text, such as a scanned PDF. */
+  checked: boolean;
+}
+
+/**
+ * What an agent found out about a company, and about a person there, before it wrote to them. A row is never changed
+ * after it is saved, except to take a person out of it.
+ */
+export interface ResearchBrief {
+  id: number;
+  company_id: number;
+  contact_id: number | null;
+  run_id: number | null;
+  what_they_do: string;
+  findings: Finding[];
+  /** The same about the person; null when nobody was looked up. */
+  person: Finding[] | null;
+  why_fit: string;
+  angle: string;
+  /** What was looked for and not found. */
+  not_found: string[];
+  /** The pages the run opened. */
+  sources: ContentSource[];
+  /** For a follow-up: why write again, and whether the reason comes from research or from their own words. */
+  reason_to_write: string | null;
+  reason_from: "research" | "thread" | null;
+  /** What the person who asked wanted to say; empty when they said nothing, null when nobody asked. */
+  owner_note: string | null;
+  created_at: Date;
 }
 
 export interface ContentItem {

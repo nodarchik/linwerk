@@ -343,4 +343,55 @@ alter table growth.experiments add constraint experiments_status_check
   check (status in ('proposed','running','concluded','rejected'));
 `,
   },
+  {
+    id: 4,
+    sql: `
+-- What an agent found out about a company, and about a person there, before it wrote to them. A row is never changed
+-- after it is saved, except to take a person out of it, so an approval can name the research it was given with.
+create table growth.research_briefs (
+  id integer generated always as identity primary key,
+  company_id integer not null references growth.companies(id) on delete cascade,
+  contact_id integer references growth.contacts(id) on delete cascade,
+  run_id integer references growth.runs(id) on delete set null,
+  what_they_do text not null,
+  findings jsonb not null default '[]',   -- [{fact, date, quote, url, checked}]
+  person jsonb,                           -- the same shape, about the person; null when nobody was looked up
+  why_fit text not null default '',
+  angle text not null default '',
+  not_found jsonb not null default '[]',  -- [text]
+  sources jsonb not null default '[]',    -- [{title, url}]: the pages the run opened
+  reason_to_write text,                   -- why write again, for a follow-up
+  reason_from text check (reason_from in ('research', 'thread')),
+  owner_note text,                        -- what the person who asked wanted to say; '' when they said nothing, null when nobody asked
+  created_at timestamptz not null default now()
+);
+create index research_briefs_company on growth.research_briefs (company_id, id desc);
+create index research_briefs_contact on growth.research_briefs (contact_id);
+
+alter table growth.emails add column research_brief_id integer references growth.research_briefs(id) on delete set null;
+alter table growth.handoffs add column research_brief_id integer references growth.research_briefs(id) on delete set null;
+alter table growth.handoffs add column reject_reason text;
+-- When a person asked for a message to this company. The fit score does not hold up a company a person chose.
+alter table growth.companies add column chosen_at timestamptz;
+-- When a tick looked at what became of a job a person had asked for (takeEndedRequests).
+alter table growth.jobs add column settled_at timestamptz;
+
+-- Nothing leaves that nobody read. Every approved first email and follow-up goes back, whoever is noted on it: none of
+-- them was researched, and before release 6716935 a bulk click was stored as 'person' too. An answer goes back unless a
+-- person approved it: answers were never part of a bulk approval.
+update growth.emails set status = 'pending_approval', approved_by = null, approved_body = null, send_after = null,
+  guard = jsonb_set(coalesce(guard, '{"ok":true,"blocks":[],"warnings":[]}'), '{warnings}',
+    coalesce(guard->'warnings', '[]') || '["It had been approved without research, or without a person reading it, so it waits for you again"]'),
+  updated_at = now()
+where direction = 'out' and status = 'approved'
+  and (kind = 'sequence' or approved_by is distinct from 'person');
+
+update growth.settings set updated_at = now(),
+  value = value #- '{agents,outreach,autonomy}' #- '{agents,inbox,autonomy}' #- '{outreach,draftsPerRun}'
+where key = 'main';
+
+alter table growth.emails add constraint emails_person_approval
+  check (status <> 'approved' or coalesce(approved_by, '') = 'person');
+`,
+  },
 ];

@@ -75,8 +75,8 @@ const WRITTEN_BY_AI = "This email was written by an AI assistant working for ";
 /**
  * The line that opens an email an AI assistant wrote, or null when this one carries none. The EU AI Act (article 50)
  * asks that people know they are being written to by an AI system, and the Commission's guidelines show the label at
- * the top of the email. An email a person approved is that person's, unless the setting asks for the line on all; one
- * approved in bulk was read by nobody and carries it like one the agent sent on its own.
+ * the top of the email. An email a person approved is that person's, unless the setting asks for the line on all. A
+ * person approves every email now, so "auto" and "bulk" stand only on emails sent earlier.
  */
 export function disclosure(settings: Settings, approvedBy: Email["approved_by"]): string | null {
   const { aiDisclosure, company, name } = settings.sender;

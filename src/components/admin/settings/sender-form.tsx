@@ -14,7 +14,7 @@ const NEVER: Risk = {
   value: "never",
   title: "Never say that an AI wrote an email?",
   description:
-    "The EU AI Act asks that people are told when an AI system writes to them. Without this line, emails that no person approved go out without telling them. Take this choice to a lawyer first.",
+    "The EU AI Act asks that people are told when an AI system writes to them. Take this choice to a lawyer first.",
   label: "Never say it",
 };
 
@@ -122,7 +122,9 @@ export function SenderForm({
             { value: "always", label: "On every email" },
             { value: "never", label: "Never" },
           ]}
-          hint="The EU AI Act asks that people are told when an AI system writes to them. The line opens the email."
+          hint={
+            'The EU AI Act asks that people are told when an AI system writes to them. The line opens the email. Every email is now read and approved by a person, so "On emails no person approved" adds the line to none.'
+          }
         />
       </SaveForm>
     </div>

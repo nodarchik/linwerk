@@ -8,7 +8,10 @@ import type { AgentId, Autonomy, Effort, Offer, Region } from "./types";
 
 export interface AgentSettings {
   enabled: boolean;
-  /** review: every outward action waits for a person. auto: it goes out when the guards pass. */
+  /**
+   * review: every outward action waits for a person. auto: it goes out when the guards pass. The agents in
+   * ALWAYS_REVIEWED are on review whatever is stored.
+   */
   autonomy: Autonomy;
   /** A model for this agent only; null uses the default model. */
   model: string | null;
@@ -137,7 +140,8 @@ export interface Settings {
      * lives. Turn it on only after a Georgian lawyer has confirmed that it may be; the country rules then decide.
      */
     namedContacts: boolean;
-    draftsPerRun: number;
+    /** Messages prepared by the timetable on a working day, 0 to 5. 0: only when a person asks for one. */
+    preparedPerDay: number;
     /** Day offsets of the touches of one sequence, counted in days after the first email. */
     sequenceDays: number[];
     maxContactsPerCompany: number;
@@ -349,7 +353,7 @@ export const DEFAULT_SETTINGS: Settings = {
   scout: { companiesPerRun: 6, runsPerDay: 4, minFitScore: 65 },
   outreach: {
     namedContacts: false,
-    draftsPerRun: 6,
+    preparedPerDay: 3,
     sequenceDays: [0, 4, 10],
     maxContactsPerCompany: 2,
     llmReview: true,
@@ -474,9 +478,33 @@ export function mergeSettings<T>(base: T, over: unknown): T {
   return out as T;
 }
 
+/** The agents that write to people outside. A person reads every message of theirs, and no setting changes that. */
+export const ALWAYS_REVIEWED: AgentId[] = ["outreach", "inbox"];
+
+/** The most messages the timetable prepares on one day. */
+export const MAX_PREPARED_PER_DAY = 5;
+
+/**
+ * The settings in force: the defaults with the stored changes laid over them. A stored value that would let a message
+ * leave unread does not count, wherever it came from: an older version of the system, or a backup.
+ */
+export function settingsInForce(stored: unknown): Settings {
+  const s = mergeSettings(DEFAULT_SETTINGS, stored);
+  const agents = { ...s.agents };
+  for (const id of ALWAYS_REVIEWED) agents[id] = { ...agents[id], autonomy: "review" };
+  const perDay = s.outreach.preparedPerDay;
+  const preparedPerDay = Number.isFinite(perDay)
+    ? Math.min(MAX_PREPARED_PER_DAY, Math.max(0, Math.round(perDay)))
+    : DEFAULT_SETTINGS.outreach.preparedPerDay;
+  return { ...s, agents, outreach: { ...s.outreach, preparedPerDay } };
+}
+
 export const AGENT_LABELS: Record<AgentId, { name: string; role: string }> = {
   scout: { name: "Scout", role: "Finds companies that fit and the people to talk to" },
-  outreach: { name: "Outreach", role: "Writes first emails and follow-ups" },
+  outreach: {
+    name: "Outreach",
+    role: "Researches a company, then prepares a message for you to read",
+  },
   inbox: { name: "Inbox", role: "Reads replies, answers and hands warm leads to you" },
   marketing: { name: "Marketing", role: "Plans and writes the blog and LinkedIn" },
   coach: { name: "Coach", role: "Studies results every night and improves the others" },

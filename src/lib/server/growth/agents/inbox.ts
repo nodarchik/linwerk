@@ -43,31 +43,12 @@ import {
   updateHandoff,
 } from "../store/emails";
 import { logEvent } from "../store/runs";
-import { isKilled } from "../store/settings";
-import { reviewAnswer } from "./review";
-import {
-  CLOSING,
-  factsBlock,
-  json,
-  learnedBlock,
-  STOPPED_MEANWHILE,
-  today,
-  UNTRUSTED,
-  type RunPlan,
-} from "./shared";
+import { CLOSING, factsBlock, json, learnedBlock, today, UNTRUSTED, type RunPlan } from "./shared";
 
 /** The classes that are followed by an answer. Everyone else hears nothing more. */
 const ANSWERED: ReplyClass[] = ["interested", "question", "referral", "not_now"];
 /** The classes a person takes over, so the model must say what that person needs to know. */
 const HANDED_OVER: ReplyClass[] = ["interested", "question", "referral", "other"];
-/** The only answers that may ever leave without a person. */
-const UNATTENDED: ReplyClass[] = ["question", "not_now"];
-
-/**
- * How many answers one person may get without anybody reading along, in a rolling week. A machine that answers every
- * email and does not say that it is one would otherwise be written to without end.
- */
-const UNATTENDED_LIMIT = { answers: 2, days: 7 };
 /** How many messages of one person are read by the model in a day. Each run costs money and goes before other work. */
 const TRIAGE_PER_DAY = 5;
 
@@ -323,17 +304,6 @@ function classifyTool(c: Case, settings: Settings): ToolDef {
   });
 }
 
-/** How many answers this person was sent, or will be, that nobody read before. */
-async function unattendedAnswers(contactId: number): Promise<number> {
-  const row = await one<{ n: number }>(
-    `select count(*)::int as n from growth.emails
-     where contact_id = $1 and direction = 'out' and kind = 'reply' and approved_by = 'auto'
-       and status not in ('cancelled', 'rejected') and created_at > now() - make_interval(days => $2)`,
-    [contactId, UNATTENDED_LIMIT.days],
-  );
-  return row?.n ?? 0;
-}
-
 /** Whether they have written again since the message at hand, whatever the later one was read as. */
 const wroteAgain = async (c: Case) =>
   (await thread(c.contact.id)).some(
@@ -393,20 +363,6 @@ async function judgeReply(
     );
   }
   if (await wroteAgain(c)) review.push(WROTE_AGAIN);
-  // These two count only where nobody would read the answer otherwise.
-  if (settings.agents.inbox.autonomy === "auto") {
-    if (c.repeated) {
-      review.push(
-        "Their message is nearly the same as an earlier one, so a machine may be answering",
-      );
-    }
-    if ((await unattendedAnswers(contact.id)) >= UNATTENDED_LIMIT.answers) {
-      review.push(
-        `They have had ${UNATTENDED_LIMIT.answers} answers in ${UNATTENDED_LIMIT.days} days that nobody read before they were sent, so a person reads the next one`,
-      );
-    }
-  }
-
   const verdict: GuardVerdict = {
     ok: true,
     blocks: [],
@@ -428,7 +384,7 @@ function draftReplyTool(c: Case): ToolDef {
   return defineTool({
     name: "draft_reply",
     description:
-      "Stores one answer to the reply, after classify, for the classes interested, question, referral and not_now. The text is checked against the approved facts and refused with reasons when it does not pass; correct it and call again. Depending on the class and the team's settings a person approves it or it is sent.",
+      "Stores one answer to the reply, after classify, for the classes interested, question, referral and not_now. The text is checked against the approved facts and refused with reasons when it does not pass; correct it and call again. A person reads it and decides whether it is sent.",
     input: z.object({
       subject: z
         .string()
@@ -474,45 +430,6 @@ function draftReplyTool(c: Case): ToolDef {
           `The answer was not stored. Correct this and call again:\n- ${copyBlocks.join("\n- ")}`,
         );
 
-      let unattended =
-        ctx.settings.agents.inbox.autonomy === "auto" &&
-        UNATTENDED.includes(c.classification) &&
-        !verdict.needsReview;
-      if (unattended) {
-        // The word patterns know the usual forms of an invented fact. Before nobody reads it, the model does.
-        const review = await reviewAnswer(ctx, {
-          theirs: `${c.email.subject}\n\n${c.email.body_text}`,
-          thread: c.messages.slice(-THREAD_LIMIT).map((m) => {
-            const { from, text } = threadEntry(m);
-            return { from, body: text };
-          }),
-          answer: { subject: input.subject, body: input.body },
-        });
-        if (review?.verdict !== "pass") {
-          unattended = false;
-          verdict.needsReview = true;
-          verdict.warnings.unshift(
-            ...(review
-              ? review.issues.map((issue) => `Second reading: ${issue}`)
-              : ["The second reading could not run, so a person has to read this answer"]),
-          );
-          if (review && !review.issues.length) {
-            verdict.warnings.unshift("The second reading did not let this answer pass");
-          }
-        }
-        // That reading takes up to a minute and a half, in which they may have written again.
-        await refuseOvertaken(c);
-        if (await wroteAgain(c)) {
-          unattended = false;
-          verdict.needsReview = true;
-          if (!verdict.warnings.includes(WROTE_AGAIN)) verdict.warnings.unshift(WROTE_AGAIN);
-        }
-      }
-      if (ctx.settings.agents.inbox.autonomy === "auto" && (await isKilled())) {
-        unattended = false;
-        verdict.needsReview = true;
-        verdict.warnings.unshift(STOPPED_MEANWHILE);
-      }
       const saved = await createOutbound({
         contact_id: contact.id,
         company_id: c.company.id,
@@ -522,8 +439,10 @@ function draftReplyTool(c: Case): ToolDef {
         subject: input.subject,
         body_text: input.body,
         to_addr: c.from,
-        status: unattended ? "approved" : "pending_approval",
+        status: "pending_approval",
         guard: verdict,
+        // TODO(P3): the newest research on the company.
+        research_brief_id: null,
         in_reply_to: c.email.message_id,
       }).catch((err: unknown) => {
         // Erased since this run read them. The team is not told by an event either: it would name them again.
@@ -541,26 +460,17 @@ function draftReplyTool(c: Case): ToolDef {
           ? "something they asked; it stands in their message."
           : input.left_for_person.trim());
       if (c.handoff) {
-        if (unattended && !left) {
-          // Fully answered without a person: an open handoff would have someone answer it a second time.
-          await closeHandoff(c.handoff.id, "done");
-        } else {
-          await updateHandoff(c.handoff.id, {
-            brief: [
-              c.handoff.brief,
-              unattended && "An answer goes out on its own; what is left for you is below.",
-              left && `Still to be answered by a person: ${left}`,
-            ]
-              .filter(Boolean)
-              .join("\n\n"),
-            draft: unattended ? undefined : saved.body_text,
-          });
-        }
+        await updateHandoff(c.handoff.id, {
+          brief: [c.handoff.brief, left && `Still to be answered by a person: ${left}`]
+            .filter(Boolean)
+            .join("\n\n"),
+          draft: saved.body_text,
+        });
       }
       return {
         email_id: saved.id,
         status: saved.status,
-        note: unattended ? "It goes out on its own." : "It waits for a person's approval.",
+        note: "It waits for a person's approval.",
         warnings: verdict.warnings,
       };
     },
@@ -809,6 +719,22 @@ ${json({
       });
     },
   };
+}
+
+/**
+ * A run that writes the answer to a reply again because a person asked for another one, with their wish as `note`. The
+ * reply keeps the class it was given. Null when it no longer needs an answer.
+ */
+export async function answerRun(
+  settings: Settings,
+  emailId: number,
+  note?: string,
+): Promise<RunPlan | { skip: string } | null> {
+  // TODO(P3)
+  void settings;
+  void emailId;
+  void note;
+  return null;
 }
 
 /** The first version of the agent's working method. The coach revises it from results. */

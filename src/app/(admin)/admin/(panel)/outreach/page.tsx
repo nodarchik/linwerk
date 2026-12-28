@@ -1,10 +1,8 @@
 import { Ban, CalendarClock, CheckCheck, CircleX, Send, ShieldCheck } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Metadata } from "next";
-import { ConfirmAction } from "@/components/admin/confirm-action";
 import { EmptyState } from "@/components/admin/empty-state";
 import { FilterBar, type FilterChoice } from "@/components/admin/filter-bar";
-import { TextField } from "@/components/admin/form-fields";
 import { DraftCard } from "@/components/admin/outreach/draft-card";
 import { DraftSelection } from "@/components/admin/outreach/draft-selection";
 import { EmailRow } from "@/components/admin/outreach/email-row";
@@ -14,7 +12,6 @@ import { Pager } from "@/components/admin/pager";
 import { Panel } from "@/components/admin/panel";
 import { TextLink } from "@/components/admin/text-link";
 import { ViewTabs } from "@/components/admin/view-tabs";
-import { plural } from "@/lib/admin/format";
 import { links } from "@/lib/admin/links";
 import { parseView, viewHref } from "@/lib/admin/view";
 import { requireAdmin } from "@/lib/server/admin-auth";
@@ -23,24 +20,19 @@ import {
   describeDrafts,
   EMAIL_FILTERS,
   findEmails,
-  heldBack,
   heldEmails,
-  lineOnUnread,
   packRefs,
   refOf,
   sendingState,
-  togetherDrafts,
   variantResults,
   viewOf,
   VIEWS,
   type OutreachView,
-  type Together,
 } from "@/lib/server/growth/admin/emails";
 import { panelSettings } from "@/lib/server/growth/admin/shell";
-import { approveCleanAction } from "./actions";
 
 export const metadata: Metadata = { title: "Outreach" };
-/** Approving many drafts checks each recipient again, one after the other. */
+/** Rejecting many drafts takes them one after the other. */
 export const maxDuration = 60;
 
 const PATH = links.outreach;
@@ -59,7 +51,7 @@ const EMPTY: Record<OutreachView, { icon: LucideIcon; title: string; description
     icon: CheckCheck,
     title: "Nothing needs approval",
     description:
-      "The outreach agent writes drafts on weekdays at 07:00, 11:00 and 15:00. The inbox agent adds an answer when a reply arrives.",
+      "The outreach agent prepares messages early on working days. The inbox agent adds an answer when a reply arrives.",
   },
   scheduled: {
     icon: CalendarClock,
@@ -130,10 +122,9 @@ export default async function OutreachPage({ searchParams }: PageProps<"/admin/o
   const cards = which === "approval" || which === "blocked";
   const view = parseView(params, { filters: EMAIL_FILTERS, perPage: cards ? 10 : 25 });
   const settings = await panelSettings();
-  const [{ rows, total }, counts, together, state, variants] = await Promise.all([
+  const [{ rows, total }, counts, state, variants] = await Promise.all([
     findEmails(view),
     countViews(),
-    which === "approval" ? togetherDrafts(view, settings) : null,
     sendingState(settings),
     variantResults(),
   ]);
@@ -154,17 +145,6 @@ export default async function OutreachPage({ searchParams }: PageProps<"/admin/o
             Every email the agents want to send waits here for your decision.
             <SendingLine state={state} />
           </>
-        }
-        actions={
-          together !== null &&
-          together.drafts.length > 0 && (
-            <ApproveTogether
-              {...together}
-              total={total}
-              hold={heldBack(settings, false, true)}
-              line={lineOnUnread(settings)}
-            />
-          )
         }
       />
       <SendingBanners state={state} />
@@ -230,71 +210,5 @@ export default async function OutreachPage({ searchParams }: PageProps<"/admin/o
       )}
       <SendingSection state={state} settings={settings} variants={variants} />
     </>
-  );
-}
-
-function ApproveTogether({
-  drafts,
-  toRead,
-  total,
-  hold,
-  line,
-}: Together & {
-  total: number;
-  hold: string | null;
-  /** The line about the AI assistant that is added, or null when the settings leave it out. */
-  line: string | null;
-}) {
-  const many = plural(drafts.length, "draft", "drafts");
-  const rest = total - drafts.length - toRead;
-  return (
-    <ConfirmAction
-      action={approveCleanAction}
-      hidden={{ drafts: packRefs(drafts) }}
-      size="default"
-      variant="outline"
-      trigger={
-        <>
-          <CheckCheck aria-hidden />
-          Approve {plural(drafts.length, "clean draft", "clean drafts")} unread
-        </>
-      }
-      confirm={{
-        title: `Approve ${many} that nobody has read?`,
-        description: (
-          <div className="flex flex-col gap-2">
-            <p>
-              They passed every check without a warning, but the checks do not judge whether an
-              email makes sense to the person who gets it.{" "}
-              {hold ?? "They go out in the recipients' working hours, within the daily limits."}
-            </p>
-            {line && <p>Because nobody read them, each starts with this line: “{line}”</p>}
-            {toRead > 0 && (
-              <p>
-                {plural(toRead, "clean draft is", "clean drafts are")} left out, because the rule
-                for the recipient&apos;s country asks a person to read each one.
-              </p>
-            )}
-            {rest > 0 && (
-              <p>
-                {plural(rest, "more stays", "more stay")} for you to read as well: with a warning,
-                with something to correct, an answer to a reply, or for somebody who may not be
-                written to.
-              </p>
-            )}
-          </div>
-        ),
-        label: `Approve ${many}`,
-      }}
-    >
-      <TextField
-        name="typed"
-        label={`Type ${drafts.length} to confirm that ${drafts.length === 1 ? "it goes" : "they go"} out unread`}
-        inputMode="numeric"
-        autoComplete="off"
-        required
-        maxLength={5}
-      />
-    </ConfirmAction>
   );
 }

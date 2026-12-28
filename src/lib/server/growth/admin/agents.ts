@@ -48,8 +48,10 @@ import { budgetState, tickIsLate } from "./scheduler";
 const KIND_LABELS: Record<string, string> = {
   "scout/prospect": "Find companies",
   "scout/enrich": "Research imported companies",
-  "outreach/draft": "Write drafts",
+  "outreach/draft": "Prepare the next message",
+  "outreach/brief": "Research a company",
   "inbox/triage": "Read a reply",
+  "inbox/answer": "Write an answer again",
   "marketing/plan": "Plan the week",
   "marketing/blog": "Write an article",
   "marketing/linkedin": "Write LinkedIn posts",
@@ -80,9 +82,9 @@ export const AGENT_WORK: Record<AgentId, string> = {
   scout:
     "Searches the web for companies with a public sign that they need engineers, and records each one with its evidence and a fit score.",
   outreach:
-    "Takes the people due a first email or a follow-up and writes each draft, which the copy rules and a second model reading check.",
+    "Researches one company at a time, saves what it found with the sources, and prepares a message that waits for you.",
   inbox:
-    "Classifies every reply, stops or resumes the sequence, drafts an answer and hands interested people to you.",
+    "Reads every reply, stops or resumes the follow-ups, prepares an answer for you to read and hands interested people to you.",
   marketing:
     "Picks the week's topics from the content pillars, gives every outside figure a source and keeps to the approved facts about Linwerk.",
   coach:
@@ -99,9 +101,9 @@ export function autonomyText(agent: AgentId, autonomy: AgentSettings["autonomy"]
     case "scout":
       return auto ? "Qualifies good fits itself" : "Leaves new companies for you to qualify";
     case "outreach":
-      return auto ? "Sends what passes the checks" : "Every email waits for you";
+      return "Every message waits for you";
     case "inbox":
-      return auto ? "Sends some simple answers itself" : "Every answer waits for you";
+      return "Every answer waits for you";
     case "marketing":
       return auto ? "Publishes articles itself; posts wait for you" : "Everything waits for you";
     case "coach":
@@ -388,6 +390,11 @@ export function describeStep(name: string, result: unknown): string {
         [
           counted("repliesHandedOver", "reply handed to you", "replies handed to you"),
           counted("questionsClosed", "question closed", "questions closed"),
+          counted(
+            "requestsHandedBack",
+            "request handed back to you",
+            "requests handed back to you",
+          ),
         ],
         "Nothing was missed",
       );

@@ -1,7 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { regionOf } from "@/lib/growth/compliance-rules";
 import { fold } from "@/lib/growth/fold";
 import { stripQuoted } from "@/lib/growth/inbound";
 import { CONNECTION_NOTE_LIMIT, connectionNoteProblems } from "@/lib/growth/quality";
@@ -15,25 +14,17 @@ import type {
   Signal,
 } from "@/lib/growth/types";
 import { kvGet, kvSet, one, q } from "../db";
-import {
-  checkEmailCopy,
-  checkRecipient,
-  isSharedMailbox,
-  researchContext,
-  stoppedFamily,
-} from "../guards";
+import { checkEmailCopy, checkRecipient, isSharedMailbox, researchContext } from "../guards";
 import { defineTool, ToolError, type ToolDef } from "../llm/tools";
 import { addedBySystem, reusable, withoutFooter } from "../mail/compose";
 import { pausedWork } from "../mail/holds";
 import {
-  contactedAtCompany,
   contactsForFirstTouch,
   contactsForFollowUp,
   contactsForLinkedIn,
   ensureCampaign,
   getCompany,
   getContact,
-  knownDomains,
   listContacts,
   postponeContact,
   postponeNewContact,
@@ -47,11 +38,10 @@ import {
   createOutbound,
   firstSent,
   hasOpenHandoff,
-  linkedinTouchesAtCompany,
   thread,
 } from "../store/emails";
 import { logEvent } from "../store/runs";
-import { isKilled } from "../store/settings";
+import { noteStops, stepOf } from "../targets";
 import { reviewDraft, type DraftSetting, type SentThere } from "./review";
 import {
   approachFor,
@@ -62,7 +52,6 @@ import {
   today,
   UNTRUSTED,
   type RunPlan,
-  STOPPED_MEANWHILE,
 } from "./shared";
 
 /** Drafts of one email the model may have refused in a run before the last one is left for a person. */
@@ -96,7 +85,6 @@ const nameOf = (contact: Contact, company: Company) =>
   contact.full_name ?? `the ${company.name} mailbox`;
 const segmentOf = (company: Company, settings: Settings): Segment | undefined =>
   settings.segments.find((s) => s.key === company.segment);
-const stepOf = (contact: Contact) => (contact.status === "in_sequence" ? contact.sequence_step : 0);
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** The research a draft may draw on, for the writer and for the reviewer alike. */
@@ -236,6 +224,9 @@ async function take(
   return out;
 }
 
+/** One message a run: two companies cannot be mixed up, and a run that is cut off loses one message only. */
+const PER_RUN = 1;
+
 /** Today's list, or the one person on it at whom the model declined to go on: they get a run of their own. */
 async function pickPeople(settings: Settings): Promise<Item[]> {
   const items = await listPeople(settings);
@@ -244,11 +235,10 @@ async function pickPeople(settings: Settings): Promise<Item[]> {
 }
 
 /**
- * Everyone whose turn it is: follow-ups that are due, then first emails, then LinkedIn notes for whatever room is
- * left. A note goes to a named person, so there are none while named people are switched off.
+ * Whose turn it is: a follow-up that is due, otherwise a first email, otherwise a LinkedIn note. A note goes to a
+ * named person, so there are none while named people are switched off.
  */
 async function listPeople(settings: Settings, now = new Date()): Promise<Item[]> {
-  const total = settings.outreach.draftsPerRun;
   const { minFitScore } = settings.scout;
   const items: Item[] = [];
   const add = (channel: Item["channel"], t: Target, threadSubject: string | null = null) =>
@@ -262,7 +252,7 @@ async function listPeople(settings: Settings, now = new Date()): Promise<Item[]>
     });
 
   const paused = await pausedWork(settings);
-  const due = await take(total, contactsForFollowUp, async (t) => {
+  const due = await take(PER_RUN, contactsForFollowUp, async (t) => {
     if (paused.company(t.company) || (await isAside(t))) return false;
     if (!(await checkRecipient(t, stepOf(t.contact), settings)).ok) return false;
     return !paused.campaign((await firstSent(t.contact.id))?.campaign_id);
@@ -272,43 +262,25 @@ async function listPeople(settings: Settings, now = new Date()): Promise<Item[]>
     add("email", t, subject && reusable(subject) ? subject : null);
   }
 
-  // The limit per company covers this run too: three people at one company all pass while none has a draft yet.
-  const picked = new Map<number, number>();
-  const pick = (t: Target) => picked.set(t.company.id, (picked.get(t.company.id) ?? 0) + 1);
-  const room = async (t: Target, others: number) =>
-    others +
-      (await contactedAtCompany(t.company.id, t.contact.id, { drafts: true })) +
-      (picked.get(t.company.id) ?? 0) <
-    settings.outreach.maxContactsPerCompany;
   const resting = (t: Target) => t.contact.next_step_at !== null && t.contact.next_step_at > now;
 
   const first = await take(
-    total - items.length,
+    PER_RUN - items.length,
     (limit) => contactsForFirstTouch(minFitScore, limit),
     async (t) => {
       if (resting(t) || paused.company(t.company) || (await isAside(t))) return false;
-      if (!(await checkRecipient(t, 0, settings)).ok || !(await room(t, 0))) return false;
-      pick(t);
-      return true;
+      return (await checkRecipient(t, 0, settings)).ok;
     },
   );
   for (const t of first) add("email", t);
 
   if (!settings.outreach.namedContacts) return items;
   const notes = await take(
-    Math.min(total - items.length, Math.floor(total / 3)),
+    PER_RUN - items.length,
     (limit) => contactsForLinkedIn(minFitScore, limit),
     async (t) => {
-      // The email rules do not apply to a note a person sends, but a region that is off and a company that asked
-      // to be left alone do.
       if (resting(t) || paused.company(t.company) || (await isAside(t))) return false;
-      const countries = [t.contact.country ?? t.company.country, t.company.country];
-      if (countries.some((c) => !settings.regions[regionOf(c)])) return false;
-      if ((await knownDomains([t.company.domain])).suppressed.length) return false;
-      if (await stoppedFamily(t.contact, t.company)) return false;
-      if (!(await room(t, await linkedinTouchesAtCompany(t.company.id)))) return false;
-      pick(t);
-      return true;
+      return !(await noteStops(t, settings)).length;
     },
   );
   for (const t of notes) add("linkedin", t);
@@ -593,7 +565,6 @@ const saveDraft = (items: Item[]): ToolDef =>
         );
       const others = step === 0 ? written.slice(0, 4) : [];
       const warnings = [...recipient.warnings, ...othersWarning(others), ...copy.warnings];
-      let reviewMissing = false;
       // The review costs a model call, so it reads only what the free checks have passed.
       if (!blocks.length && settings.outreach.llmReview) {
         const review = await reviewDraft(
@@ -603,7 +574,6 @@ const saveDraft = (items: Item[]): ToolDef =>
           settingOf({ ...item, contact, company }, messages, others, settings),
         );
         if (!review) {
-          reviewMissing = true;
           warnings.push(
             "The second reading by the model could not run; read this one with extra care",
           );
@@ -631,18 +601,7 @@ const saveDraft = (items: Item[]): ToolDef =>
         // Also when the text speaks of a certificate or an award of theirs, which must not read as one of ours.
         needsReview: recipient.needsReview || copy.needsReview,
       };
-      let auto =
-        settings.agents.outreach.autonomy === "auto" && !guard.needsReview && !reviewMissing;
-      if (!blocks.length && settings.agents.outreach.autonomy === "auto" && (await isKilled())) {
-        auto = false;
-        guard.needsReview = true;
-        warnings.push(STOPPED_MEANWHILE);
-      }
-      const status: EmailStatus = blocks.length
-        ? "blocked"
-        : auto
-          ? "approved"
-          : "pending_approval";
+      const status = blocks.length ? "blocked" : "pending_approval";
       const segment = segmentOf(company, settings);
       const campaign = segment
         ? await ensureCampaign(segment.key, segment.offer, segment.name)
@@ -664,7 +623,8 @@ const saveDraft = (items: Item[]): ToolDef =>
         to_addr: contact.email!,
         status,
         guard,
-        send_after: status === "approved" ? new Date() : null,
+        // TODO(P2): the research of this run.
+        research_brief_id: null,
       }).catch((err: unknown) => {
         // Erased while the draft was read a second time. No event says so: it would name them again.
         if (err instanceof ErasedContact) throw close(item, `${err.message}.`);
@@ -892,11 +852,27 @@ ${CLOSING}`,
     .join("\n\n");
 }
 
+/** What a person asked for: a message to one contact, or one written again. */
+export interface DraftRequest {
+  contactId: number;
+  /** What they want to say. */
+  note?: string;
+  /** Write it again: on new research, or on the research of `briefId`. */
+  again?: "research" | "draft";
+  briefId?: number;
+}
+
 /**
- * A run that writes the next email, or a LinkedIn note, for those whose turn it is. Companies in a segment that is
- * switched off and in a paused campaign are left out. Null when there is nobody.
+ * A run that writes the next email, or a LinkedIn note, for the one whose turn it is. Companies in a segment that is
+ * switched off and in a paused campaign are left out. Null when there is nobody. With `request` it is for that person;
+ * why it cannot be is then the `skip`.
  */
-export async function outreachRun(settings: Settings): Promise<RunPlan | null> {
+export async function outreachRun(
+  settings: Settings,
+  o: { request?: DraftRequest } = {},
+): Promise<RunPlan | { skip: string } | null> {
+  // TODO(P2): a message on request. Until then nobody else gets one in their place.
+  if (o.request) return null;
   const items = await pickPeople(settings);
   if (!items.length) return null;
   const people = await Promise.all(items.map((i) => describe(i, settings)));
@@ -938,6 +914,14 @@ ${json(people)}`,
         await leaveOut(only, "a run for them alone ended without a message or a reason");
     },
   };
+}
+
+/** A run that researches one company and writes nothing to anybody. The caller has checked that it may be researched. */
+export async function briefRun(settings: Settings, company: Company): Promise<RunPlan | null> {
+  // TODO(P2)
+  void settings;
+  void company;
+  return null;
 }
 
 /** The first version of the playbook: tactics the coach may revise. The rules above are not in it. */

@@ -12,24 +12,28 @@ import {
   knownDomains,
   stoppedCompanyFor,
 } from "../store/crm";
+import { waitingForDecision } from "../store/emails";
 import { addFirstPlaybook, agentsWithPlaybook } from "../store/learning";
 import * as chief from "./chief";
 import * as coach from "./coach";
 import * as inbox from "./inbox";
 import * as marketing from "./marketing";
 import * as outreach from "./outreach";
+import type { DraftRequest } from "./outreach";
 import * as scout from "./scout";
 import { enabledSegments, type RunPlan } from "./shared";
 
 /**
  * The jobs each agent knows. Payloads: scout/prospect { segment }, scout/enrich { companyId } when a person asks for one
- * company and nothing otherwise, inbox/triage { email_id }, marketing/linkedin { slot } (the number of the post in the
+ * company and nothing otherwise, outreach/draft nothing for whoever is next or a DraftRequest when a person asks for one
+ * message { contactId, note, again, briefId }, outreach/brief { companyId }, inbox/triage { email_id }, inbox/answer
+ * { email_id, note } when a person asks for another answer, marketing/linkedin { slot } (the number of the post in the
  * week, for the trace: a run writes one post, whichever it is), chief/ask { report_id }.
  */
 export const JOB_KINDS = {
   scout: ["prospect", "enrich"],
-  outreach: ["draft"],
-  inbox: ["triage"],
+  outreach: ["draft", "brief"],
+  inbox: ["triage", "answer"],
   marketing: ["plan", "blog", "linkedin"],
   coach: ["nightly"],
   chief: ["daily", "ask"],
@@ -38,7 +42,13 @@ export const JOB_KINDS = {
 export type JobKind<A extends AgentId = AgentId> = (typeof JOB_KINDS)[A][number];
 
 /** Kinds that concern one reply or one question each, so that several may run next to each other. */
-export const PARALLEL_KINDS: string[] = ["triage", "ask"];
+export const PARALLEL_KINDS: string[] = ["triage", "answer", "ask"];
+
+/**
+ * With this many messages waiting for a decision the timetable prepares no further one. What a person asks for is not
+ * held back by it.
+ */
+const MAX_UNDECIDED = 10;
 
 export interface PlanOptions {
   /** The moment the morning report and the nightly review look back from, and the week the content counts in. */
@@ -51,6 +61,25 @@ const idIn = (job: Job, key: string): number => {
   const id = Number(job.payload[key]);
   return Number.isSafeInteger(id) && id > 0 ? id : 0;
 };
+
+/** What a person wrote with their request, or nothing. */
+const noteIn = (job: Job): { note?: string } =>
+  typeof job.payload.note === "string" && job.payload.note.trim()
+    ? { note: job.payload.note.trim() }
+    : {};
+
+/** The message a person asked for, or undefined when the job is for whoever is next. */
+function requestIn(job: Job): DraftRequest | undefined {
+  if (job.payload.contactId === undefined) return undefined;
+  const { again } = job.payload;
+  const briefId = idIn(job, "briefId");
+  return {
+    contactId: idIn(job, "contactId"),
+    ...noteIn(job),
+    ...(again === "research" || again === "draft" ? { again } : {}),
+    ...(briefId ? { briefId } : {}),
+  };
+}
 
 /**
  * Whether a research run with this company was declined by the model or ended by an error after the model had answered:
@@ -112,7 +141,7 @@ export async function planFor(
   settings: Settings,
   o: PlanOptions = {},
 ): Promise<RunPlan | { skip: string }> {
-  const or = (plan: RunPlan | null, skip: string) => plan ?? { skip };
+  const or = (plan: RunPlan | { skip: string } | null, skip: string) => plan ?? { skip };
   switch (`${job.agent}/${job.kind}`) {
     case "scout/prospect": {
       const { segment: key } = job.payload;
@@ -131,12 +160,32 @@ export async function planFor(
       if (!companies.length) return { skip: "No company is waiting for research" };
       return scout.enrichRun(settings, companies);
     }
-    case "outreach/draft":
-      return or(await outreach.outreachRun(settings), "Nobody is due for a message");
+    case "outreach/draft": {
+      if (job.trigger === "schedule" && (await waitingForDecision()) >= MAX_UNDECIDED) {
+        return {
+          skip: `${MAX_UNDECIDED} messages already wait for a decision, so no new one is prepared by itself`,
+        };
+      }
+      const request = requestIn(job);
+      return or(await outreach.outreachRun(settings, { request }), "Nobody is due for a message");
+    }
+    case "outreach/brief": {
+      const company = await companyToResearch(idIn(job, "companyId"), settings);
+      if (typeof company === "string") return { skip: company };
+      return or(
+        await outreach.briefRun(settings, company),
+        "The company may not be researched, or no longer exists",
+      );
+    }
     case "inbox/triage":
       return or(
         await inbox.triageRun(settings, idIn(job, "email_id")),
         "The reply has been handled already, was left to a person, or no longer exists",
+      );
+    case "inbox/answer":
+      return or(
+        await inbox.answerRun(settings, idIn(job, "email_id"), noteIn(job).note),
+        "This reply no longer needs an answer",
       );
     case "marketing/plan":
       return or(await marketing.planRun(settings, o.now), "Enough ideas are open for the week");

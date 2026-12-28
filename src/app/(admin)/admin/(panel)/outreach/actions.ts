@@ -6,7 +6,6 @@ import { adminAction } from "@/lib/server/growth/admin/action";
 import {
   approveDraft,
   approveEdited,
-  approveTogetherSpec,
   cancelScheduled,
   rejectDraft,
   rejectSelectedSpec,
@@ -19,7 +18,7 @@ import {
 // Approving puts an email in the queue and starts nothing: the sender itself holds it back while the kill switch is
 // on, and never takes one of the demo data. So these do not refuse while the system is stopped; they say so instead.
 
-/** A print of the text and the address that were on the screen: see textKey. */
+/** A print of the text, the address and the research that were on the screen: see textKey. */
 const seen = z.string().regex(/^[0-9a-f]{12}$/, "Reload the page and try again");
 
 /** Whether they are to be left alone from now on; a form without the choice turns down the one email only. */
@@ -45,7 +44,6 @@ export const rejectDraftAction = adminAction("changed an email", {
   run: ({ id, reason, stop }) => rejectDraft(id, reason, stop),
 });
 
-export const approveCleanAction = adminAction("approved an email", approveTogetherSpec);
 export const rejectSelectedAction = adminAction("changed an email", rejectSelectedSpec);
 
 export const cancelScheduledAction = adminAction("changed an email", {

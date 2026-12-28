@@ -4,7 +4,8 @@ import { mailboxKind } from "@/lib/growth/compliance-rules";
 import { apart, isEchoable, isGreeting, lintEmail } from "@/lib/growth/quality";
 import type { Settings } from "@/lib/growth/settings";
 import { signedName } from "@/lib/growth/sign-off";
-import type { Company, Contact, Email, GuardVerdict } from "@/lib/growth/types";
+import type { Company, Contact, Email, GuardVerdict, ResearchBrief } from "@/lib/growth/types";
+import { briefForEmail } from "./store/briefs";
 import { contactedAtCompany, isSuppressed, normalizeEmail, stoppedCompanyFor } from "./store/crm";
 import { findByMessageId } from "./store/emails";
 
@@ -78,14 +79,26 @@ export function namesToGreet(
  * What is known about a company in words, for the claim check: a figure found here is theirs and may be quoted.
  * Dates, links and the size band are left out on purpose. They are full of digits, and each one would let a made-up
  * figure about Linwerk pass as something the research says.
+ *
+ * Of a brief, only what was read on a page counts: not why they fit, the angle, the reason to write or the wish of
+ * whoever asked. Those are opinions, and a figure in them would pass as a fact.
  */
 export function researchContext(
   c: Pick<Company, "name" | "industry" | "summary" | "signals" | "fit_reason">,
+  brief?: Pick<ResearchBrief, "what_they_do" | "findings" | "person"> | null,
 ): string {
+  const read = brief
+    ? [brief.what_they_do, ...[...brief.findings, ...(brief.person ?? [])].map((f) => f.fact)]
+    : [];
   return apart(
-    ...[c.name, c.industry, c.summary, c.fit_reason, ...c.signals.map((s) => s.detail)].filter(
-      (s): s is string => !!s,
-    ),
+    ...[
+      c.name,
+      c.industry,
+      c.summary,
+      c.fit_reason,
+      ...c.signals.map((s) => s.detail),
+      ...read,
+    ].filter((s): s is string => !!s),
   );
 }
 
@@ -96,7 +109,7 @@ export function researchContext(
  */
 export function checkEmailCopy(
   draft: { subject: string; body: string; step: number | null },
-  target: { contact: Contact; company: Company },
+  target: { contact: Contact; company: Company; brief?: ResearchBrief | null },
   settings: Settings,
   names?: string[],
 ): GuardVerdict {
@@ -111,7 +124,7 @@ export function checkEmailCopy(
       ...draft,
       firstName,
       senderName: settings.sender.name,
-      context: researchContext(target.company),
+      context: researchContext(target.company, target.brief),
       sites: [settings.sender.website, settings.sending.publicBaseUrl],
       companyName: target.company.name,
       companySite: target.company.domain,
@@ -124,7 +137,8 @@ export function checkEmailCopy(
 /**
  * Checks the words of an email that is already stored against the rules in force now: a claim may have been withdrawn
  * or a word forbidden since it was written or approved. `body_text` is the text without the footer, as it is held
- * until the email is sent. For a person's edit, pass the email with the edited subject and body_text.
+ * until the email is sent. For a person's edit, pass the email with the edited subject and body_text. The research it
+ * was written with is looked up here.
  *
  * An answer may repeat a figure from the message it answers. The inbox agent lets that through with a warning
  * (judgeReply in agents/inbox.ts), so neither correcting a word next to it nor approving it may be refused here.
@@ -134,9 +148,10 @@ export function checkEmailCopy(
  */
 export async function judgeStoredCopy(
   email: Email,
-  target: { contact: Contact; company: Company },
+  recipient: { contact: Contact; company: Company },
   settings: Settings,
 ): Promise<GuardVerdict> {
+  const target = { ...recipient, brief: await briefForEmail(email) };
   const draft = {
     subject: email.subject,
     body: email.body_text,

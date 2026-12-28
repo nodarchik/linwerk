@@ -168,6 +168,28 @@ export async function recoverStuck(minutes = 20) {
   return jobs.length;
 }
 
+/** A job a person asked for that is over, with what its runs left behind. */
+export type EndedRequest = Job & { emails: number; handoffs: number; briefs: number };
+
+/**
+ * The jobs a person asked for that are over and that nobody has looked at yet: a message to one person, research on one
+ * company, an answer written again. Each is given out once: the mark is set in the same statement, so two ticks cannot
+ * both take one. A job that is still to be tried again is "queued" and is not among them.
+ */
+export function takeEndedRequests(): Promise<EndedRequest[]> {
+  const left = (table: string) => `(select count(*)::int from growth.${table} x
+       join growth.runs r on r.id = x.run_id where r.job_id = j.id)`;
+  return q<EndedRequest>(
+    `update growth.jobs j set settled_at = now()
+     where j.settled_at is null and j.status in ('done', 'failed', 'cancelled')
+       and j.finished_at > now() - interval '7 days'
+       and ((j.agent = 'outreach' and j.kind = 'draft' and j.payload->>'contactId' is not null)
+         or (j.agent = 'outreach' and j.kind = 'brief')
+         or (j.agent = 'inbox' and j.kind = 'answer'))
+     returning j.*, ${left("emails")} as emails, ${left("handoffs")} as handoffs, ${left("research_briefs")} as briefs`,
+  );
+}
+
 export function listJobs(o: { status?: string; limit?: number } = {}) {
   return q<Job>(
     `select * from growth.jobs where ($1::text is null or status = $1)

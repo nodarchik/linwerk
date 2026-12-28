@@ -208,11 +208,14 @@ export async function heldEmails(
 // What a person sees of one draft
 
 /**
- * A short print of an email's words and of where it goes, so that a decision is only taken on what was on the screen.
+ * A short print of an email's words, of where it goes and of the research it rests on, so that a decision is only taken
+ * on what was on the screen.
  */
-export const textKey = (e: Pick<Email, "subject" | "body_text" | "to_addr">) =>
+export const textKey = (
+  e: Pick<Email, "subject" | "body_text" | "to_addr" | "research_brief_id">,
+) =>
   createHash("sha256")
-    .update(`${e.to_addr ?? ""}\n${e.subject}\n${e.body_text}`)
+    .update(`${e.to_addr ?? ""}\n${e.research_brief_id ?? ""}\n${e.subject}\n${e.body_text}`)
     .digest("hex")
     .slice(0, 12);
 
@@ -437,6 +440,8 @@ async function standing(
     judgeStoredCopy(email, { contact, company }, settings),
   ]);
   stops.unshift(...verdict.blocks);
+  // The sender hands such an email back, whoever approved it.
+  if (!isReply && email.research_brief_id === null) stops.push(NO_RESEARCH);
   // The sender drops an email that is out of step, so approving it would only look like sending it.
   if (!isReply && email.step !== null && email.step !== contact.sequence_step) {
     stops.push(
@@ -453,6 +458,9 @@ async function standing(
     addresses,
   };
 }
+
+const NO_RESEARCH =
+  "No research was done for this message. Ask for it to be researched and written again";
 
 /** Throws when an email may not be sent as it stands. */
 function insist({ stops, fixes }: Pick<Standing, "stops" | "fixes">) {
@@ -498,17 +506,13 @@ function sendTime({ email, contact, company }: EmailItem, settings: Settings): D
   return nextSendTime(settings, contact?.country ?? company?.country ?? null, from);
 }
 
-/** What keeps approved emails from leaving, in a sentence, or null. */
-export function heldBack(settings: Settings, isDemo: boolean, many = false): string | null {
-  const waits = many ? "they wait" : "it waits";
-  if (isDemo)
-    return many
-      ? "They belong to the demo data, so they are never sent."
-      : "It belongs to the demo data, so it is never sent.";
-  if (settings.killSwitch) return `The kill switch is on, so ${waits} until that is off.`;
-  if (settings.sending.mode === "off") return `Sending is off, so ${waits} until you turn it on.`;
+/** What keeps an approved email from leaving, in a sentence, or null. */
+export function heldBack(settings: Settings, isDemo: boolean): string | null {
+  if (isDemo) return "It belongs to the demo data, so it is never sent.";
+  if (settings.killSwitch) return "The kill switch is on, so it waits until that is off.";
+  if (settings.sending.mode === "off") return "Sending is off, so it waits until you turn it on.";
   if (settings.sending.mode === "dry_run")
-    return `Sending is a dry run: ${many ? "they are" : "it is"} marked as sent and nothing leaves.`;
+    return "Sending is a dry run: it is marked as sent and nothing leaves.";
   return null;
 }
 
@@ -524,9 +528,9 @@ async function capToday(settings: Settings): Promise<number> {
 }
 
 /** Said after an approval while no first email or follow-up may leave: the line at the top of the page names the mailbox. */
-async function heldForMail(settings: Settings, many = false): Promise<string | null> {
+async function heldForMail(settings: Settings): Promise<string | null> {
   if (settings.sending.mode !== "live" || !(await unreadMail())) return null;
-  return `Mail to us lies unread, so ${many ? "they wait" : "it waits"} until every mailbox has been read. The top of this page says more.`;
+  return "Mail to us lies unread, so it waits until every mailbox has been read. The top of this page says more.";
 }
 
 async function confirmation(item: EmailItem, when: Date, settings: Settings): Promise<string> {
@@ -625,7 +629,7 @@ export async function approveDraft(id: number, seen: string): Promise<string> {
   insist(await standing(item, settings));
   const when = sendTime(item, settings);
   // Only one approval can win here: the statement changes a row that is still waiting, or nothing.
-  const task = await approveWithTask(item, (o) => approveEmail(id, when, "person", o));
+  const task = await approveWithTask(item, (o) => approveEmail(id, when, o));
   if (task === null) {
     const latest = await getEmail(id);
     // Still waiting means that a colleague has changed the address, not that they have decided.
@@ -834,110 +838,16 @@ export async function setAside(id: number): Promise<string> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Deciding about several drafts at once
+// Rejecting several drafts at once. Each approval is given for one email that was read, so there is no such way for it.
 
 /** More than this is not a morning's queue; the rest is offered again after the first lot. */
 const MAX_TOGETHER = 100;
-
-/**
- * Whether a draft may be approved unread among others. Not an answer to someone who wrote to us, and not one that a
- * country's rule wants a person to judge.
- */
-const isClean = ({ kind, guard }: Email) =>
-  kind === "sequence" &&
-  guard !== null &&
-  guard.ok &&
-  !guard.blocks.length &&
-  !guard.warnings.length &&
-  !guard.needsReview;
-
-/** How a draft stands for an approval without reading it: "read" when only its country's rule asks for a person. */
-async function unreadVerdict(item: EmailItem, settings: Settings): Promise<"go" | "read" | "no"> {
-  const { stops, fixes, warnings, verdict } = await standing(item, settings);
-  if (stops.length || fixes.length || warnings.length) return "no";
-  return verdict?.needsReview || item.email.guard?.needsReview ? "read" : "go";
-}
 
 export interface DraftRef {
   id: number;
   key: string;
 }
 export const refOf = (email: Email): DraftRef => ({ id: email.id, key: textKey(email) });
-
-export interface Together {
-  /** What can be approved together, unread. */
-  drafts: DraftRef[];
-  /** Drafts without a warning that are left out because their country's rule asks for a person to read each. */
-  toRead: number;
-}
-
-/** SQL: whether a country's rule asked for a person to read the draft when it was written. */
-const MARKED = "coalesce((e.guard->>'needsReview')::boolean, false)";
-
-/** The drafts of the approval queue, narrowed as the list is, that can be approved together. */
-export async function togetherDrafts(view: EmailView, settings: Settings): Promise<Together> {
-  const w = where(view);
-  const clean = `${w.sql} and e.kind = 'sequence' and ${NO_WARNINGS}`;
-  // Those that are to be read anyway are only counted, so they take no place in the lot.
-  const marked = await one<{ n: number }>(
-    `select count(*)::int as n ${FROM} ${clean} and ${MARKED}`,
-    w.params,
-  );
-  const drafts: DraftRef[] = [];
-  let toRead = marked?.n ?? 0;
-  // The present rules may refuse any number of the oldest, so the lot is filled portion by portion, not from the first.
-  for (let after = 0; drafts.length < MAX_TOGETHER;) {
-    const emails = await q<Email>(
-      `select e.* ${FROM} ${clean} and not ${MARKED} and e.id > $4 order by e.id limit $5`,
-      [...w.params, after, MAX_TOGETHER],
-    );
-    const items = await withPeople(emails.filter(isClean));
-    const verdicts = await Promise.all(items.map((i) => unreadVerdict(i, settings)));
-    drafts.push(...items.filter((_, i) => verdicts[i] === "go").map((i) => refOf(i.email)));
-    toRead += verdicts.filter((v) => v === "read").length;
-    if (emails.length < MAX_TOGETHER) break;
-    after = emails[emails.length - 1].id;
-  }
-  return { drafts: drafts.slice(0, MAX_TOGETHER), toRead };
-}
-
-/** The line that says an AI assistant wrote the email, as one approved in bulk carries it, or null. */
-export const lineOnUnread = (settings: Settings) => disclosure(settings, "bulk");
-
-/**
- * Approves the drafts that were counted on the screen, each only if it is unchanged and still clean. They are recorded
- * as approved together: nobody has read them, so they carry the line about the AI assistant like those an agent sends.
- */
-export async function approveClean(refs: DraftRef[]): Promise<string> {
-  const settings = await getSettings();
-  let approved = 0;
-  let demo = 0;
-  // One after the other: a request of this size must not take every connection of the pool.
-  for (const { id, key } of refs.slice(0, MAX_TOGETHER)) {
-    const email = await getEmail(id);
-    if (email?.status !== "pending_approval" || textKey(email) !== key || !isClean(email)) continue;
-    const [item] = await withPeople([email]);
-    if ((await unreadVerdict(item, settings)) !== "go") continue;
-    if (!(await approveEmail(id, sendTime(item, settings), "bulk", { to: email.to_addr })))
-      continue;
-    approved += 1;
-    if (item.company?.is_demo) demo += 1;
-  }
-  const left = refs.length - approved;
-  if (!approved)
-    throw new Refusal("None was approved: they have been decided already, or something changed.");
-  const fate =
-    heldBack(settings, demo === approved, approved > 1) ??
-    (await heldForMail(settings, approved > 1)) ??
-    "The queue sends them in the recipients' working hours.";
-  return [
-    `${plural(approved, "draft", "drafts")} approved.`,
-    left > 0 && `${plural(left, "draft was", "drafts were")} left, because something changed.`,
-    fate,
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
 
 /** Rejects the drafts that were selected on the screen, all with one reason, each only if it is unchanged. */
 export async function rejectSelected(refs: DraftRef[], reason: string): Promise<string> {
@@ -979,21 +889,6 @@ const draftRefs = z
 
 /** How the drafts go into that field. */
 export const packRefs = (refs: DraftRef[]) => refs.map((d) => `${d.id}:${d.key}`).join(",");
-
-export const approveTogetherSpec = {
-  input: z
-    .object({ drafts: draftRefs, typed: z.string().max(20).default("") })
-    .superRefine(({ drafts, typed }, ctx) => {
-      // The number, and not a word that is typed by habit: it says how many emails go out unread.
-      if (typed.trim() !== String(drafts.length))
-        ctx.addIssue({
-          code: "custom",
-          path: ["typed"],
-          message: `Type ${drafts.length} to confirm`,
-        });
-    }),
-  run: ({ drafts }: { drafts: DraftRef[] }) => approveClean(drafts),
-};
 
 export const rejectSelectedSpec = {
   input: z.object({ drafts: draftRefs, reason: text(500, "a reason") }),

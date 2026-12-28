@@ -12,6 +12,8 @@ import { fold } from "@/lib/growth/fold";
 import { forbiddenIn } from "@/lib/growth/quality";
 import {
   AGENT_LABELS,
+  ALWAYS_REVIEWED,
+  MAX_PREPARED_PER_DAY,
   mergeSettings,
   type Pillar,
   type Segment,
@@ -71,7 +73,7 @@ const PARTS = {
     s.scout.runsPerDay,
     s.scout.companiesPerRun,
     s.outreach.maxContactsPerCompany,
-    s.outreach.draftsPerRun,
+    s.outreach.preparedPerDay,
     s.outreach.sequenceDays,
   ],
   retention: (s: Settings) => s.retention,
@@ -589,10 +591,14 @@ function mustNotClash(s: Settings, patch: SettingsPatch): SettingsPatch {
 // ---------------------------------------------------------------------------------------------------------------------
 // Agents
 
-/** Agents that write to people, or publish, without anybody reading it first when they are on "auto". */
-export const OUTWARD: AgentId[] = ["outreach", "inbox", "marketing"];
-/** Its reports go to the owners only, so there is nothing to approve and the setting has no effect. */
-export const hasAutonomy = (agent: AgentId) => agent !== "chief";
+/** Agents whose work appears outside without anybody reading it first when they are on "auto". */
+export const OUTWARD: AgentId[] = ["marketing"];
+/**
+ * Whether the setting means anything for this agent. Every message of outreach and inbox waits for a person. The
+ * chief's reports go to the owners only, so there is nothing to approve.
+ */
+export const hasAutonomy = (agent: AgentId) =>
+  agent !== "chief" && !ALWAYS_REVIEWED.includes(agent);
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 /** What the forms send for "the system's choice"; it is stored as null. */
 export const DEFAULT_CHOICE = "default";
@@ -621,19 +627,6 @@ async function awaitingNote(): Promise<string> {
 /** What was done, and what followed from it when anything did. A message without a second sentence has no full stop. */
 const withNote = (done: string, note: string) => (note ? `${done}.${note}` : done);
 
-/**
- * Approved emails that an agent approved by itself. Outreach writes the sequence and the inbox agent the answers, so
- * these are the ones the sender holds back once the agent is on "review" again.
- */
-async function approvedByItself(agent: "outreach" | "inbox"): Promise<number> {
-  const row = await one<{ n: number }>(
-    `select count(*)::int as n from growth.emails
-     where direction = 'out' and status = 'approved' and approved_by = 'auto' and (kind = 'reply') = $1`,
-    [agent === "inbox"],
-  );
-  return row?.n ?? 0;
-}
-
 export const agentSettings = spec({
   input: z.object({
     seen,
@@ -646,8 +639,9 @@ export const agentSettings = spec({
   }),
   run: async ({ seen, sure, agent, enabled, autonomy, model, effort }) => {
     const { name } = AGENT_LABELS[agent];
+    if (autonomy === "auto" && ALWAYS_REVIEWED.includes(agent))
+      throw new Refusal("Every message waits for you. This cannot be changed.");
     const mode = hasAutonomy(agent) ? autonomy : undefined;
-    let takenBack = false;
     await save(
       `${name}: ${[enabled ? "on" : "off", mode, `model ${model}`, `effort ${effort}`].filter(Boolean).join(", ")}`,
       (s) => {
@@ -655,7 +649,6 @@ export const agentSettings = spec({
         mustMatch(seen, agentVersion(agent, s));
         if (mode === "auto" && now.autonomy !== "auto" && OUTWARD.includes(agent))
           mustBeSure(sure, "auto");
-        takenBack = mode === "review" && now.autonomy === "auto";
         // One without a price would run without being counted against the budget.
         if (model !== DEFAULT_CHOICE && !Object.hasOwn(s.prices, model))
           throw new Refusal("This model has no price on file. Choose one from the list.");
@@ -671,10 +664,6 @@ export const agentSettings = spec({
         };
       },
     );
-    const held =
-      takenBack && (agent === "outreach" || agent === "inbox") ? await approvedByItself(agent) : 0;
-    if (held)
-      return `${name} saved. ${plural(held, "approved email that no person read is", "approved emails that no person read are")} not sent: ${held === 1 ? "it goes" : "they go"} back to waiting for your approval.`;
     if (agent === "scout" && mode === "review")
       return withNote(`${name} saved`, await awaitingNote());
     return `${name} saved`;
@@ -869,11 +858,11 @@ export const limits = spec({
     minFitScore: whole(40, 100),
     maxContactsPerCompany: whole(1, 5),
     gaps,
-    draftsPerRun: whole(1, 20),
+    preparedPerDay: whole(0, MAX_PREPARED_PER_DAY),
     runsPerDay: whole(1, 12),
     companiesPerRun: whole(1, 20),
   }),
-  run: async ({ seen, gaps, maxContactsPerCompany, draftsPerRun, ...scout }) => {
+  run: async ({ seen, gaps, maxContactsPerCompany, preparedPerDay, ...scout }) => {
     const { minFitScore } = scout;
     let lowered = false;
     const sequenceDays = gaps.reduce((days, gap) => [...days, days.at(-1)! + gap], [0]);
@@ -884,7 +873,7 @@ export const limits = spec({
         lowered = minFitScore < s.scout.minFitScore;
         return {
           scout,
-          outreach: { maxContactsPerCompany, draftsPerRun, sequenceDays },
+          outreach: { maxContactsPerCompany, preparedPerDay, sequenceDays },
         };
       },
     );

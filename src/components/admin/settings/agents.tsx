@@ -20,19 +20,11 @@ import {
 import { AwaitingDecision } from "./awaiting-decision";
 import { SaveForm, type Risk } from "./save-form";
 
-/** What the two settings come to for each agent, as the code has it. */
-const MEANING: Record<AgentId, { review: string; auto: string }> = {
+/** What the two settings come to, for each agent that has the choice. */
+const MEANING: Partial<Record<AgentId, { review: string; auto: string }>> = {
   scout: {
     review: "Every company it finds waits in Pipeline until a person qualifies it.",
     auto: "Companies that reach the fit score are qualified at once, and outreach may write to them. The scout itself sends nothing.",
-  },
-  outreach: {
-    review: "Every email waits for a person.",
-    auto: "Emails that pass the checks are sent without a person reading them. For countries whose rules ask for a person, which is most of Europe, they still wait.",
-  },
-  inbox: {
-    review: "Every answer it writes waits for a person.",
-    auto: "Answers to questions and to “not now” are sent without a person reading them. Replies that show interest, and any it cannot place, still go to you.",
   },
   marketing: {
     review: "Every article and post waits for a person.",
@@ -42,14 +34,9 @@ const MEANING: Record<AgentId, { review: string; auto: string }> = {
     review: "The lessons, playbooks and experiments it writes wait for a person.",
     auto: "Its lessons, playbooks and experiments change how the other agents work from the next run, without a person reading them.",
   },
-  chief: { review: "", auto: "" },
 };
 
 const RISKS: Partial<Record<AgentId, string>> = {
-  outreach:
-    "Emails to prospects that pass the checks will be sent in Linwerk's name without a person reading them. You see them only after they have left.",
-  inbox:
-    "Answers to questions and to “not now” will be sent in Linwerk's name without a person reading them. You see them only after they have left.",
   marketing:
     "Articles that pass the checks will appear on the public website without a person reading them.",
 };
@@ -140,7 +127,7 @@ function SecondReading({ settings }: { settings: Settings }) {
                   value: "off",
                   title: "Stop reading drafts a second time?",
                   description:
-                    "Drafts are then checked only by the fixed rules. A statement the rules do not recognise can reach a prospect, and on auto nobody reads it first.",
+                    "Drafts are then checked only by the fixed rules and by you. A statement the rules do not recognise can slip through more easily.",
                   label: "Switch it off",
                 },
               ]
@@ -176,6 +163,7 @@ function AgentPanel({
 }) {
   const now = settings.agents[agent];
   const risk = RISKS[agent];
+  const meaning = hasAutonomy(agent) ? MEANING[agent] : undefined;
   const { name, role } = AGENT_LABELS[agent];
   const risks: Risk[] =
     risk && now.autonomy !== "auto"
@@ -205,7 +193,7 @@ function AgentPanel({
           hint="When it is off, this agent does not run and cannot be asked."
           defaultChecked={now.enabled}
         />
-        {hasAutonomy(agent) ? (
+        {meaning ? (
           <SelectField
             name="autonomy"
             label="Autonomy"
@@ -217,18 +205,19 @@ function AgentPanel({
             hint={
               <>
                 <span className="block">
-                  <b className="font-medium">Review:</b> {MEANING[agent].review}
+                  <b className="font-medium">Review:</b> {meaning.review}
                 </span>
                 <span className="mt-1 block">
-                  <b className="font-medium">Auto:</b> {MEANING[agent].auto}
+                  <b className="font-medium">Auto:</b> {meaning.auto}
                 </span>
               </>
             }
           />
         ) : (
           <p className="text-sm text-muted-foreground">
-            It only reads, and writes its reports and answers to you, so there is nothing to
-            approve.
+            {agent === "chief"
+              ? "It only reads, and writes its reports and answers to you, so there is nothing to approve."
+              : "Every message waits for you. No setting changes this."}
           </p>
         )}
         <div className="grid gap-4 sm:grid-cols-2">

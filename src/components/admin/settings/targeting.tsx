@@ -11,7 +11,7 @@ import { SelectField, SwitchField, TextField } from "@/components/admin/form-fie
 import { Panel } from "@/components/admin/panel";
 import { ToneBadge } from "@/components/admin/status-badge";
 import { plural } from "@/lib/admin/format";
-import type { Segment, Settings } from "@/lib/growth/settings";
+import { MAX_PREPARED_PER_DAY, type Segment, type Settings } from "@/lib/growth/settings";
 import { REGIONS, type Region } from "@/lib/growth/types";
 import {
   companiesAwaitingDecision,
@@ -178,7 +178,7 @@ function Limits({ settings, awaiting }: { settings: Settings; awaiting: number }
             min={40}
             max={100}
             defaultValue={scout.minFitScore}
-            hint="Companies below it are kept but never written to."
+            hint="Companies below it are kept and not written to, unless you ask for a message."
           />
           <TextField
             {...number}
@@ -190,12 +190,12 @@ function Limits({ settings, awaiting }: { settings: Settings; awaiting: number }
           />
           <TextField
             {...number}
-            name="draftsPerRun"
-            label="Emails drafted per run"
-            min={1}
-            max={20}
-            defaultValue={outreach.draftsPerRun}
-            hint="Outreach runs three times on a working day."
+            name="preparedPerDay"
+            label="Messages prepared a day"
+            min={0}
+            max={MAX_PREPARED_PER_DAY}
+            defaultValue={outreach.preparedPerDay}
+            hint="On working days, ready by about 08:00. 0 means only when you ask."
           />
           <TextField
             {...number}

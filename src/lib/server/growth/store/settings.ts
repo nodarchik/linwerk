@@ -1,5 +1,11 @@
 import "server-only";
-import { DEFAULT_SETTINGS, mergeSettings, type Settings } from "@/lib/growth/settings";
+import {
+  ALWAYS_REVIEWED,
+  DEFAULT_SETTINGS,
+  mergeSettings,
+  settingsInForce,
+  type Settings,
+} from "@/lib/growth/settings";
 import { one, tx } from "../db";
 
 /** A partial copy of the settings: only the fields to change. */
@@ -18,9 +24,23 @@ async function stored(): Promise<Record<string, unknown>> {
   return row?.value ?? {};
 }
 
-/** The settings in force: the defaults with the saved changes laid over them. */
+/** The settings in force: the defaults with the saved changes laid over them (see settingsInForce). */
 export async function getSettings(): Promise<Settings> {
-  return mergeSettings(DEFAULT_SETTINGS, await stored());
+  return settingsInForce(await stored());
+}
+
+/**
+ * Without a stored autonomy for the agents whose messages always wait for a person. An older version of the system then
+ * falls back to its default for them, which is "review" too.
+ */
+function withoutAutonomy(value: Record<string, unknown>): Record<string, unknown> {
+  const agents = value.agents as Record<string, object> | undefined;
+  if (!agents) return value;
+  const kept = Object.entries(agents).map(([id, own]) => {
+    if (!(ALWAYS_REVIEWED as string[]).includes(id)) return [id, own];
+    return [id, Object.fromEntries(Object.entries(own ?? {}).filter(([k]) => k !== "autonomy"))];
+  });
+  return { ...value, agents: Object.fromEntries(kept) };
 }
 
 /**
@@ -40,15 +60,14 @@ export function saveSettings(
       [KEY],
     );
     const before = rows[0]?.value ?? {};
-    const change =
-      typeof patch === "function" ? patch(mergeSettings(DEFAULT_SETTINGS, before)) : patch;
-    const next = mergeSettings(before, change as Record<string, unknown>);
+    const change = typeof patch === "function" ? patch(settingsInForce(before)) : patch;
+    const next = withoutAutonomy(mergeSettings(before, change as Record<string, unknown>));
     await client.query(
       `insert into growth.settings (key, value) values ($1, $2::jsonb)
        on conflict (key) do update set value = excluded.value, updated_at = now()`,
       [KEY, JSON.stringify(next)],
     );
-    return mergeSettings(DEFAULT_SETTINGS, next);
+    return settingsInForce(next);
   });
 }
 

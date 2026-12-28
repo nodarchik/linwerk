@@ -3,7 +3,13 @@ import { AGENT_LABELS } from "@/lib/growth/settings";
 import type { AgentId, Job } from "@/lib/growth/types";
 import { ensureSeedPlaybooks, PARALLEL_KINDS, type JobKind } from "../agents/registry";
 import { addReport } from "../store/reports";
-import { claimRunnable, enqueueJob, enqueueMessage, waitingJob } from "../store/runs";
+import {
+  claimRunnable,
+  enqueueAnswer,
+  enqueueJob,
+  enqueueMessage,
+  waitingJob,
+} from "../store/runs";
 import { getSettings } from "../store/settings";
 import { MANUAL_PRIORITY, rememberSegment, upcomingSegment } from "./planner";
 import { runJob, standstill, tooLongFor, type JobOutcome, type RunOptions } from "./runner";
@@ -105,6 +111,24 @@ export async function requestMessage(
   return enqueueMessage(payload.contactId, {
     agent: "outreach",
     kind: "draft" satisfies JobKind<"outreach">,
+    payload,
+    trigger: "manual",
+    priority: MANUAL_PRIORITY,
+  });
+}
+
+/**
+ * Queues another answer to one message, for somebody whose last one was turned down. Null when one is still to come
+ * already. Throws NotNow when nothing may run.
+ */
+export async function requestAnswer(
+  payload: { email_id: number } & Record<string, unknown>,
+): Promise<Job | null> {
+  const why = await whyNot("inbox");
+  if (why) throw new NotNow(why);
+  return enqueueAnswer(payload.email_id, {
+    agent: "inbox",
+    kind: "answer" satisfies JobKind<"inbox">,
     payload,
     trigger: "manual",
     priority: MANUAL_PRIORITY,

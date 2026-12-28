@@ -2,7 +2,7 @@
 
 import { RotateCcw } from "lucide-react";
 import { useId } from "react";
-import { askNoteAgainAction } from "@/app/(admin)/admin/(panel)/inbox/actions";
+import { askForAnotherAction, askNoteAgainAction } from "@/app/(admin)/admin/(panel)/inbox/actions";
 import { askAgainAction } from "@/app/(admin)/admin/(panel)/outreach/actions";
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { TextField } from "@/components/admin/form-fields";
@@ -36,37 +36,44 @@ function WhatAgain() {
   );
 }
 
+const NOTHING = "If none can be written, a to-do in the Inbox says why.";
+
 /**
  * The button that turns a message down and has another one written, with its question: for a first email or a
  * follow-up ("message"), an answer to a reply, or a LinkedIn note. The new one waits for a person like the old one.
+ * "another" is for an answer that has been turned down before, so it only asks.
  */
 export function AskAgain({
   id,
-  seen,
   label,
   disabled,
   ...what
 }: {
-  /** Of the email, or for a note of its to-do. */
+  /** Of the email, for a note of its to-do, and for "another" of the message that waits for an answer. */
   id: number;
-  /** The print of what is on the screen: Draft.key, or for a note Todo.noteKey. */
-  seen: string;
   /** The accessible name, where several of these buttons stand on one page. It begins with the words on the button. */
   label?: string;
   disabled?: boolean;
 } & (
-  | { kind: "answer" }
+  | { kind: "another" }
+  /** `seen` is the print of what is on the screen: Draft.key, or for a note Todo.noteKey. */
+  | { kind: "answer"; seen: string }
   /** Without research of its own there is none to keep, so there is no choice and everything is done again. */
-  | { kind: "message" | "note"; researched: boolean }
+  | { kind: "message" | "note"; seen: string; researched: boolean }
 )) {
+  const another = what.kind === "another";
   const answer = what.kind === "answer";
   const note = what.kind === "note";
-  const keep = !answer && what.researched;
+  const keep = "researched" in what && what.researched;
   const instead = what.kind === "message" && !what.researched;
   return (
     <ConfirmAction
-      action={note ? askNoteAgainAction : askAgainAction}
-      hidden={{ id, seen, ...(!answer && !keep && { again: "research" }) }}
+      action={another ? askForAnotherAction : note ? askNoteAgainAction : askAgainAction}
+      hidden={{
+        id,
+        ...("seen" in what && { seen: what.seen }),
+        ...("researched" in what && !keep && { again: "research" }),
+      }}
       variant={instead ? "default" : "outline"}
       size={note ? "sm" : "default"}
       disabled={disabled}
@@ -78,16 +85,15 @@ export function AskAgain({
         </>
       }
       confirm={
-        answer
+        answer || another
           ? {
               title: "Ask for another answer?",
-              description: "This one is rejected. The new answer waits here for you.",
+              description: `${another ? "" : "This one is rejected. "}The new answer waits here for you. ${NOTHING}`,
               label: "Ask again",
             }
           : {
               title: "Ask for this message again?",
-              description:
-                "This one is rejected. The new one waits here for you, like every message.",
+              description: `This one is rejected. The new one waits here for you, like every message. ${NOTHING}`,
               label: "Ask again",
             }
       }

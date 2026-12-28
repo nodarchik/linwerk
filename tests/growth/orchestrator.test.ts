@@ -1495,7 +1495,7 @@ test("a request of an agent that is off, or that was cut off for good, leaves ex
   await db.q(
     "update growth.jobs set locked_at = now() - interval '30 minutes' where status = 'running'",
   );
-  await oneTodo(/The function ended before the job finished/);
+  await oneTodo(/The work was cut off before it was finished\./);
 });
 
 test("a to-do about a request that could not be stored is stored by the next tick", async (t) => {
@@ -1563,7 +1563,10 @@ test("a request whose run fails is tried again in silence, and leaves one to-do 
   assert.deepEqual(await handoffs(), [], "it will be tried again");
   await db.q("update growth.jobs set run_after = now()");
   assert.equal((await tick({ now: QUIET, client: broken })).jobs[0].result, "failed");
-  await oneTodo(/Synthetic failure/);
+  // The error itself stays with the job and its run: nobody wrote it for the owner.
+  const todo = await oneTodo(/Something went wrong inside the system\. Ask for the message again/);
+  assert.doesNotMatch(todo.brief, /Synthetic failure/);
+  assert.match((await jobs())[0].last_error!, /Synthetic failure/);
 });
 
 test("research somebody asked for is saved, or a to-do says why it is not", async () => {

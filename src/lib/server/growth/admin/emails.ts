@@ -33,7 +33,7 @@ import { hasSecret } from "../mail/unsubscribe";
 import { lastTick } from "../orchestrator/api";
 import { stoppedBy } from "../orchestrator/runner";
 import { logFailure, redact } from "../redact";
-import { briefForEmail } from "../store/briefs";
+import { briefForEmail, latestBrief } from "../store/briefs";
 import { isSuppressed, normalizeEmail, suppress } from "../store/crm";
 import {
   approvedAhead,
@@ -57,8 +57,9 @@ import {
 } from "../store/emails";
 import { byVariant, type Breakdown } from "../store/metrics";
 import { getSettings } from "../store/settings";
+import { againProblem } from "../targets";
 import { Refusal } from "./perform";
-import { blockCompany, stopPerson } from "./pipeline";
+import { blockCompany, researchProblem, stopPerson } from "./pipeline";
 import { pausedItself, tickIsLate } from "./scheduler";
 
 /* The Outreach page: every email the system wants to send, what a person decides about it, and the state of sending. */
@@ -268,6 +269,11 @@ export interface Draft extends EmailItem {
   notBefore: Date | null;
   /** The research it was written with. For an answer without any of its own, the newest on the company. */
   brief: ResearchBrief | null;
+  /**
+   * For an answer: research on the company that is newer than the one it was written with. Only shown: the key and the
+   * checks of the text stay with the research of its own.
+   */
+  newerBrief: ResearchBrief | null;
   /** The message this answers, for an answer. */
   answers: Email | null;
   /** What was written before, oldest first, without `answers`. */
@@ -280,6 +286,10 @@ export interface Draft extends EmailItem {
   news: string[];
   /** For an answer: the other address it could go to, when they wrote from another one than the one on record. */
   instead: AnswerAddress | null;
+  /** For a first email or a follow-up: why no other can be written in its place, or null. */
+  againProblem: string | null;
+  /** For an answer: why their company may not be researched now, or null. */
+  researchProblem: string | null;
 }
 
 /** The emails that really went back and forth. */
@@ -303,17 +313,22 @@ export async function describeDrafts(items: EmailItem[], settings: Settings): Pr
   ]);
   return Promise.all(
     items.map(async (item): Promise<Draft> => {
-      const { email } = item;
+      const { email, company } = item;
+      const isReply = email.kind === "reply";
       const thread = exchanged.filter((e) => e.contact_id === email.contact_id);
       const first = thread.find((e) => e.direction === "out" && e.status === "sent");
       const fixed = isFollowUp(email) && first !== undefined;
       const answers =
         (email.in_reply_to && thread.find((e) => e.message_id === email.in_reply_to)) || null;
       const why = reasons.find((r) => r.ref_id === email.id)?.why?.trim() || null;
-      const [{ stops, fixes, warnings, addresses }, brief] = await Promise.all([
-        standing(item, settings),
-        briefForEmail(email),
-      ]);
+      const [{ stops, fixes, warnings, addresses }, brief, newerBrief, noOther, noResearch] =
+        await Promise.all([
+          standing(item, settings),
+          briefForEmail(email),
+          newerResearch(email),
+          isReply ? null : againProblem(item, settings, { emailId: email.id }),
+          isReply && company ? researchProblem(company, settings) : null,
+        ]);
       const earliest = notBefore(email, item.contact);
       return {
         ...item,
@@ -324,15 +339,26 @@ export async function describeDrafts(items: EmailItem[], settings: Settings): Pr
         why,
         notBefore: earliest && earliest > new Date() ? earliest : null,
         brief,
+        newerBrief,
         answers,
         earlier: thread.filter((e) => e !== answers),
         stops,
         fixes,
         news: warnings.filter((w) => !email.guard?.warnings.includes(w)),
         instead: addresses.find((a) => a.address !== normalizeEmail(email.to_addr ?? "")) ?? null,
+        againProblem: noOther,
+        researchProblem: noResearch,
       };
     }),
   );
+}
+
+/** The newest research on the company, when an answer was written with an older one. */
+async function newerResearch(email: Email): Promise<ResearchBrief | null> {
+  const own = email.research_brief_id;
+  if (email.kind !== "reply" || own === null || email.company_id === null) return null;
+  const latest = await latestBrief(email.company_id, email.contact_id);
+  return latest && latest.id > own ? latest : null;
 }
 
 const isFollowUp = (e: Email) => e.kind !== "reply" && (e.step ?? 0) > 0;
@@ -463,6 +489,9 @@ const DECIDED: Partial<Record<EmailStatus, string>> = {
   cancelled: "This email has been withdrawn already. The reason is under Rejected.",
   blocked: "This draft is blocked by a rule. It is under Blocked.",
 };
+
+/** What a person can still turn down as a draft. An approval is taken back in its own way, with "Do not send". */
+export const OPEN_DRAFTS: EmailStatus[] = ["pending_approval", "blocked"];
 
 export async function mustBe(id: number, statuses: EmailStatus[]): Promise<EmailItem> {
   const email = await getEmail(id);
@@ -727,9 +756,9 @@ export async function rejectDraft(
   reason: string,
   stop: Stop = "none",
 ): Promise<string> {
-  const item = await mustBe(id, ["pending_approval", "blocked"]);
+  const item = await mustBe(id, OPEN_DRAFTS);
   mayStop(item, stop);
-  if (!(await rejectEmail(id, reason))) throw decided(await getEmail(id));
+  if (!(await rejectEmail(id, reason, OPEN_DRAFTS))) throw decided(await getEmail(id));
   const said = item.email.status === "blocked" ? "Draft discarded" : "Draft rejected";
   if (stop !== "none") return `${said}. ${await stopToo(item, stop)}`;
   return (await reopenTask(item.email)) ? `${said}. ${OPEN_AGAIN}` : said;
@@ -784,7 +813,8 @@ export async function cancelScheduled(
 ): Promise<string> {
   const item = await mustBe(id, ["approved"]);
   mayStop(item, stop);
-  if (!(await rejectEmail(id, reason || CANCELLED))) throw decided(await getEmail(id));
+  if (!(await rejectEmail(id, reason || CANCELLED, ["approved"])))
+    throw decided(await getEmail(id));
   const said = "Cancelled. It will not be sent.";
   if (stop !== "none") return `${said} ${await stopToo(item, stop)}`;
   return (await reopenTask(item.email)) ? `${said} ${OPEN_AGAIN}` : said;
@@ -842,9 +872,14 @@ export async function rejectSelected(refs: DraftRef[], reason: string): Promise<
   let reopened = 0;
   for (const { id, key } of refs.slice(0, MAX_TOGETHER)) {
     const email = await getEmail(id);
-    const open = email?.status === "pending_approval" || email?.status === "blocked";
-    if (!email || !open || email.direction !== "out" || textKey(email) !== key) continue;
-    if (!(await rejectEmail(id, reason))) continue;
+    if (
+      !email ||
+      !OPEN_DRAFTS.includes(email.status) ||
+      email.direction !== "out" ||
+      textKey(email) !== key
+    )
+      continue;
+    if (!(await rejectEmail(id, reason, OPEN_DRAFTS))) continue;
     rejected += 1;
     if (await reopenTask(email)) reopened += 1;
   }

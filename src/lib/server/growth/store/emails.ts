@@ -351,11 +351,19 @@ export async function settleFailed(id: number): Promise<boolean> {
   return row !== null;
 }
 
-export async function rejectEmail(id: number, reason: string): Promise<boolean> {
+/**
+ * Turns an email down. `from` names the states the caller decides about, so that of two people at once the second is
+ * told: whoever rejects a draft must not undo an approval they have not seen. False when it is in none of them.
+ */
+export async function rejectEmail(
+  id: number,
+  reason: string,
+  from: EmailStatus[] = ["draft", "blocked", "pending_approval"],
+): Promise<boolean> {
   const row = await one(
     `update growth.emails set status = 'rejected', reject_reason = $2, updated_at = now()
-     where id = $1 and status in ('draft', 'blocked', 'pending_approval', 'approved') returning id`,
-    [id, reason.trim().slice(0, 1000) || null],
+     where id = $1 and status = any($3) returning id`,
+    [id, reason.trim().slice(0, 1000) || null, from],
   );
   return row !== null;
 }
@@ -999,6 +1007,9 @@ export async function markBounced(id: number) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Handoffs: the things only a person should do (take a call, answer a warm lead, send a LinkedIn message).
 
+/** Set between a handoff's brief and what the person wrote when closing it. The brief is erased under retention. */
+export const NOTE_MARK = "\n\nClosing note: ";
+
 export interface HandoffRow extends Handoff {
   contact_name: string | null;
   contact_email: string | null;
@@ -1109,14 +1120,14 @@ export async function closeHandoff(id: number, status: "done" | "dismissed") {
  */
 export const MAX_UNDECIDED = 10;
 
-/** How many messages wait for a person to decide: first emails, follow-ups and LinkedIn notes, not answers. */
-export async function waitingForDecision(): Promise<number> {
-  const row = await one<{ n: number }>(
-    `select ((select count(*) from growth.emails
-               where direction = 'out' and status = 'pending_approval' and kind <> 'reply')
-           + (select count(*) from growth.handoffs where kind = 'linkedin_touch' and status = 'open'))::int as n`,
+/** How many messages wait for a person to decide: first emails and follow-ups, without answers, and LinkedIn notes. */
+export async function waitingForDecision(): Promise<{ emails: number; notes: number }> {
+  const row = await one<{ emails: number; notes: number }>(
+    `select (select count(*)::int from growth.emails
+               where direction = 'out' and status = 'pending_approval' and kind <> 'reply') as emails,
+            (select count(*)::int from growth.handoffs where kind = 'linkedin_touch' and status = 'open') as notes`,
   );
-  return row?.n ?? 0;
+  return row!;
 }
 
 /** Whether a person already has an open handoff of a kind, so the agent does not raise it twice. */

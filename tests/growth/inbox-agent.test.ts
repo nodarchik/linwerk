@@ -1167,7 +1167,10 @@ test("a request for another answer that comes to nothing leaves one to-do", asyn
   assert.equal(more.length, 0);
   assert.equal(task.kind, "review");
   assert.match(task.title, /^No new answer was written to Test Person at Prospect \d+$/);
-  assert.equal(task.brief, "You asked for another answer. The inbox agent wrote: Done.");
+  assert.equal(
+    task.brief,
+    "You asked for another answer. None was written. The inbox agent wrote: Done.",
+  );
 
   const refused = await turnedDown();
   await close(refused);

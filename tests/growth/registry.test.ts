@@ -212,7 +212,7 @@ test("with ten messages waiting for a decision the timetable prepares no other, 
     guard: { ok: true, blocks: [], warnings: [] },
   });
   await createHandoff({ kind: "review", title: "Look", brief: "x" });
-  assert.equal(await waitingForDecision(), 9);
+  assert.deepEqual(await waitingForDecision(), { emails: 9, notes: 0 });
   assert.equal(await skip("schedule"), nobody);
 
   await createHandoff({
@@ -221,7 +221,7 @@ test("with ten messages waiting for a decision the timetable prepares no other, 
     title: "Connect",
     brief: "x",
   });
-  assert.equal(await waitingForDecision(), 10);
+  assert.deepEqual(await waitingForDecision(), { emails: 9, notes: 1 });
   assert.equal(
     await skip("schedule"),
     "10 messages already wait for a decision, so no new one is prepared by itself",

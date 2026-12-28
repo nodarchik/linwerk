@@ -1822,7 +1822,7 @@ test("a request the model declines, or that a rule ends half way, leaves one to-
     request: { contactId: k.id },
   });
   assert.equal(refused.handoffs.length, 1);
-  assert.match(refused.handoffs[0].brief, /declined this request\.$/);
+  assert.match(refused.handoffs[0].brief, /declined this request\. The same request will/);
   assert.equal(refused.events.filter((e) => e.type === "outreach.refused").length, 0);
 
   const stopped = await run(

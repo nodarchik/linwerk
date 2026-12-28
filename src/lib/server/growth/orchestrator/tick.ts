@@ -1,7 +1,10 @@
 import "server-only";
+import { plainReason } from "@/lib/admin/failure";
 import type { Settings } from "@/lib/growth/settings";
 import type { AgentId } from "@/lib/growth/types";
-import { unanswered } from "../agents/outreach";
+import { ANSWER_AGAIN, hasAnswer } from "../agents/inbox";
+import { tellNoAnswer } from "../agents/no-answer";
+import { MESSAGE_AGAIN, unanswered } from "../agents/outreach";
 import { ensureSeedPlaybooks, PARALLEL_KINDS } from "../agents/registry";
 import { ensureSchema, kvGet, kvSet, one, q } from "../db";
 import { pollInboxes, type InboundReport } from "../mail/inbound";
@@ -13,6 +16,7 @@ import { getCompany, getContact } from "../store/crm";
 import { createHandoff, getEmail, unreadReplies } from "../store/emails";
 import { abandonedQuestions, fillReport } from "../store/reports";
 import {
+  answersUnderWay,
   claimRunnable,
   dropStaleJobs,
   jobCounts,
@@ -291,10 +295,7 @@ async function handBackRequests(): Promise<number> {
   let handedBack = 0;
   for (const job of await takeEndedRequests()) {
     try {
-      const task = await withoutResult(job);
-      if (!task) continue;
-      await createHandoff(task);
-      handedBack += 1;
+      if (await handBack(job)) handedBack += 1;
     } catch (err) {
       logFailure(`[growth] tick: the end of job ${job.id} could not be handed to a person`, err);
       // Looked at again by the next tick.
@@ -304,48 +305,50 @@ async function handBackRequests(): Promise<number> {
   return handedBack;
 }
 
-/** The to-do about a request that left nothing behind, or null when it did, or when it is about somebody erased. */
-async function withoutResult(
-  job: EndedRequest,
-): Promise<Parameters<typeof createHandoff>[0] | null> {
-  if (job.handoffs) return null;
-  const why = (job.last_error ?? "The run ended without a result").trim();
-  const reason = /[.!?]$/.test(why) ? why : `${why}.`;
+/**
+ * Tells the person about a request that left nothing behind. False when it did, or when it is about somebody erased.
+ * What went wrong is said in plain words: the error itself stays with the job and its runs.
+ */
+async function handBack(job: EndedRequest): Promise<boolean> {
+  if (job.handoffs) return false;
+  const reason = (again: string) =>
+    plainReason(job.last_error ?? "The run ended without a result", again, job.status === "failed");
   if (job.kind === "brief") {
-    if (job.briefs) return null;
+    if (job.briefs) return false;
     const company = await getCompany(Number(job.payload.companyId) || 0);
-    return {
+    await createHandoff({
       kind: "review",
       company_id: company?.id,
       title: `The research on ${company?.name ?? "a company"} did not finish`,
-      brief: `You asked for it. ${reason}`,
-    };
+      brief: `You asked for it. ${reason("ask for the research again on the company's page")}`,
+    });
+    return true;
   }
-  if (job.emails) return null;
+  if (job.emails) return false;
   if (job.kind === "draft") {
     const contact = await getContact(Number(job.payload.contactId) || 0);
     const company = contact && (await getCompany(contact.company_id));
-    if (!contact || !company || contact.purged_at) return null;
+    if (!contact || !company || contact.purged_at) return false;
     const { note } = job.payload;
-    return unanswered({ contact, company }, reason, typeof note === "string" ? note : undefined);
+    await createHandoff(
+      unanswered(
+        { contact, company },
+        reason(MESSAGE_AGAIN),
+        typeof note === "string" ? note : undefined,
+      ),
+    );
+    return true;
   }
   const theirs = await getEmail(Number(job.payload.email_id) || 0);
-  if (!theirs || (await one(OPEN_ABOUT, [theirs.id]))) return null;
+  // An answer that is there by now is what was asked for, and another request for one tells its own end.
+  if (!theirs || (await hasAnswer(theirs)) || (await answersUnderWay([theirs.id])).size)
+    return false;
   const contact = theirs.contact_id ? await getContact(theirs.contact_id) : null;
-  if (!contact || contact.purged_at) return null;
+  if (!contact || contact.purged_at) return false;
   const company = await getCompany(contact.company_id);
-  const who = contact.full_name ?? "the general mailbox";
-  return {
-    kind: "review",
-    contact_id: contact.id,
-    company_id: company?.id,
-    email_id: theirs.id,
-    title: `No new answer was written to ${who} at ${company?.name ?? "a company"}`,
-    brief: `You asked for another answer. ${reason}`,
-  };
+  await tellNoAnswer({ email: theirs, contact, company, reason: reason(ANSWER_AGAIN) });
+  return true;
 }
-
-const OPEN_ABOUT = `select 1 from growth.handoffs where email_id = $1 and status = 'open' limit 1`;
 
 /** The report of the tick that finished last, or null before the first. */
 export const lastTick = () => kvGet<TickReport>(LAST_TICK);

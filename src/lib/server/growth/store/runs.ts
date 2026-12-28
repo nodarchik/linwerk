@@ -98,15 +98,17 @@ const jobValues = (j: NewJob) => [
 export const enqueueJob = (j: NewJob): Promise<Job | null> => one<Job>(INSERT_JOB, jobValues(j));
 
 /**
- * SQL: a row when a message to the person $1 is still to come: one that was asked for, or one that a run by the
- * timetable is at work on, whose job does not say whom it is for.
+ * SQL: whether the job `j` still has a message to bring to a person, given as an SQL expression for their id: one that
+ * was asked for, or one that a run by the timetable is at work on, whose job does not say whom it is for. The refusal
+ * of a second request and what the company's page shows both use it, so that the page offers nothing that is refused.
  */
-const BEING_PREPARED = `select 1 from growth.jobs j
-  where j.agent = 'outreach' and j.kind = 'draft' and j.status in ('queued', 'running')
-    and (j.payload->>'contactId' = ($1::int)::text or exists (
+export const preparesMessageTo = (person: string) => `(
+  j.agent = 'outreach' and j.kind = 'draft' and j.status in ('queued', 'running')
+    and (j.payload->>'contactId' = (${person})::text or exists (
       select 1 from growth.runs r
-      where r.job_id = j.id and r.status = 'running' and r.input->'contacts' @> to_jsonb($1::int)))
-  limit 1`;
+      where r.job_id = j.id and r.status = 'running' and r.input->'contacts' @> to_jsonb(${person}))))`;
+
+const BEING_PREPARED = `select 1 from growth.jobs j where ${preparesMessageTo("$1::int")} limit 1`;
 
 export const isBeingPrepared = async (contactId: number): Promise<boolean> =>
   (await one(BEING_PREPARED, [contactId])) !== null;
@@ -121,6 +123,51 @@ export function enqueueMessage(contactId: number, j: NewJob): Promise<Job | null
       contactId,
     ]);
     if ((await client.query(BEING_PREPARED, [contactId])).rows.length) return null;
+    return (await client.query<Job>(INSERT_JOB, jobValues(j))).rows[0] ?? null;
+  });
+}
+
+/** How far something is that a person asked for. */
+export interface UnderWay {
+  /** Being worked on now, as against waiting. */
+  running: boolean;
+  /** An earlier try did not work, and it waits for the next one. */
+  tried?: true;
+}
+
+/** SQL: those two about the job `j`. A job that was put back untouched has no try to its name. */
+export const UNDER_WAY = `j.status = 'running' as running, j.status = 'queued' and j.attempts > 0 as tried`;
+
+export const underWay = (j: { running: boolean; tried: boolean }): UnderWay => ({
+  running: j.running,
+  ...(j.tried && { tried: true as const }),
+});
+
+const ANSWERS = `select (j.payload->>'email_id')::int as email_id, ${UNDER_WAY} from growth.jobs j
+  where j.agent = 'inbox' and j.kind = 'answer' and j.status in ('queued', 'running')
+    and j.payload->>'email_id' = any($1::text[])
+  order by running, j.id desc`;
+
+/** The messages among these for which another answer is still to come, each with how far it is. */
+export async function answersUnderWay(emailIds: number[]): Promise<Map<number, UnderWay>> {
+  if (!emailIds.length) return new Map();
+  const rows = await q<{ email_id: number; running: boolean; tried: boolean }>(ANSWERS, [
+    emailIds.map(String),
+  ]);
+  // Of two the one that is running comes last, and counts.
+  return new Map(rows.map((r) => [r.email_id, underWay(r)]));
+}
+
+/**
+ * Adds the job for another answer to one message, or returns null when one is still to come already. Requests for the
+ * same message wait for each other here, so two clicks at once are one job.
+ */
+export function enqueueAnswer(emailId: number, j: NewJob): Promise<Job | null> {
+  return tx(async (client) => {
+    await client.query(`select pg_advisory_xact_lock(hashtext('linwerk.growth.answer'), $1)`, [
+      emailId,
+    ]);
+    if ((await client.query(ANSWERS, [[String(emailId)]])).rows.length) return null;
     return (await client.query<Job>(INSERT_JOB, jobValues(j))).rows[0] ?? null;
   });
 }
@@ -275,8 +322,9 @@ export function claimRunnable(o: {
 }): Promise<Job | null> {
   return tx(async (client) => {
     await client.query(`select pg_advisory_xact_lock(hashtext('linwerk.growth.claim'))`);
+    // Its end is still to come, so whatever was said about an earlier try does not settle it.
     const { rows } = await client.query<Job>(
-      `update growth.jobs set status = 'running', locked_at = now(), attempts = attempts + 1
+      `update growth.jobs set status = 'running', locked_at = now(), attempts = attempts + 1, settled_at = null
        where id = (
          select j.id from growth.jobs j
          where j.status = 'queued' and (j.id = $1 or ($1::int is null and j.run_after <= now()))

@@ -1,6 +1,7 @@
 import { Ban, CalendarClock, CheckCheck, CircleX, Send, ShieldCheck } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Metadata } from "next";
+import type { ReactNode } from "react";
 import { Banner } from "@/components/admin/banner";
 import { EmptyState } from "@/components/admin/empty-state";
 import { FilterBar, type FilterChoice } from "@/components/admin/filter-bar";
@@ -8,6 +9,7 @@ import { DraftCard } from "@/components/admin/outreach/draft-card";
 import { DraftSelection } from "@/components/admin/outreach/draft-selection";
 import { EmailRow } from "@/components/admin/outreach/email-row";
 import { SendingBanners, SendingLine, SendingSection } from "@/components/admin/outreach/sending";
+import { WHEN_PREPARED, whenPrepared } from "@/components/admin/outreach/words";
 import { PageHeader } from "@/components/admin/page-header";
 import { Pager } from "@/components/admin/pager";
 import { Panel } from "@/components/admin/panel";
@@ -48,12 +50,14 @@ const LABELS: Record<OutreachView, string> = {
   rejected: "Rejected",
 };
 
-const EMPTY: Record<OutreachView, { icon: LucideIcon; title: string; description: string }> = {
+const EMPTY: Record<
+  OutreachView,
+  { icon: LucideIcon; title: string; description: string; action?: ReactNode }
+> = {
   approval: {
     icon: CheckCheck,
     title: "Nothing to decide",
-    description:
-      "The outreach agent researches and prepares a few messages on weekdays. You can also ask for one on a company's page.",
+    description: WHEN_PREPARED.timetable,
   },
   scheduled: {
     icon: CalendarClock,
@@ -81,9 +85,6 @@ const EMPTY: Record<OutreachView, { icon: LucideIcon; title: string; description
     description: "Drafts you reject and emails that were withdrawn stay here with the reason.",
   },
 };
-
-const ONLY_WHEN_ASKED =
-  "Messages are prepared only when you ask. Open a company in Pipeline and choose Prepare a message.";
 
 const TOUCH_FILTER: FilterChoice = {
   name: "touch",
@@ -132,7 +133,7 @@ export default async function OutreachPage({ searchParams }: PageProps<"/admin/o
     countViews(),
     sendingState(settings),
     variantResults(),
-    which === "approval" ? waitingForDecision() : 0,
+    which === "approval" ? waitingForDecision() : null,
   ]);
   const [drafts, held] = await Promise.all([
     cards ? describeDrafts(rows, settings) : [],
@@ -140,11 +141,15 @@ export default async function OutreachPage({ searchParams }: PageProps<"/admin/o
   ]);
   const filters = FILTERS[which] ?? [TOUCH_FILTER];
   const narrowed = Boolean(view.q) || filters.some((f) => f.name in view.params);
-  const byItself = settings.outreach.preparedPerDay > 0;
-  const empty =
-    which === "approval" && !byItself
-      ? { ...EMPTY.approval, description: ONLY_WHEN_ASKED }
-      : EMPTY[which];
+  const prepared = whenPrepared(settings);
+  const empty = { ...EMPTY[which] };
+  if (which === "approval") {
+    empty.description = WHEN_PREPARED[prepared];
+    if (prepared === "off")
+      empty.action = (
+        <TextLink href={links.settingsSection("agents")}>Open Settings, Agents</TextLink>
+      );
+  }
   const pager = <Pager path={PATH} view={view} total={total} />;
 
   return (
@@ -153,7 +158,8 @@ export default async function OutreachPage({ searchParams }: PageProps<"/admin/o
         title="Outreach"
         description={
           <>
-            Each message is researched first and waits here for your decision.
+            First emails and follow-ups are researched first. Every message waits here for your
+            decision.
             <SendingLine state={state} />
           </>
         }
@@ -174,18 +180,19 @@ export default async function OutreachPage({ searchParams }: PageProps<"/admin/o
           count: counts[v],
         }))}
       />
-      {byItself && undecided >= MAX_UNDECIDED && (
-        <Banner
-          tone="info"
-          title={`${MAX_UNDECIDED} or more messages wait for you, so no new one is prepared by itself until you have decided about some.`}
-          // More than there are emails here: the others are LinkedIn notes.
-          actions={
-            undecided > counts.approval && (
-              <TextLink href={links.inbox}>LinkedIn notes are in the Inbox</TextLink>
-            )
-          }
-        />
-      )}
+      {prepared === "timetable" &&
+        undecided &&
+        undecided.emails + undecided.notes >= MAX_UNDECIDED && (
+          <Banner
+            tone="info"
+            title={`${MAX_UNDECIDED} or more messages wait for you, so no new one is prepared by itself until you have decided about some.`}
+            actions={
+              undecided.notes > 0 && (
+                <TextLink href={links.inbox}>LinkedIn notes are in the Inbox</TextLink>
+              )
+            }
+          />
+        )}
       <FilterBar search="Search name or subject" filters={filters} />
       {!rows.length ? (
         <Panel flush>

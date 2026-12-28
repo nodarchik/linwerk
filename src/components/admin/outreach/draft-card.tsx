@@ -16,8 +16,7 @@ import {
   wasEdited,
   type Draft,
 } from "@/lib/server/growth/admin/emails";
-import { checkRecipient, isSharedMailbox } from "@/lib/server/growth/guards";
-import { stepOf } from "@/lib/server/growth/targets";
+import { isSharedMailbox } from "@/lib/server/growth/guards";
 import { AddressChoice } from "./address-choice";
 import { AskAgain } from "./ask-again";
 import { Brief } from "./brief";
@@ -28,8 +27,8 @@ import { ResearchCompany } from "./research-company";
 import { countryName, nameOf, stopChoice, touchLabel } from "./words";
 
 /** One draft with everything needed to decide about it: the research beside the message, and what the checks said. */
-export async function DraftCard({ draft, settings }: { draft: Draft; settings: Settings }) {
-  const { email, contact, company, answers, earlier, brief } = draft;
+export function DraftCard({ draft, settings }: { draft: Draft; settings: Settings }) {
+  const { email, contact, company, answers, earlier, brief, newerBrief } = draft;
   const shared = !contact || isSharedMailbox(contact);
   const address = recipientOf(draft) ?? "no address";
   const who = nameOf(contact);
@@ -38,7 +37,8 @@ export async function DraftCard({ draft, settings }: { draft: Draft; settings: S
   const isReply = email.kind === "reply";
   const blocked = email.status === "blocked";
   const touches = settings.outreach.sequenceDays.length;
-  const again = await mayAskAgain(draft, settings);
+  // Another answer is judged like this one. For the rest the server is asked what it would say.
+  const again = isReply ? !draft.stops.length : draft.againProblem === null;
 
   return (
     <Panel
@@ -100,6 +100,7 @@ export async function DraftCard({ draft, settings }: { draft: Draft; settings: S
             <AskAgain kind="message" id={email.id} seen={draft.key} researched={brief !== null} />
           ))
         }
+        noAgain={draft.againProblem}
         reject={{
           title: blocked
             ? `Discard the draft for ${at}?`
@@ -112,11 +113,22 @@ export async function DraftCard({ draft, settings }: { draft: Draft; settings: S
         research={
           <>
             <Brief
-              brief={brief}
+              brief={newerBrief ?? brief}
               beside={isReply ? "answer" : "message"}
               person={contact?.full_name}
+              remark={
+                newerBrief &&
+                `The answer was written with older research.${again ? " Ask again to have one written with this." : ""}`
+              }
             />
-            {isReply && company && <ResearchCompany company={company} />}
+            {newerBrief && (
+              <Disclosure label="Research this answer was written with">
+                <Brief brief={brief} beside="older" person={contact?.full_name} />
+              </Disclosure>
+            )}
+            {isReply && company && (
+              <ResearchCompany company={company} problem={draft.researchProblem} />
+            )}
           </>
         }
         before={
@@ -147,20 +159,6 @@ export async function DraftCard({ draft, settings }: { draft: Draft; settings: S
       />
     </Panel>
   );
-}
-
-/**
- * Whether asking for another one can help. Not when the person may not be written to at all: the action would refuse.
- * The fit score does not count here, because whoever asks has chosen the company.
- */
-async function mayAskAgain(
-  { email, contact, company, stops }: Draft,
-  settings: Settings,
-): Promise<boolean> {
-  if (!stops.length) return true;
-  if (email.kind === "reply" || !contact || !company) return false;
-  const chosen = { ...company, chosen_at: company.chosen_at ?? new Date() };
-  return (await checkRecipient({ contact, company: chosen }, stepOf(contact), settings)).ok;
 }
 
 /** What approving does to this email, for the question before it. */
@@ -198,7 +196,7 @@ function Reasons({ draft }: { draft: Draft }) {
       {draft.notBefore && (
         <Part title="Not sent before">
           <Time at={draft.notBefore} exact />. Until then the days between two emails are not over,
-          they are away, or their server had sent an email back.
+          they are away, or an email to them came back.
         </Part>
       )}
       {why && <Part title="Why the agent wrote it">{why}</Part>}

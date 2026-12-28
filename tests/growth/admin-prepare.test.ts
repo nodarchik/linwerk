@@ -274,7 +274,7 @@ test("research on a company is queued once, and refused where it leads nowhere",
   const closed = await target({ country: "DE" });
   await assert.rejects(prepare.researchCompany(closed.company.id), /Germany is closed/);
   await crm.stopCompanyOutreach(t.company.id, "Pause");
-  await assert.rejects(prepare.researchCompany(t.company.id), /Lift the stop first/);
+  await assert.rejects(prepare.researchCompany(t.company.id), /outreach to it is stopped/);
   await saveSettings({ agents: enabled("outreach", false) });
   await assert.rejects(prepare.researchCompany((await target()).company.id), /is switched off/);
   assert.deepEqual(await jobs(), []);

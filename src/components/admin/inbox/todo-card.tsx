@@ -39,14 +39,27 @@ function Heading({ children }: { children: ReactNode }) {
   return <h4 className="text-xs font-medium text-muted-foreground">{children}</h4>;
 }
 
+/** How far the answer is that was asked for in place of the one that was turned down. */
+function NextAnswer({ next }: { next: NonNullable<Todo["nextAnswer"]> }) {
+  return (
+    <p className="text-sm">
+      {next.running
+        ? "Another answer is being written."
+        : `You asked for another answer. ${next.tried ? "An earlier try did not work, and it is tried again." : "It has not started yet."}`}{" "}
+      It appears here when it is ready.
+    </p>
+  );
+}
+
 /** For someone who wrote to us: the newest research on their company, and a way to get some that is newer. */
-function LatestResearch({ todo: { handoff: h, brief } }: { todo: Todo }) {
+function LatestResearch({ todo: { handoff: h, brief, researchProblem } }: { todo: Todo }) {
   return (
     <div className="flex min-w-0 flex-col items-start gap-3">
       <Brief brief={brief} beside="answer" person={h.contact_name} level={4} />
       {h.company_id !== null && (
         <ResearchCompany
           company={{ id: h.company_id, name: h.company_name ?? "the company" }}
+          problem={researchProblem}
           label={`Research this company: ${h.title}`}
         />
       )}
@@ -114,13 +127,17 @@ function NoteDecisions({ todo, who }: { todo: Todo; who: string }) {
           }}
         />
       )}
-      <AskAgain
-        kind="note"
-        id={h.id}
-        seen={noteKey}
-        researched={brief !== null}
-        label={`Ask again: ${h.title}`}
-      />
+      {todo.againProblem ? (
+        <p className="w-full text-sm wrap-anywhere text-muted-foreground">{todo.againProblem}</p>
+      ) : (
+        <AskAgain
+          kind="note"
+          id={h.id}
+          seen={noteKey}
+          researched={brief !== null}
+          label={`Ask again: ${h.title}`}
+        />
+      )}
       {sentBefore}
       <ConfirmAction
         action={rejectNoteAction}
@@ -204,8 +221,8 @@ export function TodoCard({ todo }: { todo: Todo }) {
       {todo.noteProblem && <Notice>Do not send this note: {todo.noteProblem}. Dismiss it.</Notice>}
       {todo.noteFixes.length > 0 && (
         <Notice>
-          Do not send this note as it is. Edit it or ask again. Change this first:{" "}
-          {todo.noteFixes.join("; ")}.
+          Do not send this note as it is. Edit it{todo.againProblem ? "" : " or ask again"}. Change
+          this first: {todo.noteFixes.join("; ")}.
         </Notice>
       )}
       {!note && todo.stopped && (
@@ -296,6 +313,12 @@ export function TodoCard({ todo }: { todo: Todo }) {
                         seen={todo.answerKey}
                         label={`Ask again: ${h.title}`}
                       />
+                    </div>
+                  )}
+                  {todo.nextAnswer && <NextAnswer next={todo.nextAnswer} />}
+                  {todo.mayAskAnother && reply && !todo.stopped && (
+                    <div>
+                      <AskAgain kind="another" id={reply.id} label={`Ask again: ${h.title}`} />
                     </div>
                   )}
                 </div>

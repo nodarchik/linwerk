@@ -92,7 +92,7 @@ export const STOPPED: Record<string, string> = {
   do_not_contact: "Marked do-not-contact",
   not_interested: "They said they are not interested",
   replied: "They replied; a person or the inbox agent takes it from here",
-  interested: "They are in a conversation; nothing is written to them by itself",
+  interested: "They are in a conversation with us, so only an answer can be written to them",
   finished: "Nothing more is planned for this person",
 };
 

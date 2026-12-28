@@ -69,7 +69,7 @@ const MENU: Record<SectionKey, Pick<Screen, "parts" | "text" | "tab">> = {
   },
   outreach: {
     parts: ["Needs approval", "Research", "Sending", "Mailboxes", "Results by variant"],
-    text: "Each message is researched first and waits here for your decision.",
+    text: "First emails and follow-ups are researched first. Every message waits here for your decision.",
     tab: "Needs approval",
   },
   inbox: { parts: ["Waiting for you", "Fernbank asks to meet"], tab: "To do" },
@@ -662,7 +662,7 @@ test("the company page offers a message to whoever may be written to, and says w
     await page.reload({ waitUntil: "networkidle" });
     await expect(
       main.getByText(
-        "A message to the general mailbox is being prepared. It appears under Outreach when it is ready.",
+        "You asked for a message to the general mailbox. It has not started yet. It appears under Outreach when it is ready.",
       ),
     ).toBeVisible();
     await expect(who).toHaveText("Ana Example, email 1 of 3");

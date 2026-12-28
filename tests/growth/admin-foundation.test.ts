@@ -431,7 +431,7 @@ const LOGGED: Record<string, string> = {
   "erased a person's data": "eraseMessages",
   "handled a reply": "comeBack interested notInterested",
   "handled a to-do":
-    "askNoteAgain dismissHandoff editNote finishHandoff markNoteSent raiseComeBack rejectNote reopenHandoff",
+    "askForAnother askNoteAgain dismissHandoff editNote finishHandoff markNoteSent raiseComeBack rejectNote reopenHandoff",
   "left a text as it is": "acceptClaims dismissWithdrawn",
   "marked a message": "markMessage",
   "started an agent": "prepareMessage researchAgain researchCompany runNow",

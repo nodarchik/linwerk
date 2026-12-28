@@ -1,5 +1,6 @@
 import { prepareMessageAction } from "@/app/(admin)/admin/(panel)/pipeline/actions";
 import { ActionForm, SubmitButton } from "@/components/admin/action-form";
+import { Disclosure } from "@/components/admin/disclosure";
 import { SelectField, TextField } from "@/components/admin/form-fields";
 import { Brief } from "@/components/admin/outreach/brief";
 import { ResearchCompany } from "@/components/admin/outreach/research-company";
@@ -15,6 +16,12 @@ import type { MessageTarget, RequestState } from "@/lib/server/growth/admin/pipe
 
 /** A person's name inside a sentence. The server calls a mailbox without a name "General mailbox". */
 const inSentence = (name: string) => (name === "General mailbox" ? "the general mailbox" : name);
+
+/** Why nothing happens yet about something that was asked for. */
+const WAITS = {
+  new: "It has not started yet.",
+  tried: "An earlier try did not work, and it is tried again.",
+};
 
 /** The view of Outreach that holds an email, where it is not the one that opens first. */
 const VIEW: Record<string, string> = {
@@ -43,13 +50,33 @@ function choicesOf(targets: MessageTarget[], contacts: Contact[], touches: numbe
   });
 }
 
-/** Why nobody can be written to. What holds for everybody is said once, the rest with the person's name. */
-function reasonsOf(targets: MessageTarget[]): string[] {
+/** What each person is called in a list, by contact: with the address where several have the same name or none. */
+function namesOf(targets: MessageTarget[], contacts: Contact[]): Map<number, string> {
+  return new Map(
+    targets.map(({ contactId, name }) => {
+      const twice = targets.filter((t) => t.name === name).length > 1;
+      const email = twice && contacts.find((k) => k.id === contactId)?.email;
+      return [contactId, email ? `${name} (${email})` : name];
+    }),
+  );
+}
+
+/**
+ * Why these people cannot be written to, each with their name. When they are all there is (`everybody`), what holds for
+ * every one of them is said once, without a name.
+ */
+function reasonsOf(
+  targets: MessageTarget[],
+  names: Map<number, string>,
+  { everybody }: { everybody: boolean },
+): string[] {
   if (!targets.length) return ["There is no contact on record"];
-  const forAll = targets[0]!.stops.filter((s) => targets.every((t) => t.stops.includes(s)));
+  const forAll = everybody
+    ? targets[0]!.stops.filter((s) => targets.every((t) => t.stops.includes(s)))
+    : [];
   const rest = targets.flatMap((t) => {
     const own = t.stops.filter((s) => !forAll.includes(s));
-    return own.length ? [`${t.name}: ${own.join("; ")}`] : [];
+    return own.length ? [`${names.get(t.contactId)}: ${own.join("; ")}`] : [];
   });
   return [...new Set([...forAll, ...rest])];
 }
@@ -68,7 +95,7 @@ export function PreparePanel({
   targets: MessageTarget[];
   requests: RequestState;
   settings: Settings;
-  /** Contacts can be added here and the company can be researched again. */
+  /** Contacts can be added here and the company may be researched again. */
   open: boolean;
 }) {
   const coming = new Set(requests.messages.map((m) => m.contactId));
@@ -78,6 +105,10 @@ export function PreparePanel({
     contacts,
     settings.outreach.sequenceDays.length,
   );
+  const names = namesOf(targets, contacts);
+  const nobody = !allowed.length && !requests.messages.length;
+  // Whoever is being written to is named above.
+  const stopped = targets.filter((t) => t.stops.length && !coming.has(t.contactId));
   const { fit_score: fit } = company;
   const bar = settings.scout.minFitScore;
   return (
@@ -95,8 +126,10 @@ export function PreparePanel({
           const note = targets.find((t) => t.contactId === m.contactId)?.channel === "linkedin";
           return (
             <p key={m.jobId}>
-              A message to {inSentence(m.name)} is being prepared. It appears{" "}
-              {note ? "in the Inbox" : "under Outreach"} when it is ready.
+              {m.running
+                ? `A message to ${inSentence(m.name)} is being prepared.`
+                : `You asked for a message to ${inSentence(m.name)}. ${WAITS[m.tried ? "tried" : "new"]}`}{" "}
+              It appears {note ? "in the Inbox" : "under Outreach"} when it is ready.
             </p>
           );
         })}
@@ -144,16 +177,17 @@ export function PreparePanel({
             </div>
           </ActionForm>
         )}
-        {!allowed.length && !requests.messages.length && (
+        {!nobody && stopped.length > 0 && (
+          <Disclosure label={`Who cannot be written to now (${stopped.length})`}>
+            <Reasons reasons={reasonsOf(stopped, names, { everybody: false })} />
+          </Disclosure>
+        )}
+        {nobody && (
           <div className="flex flex-col gap-2">
             <p className="font-medium">Nobody here can be written to at present.</p>
-            <ul className="list-disc pl-5 text-muted-foreground">
-              {reasonsOf(targets).map((reason) => (
-                <li key={reason}>{reason}</li>
-              ))}
-            </ul>
+            <Reasons reasons={reasonsOf(targets, names, { everybody: true })} />
             {/* Where the company itself is the reason, another contact would change nothing. */}
-            {open && !company.is_demo && !stageProblem(company.stage) && (
+            {open && !stageProblem(company.stage) && (
               <p>Add a contact below, or have the company researched again.</p>
             )}
           </div>
@@ -162,6 +196,14 @@ export function PreparePanel({
     </Panel>
   );
 }
+
+const Reasons = ({ reasons }: { reasons: string[] }) => (
+  <ul className="list-disc pl-5 text-muted-foreground">
+    {reasons.map((reason) => (
+      <li key={reason}>{reason}</li>
+    ))}
+  </ul>
+);
 
 /** The message to this person that exists already, with the way to it. */
 function InTheWay({
@@ -223,7 +265,9 @@ export function LatestResearchPanel({
         research &&
         (research.running
           ? "The outreach agent is researching the company now."
-          : "Research was asked for and has not started yet.")
+          : research.tried
+            ? `Research was asked for. ${WAITS.tried}`
+            : "Research was asked for and has not started yet.")
       }
     >
       <Brief brief={brief} beside="company" person={person} />

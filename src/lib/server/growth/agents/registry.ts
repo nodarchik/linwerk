@@ -155,10 +155,13 @@ export async function planFor(
       return scout.enrichRun(settings, companies);
     }
     case "outreach/draft": {
-      if (job.trigger === "schedule" && (await waitingForDecision()) >= MAX_UNDECIDED) {
-        return {
-          skip: `${MAX_UNDECIDED} messages already wait for a decision, so no new one is prepared by itself`,
-        };
+      if (job.trigger === "schedule") {
+        const { emails, notes } = await waitingForDecision();
+        if (emails + notes >= MAX_UNDECIDED) {
+          return {
+            skip: `${MAX_UNDECIDED} messages already wait for a decision, so no new one is prepared by itself`,
+          };
+        }
       }
       const request = requestIn(job);
       return or(await outreach.outreachRun(settings, { request }), "Nobody is due for a message");

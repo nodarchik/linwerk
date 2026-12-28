@@ -69,7 +69,7 @@ const MENU: Record<SectionKey, Pick<Screen, "parts" | "text" | "tab">> = {
   },
   outreach: {
     parts: ["Needs approval", "Research", "Sending", "Mailboxes", "Results by variant"],
-    text: "Each message is researched first and waits here for your decision.",
+    text: "First emails and follow-ups are researched first. Every message waits here for your decision.",
     tab: "Needs approval",
   },
   inbox: { parts: ["Waiting for you", "Fernbank asks to meet"], tab: "To do" },

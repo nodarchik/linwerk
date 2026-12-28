@@ -1,3 +1,4 @@
+import type { Settings } from "@/lib/growth/settings";
 import type { Company, Contact, Email } from "@/lib/growth/types";
 import type { StopChoice } from "./reason-fields";
 
@@ -22,3 +23,18 @@ export const stopChoice = (contact: Contact | null, company: Company | null): St
   person: contact && !contact.purged_at ? (contact.full_name ?? contact.email) : null,
   company: company?.name ?? null,
 });
+
+/** Where new messages come from, for the empty list. */
+export const WHEN_PREPARED = {
+  timetable:
+    "The outreach agent researches and prepares a few messages on weekdays. You can also ask for one on a company's page.",
+  asked:
+    "Messages are prepared only when you ask. Open a company in Pipeline and choose Prepare a message.",
+  off: "The outreach agent is switched off, so no message is prepared. Switch it on in Settings, under Agents.",
+};
+
+/** Which of these holds. An agent that is switched off takes no request either, so that is not "only when you ask". */
+export function whenPrepared({ agents, outreach }: Settings): keyof typeof WHEN_PREPARED {
+  if (!agents.outreach.enabled) return "off";
+  return outreach.preparedPerDay > 0 ? "timetable" : "asked";
+}

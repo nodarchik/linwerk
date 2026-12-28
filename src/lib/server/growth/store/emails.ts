@@ -1071,14 +1071,14 @@ export async function closeHandoff(id: number, status: "done" | "dismissed") {
  */
 export const MAX_UNDECIDED = 10;
 
-/** How many messages wait for a person to decide: first emails, follow-ups and LinkedIn notes, not answers. */
-export async function waitingForDecision(): Promise<number> {
-  const row = await one<{ n: number }>(
-    `select ((select count(*) from growth.emails
-               where direction = 'out' and status = 'pending_approval' and kind <> 'reply')
-           + (select count(*) from growth.handoffs where kind = 'linkedin_touch' and status = 'open'))::int as n`,
+/** How many messages wait for a person to decide: first emails and follow-ups, without answers, and LinkedIn notes. */
+export async function waitingForDecision(): Promise<{ emails: number; notes: number }> {
+  const row = await one<{ emails: number; notes: number }>(
+    `select (select count(*)::int from growth.emails
+               where direction = 'out' and status = 'pending_approval' and kind <> 'reply') as emails,
+            (select count(*)::int from growth.handoffs where kind = 'linkedin_touch' and status = 'open') as notes`,
   );
-  return row?.n ?? 0;
+  return row!;
 }
 
 /** Whether a person already has an open handoff of a kind, so the agent does not raise it twice. */

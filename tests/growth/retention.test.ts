@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { DEFAULT_SETTINGS } from "@/lib/growth/settings";
-import type { Contact, ContactStatus, Email, Handoff } from "@/lib/growth/types";
+import type { Contact, ContactStatus, Email, Handoff, Job } from "@/lib/growth/types";
 import { scripted } from "./fake-model";
 import { resetDatabase } from "./helpers";
-import { storeEmail } from "./stored-email";
+import { briefFor, storeEmail } from "./stored-email";
 
 /* The daily work on people's records: erasing what is no longer needed, and bringing back those who said "later". */
 
@@ -663,6 +663,177 @@ test("a request to be forgotten clears a person out of everything the agents sto
     why: "The details of this person were erased already.",
   });
   assert.equal((await erasePerson(9999, { suppress: true })).erased, false);
+});
+
+/** A job as a person's request leaves it. */
+async function request(
+  payload: Record<string, unknown>,
+  o: { kind?: string; status?: string; age?: number; error?: string } = {},
+) {
+  const { db } = await load();
+  const over = !["queued", "running"].includes(o.status ?? "queued");
+  return (await db.one<Job>(
+    `insert into growth.jobs (agent, kind, trigger, payload, status, last_error, created_at, finished_at)
+     values ($1, $2, 'manual', $3::jsonb, $4, $5, $6, $7) returning *`,
+    [
+      o.kind === "answer" ? "inbox" : "outreach",
+      o.kind ?? "draft",
+      JSON.stringify(payload),
+      o.status ?? "queued",
+      o.error ?? null,
+      ago(o.age ?? 0),
+      over ? ago(o.age ?? 0) : null,
+    ],
+  ))!;
+}
+const jobOf = async (j: Job) =>
+  (await (await load()).db.one<Job>("select * from growth.jobs where id = $1", [j.id]))!;
+
+/** Another person at the same company. */
+async function colleagueOf(p: Contact) {
+  const { crm } = await load();
+  const { contact } = await crm.upsertContact({
+    company_id: p.company_id,
+    full_name: `Kim Mockford${++n}`,
+    email: `kim.mockford${n}@${p.email!.split("@")[1]}`,
+    email_kind: "named",
+  });
+  return contact;
+}
+
+test("research on a person goes with them, and their name leaves research on others", async () => {
+  const { erasePerson, crm, db, emails } = await load();
+  const { addBrief, getBrief } = await import("@/lib/server/growth/store/briefs");
+  const p = await person({ age: 3 });
+  const last = p.full_name!.split(" ")[1];
+  const colleague = await colleagueOf(p);
+  const other = await person({ age: 3 });
+  const naming = (fact: string) => ({
+    fact,
+    date: "2026-11",
+    quote: fact,
+    url: `https://news.example/${p.full_name!.replace(" ", "-").toLowerCase()}`,
+    checked: true,
+  });
+  const own = await addBrief({
+    company_id: p.company_id,
+    contact_id: p.id,
+    what_they_do: "Sells route planning software.",
+    person: [naming("Robin spoke about routing")],
+    owner_note: "Say hello to Robin",
+  });
+  const waiting = await email(p);
+  await db.q("update growth.emails set research_brief_id = $2 where id = $1", [waiting.id, own.id]);
+  const note = await emails.createHandoff({
+    kind: "linkedin_touch",
+    contact_id: p.id,
+    research_brief_id: own.id,
+    title: `LinkedIn note to ${p.full_name}`,
+    brief: "Synthetic",
+    draft: "Hi Robin",
+  });
+  await db.q("update growth.handoffs set status = 'dismissed', reject_reason = $2 where id = $1", [
+    note.id,
+    "Robin knows us already",
+  ]);
+  const texts = (company_id: number, contact_id: number | null) =>
+    addBrief({
+      company_id,
+      contact_id,
+      what_they_do: `Sells route planning software. ${p.full_name} founded it in 2009.`,
+      findings: [naming(`${p.full_name} announced a new product`)],
+      person: contact_id ? [naming(`Works with Ms ${last} on routing`)] : null,
+      why_fit: `The team under Ms ${last} is growing`,
+      angle: `Mention the talk of ${p.full_name}`,
+      not_found: [`Whether ${p.full_name} decides`],
+      sources: [{ title: `Interview with ${p.full_name}`, url: naming("").url }],
+      reason_to_write: `${p.email} is quoted in the news`,
+      reason_from: "research",
+      owner_note: `Say that ${p.full_name} sent me`,
+    });
+  const theirs = await texts(p.company_id, colleague.id);
+  const companys = await texts(p.company_id, null);
+  const elsewhere = await texts(other.company_id, other.id);
+  const untouched = await briefFor({ contact_id: colleague.id, company_id: p.company_id });
+
+  assert.deepEqual(await erasePerson(p.id, { suppress: false }), { erased: true });
+
+  assert.equal(await getBrief(own.id), null);
+  const [closed] = await handoffsOf(p);
+  assert.deepEqual([closed.research_brief_id, closed.reject_reason], [null, null]);
+  assert.equal((await emails.getEmail(waiting.id))!.research_brief_id, null);
+  const left = await db.q<{ t: string }>(`select t::text as t from growth.research_briefs t`);
+  assert.equal(left.length, 4);
+  for (const { t } of left) assert.doesNotMatch(t, new RegExp(`${last}|robin`, "i"));
+  for (const b of [theirs, companys, elsewhere]) {
+    const now = (await getBrief(b.id))!;
+    assert.equal(
+      now.what_they_do,
+      "Sells route planning software. [erased] founded it in 2009.",
+      "the rest of it stays",
+    );
+    assert.equal(now.findings[0].fact, "[erased] announced a new product");
+    assert.deepEqual([now.findings[0].date, now.findings[0].checked], ["2026-11", true]);
+    assert.equal(now.why_fit, "The team under Ms [erased] is growing");
+    assert.equal(now.owner_note, "Say that [erased] sent me");
+  }
+  assert.deepEqual(await getBrief(untouched.id), untouched);
+  assert.equal((await crm.getContact(colleague.id))!.full_name, colleague.full_name);
+});
+
+test("a request for a message to an erased person is withdrawn, and one for a colleague goes on", async () => {
+  const { erasePerson, db } = await load();
+  const { takeEndedRequests } = await import("@/lib/server/growth/store/runs");
+  const p = await person({ age: 3 });
+  const last = p.full_name!.split(" ")[1];
+  const colleague = await colleagueOf(p);
+  const answer = await received(p, "inbound", 1);
+  const theirs = await received(colleague, "inbound", 1);
+  const note = "Robin asked me about the audit";
+  const queued = await request({ contactId: p.id, note, again: "research" });
+  const rewrite = await request({ email_id: answer.id, note }, { kind: "answer" });
+  const running = await request({ contactId: p.id, note }, { status: "running" });
+  const failed = await request(
+    { contactId: p.id, note },
+    { status: "failed", error: "Robin was away" },
+  );
+  const goesOn = await request({
+    contactId: colleague.id,
+    note: `${p.full_name} sent me, and Ms ${last} says hello`,
+  });
+  const titled = await request(
+    { email_id: theirs.id, note: `Ms ${last} says hello` },
+    { kind: "answer" },
+  );
+  const company = await request({ companyId: p.company_id }, { kind: "brief" });
+  // The queue takes any payload, so one that makes no sense may not stop an erasure.
+  const odd = await request({ contactId: "nobody", note: "Synthetic" });
+
+  assert.deepEqual(await erasePerson(p.id, { suppress: false }), { erased: true });
+
+  const why = "The details of this person were erased";
+  for (const [job, status, error] of [
+    [queued, "cancelled", why],
+    [rewrite, "cancelled", why],
+    [running, "running", null],
+    [failed, "failed", null],
+  ] as const) {
+    const now = await jobOf(job);
+    assert.deepEqual([now.status, now.last_error, "note" in now.payload], [status, error, false]);
+  }
+  assert.deepEqual((await jobOf(queued)).payload, { contactId: p.id, again: "research" });
+  const kept = await jobOf(goesOn);
+  assert.equal(kept.status, "queued");
+  assert.deepEqual(kept.payload, {
+    contactId: colleague.id,
+    note: "[erased] sent me, and Ms [erased] says hello",
+  });
+  assert.equal((await jobOf(titled)).payload.note, "Ms [erased] says hello");
+  assert.deepEqual(await jobOf(company), company);
+  assert.deepEqual(await jobOf(odd), odd);
+  const all = await db.q<{ t: string }>(`select t::text as t from growth.jobs t`);
+  for (const { t } of all) assert.doesNotMatch(t, new RegExp(`${last}|robin`, "i"));
+  assert.deepEqual(await takeEndedRequests(), [], "nobody is told that no message was prepared");
 });
 
 test("the daily erasure clears the same traces as a request", async () => {
@@ -1327,6 +1498,94 @@ test("work records go after 90 days, and what is counted from them stays", async
       "company.disqualified",
     ],
   );
+});
+
+test("research is kept while a message rests on it, and goes when nothing needs it", async () => {
+  const { db, emails } = await load();
+  const { addBrief, getBrief } = await import("@/lib/server/growth/store/briefs");
+  const p = await person({ age: 3 });
+  const make = async (age: number) => {
+    const brief = await addBrief({
+      company_id: p.company_id,
+      contact_id: p.id,
+      what_they_do: "Sells route planning software.",
+      person: [
+        {
+          fact: "Speaks at fairs",
+          date: null,
+          quote: "Speaks",
+          url: "https://a.example",
+          checked: true,
+        },
+      ],
+      owner_note: "Say hello",
+    });
+    await db.q("update growth.research_briefs set created_at = $2 where id = $1", [
+      brief.id,
+      ago(age),
+    ]);
+    return brief.id;
+  };
+  const withEmail = async (age: number, status: string) => {
+    const id = await make(age);
+    const mail = await email(p, { status });
+    await db.q("update growth.emails set research_brief_id = $2 where id = $1", [mail.id, id]);
+    return id;
+  };
+  const withNote = async (age: number, close: boolean) => {
+    const id = await make(age);
+    const { id: note } = await emails.createHandoff({
+      kind: "linkedin_touch",
+      contact_id: p.id,
+      research_brief_id: id,
+      title: "Note",
+      brief: "Synthetic",
+    });
+    if (close) await emails.closeHandoff(note, "dismissed");
+    return id;
+  };
+  const inUse = [await withNote(400, false)];
+  for (const status of ["draft", "blocked", "pending_approval", "approved", "sending"])
+    inUse.push(await withEmail(400, status));
+  const recent = await make(89);
+  const older = [await make(91), await withEmail(91, "rejected"), await withNote(91, true)];
+  const old = [await make(366), await withEmail(366, "sent"), await withNote(366, true)];
+  const mails = (await db.q("select 1 from growth.emails")).length;
+
+  await purge();
+  for (const id of [...inUse, recent]) {
+    const brief = (await getBrief(id))!;
+    assert.deepEqual([brief.person?.length, brief.owner_note], [1, "Say hello"]);
+  }
+  for (const id of older) {
+    const brief = (await getBrief(id))!;
+    assert.deepEqual([brief.person, brief.owner_note], [null, null]);
+    assert.equal(brief.what_they_do, "Sells route planning software.");
+  }
+  for (const id of old) assert.equal(await getBrief(id), null);
+  assert.equal((await db.q("select 1 from growth.emails")).length, mails, "the emails stay");
+});
+
+test("what somebody wrote with a request does not stay in the queue for ever", async () => {
+  const { db } = await load();
+  const p = await person({ age: 3 });
+  const gone = await person({ age: 3 });
+  await db.q("update growth.contacts set purged_at = now() where id = $1", [gone.id]);
+  const old = await request({ contactId: p.id, note: "Say hello" }, { age: 91 });
+  const recent = await request({ contactId: p.id, note: "Say hello" }, { age: 89 });
+  // Asked for in the moment in which the person was erased.
+  const late = await request({ contactId: gone.id, note: "Say hello" });
+  await db.q(
+    `insert into growth.research_briefs (company_id, contact_id, what_they_do) values ($1, $2, 'x'), ($1, $3, 'x')`,
+    [p.company_id, p.id, gone.id],
+  );
+  await purge();
+  assert.deepEqual((await jobOf(old)).payload, { contactId: p.id });
+  assert.deepEqual((await jobOf(late)).payload, { contactId: gone.id });
+  assert.deepEqual(await jobOf(recent), recent);
+  assert.deepEqual(await db.q("select contact_id from growth.research_briefs"), [
+    { contact_id: p.id },
+  ]);
 });
 
 test("a stop of sending that a person has dealt with does not come back when the feed is cleared", async () => {

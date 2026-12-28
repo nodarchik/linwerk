@@ -5,7 +5,7 @@ import type { Settings } from "@/lib/growth/settings";
 import type { Email } from "@/lib/growth/types";
 import { kvGet, kvSet, LONG_TIMEOUT_MS, one, q, tx } from "./db";
 import { hasDemoData } from "./demo";
-import { ADDRESS, EMPTY_EMAIL, ERASED, erasePeople, type Person } from "./erase";
+import { ADDRESS, EMPTY_EMAIL, ERASED, erasePeople, idInPayload, type Person } from "./erase";
 import { companyOptOut } from "./mail/unsubscribe";
 import { getContact, isSuppressed } from "./store/crm";
 import { acquireLease, logEvent, releaseLease } from "./store/runs";
@@ -226,6 +226,12 @@ const objected = (address: string) => `exists (
 const ofErased = (table: string) =>
   `exists (select 1 from growth.contacts k where k.id = ${table}.contact_id and k.purged_at is not null)`;
 
+/** SQL: whether somebody still has to decide about a message that rests on this research, or it is about to leave. */
+const BRIEF_IN_USE = `(exists (
+  select 1 from growth.emails e where e.research_brief_id = research_briefs.id
+    and e.status in ('draft', 'blocked', 'pending_approval', 'approved', 'sending'))
+  or exists (select 1 from growth.handoffs h where h.research_brief_id = research_briefs.id and h.status = 'open'))`;
+
 /** What stands in place of an old report. Its page would take an empty text for a question without an answer. */
 const REPORT_GONE = "The text of this report was deleted because of its age.";
 
@@ -246,6 +252,35 @@ async function clearRecords(limits: CutOffs, until: number): Promise<boolean> {
         "coalesce(finished_at, created_at) < $1 and status in ('done', 'failed', 'cancelled')",
       )}`,
       [old],
+    ],
+    [
+      // Finished jobs are gone by now. What is left is a request that waited all this time, or one for somebody who was
+      // erased in the moment it was made.
+      `update growth.jobs set payload = payload - 'note'
+       where id in ${pick(
+         "jobs",
+         `payload ? 'note' and (created_at < $1 or exists (select 1 from growth.contacts k where k.purged_at is not null
+            and (k.id = ${idInPayload("jobs", "contactId")}
+              or k.id = (select e.contact_id from growth.emails e where e.id = ${idInPayload("jobs", "email_id")}))))`,
+       )}`,
+      [old],
+    ],
+    [
+      // Research that no message needs any more. What it says about the company may still help with the next message;
+      // what it says about a person, and what somebody wanted to say to them, may not stay that long.
+      `update growth.research_briefs set person = null, owner_note = null
+       where id in ${pick(
+         "research_briefs",
+         `created_at < $1 and (person is not null or owner_note is not null) and not ${BRIEF_IN_USE}`,
+       )}`,
+      [old],
+    ],
+    [
+      `delete from growth.research_briefs where id in ${pick(
+        "research_briefs",
+        `(created_at < $1 and not ${BRIEF_IN_USE}) or ${ofErased("research_briefs")}`,
+      )}`,
+      [limits.noResponse],
     ],
     [
       `delete from growth.events where id in ${pick("events", "created_at < $1 and type <> all($2)")}`,
@@ -335,24 +370,24 @@ async function clearRecords(limits: CutOffs, until: number): Promise<boolean> {
     [
       // A task without a run or a draft was made by a rule and names nobody, but it can be the person asking about
       // their data after the erasure. It stays until somebody has dealt with it.
-      `update growth.handoffs set brief = '${ERASED}', draft = null,
+      `update growth.handoffs set brief = '${ERASED}', draft = null, reject_reason = null,
          title = case when run_id is null and draft is null then title
                       else 'About a person whose details were erased' end,
          closed_at = coalesce(closed_at, now()),
          status = case when status = 'open' then 'dismissed' else status end
        where id in ${pick(
          "handoffs",
-         `${ofErased("handoffs")} and (brief not in ('', '${ERASED}') or draft is not null)
+         `${ofErased("handoffs")} and (brief not in ('', '${ERASED}') or draft is not null or reject_reason is not null)
             and (status <> 'open' or run_id is not null or draft is not null)`,
        )}`,
       [],
     ],
     [
       // What was noted about a message goes with it, and in any case with those who answered.
-      `update growth.handoffs set brief = '', draft = null, title = regexp_replace(title, '${ADDRESS}', '${ERASED}', 'g')
+      `update growth.handoffs set brief = '', draft = null, reject_reason = null, title = regexp_replace(title, '${ADDRESS}', '${ERASED}', 'g')
        where id in ${pick(
          "handoffs",
-         `status <> 'open' and (brief not in ('', '${ERASED}') or draft is not null or title ~ '${ADDRESS}')
+         `status <> 'open' and (brief not in ('', '${ERASED}') or draft is not null or reject_reason is not null or title ~ '${ADDRESS}')
             and (closed_at < $1 or exists (
               select 1 from growth.emails e
               where e.id = handoffs.email_id and e.direction = 'in' and e.from_addr is null and e.body_text = ''))`,
@@ -484,7 +519,7 @@ interface Returning {
 
 /**
  * Hands to the team each person who asked for "later" and whose date has come. A person writes to them: an automatic
- * email would turn "not now" into a sequence they never agreed to.
+ * email would turn "not now" into follow-ups they never agreed to.
  */
 export async function raiseComeBacks(
   settings: Settings,

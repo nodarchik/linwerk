@@ -389,6 +389,16 @@ const CONTACT_OF_EVENT = `case t.ref_type
   when 'email' then (select e.contact_id from growth.emails e where e.id = t.ref_id)
   when 'handoff' then (select h.contact_id from growth.handoffs h where h.id = t.ref_id) end`;
 
+/**
+ * An id in the payload of a job, as a number. The queue takes any payload, so what is no number counts as none.
+ */
+export const idInPayload = (table: string, key: string) =>
+  `case when ${table}.payload->>'${key}' ~ '^[0-9]{1,9}$' then (${table}.payload->>'${key}')::int end`;
+
+const COMPANY_OF_JOB = `coalesce(${idInPayload("t", "companyId")},
+  (select o.company_id from growth.contacts o where o.id = ${idInPayload("t", "contactId")}),
+  (select e.company_id from growth.emails e where e.id = ${idInPayload("t", "email_id")}))`;
+
 const TABLES: Table[] = [
   {
     name: "events",
@@ -405,7 +415,16 @@ const TABLES: Table[] = [
     }),
   },
   { name: "reports", text: ["title", "question", "body_md"], json: ["metrics"] },
-  { name: "handoffs", text: ["title", "brief", "draft"], json: [] },
+  { name: "handoffs", text: ["title", "brief", "draft", "reject_reason"], json: [] },
+  {
+    // Research on their company or on a colleague. What was found out for a message to them is deleted before.
+    name: "research_briefs",
+    text: ["what_they_do", "why_fit", "angle", "reason_to_write", "owner_note"],
+    json: ["findings", "person", "not_found", "sources"],
+    about:
+      "array(select k.id from growth.contacts k where k.company_id = t.company_id and k.id = any($3))",
+    company: true,
+  },
   {
     // What others wrote or were sent. The person's own emails are emptied before.
     name: "emails",
@@ -468,7 +487,14 @@ const TABLES: Table[] = [
       where id = any($1) and status = 'approved' and strpos(concat_ws(' ', title, summary, body::text), $2) > 0`,
   },
   { name: "experiments", text: ["name", "hypothesis", "result", "proposed_result"], json: [] },
-  { name: "jobs", text: ["last_error"], json: [] },
+  {
+    // What a person wrote with a request can name a colleague of whom it is about. That job stays in the queue.
+    name: "jobs",
+    text: ["last_error"],
+    json: ["payload"],
+    about: `array(select k.id from growth.contacts k where k.id = any($3) and k.company_id = ${COMPANY_OF_JOB})`,
+    company: true,
+  },
   // The address or domain on the list stays; only what somebody noted beside it is searched.
   { name: "suppressions", text: ["note"], json: [] },
 ];
@@ -664,7 +690,7 @@ export async function erasePeople(db: PoolClient, people: Person[], now: Date): 
   );
   // A task about somebody who is no longer known cannot be done.
   await db.query(
-    `update growth.handoffs set brief = '${ERASED}', draft = null,
+    `update growth.handoffs set brief = '${ERASED}', draft = null, reject_reason = null,
        closed_at = case when status = 'open' then now() else closed_at end,
        status = case when status = 'open' then 'dismissed' else status end
      where contact_id = any($1)`,
@@ -680,6 +706,19 @@ export async function erasePeople(db: PoolClient, people: Person[], now: Date): 
       group.clean({ title }, [contact_id]).title,
     ]);
 
+  // What was found out in order to write to them. An email or a note that points to it does so no more.
+  await db.query(`delete from growth.research_briefs where contact_id = any($1)`, ids);
+  // Nobody can be written to for whom a message was asked, and what was to be said to them goes, whatever became of it.
+  // The mark tells the tick that nothing is left to say about the request.
+  await db.query(
+    `update growth.jobs j set payload = payload - 'note',
+       last_error = case when status = 'queued' then 'The details of this person were erased' end,
+       settled_at = coalesce(settled_at, now()),
+       finished_at = case when status = 'queued' then now() else finished_at end,
+       status = case when status = 'queued' then 'cancelled' else status end
+     where ${idInPayload("j", "contactId")} = any($1) or ${idInPayload("j", "email_id")} = any($2)`,
+    [group.ids, emptied.map((e) => e.id)],
+  );
   await db.query(`delete from growth.kv where key = any($1)`, [
     group.ids.map((id) => `outreach:aside:${id}`),
   ]);

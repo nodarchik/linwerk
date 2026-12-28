@@ -9,9 +9,11 @@ import type {
   CompanyStage,
   ContentStatus,
   Email,
+  Finding,
   GuardVerdict,
   Handoff,
   ReplyClass,
+  ResearchBrief,
   RunStatus,
   Signal,
 } from "@/lib/growth/types";
@@ -25,7 +27,7 @@ import {
   setContentStatus,
   setMetrics,
 } from "./store/content";
-import { addBrief } from "./store/briefs";
+import { addBrief, latestBrief } from "./store/briefs";
 import {
   ensureCampaign,
   getCompany,
@@ -182,6 +184,8 @@ interface Prose {
   signal: (n: number) => string;
   kind: Signal["type"];
   topic: string;
+  /** What happened there after the first email, and again after the second: the reason for each follow-up. */
+  since: [string, string];
 }
 
 const PROSE: Record<string, Prose> = {
@@ -189,26 +193,43 @@ const PROSE: Record<string, Prose> = {
     kind: "hiring",
     signal: (n) => `${3 + n} engineering roles have been open for over a month`,
     topic: "your open engineering roles",
+    since: ["the same roles were advertised again", "a new head of platform was announced"],
   },
   "agency-overflow": {
     kind: "client_win",
     signal: () => `a new client programme was announced this month`,
     topic: "capacity for the new programme",
+    since: [
+      "a start date for the new programme was published",
+      "the opening of another office was announced",
+    ],
   },
   "midmarket-modernisation": {
     kind: "programme",
     signal: () => `a programme to replace core systems was made public`,
     topic: "the system replacement",
+    since: [
+      "a tender for the data migration was published",
+      "an end date for the old system was announced",
+    ],
   },
   "ai-product": {
     kind: "launch",
     signal: () => `an AI assistant was announced as a beta`,
     topic: "getting the assistant into production",
+    since: [
+      "a waiting list for the assistant was opened",
+      "a release date for the assistant was announced",
+    ],
   },
   "gulf-digital": {
     kind: "launch",
     signal: () => `a new digital platform was announced`,
     topic: "the platform launch",
+    since: [
+      "registration for the platform was opened",
+      "the next phase of the platform was announced",
+    ],
   },
 };
 
@@ -263,7 +284,7 @@ const WORK: Record<
   },
   outreach: {
     kind: "draft",
-    title: "Writing emails",
+    title: "Preparing a message",
     tool: "save_draft",
     stat: "drafts",
     usd: 0.31,
@@ -329,7 +350,8 @@ async function seedRuns(now: Date, settings: Settings): Promise<RunIds> {
         input: { demo: true },
       });
       const trouble = TROUBLE[`${agent}:${d}`];
-      const count = 1 + (n % 4);
+      // A run prepares one message.
+      const count = agent === "outreach" ? 1 : 1 + (n % 4);
       await addStep(run.id, 1, {
         type: "model",
         output: { text: `${w.title}: planning the work.` },
@@ -355,7 +377,7 @@ async function seedRuns(now: Date, settings: Settings): Promise<RunIds> {
         outputTokens: 900 + n * 37,
         cacheReadTokens: 11_000 + n * 210,
         cacheWriteTokens: 1500,
-        webSearches: agent === "scout" ? 6 + (n % 5) : 0,
+        webSearches: agent === "scout" ? 6 + (n % 5) : agent === "outreach" ? 2 + (n % 3) : 0,
         costUsd: Math.round(w.usd * (80 + (n % 9) * 6)) / 100,
       });
       await finishRun(run.id, {
@@ -392,6 +414,7 @@ interface Person {
   id: number;
   name: string | null;
   first: string | null;
+  title: string | null;
   email: string | null;
 }
 
@@ -401,6 +424,8 @@ interface Firm {
   short: string;
   domain: string;
   country: string;
+  city: string;
+  industry: string;
   segment: string;
   stage: CompanyStage;
   signal: string;
@@ -469,6 +494,8 @@ async function seedCompanies(now: Date, runs: RunIds, settings: Settings): Promi
       short,
       domain,
       country,
+      city,
+      industry,
       segment,
       stage,
       signal,
@@ -522,7 +549,13 @@ async function seedCompanies(now: Date, runs: RunIds, settings: Settings): Promi
         contact.id,
         found,
       ]);
-      firm.people.push({ id: contact.id, name: full, first: full ? given : null, email });
+      firm.people.push({
+        id: contact.id,
+        name: full,
+        first: full ? given : null,
+        title: contact.title,
+        email,
+      });
     }
   }
   // The scout's runs are the ones the companies came from.
@@ -531,6 +564,96 @@ async function seedCompanies(now: Date, runs: RunIds, settings: Settings): Promi
     [latest(runs, "scout")],
   );
   return firms;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Research
+
+const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
+
+/** The company whose research rests on a scanned document as well, whose text no check can read. */
+const SCANNED = "Pearlbay";
+
+/**
+ * Research as the outreach agent saves it before it writes: every fact with the sentence that states it and its page.
+ * `step` is the email it is for (0 is the first), and a follow-up has a reason. `at` is when the message was written.
+ */
+async function research(
+  firm: Firm,
+  who: Person,
+  step: number,
+  run: number,
+  at: Date,
+  /** What the person who asked for the message wanted to say. */
+  ownerNote: string | null = null,
+): Promise<ResearchBrief> {
+  const site = `https://${firm.domain}`;
+  const { topic, since } = PROSE[firm.segment];
+  const day = (before: number) => new Date(at.getTime() - before * DAY).toISOString().slice(0, 10);
+  const found = (fact: string, url: string, date: string | null, checked = true): Finding => ({
+    fact: capital(fact),
+    date,
+    quote: `${capital(fact)}.`,
+    url,
+    checked,
+  });
+  const news = since[Math.min(step, since.length) - 1];
+  const findings = news
+    ? [found(news, `${site}/news/latest`, day(1))]
+    : [
+        found(firm.signal, `${site}/news`, day(4)),
+        firm.short === SCANNED
+          ? found(
+              "the annual report names software as a priority",
+              `${site}/report.pdf`,
+              null,
+              false,
+            )
+          : found(`the main office is in ${firm.city}`, `${site}/about`, null),
+      ];
+  const person =
+    who.name && who.title
+      ? [
+          {
+            fact: `${who.name} is ${who.title}`,
+            date: null,
+            quote: `${who.name}, ${who.title}`,
+            url: `${site}/team`,
+            checked: true,
+          },
+        ]
+      : null;
+  const titles: Record<string, string> = {
+    [`${site}/about`]: `About ${firm.short}`,
+    [`${site}/report.pdf`]: `${firm.short}: annual report`,
+    [`${site}/team`]: `The team at ${firm.short}`,
+  };
+  const pages = [`${site}/about`, ...[...findings, ...(person ?? [])].map((f) => f.url)];
+  const brief = await addBrief({
+    company_id: firm.id,
+    contact_id: who.id,
+    run_id: run,
+    what_they_do: `${firm.name} is a fictional company in ${firm.city}. Its field is ${firm.industry.toLowerCase()}.`,
+    findings,
+    person,
+    why_fit: `Demo: senior engineers could help with ${topic}.`,
+    angle: news
+      ? `Say that ${news}, and ask whether help is needed now.`
+      : `Start with what they made public, then offer help with ${topic}.`,
+    not_found: ["Whether they work with outside engineers today", "Who decides about it"],
+    sources: [...new Set(pages)].map((url) => ({
+      title: titles[url] ?? `News from ${firm.short}`,
+      url,
+    })),
+    reason_to_write: news ? `Since the last email, ${news}.` : null,
+    reason_from: news ? "research" : null,
+    owner_note: ownerNote,
+  });
+  await q(`update growth.research_briefs set created_at = $2 where id = $1`, [
+    brief.id,
+    new Date(at.getTime() - 5 * 60_000),
+  ]);
+  return brief;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -560,7 +683,7 @@ const QUESTION = "Would a 20-minute call next week be useful?";
 
 function copy(firm: Firm, who: Person, step: number, variant: string) {
   const hello = who.first ? `Hi ${who.first},` : "Hello,";
-  const topic = PROSE[firm.segment].topic;
+  const { topic, since } = PROSE[firm.segment];
   const subject = step === 0 ? `${firm.short}: ${topic}` : `Re: ${firm.short}: ${topic}`;
   const saw = `I read that ${firm.signal} at ${firm.short}.`;
   const offer =
@@ -572,8 +695,8 @@ function copy(firm: Firm, who: Person, step: number, variant: string) {
         ? `${offer}\n\n${saw}`
         : `${saw} That usually means a roadmap waiting on people.\n\n${offer}`
       : step === 1
-        ? `A short follow-up about ${topic}. We can send matched CVs within two business days, so you could compare them with the candidates you already have.`
-        : `Last note from me on ${topic}. If the timing is wrong, a short "later" is enough and I will not write again before then.`,
+        ? `I read that ${since[0]} at ${firm.short}, so I am coming back to ${topic}. We can send matched CVs within two business days, so you could compare them with the candidates you already have.`
+        : `I read that ${since[1]} at ${firm.short}. This is my last note on ${topic}. If the timing is wrong, a short "later" is enough and I will not write again before then.`,
     ...(step === 2 ? [] : [QUESTION]),
   ].join("\n\n");
   return { subject, body };
@@ -592,22 +715,22 @@ interface Draft {
   kind?: "sequence" | "reply";
   inReplyTo?: string | null;
   sendAfter?: Date | null;
+  /** Set when a person asked for this message: what they wanted to say. */
+  ownerNote?: string;
+  /** A draft from before research was asked for. It waits and cannot be approved. */
+  unresearched?: true;
   settings: Settings;
 }
 
 /** Stores a draft with what the checks say about it. One that is approved was approved by a person. */
 async function draft(d: Draft, at: Date) {
   const approved = d.status === "approved";
-  // TODO(P4): research as an agent would save it. Without any, no demo draft could be approved.
-  const brief =
-    d.kind === "reply"
-      ? null
-      : await addBrief({
-          company_id: d.firm.id,
-          contact_id: d.who.id,
-          run_id: d.run,
-          what_they_do: `${d.firm.name} is a made-up company for the demo.`,
-        });
+  // No research is done for an answer. It is written with the newest there is.
+  const brief = d.unresearched
+    ? null
+    : d.kind === "reply"
+      ? await latestBrief(d.firm.id, d.who.id)
+      : await research(d.firm, d.who, d.step ?? 0, d.run, at, d.ownerNote);
   const email = await createOutbound({
     contact_id: d.who.id,
     company_id: d.firm.id,
@@ -800,7 +923,7 @@ async function answer(
       refId: inbound.id,
     },
   );
-  if (auto) return; // an out-of-office note changes nothing about the sequence
+  if (auto) return; // an out-of-office note does not stop the follow-ups
 
   await markReplied(to.id);
   await q(`update growth.emails set replied_at = $2, updated_at = $2 where id = $1`, [to.id, at]);
@@ -842,7 +965,7 @@ async function answer(
 /** Companies whose second address is kept for an example in seedQueue. */
 const QUEUED = new Set(["Lumenpath", "Aubepine"]);
 
-/** The sequences already under way, with their replies, bounces and the follow-ups now waiting. */
+/** The conversations already under way, with their replies, bounces and the follow-ups now waiting. */
 async function seedSequences(
   now: Date,
   firms: Firm[],
@@ -863,7 +986,7 @@ async function seedSequences(
       const started = Math.max(1, firm.first - k * 2);
       const reply = k === 0 ? REPLIES[firm.short] : undefined;
       const bounced = k === 0 && BOUNCED.has(firm.short);
-      // An out-of-office note does not stop a sequence; any other answer does, and so does a bounce.
+      // An out-of-office note does not stop the follow-ups; any other answer does, and so does a bounce.
       const stopsAt = bounced
         ? 0
         : reply && reply.class !== "out_of_office"
@@ -938,7 +1061,7 @@ async function seedQueue(
     short: string,
     person: number,
     status: Draft["status"],
-    o: { extra?: string; sendAfter?: Date } = {},
+    o: { extra?: string; sendAfter?: Date; ownerNote?: string; unresearched?: true } = {},
   ) => {
     const firm = byShort.get(short)!;
     const who = firm.people.filter((p) => p.email)[person];
@@ -956,6 +1079,8 @@ async function seedQueue(
         body: o.extra ? body.replace(QUESTION, `${o.extra}\n\n${QUESTION}`) : body,
         variant,
         sendAfter: o.sendAfter,
+        ownerNote: o.ownerNote,
+        unresearched: o.unresearched,
         settings,
       },
       moment(now, 0, person),
@@ -964,8 +1089,18 @@ async function seedQueue(
   const tomorrow = new Date(now.getTime() + DAY);
 
   await make("Orchard", 0, "pending_approval");
-  await make("Orchard", 1, "pending_approval");
-  await make("Solmar", 0, "pending_approval");
+  // One from before research was asked for.
+  await make("Orchard", 1, "pending_approval", { unresearched: true });
+  // One that a person asked for.
+  await make("Solmar", 0, "pending_approval", {
+    ownerNote: "Ask whether a short call next week suits them.",
+  });
+  const solmar = byShort.get("Solmar")!;
+  await q(`update growth.companies set chosen_at = $2 where id = $1`, [solmar.id, moment(now, 0)]);
+  await event(moment(now, 0), "company.chosen", `A message to ${solmar.name} was asked for`, {
+    refType: "company",
+    refId: solmar.id,
+  });
   await make("Pearlbay", 0, "pending_approval");
   // The finder was not sure of this address, which is what the warning on the draft is about.
   const unsure = byShort.get("Pennywhistle")!.people[0];
@@ -997,14 +1132,20 @@ async function seedQueue(
 // ---------------------------------------------------------------------------------------------------------------------
 // Handoffs, stages reached
 
-async function seedHandoffs(now: Date, firms: Firm[], settings: Settings) {
+async function seedHandoffs(now: Date, firms: Firm[], run: number, settings: Settings) {
   const byShort = new Map(firms.map((f) => [f.short, f]));
   const hand = async (
     short: string,
     kind: Handoff["kind"],
     title: string,
     ago: number,
-    o: { brief?: string; draft?: string; close?: "done" | "dismissed"; person?: number } = {},
+    o: {
+      brief?: string;
+      draft?: string;
+      close?: "done" | "dismissed";
+      person?: number;
+      researched?: true;
+    } = {},
   ) => {
     const firm = byShort.get(short)!;
     const who = firm.people[o.person ?? 0];
@@ -1012,6 +1153,7 @@ async function seedHandoffs(now: Date, firms: Firm[], settings: Settings) {
       `select id from growth.emails where contact_id = $1 and direction = 'in' order by id desc limit 1`,
       [who.id],
     );
+    const brief = o.researched ? await research(firm, who, 0, run, moment(now, ago)) : null;
     const handoff = await createHandoff({
       kind,
       contact_id: who.id,
@@ -1020,7 +1162,7 @@ async function seedHandoffs(now: Date, firms: Firm[], settings: Settings) {
       title,
       brief: o.brief ?? `${firm.name}: ${firm.signal}. A demo entry.`,
       draft: o.draft,
-      research_brief_id: null,
+      research_brief_id: brief?.id ?? null,
     });
     const at = moment(now, ago, handoff.id);
     if (o.close) await closeHandoff(handoff.id, o.close);
@@ -1056,6 +1198,7 @@ async function seedHandoffs(now: Date, firms: Firm[], settings: Settings) {
     const who = byShort.get(short)!.people[0];
     await hand(short, "linkedin_touch", `LinkedIn note to ${who.name}`, 3, {
       draft: `Hi ${who.first}, I saw the news from ${short} and would be glad to connect.`,
+      researched: true,
     });
   }
   await hand("Northwind", "meeting", "First call with Northwind", 18, { close: "done" });
@@ -1434,7 +1577,7 @@ async function seed(now: Date, playbook: number | null, settings: Settings) {
   }
   await seedSequences(now, firms, campaigns, latest(runs, "outreach"), settings);
   await seedQueue(now, firms, campaigns, latest(runs, "outreach"), settings);
-  await seedHandoffs(now, firms, settings);
+  await seedHandoffs(now, firms, latest(runs, "outreach"), settings);
   await seedContent(now, latest(runs, "marketing"));
   await seedLearning(now, latest(runs, "coach"), playbook);
   await q(
@@ -1496,7 +1639,7 @@ async function remove() {
     await drop("handoffs", gone.handoff);
     await drop("emails", gone.email);
     await drop("contacts", contacts);
-    await drop("companies", companies);
+    await drop("companies", companies); // the research on them goes with them
     await drop("content", gone.content);
     await drop("reports", gone.report);
     await drop("lessons", gone.lesson);

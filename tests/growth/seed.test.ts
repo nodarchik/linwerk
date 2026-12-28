@@ -17,6 +17,7 @@ const demo = () => import("@/lib/server/growth/demo");
 const TABLES = [
   "companies",
   "contacts",
+  "research_briefs",
   "emails",
   "handoffs",
   "content",
@@ -639,6 +640,76 @@ async function verdicts(
   );
 }
 
+test("the demo's messages come with research, as an agent would have saved it", async () => {
+  const { q } = await db();
+  type Row = import("@/lib/growth/types").Email & {
+    brief: import("@/lib/growth/types").ResearchBrief | null;
+  };
+  const emails = await q<Row>(
+    `select e.*, to_jsonb(b) as brief from growth.emails e
+     left join growth.research_briefs b on b.id = e.research_brief_id where e.direction = 'out' order by e.id`,
+  );
+  const without = emails.filter((e) => !e.brief);
+  assert.deepEqual(
+    without.map((e) => [e.status, e.kind, e.step]),
+    [["pending_approval", "sequence", 0]],
+    "one draft shows how a message without research looks",
+  );
+  for (const { brief, ...e } of emails) {
+    if (!brief) continue;
+    const about = `${e.kind} ${e.step} to ${e.to_addr}`;
+    assert.deepEqual([brief.contact_id, brief.company_id], [e.contact_id, e.company_id], about);
+    assert.ok(new Date(brief.created_at) <= e.created_at, about);
+    if (e.kind === "sequence") {
+      assert.equal(brief.reason_from, e.step ? "research" : null, about);
+      assert.equal(Boolean(brief.reason_to_write), e.step! > 0, about);
+    }
+    const opened = brief.sources.map((s) => s.url);
+    assert.ok(brief.findings.length > 0, about);
+    for (const f of brief.findings) {
+      assert.ok(opened.includes(f.url), `${f.url} was opened`);
+      assert.match(f.url, /^https:\/\/[a-z-]+\.example\//);
+      for (const figure of f.fact.match(/\d+/g) ?? []) assert.ok(f.quote.includes(figure), f.fact);
+    }
+    // These texts widen the claim check, so nothing about us may be in them.
+    assert.doesNotMatch(JSON.stringify([brief.what_they_do, brief.findings]), /linwerk/i);
+  }
+  const newest = await q(
+    `select 1 from growth.emails e where e.kind = 'reply' and e.research_brief_id is distinct from
+       (select max(b.id) from growth.research_briefs b where b.company_id = e.company_id and b.created_at <= e.created_at)`,
+  );
+  assert.equal(newest.length, 0, "an answer goes with the newest research there was");
+  assert.ok(
+    (await count("growth.emails where kind = 'reply' and status = 'pending_approval'")) > 0,
+  );
+  assert.ok(
+    emails.some((e) => e.step && e.status === "pending_approval"),
+    "a follow-up with its reason waits",
+  );
+  assert.equal(
+    await count(
+      `growth.research_briefs b join growth.companies c on c.id = b.company_id
+       where b.owner_note <> '' and c.chosen_at is not null`,
+    ),
+    1,
+    "one message was asked for by a person",
+  );
+  assert.ok((await count(`growth.research_briefs where findings @> '[{"checked": false}]'`)) > 0);
+  assert.equal(
+    await count("growth.research_briefs where person is not null"),
+    0,
+    "as shipped, nobody is looked up",
+  );
+  for (const table of ["emails", "research_briefs", "handoffs", "runs", "events", "lessons"]) {
+    const column = table === "emails" ? "concat_ws(' ', t.subject, t.body_text)" : "t::text";
+    assert.equal(
+      await count(`growth.${table} t where ${column} ~* 'cold email|campaign|sequence'`),
+      0,
+      table,
+    );
+  }
+});
+
 test("every demo draft that waits can be approved, and the blocked one is blocked by the rules", async () => {
   const waiting = await verdicts(["draft", "pending_approval", "approved"], await settingsWith());
   assert.ok(waiting.length >= 10, `${waiting.length} are waiting`);
@@ -677,7 +748,14 @@ test("with named people switched on the demo has people, and its drafts still pa
       assert.match(k.linkedin_url, /^https:\/\/www\.linkedin\.com\/in\/demo-[a-z0-9-]+$/);
     }
     assert.ok(people.some((k) => k.email) && people.some((k) => !k.email));
-    assert.ok((await count("growth.handoffs where kind = 'linkedin_touch'")) > 0);
+    const notes = await q<{ about: string; person: { fact: string }[] }>(
+      `select k.full_name as about, b.person from growth.handoffs h
+       join growth.contacts k on k.id = h.contact_id
+       left join growth.research_briefs b on b.id = h.research_brief_id and b.contact_id = h.contact_id
+       where h.kind = 'linkedin_touch'`,
+    );
+    assert.ok(notes.length > 0);
+    for (const { about, person } of notes) assert.ok(person[0].fact.startsWith(about), about);
     const on = await settingsWith({ outreach: { namedContacts: true } });
     for (const v of await verdicts(["draft", "pending_approval", "approved"], on))
       assert.deepEqual([v.blocks, v.stored], [[], []], v.about);
@@ -840,7 +918,7 @@ test("clearing removes every demo row and leaves real ones exactly as they were"
   assert.equal(await hasDemoData(), false);
 
   const left = await snapshot();
-  const added = { companies: 1, contacts: 1, emails: 1 };
+  const added = { companies: 1, contacts: 1, research_briefs: 1, emails: 1 };
   for (const table of TABLES) {
     if (table in added) assert.equal(left[table].length, added[table as keyof typeof added], table);
     else assert.deepEqual(left[table], early[table], table);

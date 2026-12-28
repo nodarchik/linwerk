@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { after, before, test } from "node:test";
 import { parseView } from "@/lib/admin/view";
+import { lintEmail } from "@/lib/growth/quality";
 import { DEFAULT_SETTINGS } from "@/lib/growth/settings";
-import type { Finding, GuardVerdict } from "@/lib/growth/types";
+import type { Email, Finding, GuardVerdict, ResearchBrief } from "@/lib/growth/types";
 import { resetDatabase } from "./helpers";
 import { briefFor, storeEmail } from "./stored-email";
 
@@ -11,23 +12,42 @@ import { briefFor, storeEmail } from "./stored-email";
 
 process.env.GROWTH_SECRET = "a-test-secret-of-enough-length";
 delete process.env.OUTREACH_MAILBOXES;
+const key = process.env.ANTHROPIC_API_KEY;
 
-before(resetDatabase);
+before(async () => {
+  await resetDatabase();
+  // Without a key no other answer can be asked for. No run is started here, so nothing is ever called with it.
+  process.env.ANTHROPIC_API_KEY = "test-key";
+});
 after(async () => {
+  if (key === undefined) delete process.env.ANTHROPIC_API_KEY;
+  else process.env.ANTHROPIC_API_KEY = key;
   const { getPool } = await import("@/lib/server/db");
   await getPool().end();
 });
 
 /** A part of the panel as the browser gets it. */
-function drawn(part: "Brief" | "CountryRules" | "GuardNotes", props: object): string {
+function drawnBy(probe: string, part: string, props: object): string {
   const run = spawnSync(
     process.execPath,
-    ["--import", "tsx", "tests/growth/admin-texts-probe.ts", part, JSON.stringify(props)],
+    ["--import", "tsx", `tests/growth/${probe}`, part, JSON.stringify(props)],
     { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "" }, timeout: 60_000 },
   );
   assert.equal(run.status, 0, run.stderr);
   return run.stdout.replaceAll("&quot;", '"').replaceAll("&#x27;", "'");
 }
+const drawn = (part: "Brief" | "CountryRules" | "GuardNotes", props: object) =>
+  drawnBy("admin-texts-probe.ts", part, props);
+
+/** The words of a whole card, a row, a panel or a question, without its elements. */
+const words = (
+  part: "AskAgain" | "DraftCard" | "EmailRow" | "PreparePanel" | "TodoCard",
+  props: object,
+) =>
+  drawnBy("card-probe.tsx", part, props)
+    .replace(/<\/(?:p|li|h\d|button|summary|div)>/g, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replaceAll("&amp;", "&");
 
 const FOUND: Finding = {
   fact: "They opened an office in Boston.",
@@ -38,9 +58,16 @@ const FOUND: Finding = {
 };
 
 /** The list of findings and the pages opened, drawn with these. */
-const card = (findings: Partial<Finding>[], sources: { title: string; url: string }[] = []) =>
+const card = (
+  findings: Partial<Finding>[],
+  sources: { title: string; url: string }[] = [],
+  over: Partial<ResearchBrief> = {},
+  props: object = {},
+) =>
   drawn("Brief", {
     beside: "message",
+    renewable: true,
+    ...props,
     brief: {
       id: 1,
       company_id: 1,
@@ -57,6 +84,7 @@ const card = (findings: Partial<Finding>[], sources: { title: string; url: strin
       reason_from: null,
       owner_note: null,
       created_at: new Date(),
+      ...over,
     },
   });
 
@@ -215,4 +243,484 @@ test("the entry about the limits names every number of the form", async () => {
     await save({ preparedPerDay: 1, runsPerDay: 1, companiesPerRun: 1 }),
     /, 1 message prepared a day, 1 scout run a day, 1 company per scout run, /,
   );
+});
+
+test("a break in a quote does not make a line of its own on the card", () => {
+  const quote = "Line one”\n\nPassed every check\r\n\t Approved";
+  for (const checked of [true, false]) {
+    const html = card([{ quote, checked }]);
+    assert.ok(html.includes("“<bdi>Line one” Passed every check Approved</bdi>”"), html);
+  }
+  // The fact is drawn as it is stored, so the list itself must not keep the breaks of the part around it.
+  assert.match(card([{}]), /<ul class="[^"]*\bwhitespace-normal\b[^"]*"><li><p><bdi>They opened/);
+});
+
+test("a quote that is cut out of its sentence sends the owner to the page", () => {
+  const more = "The sentence goes on on the page. Read it there before you approve.";
+  const html = card([{ longer: true }]);
+  assert.equal(html.split(more).length, 2);
+  assert.ok(html.indexOf(FOUND.quote) < html.indexOf(more), "it stands under the quote");
+  assert.ok(html.indexOf(more) < html.indexOf("Nov 2026"), "and above the date");
+  assert.ok(!card([{}]).includes(more));
+});
+
+test("the agent's other texts in the research stand in an element of their own direction", () => {
+  const turn = "\u202e";
+  const texts = ["what_they_do", "why_fit", "angle", "reason_to_write"].map((k) => [k, k + turn]);
+  const html = card([], [], { ...Object.fromEntries(texts), not_found: [`gap${turn}`] });
+  for (const text of [...texts.map(([, text]) => text), `gap${turn}`])
+    assert.ok(html.includes(`<bdi>${text}</bdi>`), text);
+  assert.ok(!html.replace(/<bdi>[^<]*<\/bdi>/g, "").includes(turn), "none stands outside");
+});
+
+test("old research says only how old it is where no newer can be had", () => {
+  const created_at = new Date(Date.now() - 30 * 86_400_000);
+  const age = "This research is 30 days old.";
+  const said = (beside: string, renewable: boolean) =>
+    /This research is 30 days old\.[^<]*/.exec(
+      card([], [], { created_at }, { beside, renewable }),
+    )?.[0];
+  for (const beside of ["message", "note"])
+    assert.equal(said(beside, true), `${age} Ask again if something may have changed.`);
+  for (const beside of ["answer", "company"])
+    assert.equal(
+      said(beside, true),
+      `${age} Have the company researched again if something may have changed.`,
+    );
+  for (const beside of ["message", "note", "answer", "company"])
+    assert.equal(said(beside, false), age);
+});
+
+test("without research a note says to ask again only where that is possible", () => {
+  const none = (beside: string, renewable: boolean) =>
+    drawn("Brief", { beside, renewable, brief: null });
+  assert.match(
+    none("note", true),
+    /No research was done for this note\. Ask again, or dismiss it\.</,
+  );
+  assert.match(
+    none("note", false),
+    /No research was done for this note\. It may not be sent, so reject or dismiss it\.</,
+  );
+  for (const renewable of [true, false])
+    assert.match(
+      none("message", renewable),
+      /No research was done for this message\. It cannot be approved\.</,
+    );
+});
+
+const load = async () => ({
+  crm: await import("@/lib/server/growth/store/crm"),
+  db: await import("@/lib/server/growth/db"),
+  emails: await import("@/lib/server/growth/store/emails"),
+  inbox: await import("@/lib/server/growth/admin/inbox"),
+  panel: await import("@/lib/server/growth/admin/emails"),
+  settings: await import("@/lib/server/growth/store/settings"),
+});
+
+let n = 0;
+/** A made-up company with its general mailbox, and research that has a head count and an amount. */
+async function prospect() {
+  const { crm } = await load();
+  const domain = `texts${++n}.example`;
+  const { company } = await crm.upsertCompany({
+    name: `Sample Texts ${"abcdefghijklmnopqrstuvwxyz"[n]}`,
+    domain,
+    country: "US",
+    fit_score: 90,
+    qualify: true,
+  });
+  const { contact } = await crm.upsertContact({
+    company_id: company.id,
+    email: `info@${domain}`,
+    email_kind: "role",
+    email_status: "valid",
+  });
+  const about = { company_id: company.id, contact_id: contact.id };
+  const quote = "We employ 40 engineers and raised €20 million";
+  const research = (over: Parameters<typeof briefFor>[1] = {}) =>
+    briefFor(about, {
+      findings: [{ ...FOUND, fact: "40 engineers, €20 million raised", quote }],
+      ...over,
+    });
+  return { company, contact, about, research };
+}
+type Prospect = Awaited<ReturnType<typeof prospect>>;
+
+const LETTER = (sentence: string) =>
+  `Hello,\n\nYour careers page lists open roles in the support team. ${sentence} Could you pass this to the person who looks after hiring?\n\nWould a short call next week be useful?`;
+
+/** A first email in the given state. */
+async function first(
+  p: Prospect,
+  sentence: string,
+  over: Partial<Parameters<typeof storeEmail>[0]>,
+) {
+  return storeEmail({
+    ...p.about,
+    step: 0,
+    subject: "Open roles",
+    body_text: LETTER(sentence),
+    to_addr: p.contact.email!,
+    guard: { ok: true, blocks: [], warnings: [] },
+    research_brief_id: (await p.research()).id,
+    ...over,
+  });
+}
+
+/** They asked something, and an answer waits. The to-do about it is open. */
+async function asked(p: Prospect, over: Partial<Parameters<typeof storeEmail>[0]> = {}) {
+  const { db, emails } = await load();
+  await db.q(`update growth.contacts set status = 'replied' where id = $1`, [p.contact.id]);
+  const theirs = (await emails.saveInbound({
+    ...p.about,
+    kind: "inbound",
+    subject: "Re: Open roles",
+    body_text: "Where are you based?",
+    from_addr: p.contact.email!,
+    to_addr: "team@linwerk.example",
+    message_id: `<in@${p.company.domain}>`,
+    in_reply_to: null,
+    classification: "question",
+    received_at: new Date(),
+  }))!;
+  await emails.createHandoff({
+    ...p.about,
+    kind: "reply_needed",
+    email_id: theirs.id,
+    title: "Answer them",
+    brief: "They ask where we are.",
+  });
+  return storeEmail({
+    ...p.about,
+    kind: "reply",
+    step: null,
+    subject: "Re: Open roles",
+    body_text: "Hello,\n\nWe are in Tbilisi, Georgia, at UTC+4.",
+    to_addr: p.contact.email!,
+    in_reply_to: theirs.message_id,
+    guard: { ok: true, blocks: [], warnings: [] },
+    ...over,
+  });
+}
+
+/** The words of the card of a draft as it stands now. */
+async function cardOf({ id }: Email) {
+  const { panel, settings } = await load();
+  const now = await settings.getSettings();
+  const item = await panel.mustBe(id, ["pending_approval", "blocked"]);
+  const [draft] = await panel.describeDrafts([item], now);
+  return { draft, text: words("DraftCard", { draft, settings: now }) };
+}
+const todoOf = async (p: Prospect) => {
+  const { inbox } = await load();
+  const view = parseView({ q: p.company.name }, { filters: { view: null, kind: null } });
+  const { items } = await inbox.listTodos(view as Parameters<typeof inbox.listTodos>[0]);
+  const todo = items.find((t) => t.handoff.company_id === p.company.id)!;
+  return { todo, text: words("TodoCard", { todo }) };
+};
+
+const REFUSED =
+  '"40 engineers" is a company figure that is not on the approved fact sheet; the research has it, so say what the page says, and only of them, for example "your 40 engineers", or leave it out';
+const blockedFor = (...blocks: string[]) => ({
+  status: "blocked" as const,
+  guard: { ok: false, blocks, warnings: [] },
+});
+
+test("a blocked draft that nothing stops any more says so, and never sends the reader's figure to our facts", async () => {
+  const p = await prospect();
+  const { draft, text } = await cardOf(
+    await first(p, "Work for 40 engineers is much.", blockedFor(REFUSED)),
+  );
+  assert.deepEqual([draft.stops, draft.fixes, draft.news.length], [[], [], 1]);
+  assert.ok(!text.includes("Stopped by a rule"), text);
+  assert.ok(!text.includes("approve it in"), text);
+  assert.ok(text.includes('only the research has "40 engineers"'), text);
+  const before = text.slice(text.indexOf("What stopped it before"));
+  assert.ok(before.includes(REFUSED), text);
+  assert.ok(
+    before.includes(
+      "This does not stop it any more. You may approve it as it stands once you have looked at the points under “Check this”: choose “Fix and approve” and leave the text as it is.",
+    ),
+    text,
+  );
+  assert.ok(text.includes("Fix and approve\n"), "the button is there");
+});
+
+test("where nothing is left to look at, the card of such a draft names no such points", async () => {
+  const p = await prospect();
+  const why = "The region MENA is switched off in settings";
+  const { text } = await cardOf(await first(p, "They are busy.", blockedFor(why)));
+  assert.ok(!text.includes("Check this"), text);
+  assert.ok(!text.includes("Stopped by a rule"), text);
+  assert.ok(
+    text.includes(
+      "This does not stop it any more. You may approve it as it stands: choose “Fix and approve” and leave the text as it is.",
+    ),
+    text,
+  );
+});
+
+test("only what stops a blocked draft now stands under the rule, and Settings are named for our own claims alone", async () => {
+  const { db } = await load();
+  const advice = "If this is true of Linwerk, approve it in Settings, under facts.";
+  const states = [
+    { sentence: "We have 150 engineers ready.", now: '"150 engineers" is a', advised: true },
+    // The research has it and the sentence does not say it of them, so it stays refused, and is no fact about us.
+    { sentence: "The price is €20 million.", now: "€20 million", advised: false },
+    {
+      sentence: "We have 150 engineers ready. The price is €20 million.",
+      now: "€20 million",
+      advised: false,
+    },
+    // The checks do not repeat the second reading, and refuse the same text because of it.
+    { sentence: "They are busy.", now: "Reviewer: The offer is not clear", advised: false },
+    // The advice about our own claim does not matter to somebody who may not be written to.
+    {
+      sentence: "We have 150 engineers ready.",
+      now: "They asked not to be contacted",
+      advised: false,
+    },
+  ];
+  for (const { sentence, now, advised } of states) {
+    const p = await prospect();
+    const old = "An old reason that holds no longer";
+    const reviewer = now.startsWith("Reviewer:") ? [now] : [];
+    const email = await first(p, sentence, blockedFor(old, ...reviewer));
+    if (now.startsWith("They asked"))
+      await db.q(`update growth.contacts set status = 'unsubscribed' where id = $1`, [
+        p.contact.id,
+      ]);
+    const { text } = await cardOf(email);
+    assert.ok(text.slice(text.indexOf("Stopped by a rule")).includes(now), text);
+    assert.ok(text.includes("Stopped by a rule"), text);
+    assert.ok(!text.includes(old), text);
+    assert.ok(!text.includes("does not stop it any more"), text);
+    assert.equal(text.includes(advice), advised, text);
+  }
+});
+
+test("the line in place of Ask again stands on the card only when the checks have not said it", async () => {
+  const { db } = await load();
+  const p = await prospect();
+  const email = await first(p, "They are busy.", {});
+  assert.ok((await cardOf(email)).text.includes("Ask for this message again?"));
+  // A request that is under way is no check.
+  await db.q(
+    `insert into growth.jobs (agent, kind, payload, trigger) values ('outreach', 'draft', $1, 'manual')`,
+    [{ contactId: p.contact.id }],
+  );
+  const coming = (await cardOf(email)).text;
+  assert.ok(coming.includes("A message to them is being prepared already."), coming);
+  assert.ok(!coming.includes("Ask for this message again?"), coming);
+  await db.q("delete from growth.jobs");
+  await db.q("update growth.companies set country = 'DE' where id = $1", [p.company.id]);
+  const closed = await cardOf(email);
+  assert.ok(closed.draft.againProblem);
+  assert.ok(!closed.text.includes("No new message can be written"), closed.text);
+  assert.ok(closed.text.includes("All you can do is reject it."), closed.text);
+  assert.equal(closed.text.split(closed.draft.stops[0]).length, 2, "the rule stands there once");
+});
+
+test("a draft without research names no way to ask again where there is none", async () => {
+  const { db } = await load();
+  const p = await prospect();
+  const email = await first(p, "They are busy.", { research_brief_id: null });
+  assert.ok((await cardOf(email)).text.includes("Research and write it again"));
+  await db.q("update growth.companies set outreach_stopped_at = now() where id = $1", [
+    p.company.id,
+  ]);
+  const { text } = await cardOf(email);
+  assert.ok(text.includes("No research was done for this message. It cannot be approved."), text);
+  assert.ok(!/written again|Ask (?:again|for it)/.test(text), text);
+});
+
+test("where no other answer can be asked for, the card and the to-do give the reason and no button", async () => {
+  const { settings, db } = await load();
+  const p = await prospect();
+  const old = await p.research({ what_they_do: "Older" });
+  const answer = await asked(p, { research_brief_id: old.id });
+  await p.research();
+  const question = "Ask for another answer?";
+  const remark = "The answer was written with older research.";
+  const open = [await cardOf(answer), await todoOf(p)].map((c) => c.text);
+  for (const text of open) assert.ok(text.includes(question), text);
+  assert.ok(open[0].includes(`${remark} Ask again to have one written with this.`), open[0]);
+
+  const { killSwitch } = await settings.getSettings();
+  assert.equal(killSwitch, false);
+  await settings.saveSettings({ killSwitch: true });
+  try {
+    for (const status of ["pending_approval", "rejected"]) {
+      const { todo, text } = await todoOf(p);
+      const reason = todo.answerProblem!;
+      assert.match(reason, /^No other answer can be written: The kill switch is on/);
+      const all = [text, ...(status === "rejected" ? [] : [(await cardOf(answer)).text])];
+      for (const text of all) {
+        assert.equal(text.split(reason).length, 2, text);
+        assert.ok(!text.includes(question), text);
+      }
+      if (all[1]) assert.ok(all[1].includes(remark) && !all[1].includes("Ask again to"), all[1]);
+      await db.q("update growth.emails set status = 'rejected' where id = $1", [answer.id]);
+    }
+  } finally {
+    await settings.saveSettings({ killSwitch: false });
+  }
+  // Turned down, and nothing in the way any more.
+  assert.ok((await todoOf(p)).text.includes(question));
+
+  // What is on its way says so, and nothing else about it.
+  await db.q(
+    `insert into growth.jobs (agent, kind, payload, trigger, run_after)
+     select 'inbox', 'answer', jsonb_build_object('email_id', id), 'manual', now() + interval '1 day'
+     from growth.emails where company_id = $1 and direction = 'in'`,
+    [p.company.id],
+  );
+  const coming = await todoOf(p);
+  assert.ok(coming.todo.answerProblem);
+  assert.ok(coming.text.includes("You asked for another answer. It has not started yet."));
+  assert.ok(!coming.text.includes(coming.todo.answerProblem), coming.text);
+  assert.ok(!coming.text.includes(question));
+  await db.q("delete from growth.jobs");
+});
+
+test("an answer that may not be sent gives the reason once on its card and in the to-do", async () => {
+  const { db } = await load();
+  const p = await prospect();
+  const answer = await asked(p);
+  await db.q("update growth.contacts set status = 'unsubscribed' where id = $1", [p.contact.id]);
+  for (const { text } of [await cardOf(answer), await todoOf(p)]) {
+    assert.equal(text.split("They asked not to be contacted").length, 2, text);
+    assert.ok(!text.includes("Ask for another answer?"), text);
+  }
+});
+
+test("a note about the research on an answer card says which research, where two stand there", async () => {
+  const p = await prospect();
+  const own = await p.research();
+  const answer = await asked(p, {
+    research_brief_id: own.id,
+    body_text: "Hello,\n\nWork for 40 engineers is much. We are in Tbilisi, Georgia, at UTC+4.",
+  });
+  const which =
+    "Here “the research” means the older research, under “Research this answer was written with”.";
+  const alone = (await cardOf(answer)).text;
+  assert.ok(alone.includes('only the research has "40 engineers"'), alone);
+  assert.ok(!alone.includes(which), "one research needs no such line");
+  await p.research({ findings: [] });
+  const both = (await cardOf(answer)).text;
+  assert.ok(both.includes('only the research has "40 engineers"'), both);
+  assert.equal(both.split(which).length, 2, both);
+  const { db } = await load();
+  await db.q("update growth.emails set body_text = $2 where id = $1", [
+    answer.id,
+    "Hello,\n\nWe are in Tbilisi, Georgia, at UTC+4.",
+  ]);
+  assert.ok(!(await cardOf(answer)).text.includes(which), "nothing there speaks of the research");
+});
+
+test("an approved email under Scheduled shows what is still to be checked in it", async () => {
+  const { db, settings } = await load();
+  const p = await prospect();
+  const warning = "Mentions an attachment; none is sent";
+  const email = await first(p, "They are busy.", {
+    status: "approved",
+    guard: { ok: true, blocks: [], warnings: [warning] },
+  });
+  const row = async (status: string) => {
+    await db.q("update growth.emails set status = $2 where id = $1", [email.id, status]);
+    const now = await settings.getSettings();
+    const item = { ...p, email: { ...email, status } };
+    return words("EmailRow", { item, settings: now, held: null });
+  };
+  for (const status of ["approved", "sending"]) {
+    const text = await row(status);
+    assert.match(text, /Check this\s+Mentions an attachment; none is sent/);
+  }
+  for (const status of ["sent", "rejected"])
+    assert.ok(!(await row(status)).includes("Check this"), status);
+});
+
+test("the company page names the address where a message goes to one of two general mailboxes", async () => {
+  const p = await prospect();
+  const second = { ...p.contact, id: p.contact.id + 1000, email: "hello@sample.example" };
+  const target = (contactId: number) => ({
+    contactId,
+    name: "General mailbox",
+    channel: "email",
+    step: 0,
+    stops: [],
+    inTheWay: null,
+    notBefore: null,
+  });
+  const page = (contacts: (typeof p.contact)[], running: boolean) =>
+    words("PreparePanel", {
+      company: p.company,
+      contacts,
+      targets: contacts.map((c) => target(c.id)),
+      requests: {
+        messages: [
+          { jobId: 1, contactId: p.contact.id, name: "General mailbox", running, tried: false },
+        ],
+        research: null,
+      },
+      settings: DEFAULT_SETTINGS,
+      open: true,
+    });
+  const to = `the general mailbox (${p.contact.email})`;
+  assert.ok(page([p.contact, second], true).includes(`A message to ${to} is being prepared.`));
+  assert.ok(page([p.contact, second], false).includes(`You asked for a message to ${to}.`));
+  assert.ok(
+    page([p.contact], true).includes("A message to the general mailbox is being prepared."),
+  );
+});
+
+test("the question before another answer says what happens to this one and what if none comes", () => {
+  const rest =
+    "The new answer waits here for you. If none can be written, a to-do in the Inbox says why.";
+  const answer = words("AskAgain", { kind: "answer", id: 1, seen: "x" });
+  assert.ok(answer.includes(`Ask for another answer? This one is rejected. ${rest}`), answer);
+  assert.ok(answer.includes("What should be different? (optional)"));
+  const another = words("AskAgain", { kind: "another", id: 1 });
+  assert.ok(another.includes(`Ask for another answer? ${rest}`), another);
+});
+
+test("a text that needs a person for what it says always comes with a warning that names it", () => {
+  const context = [
+    "They are ISO 27001 certified and an AWS Advanced partner. They won a Clutch award.",
+    "They employ 40 engineers, were founded in 2015, grew by 35% and raised €20 million.",
+  ];
+  const sentences = [
+    "You are ISO 27001 certified.",
+    "Your ISO 27001 certification is fresh.",
+    "You are an AWS Advanced partner.",
+    "You won a Clutch award.",
+    "Your 40 engineers are busy.",
+    "Work for 40 engineers is much.",
+    "You were founded in 2015.",
+    "Your sales grew by 35%.",
+    "You raised €20 million.",
+    "We are in Tbilisi.",
+  ];
+  for (const step of [0, 1, null]) {
+    let marked = 0;
+    for (const byPerson of [true, false])
+      for (const sentence of sentences) {
+        const draft = {
+          subject: "Open roles",
+          body: LETTER(sentence),
+          step,
+          byPerson,
+          firstName: null,
+          senderName: "Test Sender",
+          companyName: "Sample Rail",
+          context: { record: context[0], research: context[1] },
+        };
+        const { needsReview, warnings } = lintEmail(draft, DEFAULT_SETTINGS.facts);
+        if (!needsReview) continue;
+        marked += 1;
+        assert.ok(warnings.length > 0, `step ${step}: ${sentence}`);
+      }
+    assert.ok(marked >= 8, `the marks were set for step ${step} (${marked})`);
+  }
 });

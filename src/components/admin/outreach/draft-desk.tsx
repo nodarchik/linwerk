@@ -57,7 +57,7 @@ export function DraftDesk({
   approve: Confirmation;
   /** The button that has another one written, or null when no other could be. */
   again: ReactNode;
-  /** Why no other one can be written, where there is more to say than the checks do. */
+  /** Why no other one can be written, or null where one can be or the checks have said it. */
   noAgain: string | null;
   reject: Confirmation;
   /** What was found out before it was written. */

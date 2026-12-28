@@ -52,11 +52,39 @@ function NextAnswer({ next }: { next: NonNullable<Todo["nextAnswer"]> }) {
   );
 }
 
+/** The way to another answer: how far one is, the button that asks for one, or why none can be asked for. */
+function AnotherAnswer({ todo }: { todo: Todo }) {
+  const { handoff: h, answer, reply, nextAnswer } = todo;
+  if (nextAnswer) return <NextAnswer next={nextAnswer} />;
+  // No other answer is written to somebody who asked not to be contacted, which the to-do says above.
+  if (todo.stopped) return null;
+  if (todo.answerProblem)
+    return <p className="text-sm wrap-anywhere text-muted-foreground">{todo.answerProblem}</p>;
+  const label = `Ask again: ${h.title}`;
+  if (answer && todo.answerKey !== null)
+    return (
+      <div>
+        <AskAgain kind="answer" id={answer.id} seen={todo.answerKey} label={label} />
+      </div>
+    );
+  return todo.mayAskAnother && reply ? (
+    <div>
+      <AskAgain kind="another" id={reply.id} label={label} />
+    </div>
+  ) : null;
+}
+
 /** For someone who wrote to us: the newest research on their company, and a way to get some that is newer. */
 function LatestResearch({ todo: { handoff: h, brief, researchProblem } }: { todo: Todo }) {
   return (
     <div className="flex min-w-0 flex-col items-start gap-3">
-      <Brief brief={brief} beside="answer" person={h.contact_name} level={4} />
+      <Brief
+        brief={brief}
+        beside="answer"
+        person={h.contact_name}
+        level={4}
+        renewable={h.company_id !== null && researchProblem === null}
+      />
       {h.company_id !== null && (
         <ResearchCompany
           company={{ id: h.company_id, name: h.company_name ?? "the company" }}
@@ -265,7 +293,13 @@ export function TodoCard({ todo }: { todo: Todo }) {
           aside={
             <>
               {about}
-              <Brief brief={todo.brief} beside="note" person={h.contact_name} level={4} />
+              <Brief
+                brief={todo.brief}
+                beside="note"
+                person={h.contact_name}
+                level={4}
+                renewable={todo.againProblem === null}
+              />
             </>
           }
           thread={thread}
@@ -308,23 +342,7 @@ export function TodoCard({ todo }: { todo: Todo }) {
               {answer && (
                 <div className="flex flex-col gap-3">
                   <Answer message={answer} />
-                  {/* No other answer is written to somebody who asked not to be contacted. */}
-                  {todo.answerKey !== null && !todo.stopped && (
-                    <div>
-                      <AskAgain
-                        kind="answer"
-                        id={answer.id}
-                        seen={todo.answerKey}
-                        label={`Ask again: ${h.title}`}
-                      />
-                    </div>
-                  )}
-                  {todo.nextAnswer && <NextAnswer next={todo.nextAnswer} />}
-                  {todo.mayAskAnother && reply && !todo.stopped && (
-                    <div>
-                      <AskAgain kind="another" id={reply.id} label={`Ask again: ${h.title}`} />
-                    </div>
-                  )}
+                  <AnotherAnswer todo={todo} />
                 </div>
               )}
               {!answer && !note && h.draft && (

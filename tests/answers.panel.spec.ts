@@ -6,6 +6,8 @@ import { expectSound, prospect } from "./panel-helpers";
 /* What the panel says about answers and about requests under way. The kill switch is on in these tests, so no agent
    runs: each state is put into the database as the system would leave it. */
 
+const NO_OTHER_ANSWER = /^No other answer can be written: The kill switch is on/;
+
 type Prospect = Awaited<ReturnType<typeof prospect>>;
 
 /** Signs in and opens a page of the panel. */
@@ -64,11 +66,12 @@ test("an answer shows newer research as the latest, and its own one folded", asy
     await page.reload({ waitUntil: "networkidle" });
     await expect(latest).toBeVisible();
     await expect(card.getByText("They draw maps of harbours")).toBeVisible();
+    // The kill switch is on, so there is no other answer to ask for. The reason stands below, and no button.
     await expect(
-      card.getByText(
-        "The answer was written with older research. Ask again to have one written with this.",
-      ),
+      card.getByText("The answer was written with older research.", { exact: true }),
     ).toBeVisible();
+    await expect(card.getByText(NO_OTHER_ANSWER)).toBeVisible();
+    await expect(card.getByRole("button", { name: "Ask again" })).toHaveCount(0);
     await expect(old).toHaveCount(0);
     await expect(card.getByText("They drew maps of rivers.")).toBeHidden();
     await expectSound(page);
@@ -79,7 +82,7 @@ test("an answer shows newer research as the latest, and its own one folded", asy
   });
 });
 
-test("the to-do tells how far another answer is, and offers it again when none came", async ({
+test("the to-do tells how far another answer is, and why none can be asked for when none came", async ({
   page,
 }) => {
   await withProspect(async (p) => {
@@ -130,43 +133,76 @@ test("the to-do tells how far another answer is, and offers it again when none c
     await page.reload({ waitUntil: "networkidle" });
     await expect(todo.getByText("Another answer is being written.")).toHaveCount(0);
     await expect(todo.getByText(reason)).toBeVisible();
-    await again.click();
-    const question = page.getByRole("alertdialog", { name: "Ask for another answer?" });
-    await expect(question).toContainText(
-      "The new answer waits here for you. If none can be written, a to-do in the Inbox says why.",
-    );
-    await expect(question).not.toContainText("is rejected");
-    const wish = question.getByLabel("What should be different? (optional)");
-    await wish.fill("Shorter, please");
-    await question.getByRole("button", { name: "Ask again" }).click();
-    await expect(question.getByRole("alert")).toContainText("The kill switch is on");
-    await expect(wish).toHaveValue("Shorter, please");
+    await expect(todo.getByText(NO_OTHER_ANSWER)).toBeVisible();
+    await expect(again).toHaveCount(0);
     await expectSound(page);
   });
 });
 
 test("asking again says what happens when nothing can be written", async ({ page }) => {
   await withProspect(async (p) => {
-    await p.wrote();
-    await p.email(null, { kind: "reply", step: null, in_reply_to: p.messageId });
-    await enter(page, searched(links.outreach, p.name));
-    const main = page.getByRole("main");
-    const ask = main.getByRole("button", { name: "Ask again", exact: true });
-    await ask.click();
-    await expect(page.getByRole("alertdialog", { name: "Ask for another answer?" })).toContainText(
-      "This one is rejected. The new answer waits here for you. If none can be written, a to-do in the Inbox says why.",
-    );
-    await expectSound(page);
-
-    await db.query("delete from growth.emails where company_id = $1", [p.id]);
+    // The question before another answer is in tests/growth/admin-texts.test.ts: none can be asked for here.
     await p.email(await p.research());
-    await page.goto(searched(links.outreach, p.name), { waitUntil: "networkidle" });
-    await ask.click();
+    await enter(page, searched(links.outreach, p.name));
+    await page.getByRole("main").getByRole("button", { name: "Ask again", exact: true }).click();
     await expect(
       page.getByRole("alertdialog", { name: "Ask for this message again?" }),
     ).toContainText(
       "This one is rejected. The new one waits here for you, like every message. If none can be written, a to-do in the Inbox says why.",
     );
+    await expectSound(page);
+  });
+});
+
+test("an answer card with two pieces of research says which one its checks speak of", async ({
+  page,
+}) => {
+  await withProspect(async (p) => {
+    const own = await p.research();
+    await db.query(
+      "update growth.research_briefs set what_they_do = 'They employ 40 engineers.' where id = $1",
+      [own],
+    );
+    await p.wrote();
+    await p.email(own, {
+      kind: "reply",
+      step: null,
+      in_reply_to: p.messageId,
+      body_text: "Hello,\n\nWork for 40 engineers is much. We are in Tbilisi, Georgia.",
+    });
+    await p.research();
+    await enter(page, searched(links.outreach, p.name));
+    const card = page.getByRole("list", { name: "Needs approval" }).locator("> li");
+    await expect(card.getByText(/only the research has "40 engineers"/)).toBeVisible();
+    await expect(
+      card.getByText(
+        "Here “the research” means the older research, under “Research this answer was written with”.",
+      ),
+    ).toBeVisible();
+    await expectSound(page);
+  });
+});
+
+test("the company's page names the address of the mailbox where it has two", async ({ page }) => {
+  await withProspect(async (p) => {
+    const { rows } = await db.query<{ email: string }>(
+      `with other as (
+         insert into growth.contacts (company_id, email, email_kind, email_status)
+         select company_id, replace(email, 'info@', 'hello@'), 'role', 'valid'
+         from growth.contacts where id = $1)
+       select email from growth.contacts where id = $1`,
+      [p.contactId],
+    );
+    await p.job("draft", { contactId: p.contactId });
+    await enter(page, links.company(p.id));
+    await expect(
+      page
+        .getByRole("main")
+        .getByText(
+          `You asked for a message to the general mailbox (${rows[0].email}). It has not started yet.`,
+        ),
+    ).toBeVisible();
+    await expectSound(page);
   });
 });
 

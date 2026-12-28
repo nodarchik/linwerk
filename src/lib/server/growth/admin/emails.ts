@@ -507,8 +507,8 @@ export async function answerProblem(
   return held && because(held);
 }
 
-const NO_RESEARCH =
-  "No research was done for this message. Ask for it to be researched and written again";
+/** It does not say to ask again: that is not possible for everybody, and the card says whether it is. */
+const NO_RESEARCH = "No research was done for this message";
 
 /** Throws when an email may not be sent as it stands. */
 function insist({ stops, fixes }: Pick<Standing, "stops" | "fixes">) {

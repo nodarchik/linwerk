@@ -13,6 +13,7 @@ import {
 import { q } from "@/lib/server/growth/db";
 import { ingest } from "@/lib/server/growth/mail/inbound";
 import { sendDue, type SendOptions } from "@/lib/server/growth/mail/sender";
+import { erasePerson, purgeContacts } from "@/lib/server/growth/retention";
 import * as crm from "@/lib/server/growth/store/crm";
 import * as emails from "@/lib/server/growth/store/emails";
 import { getSettings, saveSettings } from "@/lib/server/growth/store/settings";
@@ -35,7 +36,7 @@ import {
 
 /**
  * A hold on a person (they are away, or a server sent the last email back) is obeyed at the moment of sending, whatever
- * date the follow-up itself carries.
+ * date the follow-up itself carries, and it goes when nobody needs it any more.
  */
 
 before(startMailTests);
@@ -366,4 +367,76 @@ test("a later date that the caller asks for is kept", async () => {
   };
   near(await store(inDays(9)), 9);
   near(await store(inDays(2)), 5);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// When the date goes
+
+test("an erasure empties the date, and a note filed meanwhile does not bring it back", async () => {
+  const p = await started();
+  await away(p, 20);
+  assert.ok((await contactOf(p)).hold_until);
+  // Both wait for the person's row, the erasure first.
+  const db = await getPool().connect();
+  let both: Promise<unknown[]>;
+  try {
+    await db.query("begin");
+    await db.query("select 1 from growth.contacts where id = $1 for update", [p.contact.id]);
+    const erased = erasePerson(p.contact.id, { suppress: false });
+    await waiting();
+    const noted = emails.postponeUnsent(p.contact.id, inDays(9));
+    await waiting(2);
+    both = Promise.all([erased, noted]);
+    await db.query("commit");
+  } finally {
+    db.release();
+  }
+  assert.deepEqual((await both)[0], { erased: true });
+  const gone = await contactOf(p);
+  assert.ok(gone.purged_at);
+  assert.equal(gone.hold_until, null);
+  await emails.postponeUnsent(p.contact.id, inDays(9));
+  assert.equal((await contactOf(p)).hold_until, null);
+});
+
+test("the daily clean-up empties a hold that is over or that nobody needs", async () => {
+  const held = async (set: string, days = 20) => {
+    const p = await person();
+    await q(`update growth.contacts set hold_until = $2, ${set} where id = $1`, [
+      p.contact.id,
+      inDays(days),
+    ]);
+    return p;
+  };
+  const kept = [
+    await held("status = 'in_sequence'"),
+    // The note may turn out to be an absence, and their follow-ups go on.
+    await held("status = 'replied'"),
+  ];
+  const emptied = [
+    await held("status = 'in_sequence'", -1),
+    await held("purged_at = now()"),
+    ...(await Promise.all(
+      ["unsubscribed", "do_not_contact", "not_interested", "bounced", "finished"].map((status) =>
+        held(`status = '${status}'`),
+      ),
+    )),
+  ];
+  await purgeContacts(await getSettings());
+  for (const p of kept) near((await contactOf(p)).hold_until, 20);
+  for (const p of emptied) {
+    const { status, hold_until } = await contactOf(p);
+    assert.equal(hold_until, null, status);
+  }
+  await purgeContacts(await getSettings(), inDays(21));
+  for (const p of kept) assert.equal((await contactOf(p)).hold_until, null);
+});
+
+test("somebody who opts out while they are away is not kept with the date", async () => {
+  const p = await started();
+  await away(p, 100);
+  await ingest(incoming(p.contact.email!, { text: "Please remove me." }), report());
+  assert.equal((await contactOf(p)).status, "unsubscribed");
+  await purgeContacts(await getSettings());
+  assert.equal((await contactOf(p)).hold_until, null);
 });

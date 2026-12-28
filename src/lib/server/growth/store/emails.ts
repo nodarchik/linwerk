@@ -619,11 +619,12 @@ export async function markBouncedAtSend(id: number, from: string, error: string)
 /**
  * Holds back the follow-ups to someone who is away or whose server sent the last one back: those already written,
  * approved or not, and by hold_until those written later and those that cannot be moved now, because they are being sent
- * or have failed. The person comes first, as createOutbound locks them.
+ * or have failed. The person comes first, as createOutbound locks them. Nothing is noted of somebody who was erased.
  */
 export async function postponeUnsent(contactId: number, until: Date) {
   await q(
-    `update growth.contacts set hold_until = greatest(hold_until, $2), updated_at = now() where id = $1`,
+    `update growth.contacts set hold_until = greatest(hold_until, $2), updated_at = now()
+     where id = $1 and purged_at is null`,
     [contactId, until],
   );
   await q(

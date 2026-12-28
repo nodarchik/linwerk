@@ -41,7 +41,7 @@ export const ARTICLES: Article[] = [
       {
         h: "What stays the same",
       },
-      "Whichever way you work with us, a few things do not change. You interview every engineer and decide who joins. There is no recruitment fee, and every engagement starts with a trial period. The code, the IP and the infrastructure accounts are yours once the work is paid for, and that is in the contract.",
+      "Whichever way you work with us, a few things do not change. You interview every engineer and decide who joins. There is no recruitment fee, and every engagement starts with a risk-free trial. The code, the IP and the infrastructure accounts are yours from day one, and that is in the contract.",
       {
         quote: "We would rather earn the second month than lock you into the first year.",
       },

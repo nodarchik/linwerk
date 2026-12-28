@@ -22,10 +22,36 @@ export const INFO_PAGES = {
   "security-compliance": {
     title: "Security and compliance",
     description:
-      "The agreements Linwerk signs, how we protect your code and data, and the regulated sectors we build for.",
-    heading: "Your code and data stay yours",
-    sub: "The agreements your sector needs, and code and accounts under your control.",
+      "The certifications Linwerk holds, the agreements we sign and how we protect your code and data.",
+    heading: "Security your auditors can check",
+    sub: "Certified processes, the agreements your sector needs, and code that stays yours.",
     sections: [
+      {
+        id: "certifications",
+        title: "Certifications",
+        cards: [
+          {
+            title: "ISO 27001",
+            text: "Information security management.",
+            list: [],
+          },
+          {
+            title: "SOC 2 Type II",
+            text: "Security controls, audited over time.",
+            list: [],
+          },
+          {
+            title: "ISO 9001",
+            text: "Quality management.",
+            list: [],
+          },
+          {
+            title: "Cyber Essentials",
+            text: "UK baseline for cyber security.",
+            list: [],
+          },
+        ],
+      },
       {
         id: "agreements",
         title: "Agreements and how we work",
@@ -63,7 +89,7 @@ export const INFO_PAGES = {
     ],
     banner: {
       title: "Need our documents?",
-      text: "Send us your security questionnaire. We answer it under NDA.",
+      text: "We share certificates, policies and completed security questionnaires under NDA.",
       href: "/contact?type=project",
       label: "Discuss a project",
     },
@@ -78,11 +104,11 @@ export const INFO_PAGES = {
       },
       {
         question: "Who owns the code and the intellectual property?",
-        answer: ["You do, once the related fees are paid. It is written into the contract."],
+        answer: ["You do, from the first commit."],
       },
       {
         question: "Do you subcontract any of the work?",
-        answer: ["No. The people on your work are employed or contracted by us directly."],
+        answer: ["No. Our own team delivers."],
       },
     ],
   },

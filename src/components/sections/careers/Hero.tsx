@@ -19,9 +19,7 @@ export function Hero() {
           </ol>
         </nav>
         <h1 id="hero-title">Build systems that matter, with senior engineers</h1>
-        <p className="sub">
-          Real products, real decisions, and colleagues who have shipped before.
-        </p>
+        <p className="sub">150+ specialists, 70% of them senior. Real products, real decisions.</p>
         <div className="ctas">
           <a className="btn btn-primary" href="#open-roles">
             See open roles

@@ -1,4 +1,5 @@
 import "server-only";
+import { withoutLegalForm } from "@/lib/growth/legal-forms";
 import { unwrapped } from "@/lib/growth/quality";
 
 /**
@@ -78,10 +79,6 @@ export const quoted = (s: string) =>
     .replace(/^(?:["']|\.{3})+|(?:["']|\.{3})+$/g, "")
     .trim();
 
-/** What stands behind a company's name on record and is left out where people write about it. */
-const LEGAL_FORM =
-  /(?:[\s,&]+(?:co|company|inc|incorporated|corp|corporation|ltd|limited|llc|llp|lp|plc|pty|pte|gmbh|mbh|ag|se|kg|kgaa|ug|ohg|e\.?k|b\.?v|n\.?v|s\.?a|s\.?a\.?s|sarl|s\.?r\.?l|s\.?p\.?a|s\.?l|ab|asa?|a\/s|aps|oyj?)\.?)+$/;
-
 const plain = (s: string) => comparable(s).normalize("NFD").replace(/\p{M}/gu, "");
 
 /** Whether an address is on a company's own site, or on a part of it such as careers.sample.example. */
@@ -95,7 +92,7 @@ export function isOnSite(url: string, domain: string): boolean {
 export function namesCompany(page: string, { name, domain }: { name: string; domain: string }) {
   const text = plain(page);
   const full = plain(name);
-  const words = (full.replace(LEGAL_FORM, "") || full).match(/[\p{L}\p{N}]+/gu);
+  const words = withoutLegalForm(full).match(/[\p{L}\p{N}]+/gu);
   // "Sample Works" is also written "Sample-Works" and "SampleWorks".
   const forms = [
     ...(words

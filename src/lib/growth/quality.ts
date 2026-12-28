@@ -1,4 +1,5 @@
 import { everyReading, fold, hasDash, holds, readings, type Reading } from "./fold";
+import { withoutLegalForm } from "./legal-forms";
 import type { FactSheet } from "./settings";
 import type { ArticleBlock, GuardVerdict } from "./types";
 
@@ -69,6 +70,8 @@ const NAME = String.raw`(?<name>[A-Z][\w&’'-]*(?:\.\w+)*(?:\s+[A-Z][\w&’'-]*
 
 /** From ten upwards: "two engineers from us" is the size of an offer, "forty of our engineers" is a head count. */
 const MANY_IN_WORDS = String.raw`\b(?!(?:${ONES.slice(0, 9).join("|")})\b(?!\s+(?:hundred|dozen|thousand|million|billion)\b))${IN_WORDS.slice(2)}`;
+/** Ten or more, in digits or in words. */
+const MANY = String.raw`(?:(?<![\d.,])\d(?:[.,]?\d)+\s?\+?|${MANY_IN_WORDS})`;
 /** Behind "we can give you": the "you" there does not make the number theirs. */
 const GIVEN_TO_YOU = String.raw`(?<=\b(?:we|linwerk)\b[^.!?\n,;:]{0,40}\b(?:give|get|offer|send|bring|lend|find|provide|supply|assign|place|promise|show)s?\s+(?:you|your\s+(?:[\w-]+\s+){0,2}(?:team|company|project|side))\s+(?:(?:with|access to|up to|over|more than|at least|about|around|another|as many as)\s+){0,2})`;
 /** Companies named as examples: "companies like Example", "the likes of Example". "Teams like yours" has no name. */
@@ -107,6 +110,12 @@ const CLAIMS: ClaimPattern[] = [
   claim(
     String.raw`${OURS}\bcertified\s+(?:[\w-]+\s+){0,2}(?:agency|company|partner|team|engineers|developers|specialists)\b`,
     "a certification",
+  ),
+  // Whatever the certificate is called: "we are TISAX certified". Only in capitals, or "we are often certified" is one.
+  claim(
+    String.raw`(?<=\b(?:[Ww]e(?:['’]re| are)|[Ll]inwerk is)(?: (?:now|also|already|all|fully|both))? )(?!(?:ISO|SOC|HIPAA|GDPR|PCI)\b)[A-Z][A-Z0-9]+(?:[ -][A-Z0-9]+)*[ -](?:certified|accredited)\b`,
+    "a certification",
+    { flags: "g" },
   ),
   claim(
     String.raw`${OURS}\bcompl(?:y|ies|iant)\s+with\s+(?:the\s+)?${BADGE}\b`,
@@ -236,6 +245,20 @@ const CLAIMS: ClaimPattern[] = [
   claim(
     String.raw`\b(?:a|two|three) decades? (?:of|in) (?:\w+\s+)?(?:experience|business)\b`,
     "a figure for years in business",
+  ),
+  // "There are 40 people on the bench in Tbilisi", "The bench is 40 strong".
+  claim(
+    String.raw`(?<=\b(?:bench|tbilisi)\b[^.!?\n]{0,40})${MANY}[\s-](?:strong|people)\b`,
+    "a company figure",
+  ),
+  claim(
+    String.raw`${MANY}[\s-](?:strong|(?:[\w-]+ )?people)\b(?=[^.!?\n]{0,40}\b(?:bench|tbilisi)\b)`,
+    "a company figure",
+  ),
+  claim(
+    String.raw`(?<=\b(?:we|linwerk)(?:['’]ve| have| had)? (?:first )?)(?:started|began|begun)(?: (?!(?:your?|to|read|reading|following|looking)\b)[\w-]+){0,4} in (?:19|20)\d{2}\b`,
+    "a founding date",
+    { ours: true },
   ),
   claim(String.raw`\b(?:since|founded in|established in)\s+(?:19|20)\d{2}\b`, "a founding date"),
   claim(
@@ -426,15 +449,16 @@ export const wordCount = (s: string) => s.trim().split(/\s+/).filter(Boolean).le
 
 const unfilled = (s: string) => PLACEHOLDER.test(s) || MARKERS.test(s);
 
-/** The sentence or the line around a place in a text. */
-function sentenceAt(text: string, at: number): string {
+/** The sentence or the line around a place in a text that goes to `recipient`. */
+function sentenceAt(text: string, at: number, recipient: string): string {
+  const read = shielded(text, recipient);
   const start = Math.max(
-    ...[...text.slice(0, at).matchAll(/[.!?]\s|\n/g)].map((m) => m.index + 1),
+    ...[...read.slice(0, at).matchAll(/[.!?]\s|\n/g)].map((m) => m.index + 1),
     0,
   );
-  return (
-    /^[\s\S]+?(?:[.!?](?=\s|$)|(?=\n|$))/.exec(text.slice(start).trimStart())?.[0] ?? ""
-  ).trim();
+  const from = start + /^\s*/.exec(read.slice(start))![0].length;
+  const length = /^[\s\S]+?(?:[.!?](?=\s|$)|(?=\n|$))/.exec(read.slice(from))?.[0].length ?? 0;
+  return text.slice(from, from + length).trim();
 }
 
 /** The phrase as whole words: "50 engineers" on the approved list does not approve "0 engineers" or the reverse. */
@@ -454,10 +478,15 @@ const CURRENCIES: [RegExp, string][] = [
   [/^(?:€|eur|euros?)$/i, "€"],
   [/^(?:£|gbp|pounds?)$/i, "£"],
   [/^(?:₾|gel|lari)$/i, "₾"],
+  [/^(?:aed|dhs?|dirhams?)$/i, "AED"],
+  [/^(?:sar|sr|riyals?)$/i, "SAR"],
 ];
 const CODES = "USD|EUR|GBP|GEL|AED|SAR|QAR|BHD|CAD|CHF|SEK|NOK|DKK|PLN";
-const BEFORE = String.raw`(?:(?:[A-Z]{1,3})?\$|[€£₾]|(?:${CODES})\b)`;
-const AFTER = String.raw`(?:[$€£₾](?!\s?\d)|(?:${CODES}|dollars?|euros?|pounds?|lari|dirhams?|riyals?)\b)`;
+/** The code may stand right at the number: "EUR9,000". */
+const BEFORE = String.raw`(?:(?:[A-Z]{1,3})?\$|[€£₾]|(?:${CODES}|Dhs?|SR)(?:\b|(?=\d)))`;
+/** "2 Sr engineers" are senior, and no riyals. */
+const SR = String.raw`SR\b(?!\.?\s+(?:[\w-]+\s+)?(?:engineer|developer|specialist|expert)s?\b)`;
+const AFTER = String.raw`(?:[$€£₾](?!\s?\d)|(?:${CODES}|Dhs?|dollars?|euros?|pounds?|lari|dirhams?|riyals?)\b|${SR})`;
 /** A number with everything that gives it its meaning: the currency, the magnitude, the percent sign. */
 const NUMBER = String.raw`(?<![\p{L}\p{N}]|\p{N}[.,/])(?:(?<before>${BEFORE})\s?)?(?<digits>\d+(?:[.,]\d+)*)(?<magnitude>${MAGNITUDE})?(?:\s?(?<after>${AFTER})|\s?(?<percent>%|percent\b|per cent\b))?`;
 
@@ -631,16 +660,32 @@ const COUNT = String.raw`(?:${ABOUT}\s+)*(?:${TEAM}\s+of\s+)?(?:${ABOUT}\s+)*$`;
 const ADJECTIVES = String.raw`(?:(?:own|current|present|whole|entire|recent|in-house|existing|growing|remaining|other)\s+)*`;
 const patterns = (...sources: string[]) => sources.map((source) => new RegExp(source, "i"));
 
+const OPENINGS = String.raw`(?:openings|vacancies|(?:open|vacant)\s+(?:roles|positions|jobs))`;
+/** What a company sells or runs. A partner, a supplier or a bench is none, or "your supplier has 40 engineers" passes. */
+const PRODUCT = String.raw`(?:planner|software|platform|product|app|tool|system|service|website|marketplace|portal)`;
 /** In front of a head count: "you have", "your team of", "their name employs", "your site says". */
 const COUNT_OF_THEIRS = patterns(
   String.raw`${YOUR_OWN}\s+${ADJECTIVES}(?:${TEAM}\s+(?:of|has|had|employs|employed|counts)\s+)?${COUNT}`,
   String.raw`${READER}${HAVING}*\s+(?:employ(?:s|ed|ing)?|hired|hiring|recruiting|looking\s+for|runs?|running|ran|operat(?:e|es|ed|ing)|owns?|owned|counts?|serv(?:e|es|ed|ing)|grew|grown|built|opened|won|delivered|completed|worked\s+with|reached|passed|lists?|listed|mentions?|mentioned)(?:\s+(?:to|by))?\s+${COUNT}`,
-  String.raw`\byour\s+(?:web\s?site|site|careers\s+page|team\s+page|page|blog|report|profile|post)\s+(?:says?|said|lists?|listed|mentions?|mentioned|names|counts|shows)\s+(?:that\s+)?${COUNT}`,
+  String.raw`\byour\s+(?:web\s?site|site|careers\s+page|team\s+page|page|blog|report|profile|post)\s+(?:says?|said|lists?|listed|mentions?|mentioned|names|counts|shows)\s+(?:that\s+)?(?:${OPENINGS}\s+for\s+)?${COUNT}`,
+  // "You operate in 12 countries", "you serve 1,200 customers in 12 countries".
+  String.raw`${READER}${HAVING}*\s+(?:(?:operat(?:e|es|ed|ing)|active|present)|(?:sell|serv)(?:s|e|es|ed|ing)?(?:\s+(?!(?:we|our|us|linwerk)\b)[\w.,-]*\w){0,3}|sold)\s+in\s+${COUNT}`,
+  String.raw`\byour\s+(?:[\w-]+\s+)?${PRODUCT}${HAVING}*\s+(?:(?:serv(?:es|ed|ing)|reach(?:es|ed)|counts|used\s+by)\s+)?${COUNT}`,
+  String.raw`${READER}${HAVING}*\s+(?:plan(?:s|ned|ning)?|want(?:s|ed)?|intend(?:s|ed|ing)?)\s+to\s+(?:hire|recruit|employ)\s+${COUNT}`,
+  String.raw`${READER}${HAVING}*\s+(?:${OPENINGS}|advertis(?:e|es|ed|ing))\s+for\s+${COUNT}`,
+  // "Your engineering team has grown to 40 engineers", "is 40 engineers strong".
+  String.raw`${YOUR_OWN}\s+${ADJECTIVES}${TEAM}(?:${HAVING}*\s+(?:grew|grown)\s+to|\s+is)\s+${COUNT}`,
+  String.raw`\b${THEIR_NAME},\s+with\s+${COUNT}`,
 );
 const YOU_HAVE_COUNT = new RegExp(String.raw`${READER}${HAVING}+\s+${COUNT}`, "i");
 /** Behind it: "the 40 engineers you have". What we would give them goes on otherwise: "you have access to". */
 const COUNT_THEY_HAVE = new RegExp(
   String.raw`^(?:\s+in\s+[\w-]+)?\s+(?:that\s+)?(?:you|your\s+(?:team|company)|${THEIR_NAME})(?:['’]ve|\s+(?:have|has|already|now|currently|just|recently))*(?:['’]ve|\s+(?:have|has|employs?|employed|hired|runs?|list(?:ed)?|mention(?:ed)?))(?=\s*(?:[,.;:!?)]|$)|\s+(?:in|now|today|already|would|will|could|can|and|so|who|are|is|keep|do|need)\b)`,
+  "i",
+);
+/** "More than 1,200 customers use your planner." */
+const COUNT_USES_THEIRS = new RegExp(
+  String.raw`^\s+(?:(?:now|already)\s+)?(?:use|rely\s+on)\s+(?:your\s+(?:[\w-]+\s+)?${PRODUCT}|${THEIR_NAME})\b`,
   "i",
 );
 const COUNT_AT_THEIRS = new RegExp(String.raw`^\s+(?:at|of|in)\s+${THEIR_NAME}\b`, "i");
@@ -654,6 +699,13 @@ const NO_MODAL = String.raw`(?:(?!(?:would|will|could|can|may|might|should|must|
 /** A percentage is theirs when something of theirs has changed by it. What "falls by 30%" may be a promise. */
 const SHARE_OF_THEIRS = patterns(
   String.raw`(?:${READER}${HAVING}*\s+|${YOUR_OWN}\s+${NO_MODAL}{1,6})(?:grew|grown|fell|fallen|rose|risen|dropped|increased|decreased|climbed|had)\s+(?:(?:its|your|the)\s+)?${NO_MODAL}{0,2}(?:${ABOUT}\s+)*$`,
+  // "Your sales are up 35%."
+  String.raw`(?:${READER}|${YOUR_OWN}\s+${NO_MODAL}{0,2}[\w-]+)\s+(?:is|are|was|were|went)\s+(?:up|down)\s+(?:by\s+)?(?:${ABOUT}\s+)*$`,
+);
+/** "60 percent of your orders are digital", and not "30% of your work would move to us". */
+const SHARE_OF_YOUR = new RegExp(
+  String.raw`^\s+of\s+(?:your|${THEIR_NAME}['’]s?)\s+${NO_MODAL}{1,3}(?:is|are|was|were|comes?|came)\b`,
+  "i",
 );
 const SHARE_NOUN =
   /^\s+(?:(?:revenue|sales|annual|yearly)\s+)?(?:growth|rise|increase|jump|drop|fall|share)\b/i;
@@ -663,6 +715,13 @@ const YEARS_OF_THEIRS = patterns(
 );
 const SINCE_OF_THEIRS = patterns(
   String.raw`(?:${READER}|${YOUR_OWN}(?!\s+(?:[\w-]+\s+)?(?:engineers|developers|specialists|experts|bench)\b))\s+${NO_MODAL}{0,8}$`,
+  // "Your company, founded in 2019, now runs 12 depots."
+  String.raw`(?:\byour\s+(?:own\s+)?(?:company|firm|business|group)|\b${THEIR_NAME}),\s*$`,
+);
+/** Behind a year at the start: "Since 2019 you have", "Founded in 2019, their name". "Founded in 2019, you can rely" is ours. */
+const YEAR_THEN_THEY = new RegExp(
+  String.raw`^,?\s+${READER}(?!['’](?:d|ll)\b|\s+(?:would|will|could|can|may|might|should|must|get|gets)\b)`,
+  "i",
 );
 
 const MONEY_NOUN =
@@ -675,6 +734,8 @@ const SUM = String.raw`(?:${ABOUT}\s+)*$`;
 const MONEY_OF_THEIRS = patterns(
   String.raw`${READER}${HAVING}*\s+${SPENT}\s+(?:your\s+)?(?:${ABOUT}\s+)*(?:${MONEY_WORDS}${MONEY_NOUN}\s+(?:of|worth)\s+)?${SUM}`,
   String.raw`${YOUR_OWN}\s+${MONEY_WORDS}${MONEY_NOUN}\s+(?:of|worth|reached|came\s+to|was)\s+${SUM}`,
+  // "Your revenue rose 35% to £48 million."
+  String.raw`${YOUR_OWN}\s+${MONEY_WORDS}(?:revenue|turnover|sales|valuation)${HAVING}*\s+(?:grew|grown|rose|risen|climbed|increased|jumped|fell|fallen|dropped)(?:\s+(?:by\s+)?[\d.,]+\s?(?:%|per\s?cent))?\s+to\s+${SUM}`,
 );
 const YOUR_SUM = new RegExp(String.raw`${YOUR_OWN}\s+${MONEY_WORDS}${SUM}`, "i");
 const NEWS_OF_SUM = new RegExp(
@@ -688,19 +749,47 @@ const SUM_THEY_RAISED = new RegExp(
   "i",
 );
 
+/**
+ * Finds the reader's company in a text: its name on record, without its legal form, and without a "Group" at its end. A
+ * name of one word may be a word like any other, so it counts only with the capitals on record. Null without a name.
+ */
+function theirNameIn(recipient: string): RegExp | null {
+  const name = fold(recipient).trim();
+  const short = withoutLegalForm(name);
+  const forms = [name, short, short.replace(/\s+group$/i, "")].filter(Boolean);
+  if (!forms.length) return null;
+  const pattern = (form: string) =>
+    form
+      .split(/[\s-]+/)
+      .map((w) => escapeRe(w).replaceAll("'", "['’]"))
+      .join("[\\s-]+");
+  const anyCase = forms.at(-1)!.split(/\s+/).length > 1;
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}])(?:${[...new Set(forms)].map(pattern).join("|")})(?![\\p{L}\\p{N}])`,
+    anyCase ? "giu" : "gu",
+  );
+}
+
+/** A text of the same length in which no full stop of the reader's name ("Co. KG") looks like the end of a sentence. */
+const shielded = (text: string, recipient: string): string => {
+  const name = theirNameIn(recipient);
+  return name ? text.replace(name, (hit) => hit.replace(/[.!?]/g, "_")) : text;
+};
+
 /** The sentence around a hit, in front of it and behind it, with the reader's company under one name. */
 function aroundHit(text: string, at: number, length: number, recipient: string) {
-  const name = fold(recipient).trim();
-  const forms = [...new Set([name, name.replace(LEGAL_FORM, "")])].filter(Boolean).map(escapeRe);
-  const named = new RegExp(`(?<![\\p{L}\\p{N}])(?:${forms.join("|")})(?![\\p{L}\\p{N}])`, "gu");
-  const neutral = (s: string) => (forms.length ? s.replace(named, THEIR_NAME) : s);
+  const name = theirNameIn(recipient);
+  const neutral = (s: string) => (name ? s.replace(name, THEIR_NAME) : s);
   // Every character keeps its place there, so a sentence is read on over the end of a line.
   const whole = unwrapped(text);
+  const [after, next = ""] = neutral(whole.slice(at + length)).split(/[.!?](?=\s|$)|\n/);
   return {
     before: neutral(whole.slice(0, at))
       .split(/[.!?](?=\s)|\n/)
       .at(-1)!,
-    after: neutral(whole.slice(at + length)).split(/[.!?](?=\s|$)|\n/)[0],
+    after,
+    /** The sentence behind that one. */
+    next,
   };
 }
 
@@ -720,8 +809,13 @@ function saidOfReader(text: string, at: number, hit: string, what: string, recip
       (IS_ROUND.test(after) && (YOUR_SUM.test(before) || NEWS_OF_SUM.test(before)))
     );
   if (what === "a percentage")
-    return has(SHARE_OF_THEIRS) || (SHARE_NOUN.test(after) && YEARS_OF_THEIRS[0].test(before));
-  if (what === "a founding date") return has(SINCE_OF_THEIRS);
+    return (
+      has(SHARE_OF_THEIRS) ||
+      SHARE_OF_YOUR.test(after) ||
+      (SHARE_NOUN.test(after) && YEARS_OF_THEIRS[0].test(before))
+    );
+  if (what === "a founding date")
+    return has(SINCE_OF_THEIRS) || (!before.trim() && YEAR_THEN_THEY.test(after));
   if (ON_OFFER.test(after.split(new RegExp(NEW_CLAUSE, "gi"))[0])) return false;
   // "With us, you have 40 engineers."
   const ours = /\b(?:we|us|ours?|linwerk)\b/i.test(before.replace(WE_READ, ""));
@@ -730,8 +824,23 @@ function saidOfReader(text: string, at: number, hit: string, what: string, recip
     has(COUNT_OF_THEIRS) ||
     (!ours && YOU_HAVE_COUNT.test(before)) ||
     COUNT_THEY_HAVE.test(after) ||
+    COUNT_USES_THEIRS.test(after) ||
     COUNT_AT_THEIRS.test(after)
   );
+}
+
+/**
+ * Whether the words around a figure of theirs take it for us as well: "and so do we", "So did we.", or our town in the
+ * same clause, unless `known` has the reader there too.
+ */
+function sharedWithUs(text: string, at: number, hit: string, recipient: string, known: string) {
+  const { before, after, next } = aroundHit(text, at, hit.length, recipient);
+  if (AS_WE_DO.test(`${before}${hit}${after}`) || AS_WE_DO.test(next)) return true;
+  // The full stop in front stands for the end of the sentence that has the figure.
+  if (SO_ARE_WE.test(`. ${next}`)) return true;
+  const clause = new RegExp(NEW_CLAUSE, "gi");
+  const here = `${before.split(clause).at(-1)}${hit}${after.split(clause)[0]}`;
+  return OUR_TOWN.test(here) && !OUR_TOWN.test(known);
 }
 
 interface Claim {
@@ -739,6 +848,19 @@ interface Claim {
   /** The claim as it is written in the text. */
   quote: string;
   ours: boolean;
+  /** The research has the figure, so only the wording is at fault. */
+  researched?: boolean;
+}
+
+/** Sentences with a figure that only research has, each with these figures as they are written: for the owner to look at. */
+type FromResearch = Map<string, Set<string>>;
+const noteFigure = (list: FromResearch, sentence: string, figure: string) =>
+  list.set(sentence, (list.get(sentence) ?? new Set()).add(figure.replace(/\s+/g, " ").trim()));
+
+/** What the checks tell the owner, and whether they have the last word: see EmailDraft.byPerson. */
+interface Reader {
+  figures: FromResearch;
+  byPerson: boolean;
 }
 
 /** Everything a pattern finds, with the reading of the text that it was found in. */
@@ -851,6 +973,11 @@ const SAME_FOR_US =
 const SO_ARE_WE =
   /(?:^|[.!?]\s|\n)\W*(?:so (?:are|is|do|does|have|has|did)\b|same (?:here|with|for)\b|(?:us|we|me) too\b|likewise\b|ours\b|that (?:makes|is something)\b)/i;
 
+/** "And so do we", "as did we", "just like us", "we have the same number". */
+const AS_WE_DO =
+  /\b(?:and|as) (?:so )?(?:do|did|does|are|is|have|has) (?:we|linwerk)\b|\blike (?:us|linwerk)\b|\bthe same (?:number|figure|amount|size)\b(?! of\b)/i;
+const OUR_TOWN = /\btbilisi\b/i;
+
 /**
  * Whether a certificate, a partnership or an award is said to be the reader's own: it stands on their record, the
  * sentence gives it to them, and nobody of ours is in it. "You are SOC 2 certified, and so are we" stays a claim.
@@ -869,7 +996,7 @@ function isTheirDistinction(text: string, at: number, hit: string, what: string,
   const after = text.slice(at + hit.length);
   const rest = /^[^.!?\n]*/.exec(after)?.[0] ?? "";
   const sentence = text.slice(start, at + hit.length) + rest;
-  if (US_IN_IT.test(sentence.replace(WE_READ, ""))) return false;
+  if (US_IN_IT.test(sentence.replace(WE_READ, "")) || AS_WE_DO.test(sentence)) return false;
   const lead = text.slice(start, at).replace(/\s+/g, " ");
   if (!FROM_THE_START.test(lead) || SOMEBODY_ELSE.test(rest.replace(THEIR_PEOPLE, "")))
     return false;
@@ -891,7 +1018,7 @@ function isTheirDistinction(text: string, at: number, hit: string, what: string,
 /**
  * Every claim in the text that the approved list does not carry, with its kind, by its words in the form they are
  * compared in. With `theirs`, the sentence of one that is said to be the reader's own and stands on their record goes
- * there instead.
+ * there instead. With `reader`, the sentence of a figure that passes only because research has it is noted there.
  */
 function findClaims(
   original: string,
@@ -899,6 +1026,7 @@ function findClaims(
   context: string | Known = "",
   recipient = "",
   theirs?: Set<string>,
+  reader?: Reader,
 ): Map<string, Claim> {
   const read = readings(original);
   const { record: onRecord, research } = asKnown(context);
@@ -933,25 +1061,53 @@ function findClaims(
         continue;
       if (isTheirs(hit, what, figures)) {
         if (!tiedToUs(text, m.index, m[0])) continue;
-      } else if (
-        isTheirs(hit, what, researched) &&
-        saidOfReader(text, m.index, m[0], what, recipient)
-      )
-        continue;
-      if (theirs && !denied && !name && isTheirDistinction(text, m.index, m[0], what, record)) {
-        theirs.add(sentenceAt(original, origin(m.index)));
+      }
+      const inResearch = !isTheirs(hit, what, figures) && isTheirs(hit, what, researched);
+      if (
+        inResearch &&
+        !sharedWithUs(text, m.index, m[0], recipient, known) &&
+        (saidOfReader(text, m.index, m[0], what, recipient) ||
+          (reader?.byPerson && !tiedToUs(text, m.index, m[0])))
+      ) {
+        if (reader)
+          noteFigure(
+            reader.figures,
+            sentenceAt(original, origin(m.index), recipient),
+            written(m.index, m[0].length),
+          );
         continue;
       }
-      found.set(hit, { what, quote, ours: ours || (found.get(hit)?.ours ?? false) });
+      if (theirs && !denied && !name && isTheirDistinction(text, m.index, m[0], what, record)) {
+        theirs.add(sentenceAt(original, origin(m.index), recipient));
+        continue;
+      }
+      found.set(hit, {
+        what,
+        quote,
+        ours: ours || (found.get(hit)?.ours ?? false),
+        researched: inResearch,
+      });
     }
   }
   return found;
 }
 
+/** A wording in which a figure from the research passes, whatever the figure is. */
+function saidAsTheirs({ what, quote }: Claim): string {
+  if (what === "a percentage") return `your sales grew by ${quote}`;
+  if (what === "a founding date") return `you were founded in ${/\d{4}/.exec(quote)?.[0]}`;
+  if (what === "a figure for years in business") return `you have ${quote}`;
+  return /countries$/.test(quote) ? `you operate in ${quote}` : `your ${quote}`;
+}
+
+const HOW_TO_SAY = (example: string) =>
+  `; the research has it, so say what the page says, and only of them, for example "${example}", or leave it out`;
+
 const claimMessages = (found: Map<string, Claim>) => [
   ...new Set(
     [...found.values()].map(
-      ({ what, quote }) => `"${quote}" is ${what} that is not on the approved fact sheet`,
+      (c) =>
+        `"${c.quote}" is ${c.what} that is not on the approved fact sheet${c.researched ? HOW_TO_SAY(saidAsTheirs(c)) : ""}`,
     ),
   ),
 ];
@@ -966,12 +1122,15 @@ export const isEchoable = (block: string): boolean =>
 /** Whether a block of checkEmailCopy is about the name in the greeting. It reads the wording in lintEmail. */
 export const isGreeting = (block: string): boolean => /^Greets "/.test(block);
 
+/**
+ * Whether a warning of checkEmailCopy asks the owner to compare a sentence about the reader with their record or the
+ * research. It reads the wording in lintEmail.
+ */
+export const isToCompare = (warning: string): boolean =>
+  /": (?:their record mentions it|only the research has ")/.test(warning);
+
 /** Between two words: spaces, one line break or one hyphen, but no empty line. */
 const GAP = "(?:(?!\\s*\\n\\s*\\n)\\s+|-)";
-
-/** The end of a company's name that says what kind of company it is and is left out when it is spoken of. */
-const LEGAL_FORM =
-  /(?:,? (?:ltd|limited|plc|llp|llc|inc|incorporated|corp|corporation|co|gmbh|ag|se|kg|ug|s\.?a\.?|s\.?a\.?s|s\.?r\.?l|s\.?p\.?a|b\.?v|n\.?v|ab|as|a\/s|aps|oy|pte|pty|fz-?llc)\.?)+$/i;
 
 /**
  * Whether a hit is the recipient's name and no word of ours: "Ninja Van" may be named in an email to Ninja Van. A hit
@@ -982,7 +1141,7 @@ const LEGAL_FORM =
 function nameOf(recipient: string): (text: string, at: number, hit: string) => boolean {
   const name = fold(recipient).trim();
   const words = (s: string) => s.split(/[\s\u2010-\u2013\u2212-]+/).filter(Boolean);
-  const names = [...new Set([name, name.replace(LEGAL_FORM, "")])].map(words);
+  const names = [...new Set([name, withoutLegalForm(name)])].map(words);
   const places = names
     .filter((n) => n.length)
     .map((n) => ({
@@ -1064,8 +1223,10 @@ export function claimProblems(
 }
 
 const PER = String.raw`(?:\s+(?:per|an?|each|every)\s+(?:[\w-]+\s+){0,2}?(?:(?:per|an?|each|every)\s+)?|\s?/\s?(?:[a-z]+\s?/\s?)?)`;
+/** "The audit is 9k", "a senior engineer comes at 5k": a price without its currency. */
+const BARE_THOUSANDS = String.raw`(?<=\b(?:audit|engineer|developer|specialist)s?(?:\s+[\w-]+){0,3}?\s+(?:is|are|costs?|comes?\s+(?:in\s+)?(?:at|to))\s+(?:(?:about|around|only|just|roughly|from)\s+)*)(?<thousands>\d+(?:[.,]\d+)?\s?k)\b(?!\s?(?:${AFTER}|%))`;
 const PRICE = new RegExp(
-  `${NUMBER}(?<rate>${PER}(?:hour|hr|h|day|month|mo)s?\\b)?|(?:hourly|daily|day|monthly)\\s+rates?\\s+(?:is |are |of |at |from |starts? at |starts? from ){0,2}(?<bare>\\d[\\d.,]*\\d|\\d)`,
+  `${BARE_THOUSANDS}|${NUMBER}(?<rate>${PER}(?:hour|hr|h|day|month|mo)s?\\b)?|(?:hourly|daily|day|monthly)\\s+rates?\\s+(?:is |are |of |at |from |starts? at |starts? from ){0,2}(?<bare>\\d[\\d.,]*\\d|\\d)`,
   "giu",
 );
 /** "Forty dollars an hour", and a rate without a currency only from twenty an hour: "one an hour" may be anything. */
@@ -1116,7 +1277,8 @@ function isTheirMoney(sentence: string, at: number, hit: string): boolean {
  * costs it reads as a price of ours, unless the sentence is plainly about them and their money. A rate by the hour, day
  * or month on their record excuses nothing: anybody's web page may state one. An amount that only research has must be
  * plainly said of them (see saidOfReader), `recipient` being their name. Each line is read by itself; with `wrapped`,
- * also the sentences that run on in the next one.
+ * also the sentences that run on in the next one. The sentence of an amount that passes only because research has it is
+ * put into `noted`.
  */
 export function priceProblems(
   text: string,
@@ -1124,23 +1286,31 @@ export function priceProblems(
   context: string | Known = "",
   wrapped = false,
   recipient = "",
+  noted?: FromResearch,
 ): string[] {
   const approved = approvedText(facts);
   const { record, research } = asKnown(context);
+  const all = allOf(context);
   const amountsIn = (s: string) => figuresIn(everyReading(s)).filter((f) => f.kind === "money");
   const [theirs, researched] = [amountsIn(record), amountsIn(research)];
   type Amount = Pick<Figure, "value" | "currency"> | null;
   const isIn = (list: Figure[], a: Amount) =>
     list.some((f) => f.value === a?.value && f.currency === a.currency);
+  interface Place {
+    /** The text that the sentence was cut from, and where it begins there. */
+    whole: string;
+    at: number;
+    /** The text as it is given, of which another reading joins the lines. */
+    inLines: boolean;
+  }
   /** Each refused amount as it is written, with what makes a figure of theirs read as a price. */
   const found = new Map<string, [quote: string, why: string]>();
   const judge = (
-    { text: sentence, written }: Reading,
+    { text: sentence, written, origin }: Reading,
     m: RegExpExecArray,
     hit: string,
     amount: Amount,
-    /** The text as it is given, of which another reading joins the lines. */
-    inLines: boolean,
+    { whole, at, inLines }: Place,
   ) => {
     const onRecord = isIn(theirs, amount);
     const known = onRecord || isIn(researched, amount);
@@ -1152,36 +1322,52 @@ export function priceProblems(
       tiedToUs(sentence, m.index, m[0]);
     const theirOwn = onRecord
       ? !tied
-      : known && saidOfReader(sentence, m.index, m[0], "money", recipient);
-    if (theirOwn && (!word || isTheirMoney(sentence, m.index, hit))) return;
+      : known &&
+        saidOfReader(sentence, m.index, m[0], "money", recipient) &&
+        // Read in the whole text, for what the next sentence says.
+        !sharedWithUs(whole, at + origin(m.index), written(m.index, m[0].length), recipient, all);
+    if (theirOwn && (!word || isTheirMoney(sentence, m.index, hit))) {
+      if (!onRecord && noted)
+        noteFigure(
+          noted,
+          sentenceAt(whole, at + origin(m.index), recipient),
+          written(m.index, m[0].length),
+        );
+      return;
+    }
     // The words that make it theirs may stand in the line before, and the joined text has this amount as well.
     if (known && !onRecord && inLines) return;
     const why = word
       ? `; it reads as our price because of the word "${word.toLowerCase()}"`
-      : "; it is on their record, but reads here as an amount of ours";
+      : onRecord
+        ? "; it is on their record, but reads here as an amount of ours"
+        : HOW_TO_SAY(`you raised ${quoted(written(m.index, m[0].length))}`);
     found.set(hit, [quoted(written(m.index, m[0].length)), known ? why : ""]);
   };
   const texts = wrapped ? [text, unwrapped(text)] : [text];
-  const sentences = texts.flatMap((t, i) =>
-    t
-      .split(/\n+|(?<=[.!?])\s+/)
-      .flatMap(readings)
-      .map((sentence) => ({ sentence, inLines: wrapped && i === 0 })),
+  const sentences = texts.flatMap((whole, i) =>
+    [...shielded(whole, recipient).matchAll(/[^\n]+?(?:(?<=[.!?])(?=\s)|(?=\n|$))/g)].flatMap(
+      ({ index: at, 0: { length } }) =>
+        readings(whole.slice(at, at + length)).map((sentence) => ({
+          sentence,
+          place: { whole, at, inLines: wrapped && i === 0 },
+        })),
+    ),
   );
-  for (const { sentence, inLines } of sentences) {
+  for (const { sentence, place } of sentences) {
     for (const m of sentence.text.matchAll(PRICE)) {
       const g = m.groups ?? {};
-      const figure = g.bare ? null : figureOf(g);
+      const figure = g.bare || g.thousands ? null : figureOf(g);
       if (figure && figure.kind !== "money" && (figure.kind === "percent" || !g.rate)) continue;
       const hit = norm(m[0]).trim();
       if (hasPhrase(approved, hit)) continue;
-      judge(sentence, m, hit, g.rate ? null : figure, inLines);
+      judge(sentence, m, hit, g.rate ? null : figure, place);
     }
     for (const m of sentence.text.matchAll(PRICE_IN_WORDS)) {
       const hit = norm(m[0]).trim();
       if (hasPhrase(approved, hit)) continue;
       const g = m.groups ?? {};
-      judge(sentence, m, hit, g.rate ? null : figureInWords(g), inLines);
+      judge(sentence, m, hit, g.rate ? null : figureInWords(g), place);
     }
   }
   const problems = [...found.values()].map(
@@ -1261,6 +1447,11 @@ export interface EmailDraft {
   companyName?: string;
   /** Its web address, which may be named as plain text. */
   companySite?: string;
+  /**
+   * A person has written the text or reads it before it goes. A head count, a year or a percentage that the research has
+   * and that is not said of us is then for them to judge: a warning and no block. An amount of money stays a block.
+   */
+  byPerson?: boolean;
 }
 
 /** A neighbour that says nothing: "free for" stands on many a record. */
@@ -1389,14 +1580,22 @@ export function lintEmail(
       : body;
   const all = apart(subject, claimed);
   const theirs = new Set<string>();
-  const found = findClaims(all, facts, d.context, d.companyName, theirs);
+  const reader: Reader = { figures: new Map(), byPerson: d.byPerson ?? false };
+  const found = findClaims(all, facts, d.context, d.companyName, theirs, reader);
   // Text pasted from a mail program has its sentences broken into lines. Whatever either way of reading finds counts.
-  for (const [hit, c] of findClaims(unwrapped(all), facts, d.context, d.companyName, theirs))
+  for (const [hit, c] of findClaims(
+    unwrapped(all),
+    facts,
+    d.context,
+    d.companyName,
+    theirs,
+    reader,
+  ))
     if (!found.has(hit)) found.set(hit, c);
   blocks.push(
     ...claimMessages(found),
     ...forbiddenProblems(all, facts, d.companyName),
-    ...priceProblems(all, facts, d.context, true, d.companyName),
+    ...priceProblems(all, facts, d.context, true, d.companyName, reader.figures),
   );
   for (const sentence of theirs) {
     // The first line of a sentence says nothing that the whole of it does not.
@@ -1405,7 +1604,22 @@ export function lintEmail(
       `"${sentence}": their record mentions it, and Linwerk may not claim it; check there that they hold it, and make sure it says this of them and not of us`,
     );
   }
-  return { blocks, warnings, ...(theirs.size ? { needsReview: true } : {}) };
+  const { figures } = reader;
+  for (const sentence of figures.keys()) {
+    if ([...figures.keys()].some((s) => s !== sentence && s.includes(sentence))) continue;
+    // "Team of 40" and "40 engineers" are one figure in one sentence: the longer wording stands for both.
+    const named = [...figures]
+      .flatMap(([s, list]) => (sentence.includes(s) ? [...list] : []))
+      .sort((a, b) => b.length - a.length)
+      .filter((f, k, all) => {
+        const digits = /\d[\d.,]*/.exec(f)?.[0];
+        return !all.slice(0, k).some((o) => (digits ? o.includes(digits) : o === f));
+      });
+    warnings.push(
+      `"${sentence}": only the research has ${named.map((f) => `"${f}"`).join(" and ")}; check it there, and make sure the sentence says it of them and not of us`,
+    );
+  }
+  return { blocks, warnings, ...(theirs.size || figures.size ? { needsReview: true } : {}) };
 }
 
 /** LinkedIn's own limit for the note that goes with a connection request. */

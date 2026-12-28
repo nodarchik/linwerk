@@ -89,7 +89,7 @@ test("only a person approves: no email is stored as approved, and the approval n
   assert.equal((await q("select 1 from growth.emails")).length, 0);
   const waiting = await draft(p, { status: "pending_approval" });
   assert.equal(waiting.approved_by, null);
-  assert.equal(await emails.approveEmail(waiting.id, null), true);
+  assert.equal(await emails.approveEmail(waiting.id, waiting, null), true);
   assert.equal((await email(waiting)).approved_by, "person");
 });
 

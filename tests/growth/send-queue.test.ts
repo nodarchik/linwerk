@@ -576,7 +576,7 @@ test("one region alone, or one that cannot go today, leaves the whole limit to t
       status: "pending_approval",
       body_text: BODY.replace("Hi Test, a", "Hello, this is a"),
     });
-    await emails.approveEmail(e.id, null);
+    await emails.approveEmail(e.id, e, null);
   }
   await q(`update growth.contacts k set email_kind = 'role', full_name = null, email = 'info@' || c.domain
     from growth.companies c where c.id = k.company_id and c.country = 'BH'`);

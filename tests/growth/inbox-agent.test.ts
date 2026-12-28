@@ -658,7 +658,7 @@ test("a later opt-out read by the agent withdraws an answer that was approved", 
   await triage(s.email, [blocks(classification("question")), blocks(answer(SAFE))]);
   const [draft] = (await state(s)).drafts;
   const { emails } = await modules();
-  assert.equal(await emails.approveEmail(draft.id, null), true);
+  assert.equal(await emails.approveEmail(draft.id, draft, null), true);
   const later = await receive(s.contact, s.address, "Please forget about us.");
   // What filing the message withdrew is put back, so that this shows what the agent itself does.
   const { db } = await modules();

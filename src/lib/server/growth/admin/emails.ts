@@ -606,10 +606,10 @@ export async function approveDraft(id: number, seen: string): Promise<string> {
   insist(await standing(item, settings));
   const when = sendTime(item, settings);
   // Only one approval can win here: the statement changes a row that is still waiting, or nothing.
-  const task = await approveWithTask(item, (o) => approveEmail(id, when, o));
+  const task = await approveWithTask(item, (o) => approveEmail(id, item.email, when, o));
   if (task === null) {
     const latest = await getEmail(id);
-    // Still waiting means that a colleague has changed the address, not that they have decided.
+    // Still waiting means that the text, the address or the research was changed, not that somebody has decided.
     throw latest?.status === "pending_approval" ? new Refusal(CHANGED) : decided(latest);
   }
   return `${await confirmation(item, when, settings)}${task}`;
@@ -652,12 +652,7 @@ export async function approveEdited(
   };
   const when = sendTime(item, settings);
   const task = await approveWithTask(item, (o) =>
-    approveWithText(
-      id,
-      { subject: email.subject, body: email.body_text },
-      { subject, body, guard, sendAfter: when },
-      o,
-    ),
+    approveWithText(id, email, { subject, body, guard, sendAfter: when }, o),
   );
   if (task === null) {
     const latest = await getEmail(id);

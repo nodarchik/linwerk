@@ -174,17 +174,8 @@ export async function countByStatus(): Promise<Record<string, number>> {
   return Object.fromEntries(rows.map((r) => [r.status, r.n]));
 }
 
-/**
- * A person's edit before approval. The agent's own text stays in original_body: the coach learns from the difference.
- * An approved email is left as it is: its approval holds for the text that was read.
- */
-export async function editEmail(id: number, subject: string, body: string, guard: GuardVerdict) {
-  await q(
-    `update growth.emails set subject = $2, body_text = $3, guard = $4::jsonb, updated_at = now()
-     where id = $1 and status in ('draft', 'blocked', 'pending_approval')`,
-    [id, subject.trim(), body.trim(), JSON.stringify(guard)],
-  );
-}
+/** What a person had in front of them when they decided: the text, and the research it rests on. */
+export type ReadEmail = Pick<Email, "subject" | "body_text" | "research_brief_id">;
 
 export interface ApproveOptions {
   /** The address the person read on the screen. When it has been changed since, nothing is approved. */
@@ -198,11 +189,13 @@ const changed = async (db: PoolClient | undefined, sql: string, params: unknown[
   db ? (await db.query(sql, params)).rows.length > 0 : (await one(sql, params)) !== null;
 
 /**
- * Approves one message for sending, because a person has read it. Returns false when it was not waiting for approval.
+ * Approves one message for sending, because a person has read it. `seen` is what they read: when something else is
+ * stored by now, or the message is not waiting for approval, nothing changes and the result is false.
  * This and approveWithText are the only two places that approve anything.
  */
 export async function approveEmail(
   id: number,
+  seen: ReadEmail,
   sendAfter: Date | null,
   o: ApproveOptions = {},
 ): Promise<boolean> {
@@ -210,19 +203,28 @@ export async function approveEmail(
     o.db,
     `update growth.emails set status = 'approved', approved_by = 'person', approved_body = body_text,
        send_after = coalesce($2, send_after, now()), updated_at = now()
-     where id = $1 and status = 'pending_approval' and ($3::boolean or to_addr is not distinct from $4) returning id`,
-    [id, sendAfter, o.to === undefined, o.to ?? null],
+     where id = $1 and status = 'pending_approval' and ($3::boolean or to_addr is not distinct from $4)
+       and subject = $5 and body_text = $6 and research_brief_id is not distinct from $7 returning id`,
+    [
+      id,
+      sendAfter,
+      o.to === undefined,
+      o.to ?? null,
+      seen.subject,
+      seen.body_text,
+      seen.research_brief_id,
+    ],
   );
 }
 
 /**
- * Saves a person's text and approves it, in one statement: `seen` is the text the person read, and when another one is
+ * Saves a person's text and approves it, in one statement: `seen` is what the person read, and when something else is
  * stored by now, or the email has been decided, nothing changes and the result is false. The agent's own text stays in
  * original_subject and original_body. This is also the way out for a blocked draft.
  */
 export async function approveWithText(
   id: number,
-  seen: { subject: string; body: string },
+  seen: ReadEmail,
   next: { subject: string; body: string; guard: GuardVerdict; sendAfter: Date | null },
   o: ApproveOptions = {},
 ): Promise<boolean> {
@@ -231,17 +233,19 @@ export async function approveWithText(
     `update growth.emails set subject = $4, body_text = $5, approved_body = $5, guard = $6::jsonb,
        status = 'approved', approved_by = 'person', send_after = coalesce($7, send_after, now()), updated_at = now()
      where id = $1 and direction = 'out' and status in ('pending_approval', 'blocked')
-       and subject = $2 and body_text = $3 and ($8::boolean or to_addr is not distinct from $9) returning id`,
+       and subject = $2 and body_text = $3 and ($8::boolean or to_addr is not distinct from $9)
+       and research_brief_id is not distinct from $10 returning id`,
     [
       id,
       seen.subject,
-      seen.body,
+      seen.body_text,
       next.subject.trim(),
       next.body.trim(),
       JSON.stringify(next.guard),
       next.sendAfter,
       o.to === undefined,
       o.to ?? null,
+      seen.research_brief_id,
     ],
   );
 }

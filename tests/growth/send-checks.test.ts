@@ -624,8 +624,13 @@ test("a first email or a follow-up without research is handed back, and an answe
 
 test("an approved text cannot be replaced in the store, and what was approved is what leaves", async () => {
   const e = await draft(await person());
-  const other = BODY.replace("a short note", "a text nobody approved");
-  await emails.editEmail(e.id, "Other subject", other, { ok: true, blocks: [], warnings: [] });
+  const next = {
+    subject: "Other subject",
+    body: BODY.replace("a short note", "a text nobody approved"),
+    guard: { ok: true, blocks: [], warnings: [] },
+    sendAfter: null,
+  };
+  assert.equal(await emails.approveWithText(e.id, e, next), false);
   assert.deepEqual(await email(e), e);
   const t = fake();
   assert.equal((await send(t)).sent, 1);
@@ -991,20 +996,20 @@ test("both ways to approve keep the text that was approved, and drafts keep the 
   assert.deepEqual([own.original_subject, own.approved_body], ["Your open roles", BODY]);
   const e = await draft(await person(), { status: "pending_approval" });
   assert.equal(e.approved_body, null);
-  assert.equal(await emails.approveEmail(e.id, null), true);
+  assert.equal(await emails.approveEmail(e.id, e, null), true);
   const approved = await email(e);
   assert.deepEqual([approved.approved_by, approved.approved_body], ["person", BODY]);
-  assert.equal(await emails.approveEmail(e.id, null), false, "decided already");
+  assert.equal(await emails.approveEmail(e.id, e, null), false, "decided already");
 });
 
 test("a person's text is approved only in place of the text they saw", async () => {
   const e = await draft(await person(), { status: "blocked" });
-  const seen = { subject: e.subject, body: e.body_text };
   const next = { subject: " Another subject ", body: " Another text. ", guard, sendAfter: null };
-  assert.equal(await emails.approveWithText(e.id, { ...seen, body: "Older text" }, next), false);
-  assert.equal(await emails.approveWithText(e.id, { ...seen, subject: "Older" }, next), false);
+  assert.equal(await emails.approveWithText(e.id, { ...e, body_text: "Older text" }, next), false);
+  assert.equal(await emails.approveWithText(e.id, { ...e, subject: "Older" }, next), false);
+  assert.equal(await emails.approveWithText(e.id, { ...e, research_brief_id: null }, next), false);
   assert.deepEqual(await email(e), e);
-  assert.equal(await emails.approveWithText(e.id, seen, next), true);
+  assert.equal(await emails.approveWithText(e.id, e, next), true);
   const done = await email(e);
   assert.deepEqual(
     [done.status, done.approved_by, done.subject, done.body_text, done.approved_body],
@@ -1012,8 +1017,7 @@ test("a person's text is approved only in place of the text they saw", async () 
   );
   assert.deepEqual([done.original_subject, done.original_body], [e.subject, BODY]);
   assert.ok(done.send_after);
-  const again = { subject: done.subject, body: done.body_text };
-  assert.equal(await emails.approveWithText(e.id, again, next), false, "decided already");
+  assert.equal(await emails.approveWithText(e.id, done, next), false, "decided already");
 });
 
 test("an email once approved in bulk keeps its AI line, and a failed one can be set aside once", async () => {
@@ -1022,7 +1026,7 @@ test("an email once approved in bulk keeps its AI line, and a failed one can be 
   assert.equal(disclosure(s, "bulk"), disclosure(s, "auto"));
   assert.equal(disclosure(s, "person"), null);
   const e = await draft(await person(), { status: "pending_approval" });
-  await emails.approveEmail(e.id, null);
+  await emails.approveEmail(e.id, e, null);
   assert.equal(await emails.settleFailed(e.id), false);
   await send(failing(554, "DATA", "554 5.6.0 refused"));
   assert.equal(await emails.settleFailed(e.id), true);

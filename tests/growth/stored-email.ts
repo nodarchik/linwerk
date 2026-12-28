@@ -50,7 +50,7 @@ export async function storeEmail({
     status: status === "blocked" ? "blocked" : "pending_approval",
   });
   if (status === email.status) return email;
-  if (status === "approved") await approveEmail(email.id, d.send_after ?? null);
+  if (status === "approved") await approveEmail(email.id, email, d.send_after ?? null);
   else await q(`update growth.emails set status = $2 where id = $1`, [email.id, status]);
   return (await getEmail(email.id))!;
 }

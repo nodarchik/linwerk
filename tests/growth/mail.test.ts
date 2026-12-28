@@ -318,7 +318,7 @@ test("the source line is for EU and UK recipients, and a broken source link does
   const odd = await person({ country: "FR", email_source: "http://" });
   await draft(us);
   const e = await draft(odd, { status: "pending_approval" });
-  await emails.approveEmail(e.id, null); // the rule for France asks for a person
+  await emails.approveEmail(e.id, e, null); // the rule for France asks for a person
   const t = fake();
   assert.equal((await sendDue(settings(), { transport: t.transport, mailboxes: [A] })).sent, 2);
   assert.doesNotMatch(t.calls[0].mail.text, /I found this address/);

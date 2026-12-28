@@ -346,7 +346,7 @@ test("approved mail and content whose time has come go out", async () => {
     status: "pending_approval",
     guard: { ok: true, blocks: [], warnings: [] },
   });
-  assert.ok(await emails.approveEmail(email.id, new Date("2026-12-22T08:00:00Z")));
+  assert.ok(await emails.approveEmail(email.id, email, new Date("2026-12-22T08:00:00Z")));
   const article = await createContent({
     channel: "blog",
     status: "approved",
@@ -443,7 +443,7 @@ test("an opt-out that arrives with a due follow-up stops it in the same tick", a
       status: "pending_approval",
       guard: { ok: true, blocks: [], warnings: [] },
     });
-    assert.ok(await emails.approveEmail(email.id, new Date("2026-12-22T08:00:00Z")));
+    assert.ok(await emails.approveEmail(email.id, email, new Date("2026-12-22T08:00:00Z")));
     return { ...p, email };
   };
   const leaving = await followUp("Please remove me from your list.");

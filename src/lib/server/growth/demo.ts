@@ -749,7 +749,7 @@ async function draft(d: Draft, at: Date) {
     send_after: d.sendAfter,
   });
   const guard = await judge(email, d.settings);
-  if (approved) await approveEmail(email.id, d.sendAfter ?? null);
+  if (approved) await approveEmail(email.id, email, d.sendAfter ?? null);
   await q(
     `update growth.emails set guard = $3::jsonb, created_at = $2, updated_at = $2 where id = $1`,
     [email.id, at, JSON.stringify(guard)],
@@ -1120,13 +1120,10 @@ async function seedQueue(
   await markCancelled(cancelled.id, "A colleague replied first");
 
   // A person's correction, which is what the coach learns from.
-  const { id, subject, body_text: body, guard } = await make("Cipresso", 0, "pending_approval");
-  const corrected = body.replace(QUESTION, "Is it worth 20 minutes next week?");
-  await approveWithText(
-    id,
-    { subject, body },
-    { subject, body: corrected, guard, sendAfter: tomorrow },
-  );
+  const first = await make("Cipresso", 0, "pending_approval");
+  const { id, subject, guard } = first;
+  const corrected = first.body_text.replace(QUESTION, "Is it worth 20 minutes next week?");
+  await approveWithText(id, first, { subject, body: corrected, guard, sendAfter: tomorrow });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

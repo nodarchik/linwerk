@@ -73,8 +73,9 @@ async function draft(n: number, body: string, o: { variant?: string } = {}) {
 async function corrections() {
   const { emails } = await modules();
   const edited = await draft(1, BEFORE);
-  await emails.editEmail(edited.id, edited.subject, AFTER, { ok: true, blocks: [], warnings: [] });
-  await emails.approveEmail(edited.id, null);
+  const guard = { ok: true, blocks: [], warnings: [] };
+  const next = { subject: edited.subject, body: AFTER, guard, sendAfter: null };
+  assert.ok(await emails.approveWithText(edited.id, edited, next));
   const rejected = await draft(2, "Hi Test, congratulations on your news.");
   await emails.rejectEmail(rejected.id, "Never open with congratulations");
   return { edited, rejected };
@@ -1002,8 +1003,9 @@ test("the digest tells an answer from a first email, and shows what else stopped
   const { coachRun, crm, emails, q, runs, settings } = await modules();
   const reply = await draft(1, BEFORE);
   await q("update growth.emails set kind = 'reply', step = null where id = $1", [reply.id]);
-  await emails.editEmail(reply.id, "A new subject", BEFORE, { ok: true, blocks: [], warnings: [] });
-  await emails.approveEmail(reply.id, null);
+  const guard = { ok: true, blocks: [], warnings: [] };
+  const next = { subject: "A new subject", body: BEFORE, guard, sendAfter: null };
+  assert.ok(await emails.approveWithText(reply.id, reply, next));
   const blocked = await draft(2, BEFORE);
   await q("update growth.emails set status = 'blocked', guard = $2::jsonb where id = $1", [
     blocked.id,

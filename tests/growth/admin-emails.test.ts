@@ -123,6 +123,22 @@ const queue = (params: Record<string, string> = {}) =>
 /** Makes everything that is approved due, whatever the hour the test runs at. */
 const makeDue = () => db.q(`update growth.emails set send_after = now() - interval '1 minute'`);
 
+/** The text of another version. */
+const OTHER = BODY.replace("Could", "Would");
+
+/** Waits until so many statements are held up by a lock. */
+async function waiting(n: number) {
+  for (let i = 0; i < 200; i++) {
+    const row = await db.one<{ n: number }>(
+      `select count(*)::int as n from pg_stat_activity
+       where datname = current_database() and wait_event_type = 'Lock'`,
+    );
+    if (row!.n >= n) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error("nobody waits for the row");
+}
+
 test("approving sets the status, who approved it and a time in the recipient's working hours", async () => {
   const email = await draft(await prospect());
   assert.match(await approve(email), /^Approved\. Sending is off, so it waits/);
@@ -365,9 +381,42 @@ test("a second approval changes nothing, one after the other or at the same mome
 
 test("a decision counts only for the text that was on the screen", async () => {
   const email = await draft(await prospect());
-  await store.editEmail(email.id, email.subject, BODY.replace("Could", "Would"), CLEAN);
+  await db.q(`update growth.emails set body_text = $2 where id = $1`, [email.id, OTHER]);
   await assert.rejects(approve(email), /text or the address has changed/);
   await assert.rejects(edit(email, BODY), /text or the address has changed/);
+});
+
+test("a text or research that is replaced while an approval is under way is not approved unseen", async () => {
+  const { getPool } = await import("@/lib/server/db");
+  for (const decide of [approve, (e: Email) => edit(e, `${BODY} Thank you.`)]) {
+    for (const change of ["body_text", "research_brief_id"]) {
+      const who = await prospect();
+      const email = await draft(who);
+      const value =
+        change === "body_text"
+          ? OTHER
+          : (await briefFor({ contact_id: who.contact.id, company_id: who.company.id })).id;
+      const hold = await getPool().connect();
+      try {
+        await hold.query("begin");
+        await hold.query(`update growth.emails set ${change} = $2 where id = $1`, [
+          email.id,
+          value,
+        ]);
+        const decision = decide(email).then(
+          () => "approved",
+          (err: Error) => err.message,
+        );
+        await waiting(1);
+        await hold.query("commit");
+        assert.match(await decision, /text or the address has changed/);
+      } finally {
+        hold.release();
+      }
+      const row = await reload(email);
+      assert.deepEqual([row.status, row.approved_body], ["pending_approval", null]);
+    }
+  }
 });
 
 test("a cancelled email is never due again, and one that is being sent cannot be cancelled", async () => {
@@ -707,15 +756,12 @@ test("an approval holds only for the address that was read", async () => {
   const c = await conversation({ from: "anna@example-group.example" });
   const seen = "anna@example-group.example";
   await db.q(`update growth.emails set to_addr = $2 where id = $1`, [c.answer.id, c.contact.email]);
-  const { subject, body_text: body } = c.answer;
+  const { id, subject, body_text: body } = c.answer;
   const next = { subject, body, guard: CLEAN, sendAfter: null };
-  assert.equal(await store.approveEmail(c.answer.id, null, { to: seen }), false);
-  assert.equal(
-    await store.approveWithText(c.answer.id, { subject, body }, next, { to: seen }),
-    false,
-  );
+  assert.equal(await store.approveEmail(id, c.answer, null, { to: seen }), false);
+  assert.equal(await store.approveWithText(id, c.answer, next, { to: seen }), false);
   assert.equal((await reload(c.answer)).status, "pending_approval");
-  assert.equal(await store.approveEmail(c.answer.id, null, { to: c.contact.email }), true);
+  assert.equal(await store.approveEmail(id, c.answer, null, { to: c.contact.email }), true);
 });
 
 test("an edit that comes too late does not replace what a colleague has just approved", async () => {
@@ -726,17 +772,6 @@ test("an edit that comes too late does not replace what a colleague has just app
   try {
     await hold.query("begin");
     await hold.query(`select 1 from growth.emails where id = $1 for update`, [email.id]);
-    const waiting = async (n: number) => {
-      for (let i = 0; i < 200; i++) {
-        const row = await db.one<{ n: number }>(
-          `select count(*)::int as n from pg_stat_activity
-           where datname = current_database() and wait_event_type = 'Lock'`,
-        );
-        if (row!.n >= n) return;
-        await new Promise((r) => setTimeout(r, 10));
-      }
-      throw new Error("nobody waits for the row");
-    };
     const first = approve(email);
     await waiting(1);
     const second = edit(email, BODY.replace("Could", "Would")).then(
@@ -763,7 +798,7 @@ test("the selected drafts are rejected with one reason, each only if it is as it
     await draft(await prospect()),
   ];
   const refs = drafts.map(panel.refOf);
-  await store.editEmail(drafts[2].id, "Another subject", BODY, CLEAN);
+  await db.q(`update growth.emails set subject = 'Another subject' where id = $1`, [drafts[2].id]);
   await approve(drafts[3]);
   const send = (reason: string) => {
     const form = new FormData();

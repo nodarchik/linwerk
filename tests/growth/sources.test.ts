@@ -544,6 +544,32 @@ test("every word for a share of a hundred is read as the sign", async () => {
     assert.match(figuresInEnglish(sentence), /(?<!\d)35%/, sentence);
 });
 
+test("a name of one word with something in brackets is not found by that word alone", async () => {
+  const { namesCompany } = await import("@/lib/server/growth/agents/sources");
+  const names = (name: string, page: string) =>
+    namesCompany(page, { name, domain: "acme-sample.example" });
+  for (const [name, page] of [
+    ["Acme (Software)", "Acme Logistics raised 5 million euros."],
+    ["Acme (Berlin) GmbH", "Acme Foods opened a depot."],
+    ["Acme GmbH (Berlin)", "Acme Foods opened a depot."],
+    ["Orbit (Logistics)", "The satellite is in orbit."],
+    ["Orbit (UK) Ltd", "The satellite is in orbit."],
+  ])
+    assert.ok(!names(name, page), `${name} | ${page}`);
+  for (const [name, page] of [
+    ["Acme (Software)", "Acme Software raised 5 million euros."],
+    ["Acme (Software)", "ACME (Software) raised 5 million euros."],
+    ["Acme (Software)", "More at acme-sample.example."],
+    ["Acme (Berlin) GmbH", "Acme Berlin opened a depot."],
+    ["Acme (Berlin) GmbH", "Acme (Berlin) GmbH opened a depot."],
+    // Two words and more are a name of their own.
+    ["Sample Works (UK) Ltd", "Sample Works opened a depot."],
+    ["Sample Works (Gulf) W.L.L.", "Sample Works opened a depot."],
+    ["Acme GmbH", "Acme opened a depot."],
+  ])
+    assert.ok(names(name, page), `${name} | ${page}`);
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Dates and years
 

@@ -100,11 +100,25 @@ export function isOnSite(url: string, domain: string): boolean {
   return host === domain || host.endsWith(`.${domain}`);
 }
 
+interface Named {
+  name: string;
+  domain: string;
+}
+
+/**
+ * The words by which a company is found on a page. What stands in brackets at the end of its name is left out, unless
+ * that leaves a single word: "Acme (Software)" is not every other company called Acme.
+ */
+function wordsOfName(name: string): string[] | null {
+  const words = (s: string) => withoutLegalForm(s).match(/[\p{L}\p{N}]+/gu);
+  const short = words(name);
+  return short?.length === 1 ? words(name.replace(/[()]/g, " ").trim()) : short;
+}
+
 /** Whether a page names a company, with or without its legal form, or its web address. */
-export function namesCompany(page: string, { name, domain }: { name: string; domain: string }) {
+export function namesCompany(page: string, { name, domain }: Named) {
   const text = plain(page);
-  const full = plain(name);
-  const words = withoutLegalForm(full).match(/[\p{L}\p{N}]+/gu);
+  const words = wordsOfName(plain(name));
   // "Sample Works" is also written "Sample-Works" and "SampleWorks".
   const forms = [
     ...(words

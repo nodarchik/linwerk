@@ -37,6 +37,16 @@ const NO_ADDRESS = "There is no email address on record";
 export const stepOf = (contact: Pick<Contact, "status" | "sequence_step">) =>
   contact.status === "in_sequence" ? contact.sequence_step : 0;
 
+/** Why nothing is written to where a person and their company are, in sentences. */
+export const regionStops = (
+  contact: Pick<Contact, "country">,
+  company: Pick<Company, "country">,
+  settings: Settings,
+): string[] =>
+  [...new Set([contact.country || company.country, company.country].map(regionOf))]
+    .filter((region) => !settings.regions[region])
+    .map((region) => `The region ${regionLabel(region)} is switched off in settings`);
+
 /**
  * Why no LinkedIn note may be written to a person, in sentences. The rules for email do not apply to a note a person
  * sends by hand, so a country closed to email is open here. A region that is off, a no, and the limit per company hold.
@@ -61,11 +71,7 @@ export async function noteStops(target: Target, settings: Settings): Promise<str
       `Outreach to ${related.name} has been stopped, and by its web address this is the same company`,
     );
   }
-  const regions = [contact.country || company.country, company.country].map(regionOf);
-  for (const region of new Set(regions)) {
-    if (!settings.regions[region])
-      stops.push(`The region ${regionLabel(region)} is switched off in settings`);
-  }
+  stops.push(...regionStops(contact, company, settings));
   const limit = settings.outreach.maxContactsPerCompany;
   if (emailed + noted >= limit) {
     stops.push(

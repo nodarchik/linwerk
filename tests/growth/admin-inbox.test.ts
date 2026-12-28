@@ -415,6 +415,53 @@ test("a note without research is neither sent nor edited, but one that had gone 
   assert.equal(await dismissHandoff(third.id), "Dismissed");
 });
 
+test("a waiting note is held to the rules in force now", async () => {
+  const { markNoteSent, editNote, noteKey, dismissHandoff, reopenHandoff } = await inbox();
+  const { getSettings, saveSettings } = await import("@/lib/server/growth/store/settings");
+  const { q } = await db();
+  await allowNamed();
+  const who = await lead(profile);
+  const h = await todo(who, "linkedin_touch", { draft: NOTE });
+  await q("update growth.contacts set country = 'US' where id = $1", [who.contact.id]);
+  await q("update growth.companies set country = 'US' where id = $1", [who.company.id]);
+  const shown = async () => {
+    const [{ noteProblem, noteFixes }] = await todosNow();
+    return [noteProblem, noteFixes];
+  };
+  assert.deepEqual(await shown(), [null, []]);
+
+  // Nothing in the note could change this, so it is only to be dismissed, and stays so.
+  const { regions } = await getSettings();
+  await saveSettings({ regions: { ...regions, US: false } });
+  assert.match(String((await shown())[0]), /^the region .+ is switched off in settings$/);
+  await assert.rejects(markNoteSent(h.id), /must not be sent: the region/);
+  await dismissHandoff(h.id);
+  await assert.rejects(reopenHandoff(h.id), /stays closed: the region/);
+  await saveSettings({ regions });
+  await reopenHandoff(h.id);
+  await q("update growth.companies set stage = 'lost' where id = $1", [who.company.id]);
+  assert.deepEqual(await shown(), ['the company is marked "lost"', []]);
+  await assert.rejects(markNoteSent(h.id), /marked "lost"/);
+  await q("update growth.companies set stage = 'qualified' where id = $1", [who.company.id]);
+
+  // A word can be corrected, so the note stays open for that.
+  const { facts } = await getSettings();
+  const forbiddenTerms = [...facts.forbiddenTerms, "glad to connect"];
+  await saveSettings({ facts: { ...facts, forbiddenTerms } });
+  const word = '"glad to connect" is on the list of words not to use';
+  assert.deepEqual(await shown(), [null, [word]]);
+  await assert.rejects(markNoteSent(h.id), /Change this first: "glad to connect"/);
+  assert.equal((await handoffOf(h.id)).status, "open");
+  await editNote(
+    h.id,
+    noteKey(h),
+    NOTE.replace("would be glad to connect", "would like to connect"),
+  );
+  assert.deepEqual(await shown(), [null, []]);
+  assert.equal(await markNoteSent(h.id), "Marked as sent");
+  await saveSettings({ facts });
+});
+
 test("an edited note passes the checks of the agent's, and only as it was on the screen", async () => {
   const { editNote, noteKey } = await inbox();
   await allowNamed();

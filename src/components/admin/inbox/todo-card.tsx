@@ -54,8 +54,8 @@ function LatestResearch({ todo: { handoff: h, brief } }: { todo: Todo }) {
   );
 }
 
-/** The note as it stands. Without research it may not be sent, so it cannot be copied from here either. */
-function NoteText({ todo: { handoff: h, brief } }: { todo: Todo }) {
+/** The note as it stands. Without research, or with words that have to change, it may not be sent or copied from here. */
+function NoteText({ todo: { handoff: h, brief, noteFixes } }: { todo: Todo }) {
   return (
     <section className="flex flex-col items-start gap-1.5">
       <Heading>{brief ? "Note to send" : "The note"}</Heading>
@@ -65,7 +65,7 @@ function NoteText({ todo: { handoff: h, brief } }: { todo: Todo }) {
         <p className="text-sm text-muted-foreground">No note was drafted.</p>
       )}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        {brief && h.draft && <CopyButton text={h.draft} label="Copy note" />}
+        {brief && h.draft && !noteFixes.length && <CopyButton text={h.draft} label="Copy note" />}
         {h.linkedin_url ? (
           <ExternalLink href={h.linkedin_url} className="text-sm">
             Open their LinkedIn profile
@@ -99,7 +99,7 @@ function NoteDecisions({ todo, who }: { todo: Todo; who: string }) {
   if (todo.noteProblem || noteKey === null) return sentBefore;
   return (
     <>
-      {brief && (
+      {brief && !todo.noteFixes.length && (
         <ConfirmAction
           action={markNoteSentAction}
           hidden={{ id: h.id }}
@@ -201,6 +201,12 @@ export function TodoCard({ todo }: { todo: Todo }) {
       </div>
 
       {todo.noteProblem && <Notice>Do not send this note: {todo.noteProblem}. Dismiss it.</Notice>}
+      {todo.noteFixes.length > 0 && (
+        <Notice>
+          Do not send this note as it is. Edit it or ask again. Change this first:{" "}
+          {todo.noteFixes.join("; ")}.
+        </Notice>
+      )}
       {!note && todo.stopped && (
         <Notice>They asked not to be contacted. Write only to answer what they asked.</Notice>
       )}

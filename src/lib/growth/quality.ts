@@ -638,6 +638,18 @@ function tiedToUs(text: string, at: number, hit: string): boolean {
   );
 }
 
+/** Words that make a sentence one about us, on whichever side of its figure they stand. */
+const OUR_SIDE =
+  /\b(?:with|behind|about) (?:us|linwerk)\b|\b(?:our|my) (?:[\w-]+ ){0,2}(?:clients?|customers?|team|company|firm|agency|bench|engineers|developers|specialists)\b/i;
+/**
+ * Whether a sentence of a person says its figure plainly of us, where tiedToUs sees only the clause: "With us, you have
+ * 40 engineers.", "35% is what our clients save."
+ */
+function plainlyOurs(text: string, at: number, hit: string, recipient: string): boolean {
+  const { before, after } = aroundHit(text, at, hit.length, recipient);
+  return OUR_SIDE.test(`${before}${hit}${after}`.replace(WE_READ, "").replace(/\s+/g, " "));
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Figures from research. Any page that was opened may have put one there, so it passes only where it is said of the reader
 
@@ -793,14 +805,15 @@ function aroundHit(text: string, at: number, length: number, recipient: string) 
   const neutral = (s: string) => (name ? s.replace(name, THEIR_NAME) : s);
   // Every character keeps its place there, so a sentence is read on over the end of a line.
   const whole = unwrapped(text);
-  const [after, next = ""] = neutral(whole.slice(at + length)).split(/[.!?](?=\s|$)|\n/);
+  const [after, , next = "", end] = neutral(whole.slice(at + length)).split(/([.!?](?=\s|$)|\n)/);
   return {
     before: neutral(whole.slice(0, at))
       .split(/[.!?](?=\s)|\n/)
       .at(-1)!,
     after,
-    /** The sentence behind that one. */
+    /** The sentence behind that one, and whether it is a question. */
     next,
+    nextAsks: end === "?",
   };
 }
 
@@ -841,17 +854,23 @@ function saidOfReader(text: string, at: number, hit: string, what: string, recip
 }
 
 /**
- * Whether the words around a figure of theirs take it for us as well: "and so do we", "So did we.", or our town in the
- * same clause, unless `known` has the reader there too.
+ * Whether the words around a figure of theirs take it for us as well, and where: behind the figure ("and so do we", "So
+ * did we."), or elsewhere, as with our town in the same clause, unless `known` has the reader there too.
  */
-function sharedWithUs(text: string, at: number, hit: string, recipient: string, known: string) {
-  const { before, after, next } = aroundHit(text, at, hit.length, recipient);
-  if (AS_WE_DO.test(`${before}${hit}${after}`) || AS_WE_DO.test(next)) return true;
-  // The full stop in front stands for the end of the sentence that has the figure.
-  if (SO_ARE_WE.test(`. ${next}`)) return true;
+function sharedWithUs(
+  text: string,
+  at: number,
+  hit: string,
+  recipient: string,
+  known: string,
+): "behind" | "elsewhere" | null {
+  const { before, after, next, nextAsks } = aroundHit(text, at, hit.length, recipient);
+  if (AS_WE_DO.test(`${hit}${after}`) || AS_WE_DO.test(next)) return "behind";
+  if (TAKEN_FOR_US.test(next) || (!nextAsks && SO_IS_ANOTHER.test(next))) return "behind";
+  if (AS_WE_DO.test(`${before}${hit}${after}`)) return "elsewhere";
   const clause = new RegExp(NEW_CLAUSE, "gi");
   const here = `${before.split(clause).at(-1)}${hit}${after.split(clause)[0]}`;
-  return OUR_TOWN.test(here) && !OUR_TOWN.test(known);
+  return OUR_TOWN.test(here) && !OUR_TOWN.test(known) ? "elsewhere" : null;
 }
 
 interface Claim {
@@ -861,6 +880,8 @@ interface Claim {
   ours: boolean;
   /** The research has the figure, so only the wording is at fault. */
   researched?: boolean;
+  /** It is said of the reader, and the words behind it take it for us as well. */
+  sharedBehind?: boolean;
 }
 
 /** Sentences with a figure that only research has, each with these figures as they are written: for the owner to look at. */
@@ -984,9 +1005,21 @@ const SAME_FOR_US =
 const SO_ARE_WE =
   /(?:^|[.!?]\s|\n)\W*(?:so (?:are|is|do|does|have|has|did)\b|same (?:here|with|for)\b|(?:us|we|me) too\b|likewise\b|ours\b|that (?:makes|is something)\b)/i;
 
-/** "And so do we", "as did we", "just like us", "we have the same number". */
+/**
+ * "And so do we", "as did we", "just like us", "we have the same number". Not "would you like us to", nor "the same
+ * number as in 2019".
+ */
 const AS_WE_DO =
-  /\b(?:and|as) (?:so )?(?:do|did|does|are|is|have|has) (?:we|linwerk)\b|\blike (?:us|linwerk)\b|\bthe same (?:number|figure|amount|size)\b(?! of\b)/i;
+  /\b(?:and|as) (?:so )?(?:do|did|does|are|is|have|has) (?:we|linwerk)\b|\blike (?:us|linwerk)\b(?! to\b)|\bthe same (?:number|figure|amount|size)\b(?! of\b| as (?:(?:in|since) (?:19|20)\d{2}|last (?:year|month|quarter)|a year ago|before)\b)/i;
+/**
+ * The sentence behind a figure of theirs takes it for us: "So did we.", "That makes two of us.", "Ours is the same." The
+ * list for certificates (SO_ARE_WE) refuses more. Behind a figure "That makes hiring the next question" and "Ours would
+ * join your stand-ups" are ordinary ways to go on.
+ */
+const TAKEN_FOR_US =
+  /^\W*(?:so (?:are|is|do|does|did|have|has) (?:we|linwerk|ours?)\b|same (?:here\b|(?:with|for)\b(?! your?\b))|(?:us|we|me) too\b|likewise\b|ours\b(?! (?:would|could|can|will|may|might) (?!be\b|have\b|count\b|match\b))|that makes two\b|that (?:makes|is something)\b(?=.*\b(?:we|us|ours?|linwerk)\b)(?=.*\b(?:share|in common|too|also|as well|both|match|say|same|equals?|even|alike)\b))/i;
+/** "So does the team here." As a question it goes on about them: "So do you plan to hire more?" */
+const SO_IS_ANOTHER = /^\W*so (?:are|is|do|does|did|have|has)\b/i;
 const OUR_TOWN = /\btbilisi\b/i;
 
 /**
@@ -1074,12 +1107,14 @@ function findClaims(
         if (!tiedToUs(text, m.index, m[0])) continue;
       }
       const inResearch = !isTheirs(hit, what, figures) && isTheirs(hit, what, researched);
-      if (
+      const mayStand =
         inResearch &&
-        !sharedWithUs(text, m.index, m[0], recipient, known) &&
         (saidOfReader(text, m.index, m[0], what, recipient) ||
-          (reader?.byPerson && !tiedToUs(text, m.index, m[0])))
-      ) {
+          (reader?.byPerson &&
+            !tiedToUs(text, m.index, m[0]) &&
+            !plainlyOurs(text, m.index, m[0], recipient)));
+      const shared = mayStand && sharedWithUs(text, m.index, m[0], recipient, known);
+      if (mayStand && !shared) {
         if (reader)
           noteFigure(
             reader.figures,
@@ -1097,6 +1132,7 @@ function findClaims(
         quote,
         ours: ours || (found.get(hit)?.ours ?? false),
         researched: inResearch,
+        sharedBehind: shared === "behind",
       });
     }
   }
@@ -1114,11 +1150,16 @@ function saidAsTheirs({ what, quote }: Claim): string {
 const HOW_TO_SAY = (example: string) =>
   `; the research has it, so say what the page says, and only of them, for example "${example}", or leave it out`;
 
+/** For a figure that is said of the reader well enough. It names the research as well: draft-card.tsx looks for that. */
+const TAKEN_BEHIND =
+  "; the research has it, but the words behind it take the figure for us as well, so change those or leave it out";
+
+const NOT_APPROVED = "that is not on the approved fact sheet";
 const claimMessages = (found: Map<string, Claim>) => [
   ...new Set(
     [...found.values()].map(
       (c) =>
-        `"${c.quote}" is ${c.what} that is not on the approved fact sheet${c.researched ? HOW_TO_SAY(saidAsTheirs(c)) : ""}`,
+        `"${c.quote}" is ${c.what} ${NOT_APPROVED}${c.sharedBehind ? TAKEN_BEHIND : c.researched ? HOW_TO_SAY(saidAsTheirs(c)) : ""}`,
     ),
   ),
 ];

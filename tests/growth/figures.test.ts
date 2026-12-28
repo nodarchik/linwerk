@@ -367,6 +367,93 @@ test("what somebody of theirs says of us is no figure of theirs", () => {
     assert.deepEqual(lint(text).blocks, [], text);
 });
 
+/** The sentence of the warnings that name a figure of the research, and the figures each of them names. */
+const toCheck = (warnings: string[]) =>
+  warnings.flatMap((w) => {
+    const [, sentence, list] = /^"(.*)": only the research has (.*?); check it there/.exec(w) ?? [];
+    return sentence ? [{ sentence, named: [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]) }] : [];
+  });
+const PAGES = `${RESEARCH} 300 customers. 120 customers. 40 countries.`;
+const read = { context: { record: "", research: PAGES } };
+
+test("an ordinary next sentence behind a figure of theirs is no claim of ours", () => {
+  for (const text of [
+    "You have 40 engineers now. That makes release planning harder.",
+    "You raised €20 million in March. That makes hiring the next question.",
+    "Your 40 engineers release every week. Would you like us to send the list?",
+    "You operate in 12 countries. Would you like us to look at the invoicing part?",
+    "You have 40 engineers now. So do you plan to hire more?",
+    "You raised €20 million in March. So is hiring next?",
+    "Your revenue grew 35% last year. That is something a small platform team feels first.",
+    "You were founded in 2019. Same for your planner, I suppose.",
+    "You employ 40 engineers. Ours would join your stand-ups.",
+    "You employ 40 engineers. That is a lot of code to look after.",
+    "You employ 40 engineers. That usually means a queue in front of the platform team.",
+    "You have 40 engineers, and that makes the release train long.",
+    "Sample Works has 40 engineers. So does the work of one platform team still suffice?",
+    "You grew by 35% with the same size of team.",
+    "You serve 300 customers with the same number as in 2019.",
+  ])
+    for (const byPerson of [false, true]) {
+      const { blocks, warnings } = lint(text, { ...read, byPerson });
+      assert.deepEqual(blocks, [], text);
+      assert.equal(toCheck(warnings).length, 1, text);
+    }
+});
+
+test("words behind a figure that take it for us are refused, and the refusal says so", () => {
+  for (const text of [
+    "You employ 40 engineers. So did we.",
+    "You employ 40 engineers. So do we.",
+    "You raised €20 million. So did we.",
+    "You employ 40 engineers. That makes two of us.",
+    "You employ 40 engineers. That is something we share.",
+    "You employ 40 engineers. That makes us the same size.",
+    "You employ 40 engineers. So does the team here.",
+    "You employ 40 engineers. Same here.",
+    "You employ 40 engineers. Same for the team here.",
+    "You employ 40 engineers. Ours is the same.",
+    "You employ 40 engineers. Ours would be as many.",
+    "Your 40 engineers are like us.",
+    "You employ 40 engineers, the same number as we do.",
+    "You employ 40 engineers, the same number as the team in Georgia.",
+  ])
+    for (const byPerson of [false, true]) {
+      const [refusal, ...more] = lint(text, { ...read, byPerson }).blocks;
+      assert.deepEqual(more, [], text);
+      assert.match(
+        refusal ?? "passes",
+        /fact sheet; the research has it, but the words behind it take the figure for us as well, so change those or leave it out$/,
+        text,
+      );
+    }
+  // Where the figure itself is not said of them, that comes first.
+  assert.match(
+    lint("The 40 engineers wait. So do we.", read).blocks.join(),
+    /so say what the page/,
+  );
+});
+
+test("in a person's own words a figure that is plainly said of us is refused", () => {
+  for (const text of [
+    "With us, you have 40 engineers.",
+    "With Linwerk behind you, you have 40 engineers.",
+    "35% is what our clients save.",
+    "My company has 40 engineers.",
+    "About us: founded in 2019.",
+    "You wrote that we have 40 engineers.",
+    "You report that Linwerk employs 40 engineers.",
+  ])
+    for (const byPerson of [false, true])
+      assert.notDeepEqual(lint(text, { byPerson }).blocks, [], text);
+  // Too loose to tell: the owner is shown them.
+  for (const text of ["Your bench of 40 engineers waits.", "About Linwerk. 40 engineers."]) {
+    const { blocks, warnings } = lint(text, { byPerson: true });
+    assert.deepEqual(blocks, [], text);
+    assert.equal(toCheck(warnings).length, 1, text);
+  }
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The way from the check to the card
 

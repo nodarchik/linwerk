@@ -14,3 +14,10 @@ test("the breadcrumb of the notice for business contacts fits a phone", async ({
     await trail.locator("ol").evaluate((line) => line.scrollWidth - line.clientWidth),
   ).toBeLessThanOrEqual(0);
 });
+
+test("the notice says that we look at a company before we write", async ({ page }) => {
+  await page.goto("/privacy/prospects");
+  await expect(
+    page.getByText("Before we write to you we may look at your company’s website"),
+  ).toBeVisible();
+});

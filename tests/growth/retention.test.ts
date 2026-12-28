@@ -2269,11 +2269,28 @@ test("the notice for prospects states the periods in force and is in the sitemap
     "reports our AI system writes for us can also mention people. We keep their text for 2 years, and the date and figures",
     "so we erase their text 2 years after we sent them, or 12 months after that if somebody there asked",
     "we erase both 2 years after the message, or 12 months after it if it asked us to stop",
+    "We delete what it says about your work 90 days after we made it",
+    "we delete it 12 months after we made the note",
   ]) {
     assert.ok(text.includes(said), said);
   }
   const urls = (await sitemap()).map((entry) => entry.url);
   assert.ok(urls.includes("https://linwerk.com/privacy/prospects"));
+});
+
+test("the notice says what is looked at before a message, and what becomes of the note", async () => {
+  const { PROSPECT_NOTICE } = await import("@/app/(site)/privacy/prospects/notice");
+  const { body } = PROSPECT_NOTICE;
+  const at = (heading: string) =>
+    body.findIndex((part) => typeof part === "object" && "h" in part && part.h === heading);
+  const looked = body.indexOf(
+    "Before we write to you we may look at your company’s website and recent public news, and, where we write to you by name, at public professional pages about your work. We keep a short note of what we found and where.",
+  );
+  assert.ok(at("What we hold") < looked && looked < at("Where we found your details"));
+  assert.match(
+    JSON.stringify(body),
+    /we delete the notes made for messages to you, and take your name out of our other notes/,
+  );
 });
 
 test("the notice names the exceptions, the address finder, colleagues and the list that stays", async () => {

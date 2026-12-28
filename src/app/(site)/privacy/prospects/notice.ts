@@ -16,15 +16,15 @@ const { neverContactedDays, noResponseDays, answeredDays, traceDays } = DEFAULT_
 
 /**
  * What we tell the business contacts we write to (Article 14 of the GDPR). It describes what the growth system does,
- * so it changes when that changes: what is held is the contacts table, and what is erased when is in retention.ts. The
- * 30 days after a date to come back are a fixed number there, not a setting.
+ * so it changes when that changes: what is held is the contacts table and the research notes (agents/brief.ts), and
+ * what is erased when is in retention.ts. The 30 days after a date to come back are a fixed number there, not a setting.
  */
 export const PROSPECT_NOTICE: LegalDoc = {
   title: "How we handle business contact details",
   crumb: "Business contacts",
   summary:
     "What Linwerk records about the business contacts it writes to, where the details come from, and how to stop it.",
-  updated: "25 December 2026",
+  updated: "28 December 2026",
   body: [
     "This page is for people we contact, or may contact, because of their work. You did not give us your details yourself, so here is what we hold, why, and how to make us stop.",
     "What you send us through this website is covered by our privacy policy.",
@@ -44,6 +44,7 @@ export const PROSPECT_NOTICE: LegalDoc = {
         "The work records of our AI system, which can mention any of these.",
       ],
     },
+    "Before we write to you we may look at your company’s website and recent public news, and, where we write to you by name, at public professional pages about your work. We keep a short note of what we found and where.",
     "We do not look for private addresses, phone numbers or anything about your life outside work.",
     { h: "Where we found your details" },
     "On your company’s own website and in public professional sources. We may also use an address finder: a service that looks up the work email address for a name and a company, and tells us the public page it found it on. A colleague of yours may have given us your name or address when they answered us. We never buy contact lists. Our emails to people in the European Economic Area, Switzerland and the UK say where we found the address. If yours does not, ask us and we will tell you.",
@@ -72,6 +73,7 @@ export const PROSPECT_NOTICE: LegalDoc = {
       ],
     },
     `The work records of our AI system are deleted after ${period(traceDays)}. What stays are its figures, the web addresses of the companies it looked at, and entries about companies, pauses and settings that do not name you. If we erase your details before that, we take your name, your address and the link to your profile out of these records too.`,
+    `The short note of what we found before we wrote to you is kept apart from these records. We delete what it says about your work ${period(traceDays)} after we made it. The rest can include a sentence from a public page that names you, and we delete it ${period(noResponseDays)} after we made the note. Both can take longer while the message it was made for is still waiting with us. When we erase your details, we delete the notes made for messages to you, and take your name out of our other notes.`,
     `The reports our AI system writes for us can also mention people. We keep their text for ${period(answeredDays)}, and the date and figures for longer. When we erase your details, we take the same things out of the reports, the title included.`,
     `If a colleague gave us your name or address, it can stay in their message and in our note about it until we erase your colleague’s details. If the message came from a shared address of your company, or from an address we have no record of, we erase both ${period(answeredDays)} after the message, or ${period(noResponseDays)} after it if it asked us to stop or its sender objected. The cases above in which we keep details longer apply here too.`,
     `A shared address of a company, such as info@, is not erased unless we recorded it with a person’s name, because it does not belong to one person. What we write to it first stays with it. Our answers to messages that came from there can greet somebody by name, so we erase their text ${period(answeredDays)} after we sent them, or ${period(noResponseDays)} after that if somebody there asked us not to write to it any more.`,

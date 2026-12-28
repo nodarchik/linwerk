@@ -162,6 +162,9 @@ test("a quotation that ends with a full stop inside its sentence is not the whol
   const text = `${quote} but closed it at once.`;
   isStored(await one(text, { quote }), text);
   isStored(await one(`${quote} It is new.`, { quote }), quote);
+  // Another mark ends it in every case.
+  const loud = SAID.replace(".", "!");
+  isStored(await one(`${loud} and that is new.`, { quote: loud }), loud);
 });
 
 test("a 'not' in front of a short form is seen", async () => {
@@ -224,6 +227,16 @@ test("a quotation is never shortened, however long it is and whatever follows it
   isMarked(
     await one(`${quote} ${"Harbour Office ".repeat(30).trim()}.`, { quote }),
     "no place for a cut",
+  );
+  // The same in front of it: a place further away will do, and without any only the quotation is stored.
+  const far = `${words(300).trim()} ${"Harbour Office ".repeat(11).trim()}`;
+  assert.match(
+    (await one(`Sample ${words(200)}${far} ${QUOTE}.`)).sentence!,
+    /^\.\.\.[a-z][^A-Z]* Harbour Office .*Office opened an office in Leeds\.$/,
+  );
+  isMarked(
+    await one(`Sample ${"Harbour Office ".repeat(40)}${QUOTE}.`),
+    "no place for a cut in front",
   );
 });
 
@@ -288,6 +301,7 @@ test("a capital that is longer in small letters leaves the sentence as it is, an
   const text = "Under Ali Kaya Sample Works opened an office in Leeds.";
   const page = `${text}\nSample Works, İstanbul`;
   isStored(await one(page), text);
+  isStored(await one(`İstanbul, İzmir\n${text} İyi.`), text);
   for (const name of ["Ali Kaya", "Ann Poll", "Mark Price"])
     assert.equal(
       (await erased(page.replace("Ali Kaya", name), name)).sentence,

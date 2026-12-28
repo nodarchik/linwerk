@@ -730,6 +730,7 @@ test("erased and never to be written to again: the company is left alone, notes 
   for (const k of [ann, bob, cy]) {
     await emails.createHandoff({
       kind: "linkedin_touch",
+      research_brief_id: null,
       contact_id: k.id,
       company_id: k.company_id,
       title: "Send a note",

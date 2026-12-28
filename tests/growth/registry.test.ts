@@ -215,7 +215,12 @@ test("with ten messages waiting for a decision the timetable prepares no other, 
   assert.equal(await waitingForDecision(), 9);
   assert.equal(await skip("schedule"), nobody);
 
-  await createHandoff({ kind: "linkedin_touch", title: "Connect", brief: "x" });
+  await createHandoff({
+    kind: "linkedin_touch",
+    research_brief_id: null,
+    title: "Connect",
+    brief: "x",
+  });
   assert.equal(await waitingForDecision(), 10);
   assert.equal(
     await skip("schedule"),

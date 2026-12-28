@@ -271,6 +271,7 @@ test("a LinkedIn note a person sent counts as writing to someone", async () => {
   const p = await person({ age: 40 });
   const note = await emails.createHandoff({
     kind: "linkedin_touch",
+    research_brief_id: null,
     contact_id: p.id,
     title: `LinkedIn note to ${p.full_name} at Sample`,
     brief: `${p.full_name}, CTO: ${p.linkedin_url}`,
@@ -479,6 +480,7 @@ test("a LinkedIn note that nobody sent does not keep a person for ever", async (
   const p = await person({ age: 31 });
   await emails.createHandoff({
     kind: "linkedin_touch",
+    research_brief_id: null,
     contact_id: p.id,
     title: `LinkedIn note to ${p.full_name} at Sample`,
     brief: "Synthetic",
@@ -545,6 +547,7 @@ async function traced(p: Contact) {
   });
   await emails.createHandoff({
     kind: "linkedin_touch",
+    research_brief_id: null,
     contact_id: p.id,
     title: `LinkedIn note to ${p.full_name}`,
     brief: `See ${p.linkedin_url}`,

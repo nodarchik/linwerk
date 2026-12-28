@@ -622,6 +622,50 @@ test("a first email or a follow-up without research is handed back, and an answe
   }
 });
 
+test("an approved text cannot be replaced in the store, and what was approved is what leaves", async () => {
+  const e = await draft(await person());
+  const other = BODY.replace("a short note", "a text nobody approved");
+  await emails.editEmail(e.id, "Other subject", other, { ok: true, blocks: [], warnings: [] });
+  assert.deepEqual(await email(e), e);
+  const t = fake();
+  assert.equal((await send(t)).sent, 1);
+  assert.equal(t.calls[0].mail.subject, e.subject);
+  assert.ok(t.calls[0].mail.text.startsWith(BODY));
+});
+
+test("an email whose text differs from the approved one is handed back, whatever changed it", async () => {
+  const changed = [await draft(await person()), await answerTo(await person())];
+  for (const e of changed) {
+    await q(`update growth.emails set body_text = body_text || ' One more line.' where id = $1`, [
+      e.id,
+    ]);
+    assert.equal(await emails.claimForSending(e.id), false, "the claim refuses it by itself");
+  }
+  // Approved before the approved text was kept.
+  const old = await answerTo(await person());
+  await q(`update growth.emails set approved_body = null where id = $1`, [old.id]);
+
+  const t = fake();
+  assert.equal((await send(t)).sent, 1);
+  assert.equal((await email(old)).status, "sent");
+  for (const e of changed) {
+    const back = await email(e);
+    assert.deepEqual(
+      [back.status, back.approved_by, back.approved_body],
+      ["pending_approval", null, null],
+    );
+    assert.match(back.guard!.warnings[0], /^Its text was changed after it was approved/);
+  }
+
+  const undone = await draft(await person());
+  await q(`update growth.emails set status = 'sending', body_text = 'Other' where id = $1`, [
+    undone.id,
+  ]);
+  await emails.unclaim(undone.id, new Date());
+  const back = await email(undone);
+  assert.deepEqual([back.status, back.approved_by], ["pending_approval", null]);
+});
+
 test("a send that is undone returns an email to a person unless it may leave", async () => {
   const until = new Date();
   const undo = async (e: Email) => {

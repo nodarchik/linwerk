@@ -1017,11 +1017,15 @@ async function answerAddress(email: Email, contact: Contact): Promise<string | n
 
 /**
  * Why an approved email may not leave without going back to a person, or null. No setting changes this: a person has read
- * it, and a first email or a follow-up rests on research. claimForSending asks for the same (MAY_LEAVE).
+ * it, the text is still the one they read, and a first email or a follow-up rests on research. claimForSending asks for
+ * the same (MAY_LEAVE).
  */
 function needsPerson(email: Email): string | null {
   if (email.approved_by !== "person")
     return "Nobody has read and approved this email, so it waits for you";
+  // Answers approved before approved_body existed have null there.
+  if (email.approved_body !== null && email.approved_body !== email.body_text)
+    return "Its text was changed after it was approved, so it waits for you";
   if (email.kind !== "reply" && email.research_brief_id === null)
     return "No research was done for this message, so it waits for you";
   return null;

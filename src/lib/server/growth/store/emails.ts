@@ -168,11 +168,14 @@ export async function countByStatus(): Promise<Record<string, number>> {
   return Object.fromEntries(rows.map((r) => [r.status, r.n]));
 }
 
-/** A person's edit before approval. The agent's own text stays in original_body: the coach learns from the difference. */
+/**
+ * A person's edit before approval. The agent's own text stays in original_body: the coach learns from the difference.
+ * An approved email is left as it is: its approval holds for the text that was read.
+ */
 export async function editEmail(id: number, subject: string, body: string, guard: GuardVerdict) {
   await q(
     `update growth.emails set subject = $2, body_text = $3, guard = $4::jsonb, updated_at = now()
-     where id = $1 and status in ('draft', 'blocked', 'pending_approval', 'approved')`,
+     where id = $1 and status in ('draft', 'blocked', 'pending_approval')`,
     [id, subject.trim(), body.trim(), JSON.stringify(guard)],
   );
 }
@@ -386,8 +389,12 @@ async function withRecipients(emails: Email[]): Promise<Sendable[]> {
   });
 }
 
-/** SQL: what an email needs to leave: a person approved it, and a first email or a follow-up rests on research. */
-const MAY_LEAVE = `(approved_by is not distinct from 'person' and (kind = 'reply' or research_brief_id is not null))`;
+/**
+ * SQL: what an email needs to leave: a person approved it, its text is still the one that was approved, and a first
+ * email or a follow-up rests on research. Answers approved before approved_body existed have null there.
+ */
+const MAY_LEAVE = `(approved_by is not distinct from 'person' and (approved_body is null or approved_body = body_text)
+  and (kind = 'reply' or research_brief_id is not null))`;
 
 /**
  * Marks one approved message as being sent, and counts the attempt. False means another tick took it first, or that it
@@ -902,12 +909,7 @@ export interface HandoffRow extends Handoff {
   company_domain: string | null;
 }
 
-/**
- * Raises a task for a person. When the details of whom it is about were erased while it was being written, only the
- * fact that there is something to look at is kept.
- */
-export function createHandoff(h: {
-  kind: Handoff["kind"];
+type NewHandoff = {
   contact_id?: number | null;
   company_id?: number | null;
   email_id?: number | null;
@@ -915,9 +917,17 @@ export function createHandoff(h: {
   title: string;
   brief: string;
   draft?: string | null;
-  /** The research a LinkedIn note was written with. */
-  research_brief_id?: number | null;
-}): Promise<Handoff> {
+} & (
+  | { kind: Exclude<Handoff["kind"], "linkedin_touch">; research_brief_id?: number | null }
+  /** A note is a message to a potential client, so whoever stores one has to say which research it rests on. */
+  | { kind: "linkedin_touch"; research_brief_id: number | null }
+);
+
+/**
+ * Raises a task for a person. When the details of whom it is about were erased while it was being written, only the
+ * fact that there is something to look at is kept.
+ */
+export function createHandoff(h: NewHandoff): Promise<Handoff> {
   return tx(async (client) => {
     // The lock lets an erasure that comes next wait until this task is there to be erased with the rest.
     const { rows: known } = await client.query<{ purged_at: Date | null }>(

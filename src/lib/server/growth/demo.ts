@@ -1020,6 +1020,7 @@ async function seedHandoffs(now: Date, firms: Firm[], settings: Settings) {
       title,
       brief: o.brief ?? `${firm.name}: ${firm.signal}. A demo entry.`,
       draft: o.draft,
+      research_brief_id: null,
     });
     const at = moment(now, ago, handoff.id);
     if (o.close) await closeHandoff(handoff.id, o.close);

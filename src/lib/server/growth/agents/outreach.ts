@@ -715,6 +715,7 @@ const saveLinkedinNote = (items: Item[]): ToolDef =>
           "Send it as a request to connect, without adding an offer. Anything commercial waits until they have accepted and shown interest.",
         ].join("\n"),
         draft: note,
+        research_brief_id: null,
       });
       item.closed = "This person's note is already saved.";
       ctx.bump("linkedin_notes");

@@ -995,6 +995,7 @@ test("switching named people off closes the notes and blocks the unsent emails t
   const answer = await email(await prospect({ local: "john.doe" }), { kind: "reply" });
   const note = await emails.createHandoff({
     kind: "linkedin_touch",
+    research_brief_id: null,
     contact_id: jane.contact.id,
     company_id: jane.company.id,
     title: "Send a note",

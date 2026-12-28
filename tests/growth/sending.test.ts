@@ -573,6 +573,7 @@ test("going live undoes a rehearsal, so nobody gets a follow-up to an email that
   await sendDue(rehearse, { mailboxes: [] });
   const note = await emails.createHandoff({
     kind: "linkedin_touch",
+    research_brief_id: null,
     contact_id: noted.contact.id,
     company_id: noted.company.id,
     title: "LinkedIn note",

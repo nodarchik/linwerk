@@ -130,6 +130,27 @@ test("a message shows its own research, and only an answer falls back to the new
   assert.equal(await briefForEmail(left), null);
 });
 
+test("a LinkedIn note cannot be stored without saying what research it rests on", async () => {
+  const { addBrief, emails } = await load();
+  const c = await company();
+  const k = await person(c.id);
+  const note = {
+    kind: "linkedin_touch",
+    contact_id: k.id,
+    company_id: c.id,
+    title: "Note",
+    brief: "Why",
+    draft: "Hello",
+  } as const;
+  // @ts-expect-error `npm run types` fails here once the research can be left out without a word.
+  assert.equal((await emails.createHandoff(note)).research_brief_id, null);
+  const brief = await addBrief({ company_id: c.id, contact_id: k.id, what_they_do: "x" });
+  const stored = await emails.createHandoff({ ...note, research_brief_id: brief.id });
+  assert.equal(stored.research_brief_id, brief.id);
+  // Other tasks rest on no research.
+  await emails.createHandoff({ kind: "review", title: "Look at this", brief: "x" });
+});
+
 test("no research is stored about somebody who was erased while it was done", async () => {
   const { addBrief, db, emails } = await load();
   const { erasePerson } = await import("@/lib/server/growth/retention");

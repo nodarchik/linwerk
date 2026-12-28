@@ -184,7 +184,7 @@ function classifyTool(c: Case, settings: Settings): ToolDef {
       const anonymous = cls === "referral" && !named;
       // Someone who opted out and writes again is answered by a person; their opt-out is not lifted by a reading.
       const optedOut = contact.status === "unsubscribed" || contact.status === "do_not_contact";
-      const handOver = async (kind: Handoff["kind"], title: string) => {
+      const handOver = async (kind: "reply_needed" | "meeting" | "review", title: string) => {
         c.handoff = await createHandoff({
           kind,
           contact_id: contact.id,

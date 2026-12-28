@@ -107,6 +107,7 @@ async function todo(
     title: o.title ?? `${of.contact.full_name} is interested`,
     brief: "What they want.",
     draft: o.draft,
+    research_brief_id: null,
   });
 }
 

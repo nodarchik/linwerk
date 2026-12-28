@@ -81,6 +81,7 @@ const email = (t: Target, status?: EmailStatus, step = 0) =>
 const note = async (t: Target) =>
   (await load()).emails.createHandoff({
     kind: "linkedin_touch",
+    research_brief_id: null,
     contact_id: t.contact.id,
     company_id: t.company.id,
     title: "Connect",

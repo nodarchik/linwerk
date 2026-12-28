@@ -11,6 +11,7 @@ export function Industries() {
           <ul className="ig-r">
             <li className="ig-card t-cream">
               <h3>Finance, banking &amp; insurance</h3>
+              <p className="ig-n">40+ experts</p>
               <p className="ig-d">
                 Secure software for payments, lending, risk and claims, with audit trails from day
                 one.
@@ -56,6 +57,7 @@ export function Industries() {
             </li>
             <li className="ig-card t-linen">
               <h3>Healthcare &amp; life sciences</h3>
+              <p className="ig-n">30+ experts</p>
               <p className="ig-d">
                 Software for patient care, clinical work and health data, built to HIPAA and GDPR.
               </p>
@@ -102,6 +104,7 @@ export function Industries() {
           <ul className="ig-r">
             <li className="ig-card">
               <h3>Retail &amp; e-commerce</h3>
+              <p className="ig-n">35+ experts</p>
               <p className="ig-d">
                 Online and in-store selling that holds up on the busiest day of the year.
               </p>
@@ -128,6 +131,7 @@ export function Industries() {
             </li>
             <li className="ig-card">
               <h3>Manufacturing &amp; industrial</h3>
+              <p className="ig-n">20+ experts</p>
               <p className="ig-d">
                 Shop-floor software for production, quality and uptime, wired into the machines you
                 already run.

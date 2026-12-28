@@ -1,10 +1,21 @@
 import Link from "next/link";
-import { HiringStrip } from "@/components/layout/HiringStrip";
 
 export function SiteFooter() {
   return (
     <footer className="site-footer">
-      <HiringStrip />
+      <Link className="hiring" href="/careers" aria-label="We are hiring — see open roles">
+        {" "}
+        <div className="hiring-track" aria-hidden="true">
+          <span>We are hiring</span>
+          <span>We are hiring</span>
+          <span>We are hiring</span>
+          <span>We are hiring</span>
+          <span>We are hiring</span>
+          <span>We are hiring</span>
+          <span>We are hiring</span>
+          <span>We are hiring</span>
+        </div>{" "}
+      </Link>
       <div className="wrap">
         <div className="footer-main">
           <div className="footer-brand">
@@ -28,19 +39,13 @@ export function SiteFooter() {
                 <Link href="/industries">Industries</Link>
               </li>
               <li>
-                <Link href="/technologies">Technologies</Link>
-              </li>
-              <li>
-                <Link href="/security-compliance">Security</Link>
-              </li>
-              <li>
                 <Link href="/about">About us</Link>
               </li>
               <li>
-                <Link href="/careers">Careers</Link>
+                <Link href="/case-studies">Case studies</Link>
               </li>
               <li>
-                <Link href="/blog">Blog</Link>
+                <Link href="/careers">Careers</Link>
               </li>
             </ul>
           </nav>
@@ -53,13 +58,21 @@ export function SiteFooter() {
               <li>
                 <Link href="/contact?type=project">Discuss a project</Link>
               </li>
+              <li>
+                <Link href="/contact">Contact</Link>
+              </li>
             </ul>
           </nav>
           <div className="footer-col">
             <h3 id="f-contact">Contact</h3>
             <ul aria-labelledby="f-contact">
               <li>
-                <a href="mailto:info@linwerk.com">Email</a>
+                <a href="mailto:info@linwerk.com">info@linwerk.com</a>
+              </li>
+              <li>
+                <a href="https://www.linkedin.com/company/145491182/" rel="noopener">
+                  LinkedIn
+                </a>
               </li>
             </ul>
           </div>

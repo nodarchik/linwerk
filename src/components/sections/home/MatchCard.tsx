@@ -4,7 +4,7 @@ import { PEOPLE } from "@/data/people";
 const PICK = `(function(){var c=document.currentScript.parentNode,i=c.querySelectorAll(".hp-img"),r=c.querySelectorAll(".hp-role"),k=Math.floor(Math.random()*i.length);i[k].loading="eager";i[k].classList.add("is-active");r[k].classList.add("is-active")})()`;
 
 /**
- * The Match card: an example profile on a photo tile, the role, skills and the terms. Every person is in the
+ * The Match card: one of our team members on a photo tile, the role, skills and the terms. Every person is in the
  * markup and none is active in it: the inline script picks a random one to start with (<HeroSlider> does when the
  * page is reached without a reload), then <HeroSlider> moves `is-active` from one to the next on its clock.
  */
@@ -41,11 +41,10 @@ export function MatchCard() {
               </div>
             ))}
           </div>
-          <p className="hp-eg">Example profiles</p>
           <dl className="hp-facts">
             <div>
               <dt>Rate</dt>
-              <dd>By seniority and stack</dd>
+              <dd>Negotiable • $$$</dd>
             </div>
             <div>
               <dt>Interview</dt>
@@ -53,7 +52,7 @@ export function MatchCard() {
             </div>
             <div>
               <dt>Trial</dt>
-              <dd>Included</dd>
+              <dd>Risk-free</dd>
             </div>
           </dl>
         </div>

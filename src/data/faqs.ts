@@ -22,13 +22,13 @@ export const HOME_FAQ: FaqItem[] = [
   {
     question: "What does it cost to get started?",
     answer: [
-      "There’s no recruitment fee, and engineers start with a trial period; its terms are in your contract. Projects are priced as a fixed price or as time and materials.",
+      "There’s no recruitment fee, and engineers start with a risk-free trial. Projects are priced as a fixed price or as time and materials.",
     ],
   },
   {
     question: "Who owns the code and the IP?",
     answer: [
-      "You do. Code, IP, documentation and infrastructure accounts are yours once the related fees are paid, and it’s written into the contract.",
+      "You do. Code, IP, documentation and infrastructure accounts are yours from day one, and it’s written into the contract.",
     ],
   },
   {
@@ -60,7 +60,7 @@ export const SERVICES_FAQ: FaqItem[] = [
   },
   {
     question: "Do you subcontract any of this?",
-    answer: ["No. The people on your work are employed or contracted by us directly."],
+    answer: ["No. Our own team delivers."],
   },
   {
     question: "What’s the smallest engagement you take on?",
@@ -68,11 +68,11 @@ export const SERVICES_FAQ: FaqItem[] = [
   },
   {
     question: "How do you price work?",
-    answer: ["A monthly rate per engineer, a fixed price, or time and materials."],
+    answer: ["Monthly, fixed or time and materials."],
   },
   {
     question: "Who owns the code and the intellectual property?",
-    answer: ["You do, once the related fees are paid."],
+    answer: ["You do, from the first commit."],
   },
   {
     question: "Can you work with our existing in-house team?",
@@ -80,7 +80,7 @@ export const SERVICES_FAQ: FaqItem[] = [
   },
   {
     question: "What happens if we need to pause or stop?",
-    answer: ["You give the notice in your contract and keep everything delivered and paid for."],
+    answer: ["You keep everything. No lock-in."],
   },
   {
     question: "How quickly can you start?",
@@ -97,14 +97,7 @@ export const INDUSTRIES_FAQ: FaqItem[] = [
   },
   {
     question: "Can you sign industry-specific compliance agreements?",
-    answer: [
-      "Yes: NDAs, BAAs and GDPR agreements. See ",
-      {
-        href: "/security-compliance",
-        label: "security and compliance",
-      },
-      ".",
-    ],
+    answer: ["Yes: NDAs, BAAs and GDPR agreements."],
   },
   {
     question: "Do you have engineers who’ve worked in my sector before?",
@@ -125,7 +118,7 @@ export const CAREERS_FAQ: FaqItem[] = [
   },
   {
     question: "Do you publish salary ranges?",
-    answer: ["Not in the listing. We tell you the range in the first call, before any interview."],
+    answer: ["Yes. We share the range in the first call, before any interview."],
   },
   {
     question: "What does the technical interview involve?",
@@ -135,14 +128,7 @@ export const CAREERS_FAQ: FaqItem[] = [
   },
   {
     question: "Which technologies would I work with?",
-    answer: [
-      "See ",
-      {
-        href: "/technologies",
-        label: "our stack",
-      },
-      ".",
-    ],
+    answer: ["Ask us in the first call. We match engineers to the stack you already use."],
   },
   {
     question: "Do engineers talk to clients directly?",

@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { JsonLd } from "@/components/JsonLd";
 import type { FaqItem } from "@/data/faqs";
 
 /** The questions as native <details>; <PageFx faq> eases them open and closed. */
@@ -31,18 +30,24 @@ export function FaqList({ items }: { items: FaqItem[] }) {
 
 /** schema.org FAQPage markup, built from the same items as the visible list so the two never drift apart. */
 export function FaqSchema({ items }: { items: FaqItem[] }) {
+  const schema = {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: items.map(({ question, answer }) => ({
+      "@type": "Question",
+      name: question,
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: answer.map((part) => (typeof part === "string" ? part : part.label)).join(""),
+      },
+    })),
+  };
   return (
-    <JsonLd
-      data={{
-        "@type": "FAQPage",
-        mainEntity: items.map(({ question, answer }) => ({
-          "@type": "Question",
-          name: question,
-          acceptedAnswer: {
-            "@type": "Answer",
-            text: answer.map((part) => (typeof part === "string" ? part : part.label)).join(""),
-          },
-        })),
+    <script
+      type="application/ld+json"
+      // "<" is escaped so the JSON can never close the script element
+      dangerouslySetInnerHTML={{
+        __html: JSON.stringify(schema).replace(/</g, "\\u003c"),
       }}
     />
   );

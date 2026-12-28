@@ -8,6 +8,7 @@ const NAV = [
   { href: "/services", label: "Services" },
   { href: "/industries", label: "Industries" },
   { href: "/about", label: "About us" },
+  { href: "/case-studies", label: "Case studies" },
   { href: "/careers", label: "Careers" },
 ] as const;
 
@@ -54,17 +55,6 @@ export function SiteHeader() {
       window.removeEventListener("resize", ask);
     };
   }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setOpenOn(null);
-      document.getElementById("menu-btn")?.focus();
-    };
-    document.addEventListener("keydown", close);
-    return () => document.removeEventListener("keydown", close);
-  }, [open]);
 
   return (
     <header

@@ -78,6 +78,34 @@ export const quoted = (s: string) =>
     .replace(/^(?:["']|\.{3})+|(?:["']|\.{3})+$/g, "")
     .trim();
 
+/** What stands behind a company's name on record and is left out where people write about it. */
+const LEGAL_FORM =
+  /(?:[\s,&]+(?:co|company|inc|incorporated|corp|corporation|ltd|limited|llc|llp|lp|plc|pty|pte|gmbh|mbh|ag|se|kg|kgaa|ug|ohg|e\.?k|b\.?v|n\.?v|s\.?a|s\.?a\.?s|sarl|s\.?r\.?l|s\.?p\.?a|s\.?l|ab|asa?|a\/s|aps|oyj?)\.?)+$/;
+
+const plain = (s: string) => comparable(s).normalize("NFD").replace(/\p{M}/gu, "");
+
+/** Whether an address is on a company's own site, or on a part of it such as careers.sample.example. */
+export function isOnSite(url: string, domain: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const host = new URL(url).hostname.replace(/\.$/, "");
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
+/** Whether a page names a company, with or without its legal form, or its web address. */
+export function namesCompany(page: string, { name, domain }: { name: string; domain: string }) {
+  const text = plain(page);
+  const full = plain(name);
+  const words = (full.replace(LEGAL_FORM, "") || full).match(/[\p{L}\p{N}]+/gu);
+  // "Sample Works" is also written "Sample-Works" and "SampleWorks".
+  const forms = [
+    ...(words
+      ? [`(?<![\\p{L}\\p{N}])${words.join("[^\\p{L}\\p{N}]{0,3}")}(?![\\p{L}\\p{N}])`]
+      : []),
+    `(?<![\\p{L}\\p{N}-])${escaped(plain(domain))}(?![\\p{L}\\p{N}-]|\\.[\\p{L}\\p{N}])`,
+  ];
+  return forms.some((form) => new RegExp(form, "u").test(text));
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Where a quotation stands on a page, and what the page says around it
 

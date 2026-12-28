@@ -224,7 +224,8 @@ const researched = (task: string) => {
   const p = personIn(task);
   // A named person may be looked up, so the tool asks for what was found about them.
   const named = p.address !== "general mailbox" ? { person_findings: [] } : {};
-  return researchFor(p.contact_id as number, (p.step as number | undefined) ?? 0, named);
+  const { name } = p.on_record as { name: string };
+  return researchFor(p.contact_id as number, (p.step as number | undefined) ?? 0, named, name);
 };
 
 /** Marks a person's first email as sent, with the real footer, so that the next touch is due. */

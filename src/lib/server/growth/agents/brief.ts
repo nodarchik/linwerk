@@ -15,7 +15,16 @@ import { isSharedMailbox } from "../guards";
 import { defineTool, ToolError, type RunCtx, type ToolDef } from "../llm/tools";
 import { addBrief, briefsByIds } from "../store/briefs";
 import { ErasedContact, thread } from "../store/emails";
-import { dateOnPage, figuresIn, findQuote, pageKey, quoted, yearsIn } from "./sources";
+import {
+  dateOnPage,
+  figuresIn,
+  findQuote,
+  isOnSite,
+  namesCompany,
+  pageKey,
+  quoted,
+  yearsIn,
+} from "./sources";
 
 /**
  * The research an agent saves before it writes to somebody. What the model says about a page proves nothing, so every
@@ -240,16 +249,23 @@ const COPY = {
 
 /**
  * Compares findings with the pages they name. Adds what is wrong with them to `problems`. A date is kept as far as the
- * page bears it out; `undated` gets a line on each that is not kept whole.
+ * page bears it out; `undated` gets a line on each that is not kept whole. A finding is marked when nothing on its page
+ * ties it to the company: another one may have a similar name. It is kept, since the press often uses a trade name.
  */
 function readFindings(
   given: FindingInput[],
+  company: Company,
   pages: Map<string, Page>,
   web: RunCtx["web"],
   problems: string[],
   undated: string[],
 ): Finding[] {
   const listed = new Set([...web.found].map(pageKey));
+  // A page that sent the reader on is known under both addresses, with one text.
+  const ownTexts = new Set(
+    [...web.fetched].flatMap(([url, text]) => (isOnSite(url, company.domain) ? [text] : [])),
+  );
+  const isAbout = ({ text }: Page) => !text || ownTexts.has(text) || namesCompany(text, company);
   return given.flatMap(({ fact, date, quote, url }) => {
     const about = `"${fact.trim().slice(0, 80)}"`;
     const before = problems.length;
@@ -295,6 +311,7 @@ function readFindings(
         quote: quote.trim(),
         url: page.url,
         checked: page.text !== "",
+        ...(isAbout(page) ? {} : { unnamed: true as const }),
       },
     ];
   });
@@ -314,7 +331,7 @@ export async function toldBefore(messages: Email[]): Promise<Finding[] | null> {
 /** Why a follow-up has no reason yet, or null. */
 async function reasonProblem(
   input: BriefInput,
-  contact: Contact,
+  { contact, company }: { contact: Contact; company: Company },
   findings: Finding[],
 ): Promise<string | null> {
   if (!input.reason_to_write?.trim())
@@ -337,6 +354,10 @@ async function reasonProblem(
   const proven = findings.filter((f) => f.checked);
   if (findings.length && !proven.length)
     return "What you found stands on pages that could not be read, so it does not count as a reason. Find it on a page with text, or call skip";
+  // Nor does news that may be about another company.
+  const theirs = proven.filter((f) => !f.unnamed);
+  if (proven.length && !theirs.length)
+    return `What you found stands on pages that do not name ${company.name}, so it does not count as a reason. Find it on a page that names them, or call skip`;
   const told = await toldBefore(messages);
   if (told) {
     const had = told.map((f) => quoted(f.quote)).filter(Boolean);
@@ -344,13 +365,13 @@ async function reasonProblem(
       const now = quoted(quote);
       return !had.some((h) => h.includes(now) || now.includes(h));
     };
-    return proven.some(isNew)
+    return theirs.some(isNew)
       ? null
       : "Everything you found was known when the last email was written. Find something that is new since then, or call skip";
   }
   const left = messages.filter(hasLeft).map((e) => day(e.sent_at ?? e.created_at));
   const last = left.sort().at(-1) ?? "";
-  return proven.some((f) => isAfter(f.date, last))
+  return theirs.some((f) => isAfter(f.date, last))
     ? null
     : `Nothing you found is dated after our last email to them (${last}). A date counts only as far as it stands near the quote, at the top of the page or in its address. Find something that happened since then, with its date, or call skip`;
 }
@@ -382,9 +403,9 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
 
       const problems: string[] = [];
       const undated: string[] = [];
-      const findings = readFindings(given.findings, pages, ctx.web, problems, undated);
+      const findings = readFindings(given.findings, company, pages, ctx.web, problems, undated);
       const person = mayLookUp(contact, ctx.settings)
-        ? readFindings(given.person_findings ?? [], pages, ctx.web, problems, undated)
+        ? readFindings(given.person_findings ?? [], company, pages, ctx.web, problems, undated)
         : null;
 
       const whatTheyDo = given.what_they_do.trim();
@@ -416,7 +437,10 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
         problems.push("There is no finding. Say in not_found what you looked for and did not find");
 
       if (contact && subject.step > 0 && !problems.length) {
-        const why = await reasonProblem(given, contact, [...findings, ...(person ?? [])]);
+        const why = await reasonProblem(given, { contact, company }, [
+          ...findings,
+          ...(person ?? []),
+        ]);
         if (why) problems.push(why);
       }
       if (problems.length) {
@@ -447,9 +471,15 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
       });
       subject.brief = brief;
       ctx.bump("briefs_saved");
+      const unnamed = [...findings, ...(person ?? [])].filter((f) => f.unnamed);
       return {
         brief_id: brief.id,
         ...(undated.length ? { dates: undated } : {}),
+        ...(unnamed.length
+          ? {
+              may_be_another_company: `These stand on pages that do not name ${company.name}. Build on them only when you know that they are about this company: ${unnamed.map((f) => `"${f.fact.slice(0, 80)}"`).join(", ")}`,
+            }
+          : {}),
         next: contact ? "Now write the message, or skip." : "Finish with your closing words.",
       };
     },
@@ -458,12 +488,15 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
 
 /** A brief as it is given to a model: what was read, with its date and its sentence, and what was made of it. */
 export function briefView(b: ResearchBrief) {
-  const found = ({ fact, date, quote, url, checked }: Finding) => ({
+  const found = ({ fact, date, quote, url, checked, unnamed }: Finding) => ({
     fact,
     date,
     quote,
     url,
     ...(checked ? {} : { note: "The page could not be read by the check" }),
+    ...(unnamed
+      ? { note: "The page does not name the company, so it may be about another one" }
+      : {}),
   });
   return {
     what_they_do: b.what_they_do,

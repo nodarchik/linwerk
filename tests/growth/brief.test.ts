@@ -105,6 +105,9 @@ async function saver(o: Setup = {}) {
   return { save, subject, shape, company, contact: contact!, run };
 }
 
+/** A page that names the company of the run, which stands in every test here for one about that company. */
+const naming = (company: Company, text = NEWS.text) => `${text} ${company.name} runs it.`;
+
 const finding = (over: Partial<Finding> = {}) => ({ ...briefInput().findings[0], ...over });
 const refused = (saving: Promise<unknown>, why: RegExp) =>
   assert.rejects(saving, (err: Error) => {
@@ -130,7 +133,7 @@ test("research is saved with the pages that were opened, whatever the model list
     [brief.company_id, brief.contact_id, brief.run_id],
     [company.id, contact.id, run.id],
   );
-  assert.deepEqual(brief.findings, [{ ...finding(), checked: true }]);
+  assert.deepEqual(brief.findings, [{ ...finding(), checked: true, unnamed: true }]);
   assert.deepEqual([brief.person, brief.reason_to_write, brief.reason_from], [null, null, null]);
 });
 
@@ -185,10 +188,57 @@ test("all problems are told at once, and a corrected brief is a new row", async 
   assert.ok(subject.brief!.id > first);
 });
 
+test("a finding is marked when nothing on its page ties it to the company", async () => {
+  const quote = "A depot with 12 loading bays opened in Leeds in December 2026.";
+  const crm = (await load()).crm;
+  const marked = async (
+    name: string,
+    page: { url?: string; text?: string; also?: Record<string, string> },
+    person = false,
+  ) => {
+    const domain = `sample${++n}.example`;
+    const { company } = await crm.upsertCompany({ name, domain, country: "GB" });
+    const { contact } = await crm.upsertContact({
+      company_id: company.id,
+      full_name: "Test Person",
+    });
+    const url = page.url?.replace("DOMAIN", domain) ?? "https://press.example/1";
+    const also = Object.entries(page.also ?? {}).map(([k, v]) => [k.replace("DOMAIN", domain), v]);
+    const text = `${(page.text ?? "").replace("DOMAIN", domain)} ${quote}`;
+    const { save } = await saver({
+      target: { company, contact },
+      pages: { ...Object.fromEntries(also.map(([k, v]) => [k, v || text])), [url]: text },
+    });
+    const found = [finding({ quote, url, date: null })];
+    const brief = await save(
+      person ? { person_findings: found, findings: [], not_found: ["News"] } : { findings: found },
+    );
+    const [f] = person ? brief.person! : brief.findings;
+    assert.equal(f.checked, true);
+    return f.unnamed ?? false;
+  };
+  const other = { text: "Quite Other Ltd in the news." };
+  assert.equal(await marked("Sample Works Ltd", other), true);
+  assert.equal(await marked("Sample Works Ltd", other, true), true);
+  assert.equal(await marked("Sample Works Ltd", { text: "Samples work." }), true);
+  assert.equal(await marked("Sample Works Ltd", { text: "At not-DOMAIN and DOMAIN.other." }), true);
+  assert.equal(await marked("Sample Works Ltd", { url: "https://other-DOMAIN/news" }), true);
+
+  // Its own site, a part of it, or a page that its site sends the reader on to.
+  assert.equal(await marked("Sample Works Ltd", { url: "https://DOMAIN/news" }), false);
+  assert.equal(await marked("Sample Works Ltd", { url: "https://careers.DOMAIN/news" }), false);
+  assert.equal(await marked("Sample Works Ltd", { also: { "https://www.DOMAIN/": "" } }), false);
+  // Its name, with or without the legal form and however it is joined, or its address.
+  for (const text of ["SAMPLE WORKS said:", "The Sample-Works site.", "See www.DOMAIN."])
+    assert.equal(await marked("Sample Works Ltd", { text }), false, text);
+  assert.equal(await marked("Müster & Söhne GmbH & Co. KG", { text: "Müster & Söhne." }), false);
+  assert.equal(await marked("Limited", { text: "Limited opens." }), false);
+});
+
 test("a page without text cannot be checked, and the finding says so", async () => {
   const { save } = await saver({ pages: { [NEWS.url]: "" } });
   const brief = await save();
-  assert.equal(brief.findings[0].checked, false);
+  assert.deepEqual(brief.findings, [{ ...finding(), checked: false }]);
   await refused(
     save({ findings: [finding({ fact: "It has 40 bays" })] }),
     /"40" is not in the quote/,
@@ -423,7 +473,7 @@ test("a follow-up needs a reason, and an old finding is none", async () => {
   const { save } = await saver({
     target: t,
     step: 1,
-    pages: { [NEWS.url]: `${NEWS.text} ${second}` },
+    pages: { [NEWS.url]: naming(t.company, `${NEWS.text} ${second}`) },
   });
   await assert.rejects(save(), /reason_to_write/, "the tool asks for it");
   await refused(save({ ...research, reason_to_write: " " }), /no reason to write again/);
@@ -446,7 +496,7 @@ test("after an email without research, new means dated after it", async () => {
     const { save } = await saver({
       target: t,
       step: 1,
-      pages: { [NEWS.url]: `${onPage ?? ""} ${quote}` },
+      pages: { [NEWS.url]: naming(t.company, `${onPage ?? ""} ${quote}`) },
     });
     return save({ ...research, findings: [finding({ date, quote })] });
   };
@@ -460,6 +510,35 @@ test("after an email without research, new means dated after it", async () => {
   // A date that the page does not give proves nothing.
   await refused(dated(dateAgo(3), "In May 2019"), none);
   assert.ok(await dated(dateAgo(3)));
+});
+
+test("news that may be about another company is no reason to write again", async () => {
+  const { briefs, db } = await load();
+  const t = await target();
+  await written(null, t);
+  const quote = `Another firm opened a depot on ${dateAgo(1)}.`;
+  const over = {
+    ...research,
+    findings: [finding({ fact: "A depot opened", quote, date: dateAgo(1) })],
+  };
+  const pages = { [NEWS.url]: quote };
+  const { save } = await saver({ target: t, step: 1, pages });
+  const none = /pages that do not name Sample \d+, so it does not count/;
+  await refused(save(over), none);
+  const old = await briefs.addBrief({
+    company_id: t.company.id,
+    contact_id: t.contact.id,
+    what_they_do: "x",
+    findings: [{ ...finding(), checked: true }],
+  });
+  await db.q("update growth.emails set research_brief_id = $1", [old.id]);
+  await refused(save(over), none);
+  const named = await saver({
+    target: t,
+    step: 1,
+    pages: { [NEWS.url]: naming(t.company, quote) },
+  });
+  assert.ok(await named.save(over));
 });
 
 test("what stands on a page that could not be read is no reason to write again", async () => {

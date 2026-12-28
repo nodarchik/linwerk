@@ -954,6 +954,7 @@ const skip = (item: Item): ToolDef =>
 const researchBlock = (named: boolean) => `## Research first
 - Open the company's own website, then look for what happened there in the last months. Prefer their own pages, registers and named news over directories. You have a few searches and page fetches, so choose them well.
 - Save what you found with save_brief: each fact with the sentence that states it, word for word, and the page it stands on. Only a page you opened with web_fetch in this run counts; a search result does not.
+- Make sure that a page is about this company. Another one may have a similar name, so look for its web address, its place or its product.
 - Give each finding its date where the page has one. Judge its age against today's date.
 - Say what you could not find out. A gap you name is useful, a guess is not.
 - The record you are given may be old: check what you want to use.

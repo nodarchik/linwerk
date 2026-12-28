@@ -60,6 +60,12 @@ function Findings({ items }: { items: Finding[] }) {
               This page could not be read by the check. Open it before you rely on this.
             </Warning>
           )}
+          {f.unnamed && (
+            <Warning>
+              This page does not name the company. Make sure that it is about them before you rely
+              on this.
+            </Warning>
+          )}
         </li>
       ))}
     </ul>

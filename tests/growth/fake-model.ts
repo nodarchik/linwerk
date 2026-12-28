@@ -115,9 +115,17 @@ export const briefInput = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-/** Opens a page and saves the research for one person, as every message needs it. */
-export const researchFor = (contactId: number, step = 0, over: Record<string, unknown> = {}) => [
-  ...page(NEWS.url, NEWS.text),
+/**
+ * Opens a page and saves the research for one person, as every message needs it. The page names the `company` when one
+ * is given: a follow-up can rest on nothing else.
+ */
+export const researchFor = (
+  contactId: number,
+  step = 0,
+  over: Record<string, unknown> = {},
+  company = "",
+) => [
+  ...page(NEWS.url, `${company} ${NEWS.text}`.trim()),
   call(
     "save_brief",
     briefInput({

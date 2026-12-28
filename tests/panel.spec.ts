@@ -514,6 +514,7 @@ test("a card shows the message with its research, and keeps the research while i
     );
     await expect(card.locator('a[href^="javascript"]')).toHaveCount(0);
     await expect(card.getByText("This page could not be read by the check.")).toBeVisible();
+    await expect(card.getByText("This page does not name the company.")).toBeVisible();
     expect(await buttonsOf(card)).toEqual(["Approve", "Edit", "Ask again", "Reject"]);
 
     await card.getByRole("button", { name: "Edit" }).click();
@@ -769,7 +770,6 @@ test("a LinkedIn note is edited, checked again and rejected with a reason", asyn
   });
 });
 
-test("a LinkedIn note without research cannot be copied or sent, only recorded as sent before", async ({
 test("a LinkedIn note is marked as sent only as it was on the screen, and no second one is offered", async ({
   page,
 }) => {
@@ -803,6 +803,7 @@ test("a LinkedIn note is marked as sent only as it was on the screen, and no sec
   });
 });
 
+test("a LinkedIn note without research cannot be copied or sent, only recorded as sent before", async ({
   page,
 }) => {
   await withProspect({ person: "Ana Example", linkedin: true }, async (p) => {

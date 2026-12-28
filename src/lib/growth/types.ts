@@ -294,6 +294,8 @@ export interface Finding {
   url: string;
   /** Whether code found the quote on the page. False for a page that came without text, such as a scanned PDF. */
   checked: boolean;
+  /** Set when the page is not on the company's own site and names neither the company nor its web address. */
+  unnamed?: true;
 }
 
 /**

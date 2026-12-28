@@ -33,7 +33,7 @@ import { hasSecret } from "../mail/unsubscribe";
 import { lastTick } from "../orchestrator/api";
 import { stoppedBy } from "../orchestrator/runner";
 import { logFailure, redact } from "../redact";
-import { briefForEmail } from "../store/briefs";
+import { briefForEmail, latestBrief } from "../store/briefs";
 import { isSuppressed, normalizeEmail, suppress } from "../store/crm";
 import {
   approvedAhead,
@@ -265,6 +265,11 @@ export interface Draft extends EmailItem {
   notBefore: Date | null;
   /** The research it was written with. For an answer without any of its own, the newest on the company. */
   brief: ResearchBrief | null;
+  /**
+   * For an answer: research on the company that is newer than the one it was written with. Only shown: the key and the
+   * checks of the text stay with the research of its own.
+   */
+  newerBrief: ResearchBrief | null;
   /** The message this answers, for an answer. */
   answers: Email | null;
   /** What was written before, oldest first, without `answers`. */
@@ -307,9 +312,10 @@ export async function describeDrafts(items: EmailItem[], settings: Settings): Pr
       const answers =
         (email.in_reply_to && thread.find((e) => e.message_id === email.in_reply_to)) || null;
       const why = reasons.find((r) => r.ref_id === email.id)?.why?.trim() || null;
-      const [{ stops, fixes, warnings, addresses }, brief] = await Promise.all([
+      const [{ stops, fixes, warnings, addresses }, brief, newerBrief] = await Promise.all([
         standing(item, settings),
         briefForEmail(email),
+        newerResearch(email),
       ]);
       return {
         ...item,
@@ -320,6 +326,7 @@ export async function describeDrafts(items: EmailItem[], settings: Settings): Pr
         why,
         notBefore: email.send_after && email.send_after > new Date() ? email.send_after : null,
         brief,
+        newerBrief,
         answers,
         earlier: thread.filter((e) => e !== answers),
         stops,
@@ -329,6 +336,14 @@ export async function describeDrafts(items: EmailItem[], settings: Settings): Pr
       };
     }),
   );
+}
+
+/** The newest research on the company, when an answer was written with an older one. */
+async function newerResearch(email: Email): Promise<ResearchBrief | null> {
+  const own = email.research_brief_id;
+  if (email.kind !== "reply" || own === null || email.company_id === null) return null;
+  const latest = await latestBrief(email.company_id, email.contact_id);
+  return latest && latest.id > own ? latest : null;
 }
 
 const isFollowUp = (e: Email) => e.kind !== "reply" && (e.step ?? 0) > 0;

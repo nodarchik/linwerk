@@ -29,7 +29,7 @@ import { countryName, nameOf, stopChoice, touchLabel } from "./words";
 
 /** One draft with everything needed to decide about it: the research beside the message, and what the checks said. */
 export async function DraftCard({ draft, settings }: { draft: Draft; settings: Settings }) {
-  const { email, contact, company, answers, earlier, brief } = draft;
+  const { email, contact, company, answers, earlier, brief, newerBrief } = draft;
   const shared = !contact || isSharedMailbox(contact);
   const address = recipientOf(draft) ?? "no address";
   const who = nameOf(contact);
@@ -112,10 +112,19 @@ export async function DraftCard({ draft, settings }: { draft: Draft; settings: S
         research={
           <>
             <Brief
-              brief={brief}
+              brief={newerBrief ?? brief}
               beside={isReply ? "answer" : "message"}
               person={contact?.full_name}
+              remark={
+                newerBrief &&
+                `The answer was written with older research.${again ? " Ask again to have one written with this." : ""}`
+              }
             />
+            {newerBrief && (
+              <Disclosure label="Research this answer was written with">
+                <Brief brief={brief} beside="older" person={contact?.full_name} />
+              </Disclosure>
+            )}
             {isReply && company && <ResearchCompany company={company} />}
           </>
         }

@@ -6,13 +6,17 @@ import { dayLabel } from "@/lib/admin/format";
 import type { Finding, ResearchBrief } from "@/lib/growth/types";
 import { cn } from "@/lib/utils";
 
-/** What the research stands next to. It decides the heading, what is said when there is none, and who asked for it. */
-export type BriefBeside = "message" | "answer" | "note" | "company";
+/**
+ * What the research stands next to. It decides the heading, what is said when there is none, and who asked for it.
+ * "older" is the research an answer was written with, folded under the one that is newer.
+ */
+export type BriefBeside = "message" | "answer" | "older" | "note" | "company";
 
 const NONE: Record<BriefBeside, string> = {
   message: "No research was done for this message. It cannot be approved.",
   note: "No research was done for this note. Ask again, or dismiss it.",
   answer: "No research on this company yet. You can still answer.",
+  older: "This research has been deleted since.",
   company: "No message has been researched for this company yet.",
 };
 
@@ -81,6 +85,7 @@ export function Brief({
   beside,
   person,
   level = 3,
+  remark,
   className,
 }: {
   brief: ResearchBrief | null;
@@ -89,11 +94,14 @@ export function Brief({
   person?: string | null;
   /** The level of its heading: one below the title it stands under. On the company's page the panel is the heading. */
   level?: 3 | 4;
+  /** What there is to say about it as a whole, under its heading. */
+  remark?: ReactNode;
   className?: string;
 }) {
-  const titled = beside !== "company";
+  const titled = beside !== "company" && beside !== "older";
   const Title = `h${level}` as const;
-  const PartTitle = titled ? (`h${level === 3 ? 4 : 5}` as const) : Title;
+  // On the company's page its parts stand directly under the panel.
+  const PartTitle = beside === "company" ? Title : (`h${level === 3 ? 4 : 5}` as const);
   const part = (title: string, children: ReactNode) => (
     <section className="min-w-0">
       <PartTitle className="text-muted-foreground">{title}</PartTitle>
@@ -118,6 +126,7 @@ export function Brief({
               Researched <Time at={brief.created_at} />
             </p>
           )}
+          {remark && <p className="mt-1">{remark}</p>}
         </div>
       )}
       {!brief &&
@@ -128,7 +137,8 @@ export function Brief({
         ))}
       {brief && (
         <>
-          {age > OLD && (
+          {/* Beside newer research its age is no reason to do anything. */}
+          {age > OLD && beside !== "older" && (
             <Warning>
               This research is {age} days old.{" "}
               {/* Another answer brings no new research, and on the company's page there is no message to ask for again. */}

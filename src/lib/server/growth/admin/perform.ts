@@ -72,6 +72,15 @@ const LOST_CONNECTION = /^(connection terminated|timeout exceeded when trying to
 const isUnreachable = (err: unknown) =>
   UNREACHABLE.has(codeOf(err)) || (err instanceof Error && LOST_CONNECTION.test(err.message));
 
+/** A refusal can quote a whole LinkedIn note or list several reasons, and its words are all ours. */
+const LONGEST = { refusal: 1000, other: 400 };
+
+/** The first line of a text, with a sign where the rest is left out. */
+const firstLine = (text: string, max: number) => {
+  const line = text.split("\n")[0];
+  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+};
+
 /**
  * The words to show for an error. Messages our own code wrote are shown; those of a library or the database are not:
  * they can quote a query, a host or a credential. The log has the whole error.
@@ -85,9 +94,10 @@ export function explain(err: unknown): string {
     // The backend's stores and helpers throw a plain Error with a written sentence. A library's has a class or a code.
     (err instanceof Error && Object.getPrototypeOf(err) === Error.prototype && !codeOf(err));
   if (ours)
-    return redact((err as Error).message)
-      .split("\n")[0]
-      .slice(0, 400);
+    return firstLine(
+      redact((err as Error).message),
+      err instanceof Refusal ? LONGEST.refusal : LONGEST.other,
+    );
   return "Something went wrong and this did not finish. The server log has the details.";
 }
 

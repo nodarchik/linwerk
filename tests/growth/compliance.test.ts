@@ -518,3 +518,14 @@ test("no message names a setting by its name in the code", () => {
       message,
     );
 });
+
+test("no note of a country says that a person approves each email, because that holds for every country", () => {
+  const notes = { ...COUNTRY_RULES, "EU without a rule of its own": ruleFor("LU") };
+  for (const [country, { note }] of Object.entries(notes))
+    assert.doesNotMatch(note, /person approves/i, country);
+  // What the remark stood beside is still said, and the rules still ask for special care.
+  assert.match(COUNTRY_RULES.IE.note, /a condition of lawfulness and a model judges it\.$/);
+  assert.match(ruleFor("LU").note, /No national rule has been read in full\.$/);
+  for (const rule of [COUNTRY_RULES.IE, COUNTRY_RULES.AE, COUNTRY_RULES.BH, ruleFor("LU")])
+    assert.equal(rule.review, true);
+});

@@ -31,7 +31,7 @@ const EU_DEFAULT: CountryRule = {
   policy: "role_only",
   review: true,
   law: "ePrivacy Directive art. 13 as implemented nationally; GDPR",
-  note: "Secondary sources report that a company's general mailbox may be emailed. No national rule has been read in full, so a person approves each email.",
+  note: "Secondary sources report that a company's general mailbox may be emailed. No national rule has been read in full.",
   source: "https://www.fieldfisher.com/en/insights/eu-e-marketing-requirements",
 };
 
@@ -65,7 +65,7 @@ export const COUNTRY_RULES: Record<string, CountryRule> = {
     policy: "allow",
     review: true,
     law: "S.I. 336/2011 reg. 13",
-    note: "An address used mainly for the recipient's business may be emailed when the message relates only to that business. That relevance is a condition of lawfulness and a model judges it, so a person approves each email.",
+    note: "An address used mainly for the recipient's business may be emailed when the message relates only to that business. That relevance is a condition of lawfulness and a model judges it.",
     source: "https://www.dataprotection.ie/sites/default/files/uploads/2018-11/SI336of2011.pdf",
   },
   FR: {
@@ -235,7 +235,7 @@ export const COUNTRY_RULES: Record<string, CountryRule> = {
     policy: "role_only",
     review: true,
     law: "Federal Decree-Law 45/2021 (PDPL); TDRA unsolicited electronic communications rules",
-    note: "Law firms list prior consent for email marketing to individuals. Published company addresses only, and a person approves each email.",
+    note: "Law firms list prior consent for email marketing to individuals. Published company addresses only.",
     source:
       "https://resourcehub.bakermckenzie.com/en/resources/global-data-and-cyber-handbook/emea/uae/topics/cookies-online-tracking-and-direct-marketing",
   },
@@ -273,7 +273,7 @@ export const COUNTRY_RULES: Record<string, CountryRule> = {
     policy: "role_only",
     review: true,
     law: "Personal Data Protection Law (Law 30/2018)",
-    note: "An objection regime: marketing must stop within 10 working days of a request. Published company addresses only, and a person approves each email.",
+    note: "An objection regime: marketing must stop within 10 working days of a request. Published company addresses only.",
     source: "https://www.pdp.gov.bh/en/regulations.html",
   },
   IL: {

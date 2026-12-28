@@ -43,8 +43,8 @@ denial-of-service faults; remove it when `npm audit` is clean without it.
 | `/admin/messages`         | Messages from all website forms                                              |
 | `/admin/activity`         | Activity log: what was done in the panel, in which sign-in                   |
 | `/admin/pipeline`         | Companies and contacts                                                       |
-| `/admin/outreach`         | Outreach emails and their approval                                           |
-| `/admin/inbox`            | Replies                                                                      |
+| `/admin/outreach`         | Researched drafts to potential clients, and their approval                   |
+| `/admin/inbox`            | Replies, and LinkedIn notes to send by hand                                  |
 | `/admin/content`          | Articles and LinkedIn posts                                                  |
 | `/admin/agents`           | The agents; each run's trace is at `/admin/runs/[id]`                        |
 | `/admin/reports`          | Daily reports                                                                |
@@ -67,11 +67,14 @@ A role appears in Google Jobs once it has `posted` in `src/data/jobs.ts` (and `c
 
 ## Growth system
 
-Six agents find companies, draft outreach emails, sort the replies, write articles and LinkedIn posts, learn from the
-results and send a morning report. A schedule in `vercel.json` calls `/api/growth/tick` every five minutes, and people
-approve the work in `/admin`; with the shipped settings no email is sent and nothing is published without a person. It
-ships stopped: the kill switch is on until somebody releases it in Settings. To work, it needs at least `DATABASE_URL`, `ANTHROPIC_API_KEY`, `CRON_SECRET`, `GROWTH_SECRET`, `OUTREACH_MAILBOXES` and
-`ADMIN_PASSWORD`. The strategy and the rules are in [docs/growth/README.md](docs/growth/README.md); setup, going live
+Six agents find companies, research each one and prepare a few personal messages a day, sort the replies, write articles
+and LinkedIn posts, learn from the results and send a morning report. A schedule in `vercel.json` calls
+`/api/growth/tick` every five minutes, and people approve the work in `/admin`. No message to a potential client is sent
+before a person has read and approved it, and no setting changes that. A first email or a follow-up is shown together
+with the research it rests on. With the shipped settings nothing is published without a person either. The system ships
+stopped: the kill switch is on until somebody releases it in Settings. To work, it needs at least `DATABASE_URL`,
+`ANTHROPIC_API_KEY`, `CRON_SECRET`, `GROWTH_SECRET`, `OUTREACH_MAILBOXES` and `ADMIN_PASSWORD`. The strategy and the
+rules are in [docs/growth/README.md](docs/growth/README.md); setup, going live
 and faults are in [docs/growth/runbook.md](docs/growth/runbook.md).
 
 ## Layout of the code

@@ -2,11 +2,12 @@
 
 For the people who run the company. It names screens, buttons and columns as the panel shows them. Setting the system up and repairing it is in the [runbook](runbook.md); the legal questions are in [compliance.md](compliance.md). The menu entry "Guide" shows this same text in the panel. It does not hold the other documents named here: ask the developer for them.
 
-Read these five points first:
+Read these six points first:
 
 - A new system is **stopped**: the kill switch is on until somebody presses "Start again" in Settings. Sending is **off** as well. Nothing reaches a prospect until a person turns it on.
 - An email you approve while sending is off **waits, and leaves when sending goes live**. Do not approve practice drafts you would not send.
-- "Auto" on an agent means that something goes out, or takes effect, without a person reading it. The agents that send, publish or teach start on "Review". The scout starts on "Auto"; it sends nothing.
+- **No message reaches a potential client before a person has read and approved it.** Each one is researched first, and you see the research and the draft together. No setting changes this.
+- "Auto" on an agent means that its work takes effect without a person reading it. Outreach and the inbox agent have no such setting. Marketing and the coach start on "Review". The scout starts on "Auto"; it sends nothing.
 - "Stop everything" also stops the reading of incoming mail. To stop only the emails, set sending to "Off".
 - While the panel shows "Demo data", the companies are fictional and nothing runs: no agent, no sending, no publishing, no reading of mail.
 
@@ -26,20 +27,20 @@ Open `/admin` on the website. Enter the password and, if asked, the six-digit co
 
 ### The menu
 
-| Menu entry       | What it is for                                               | The number beside it counts                                  |
-| ---------------- | ------------------------------------------------------------ | ------------------------------------------------------------ |
-| Overview         | What needs you, and the figures                              | -                                                            |
-| Outreach         | Emails: approve, watch, see what was sent                    | Emails that need approval                                    |
-| Inbox            | Replies, and tasks handed to a person                        | Open tasks under "To do"                                     |
-| Content          | Blog articles and LinkedIn posts                             | Pieces that need approval                                    |
-| Pipeline         | Companies, and who must never be contacted                   | -                                                            |
-| Agents           | What each agent did, and buttons to start one                | -                                                            |
-| Reports          | Morning reports, and your questions                          | -                                                            |
-| Learning         | How the agents change over time                              | Lessons, playbooks and experiments that wait for your answer |
-| Website messages | What visitors sent through the website's forms               | Unread messages                                              |
-| Activity log     | What was done in the panel, and in which sign-in             | -                                                            |
-| Settings         | Stop, sending, agents, sender, targets, facts, health checks | -                                                            |
-| Guide            | This text                                                    | -                                                            |
+| Menu entry       | What it is for                                                | The number beside it counts                                  |
+| ---------------- | ------------------------------------------------------------- | ------------------------------------------------------------ |
+| Overview         | What needs you, and the figures                               | -                                                            |
+| Outreach         | Messages with their research: read, decide, see what was sent | Emails that need approval                                    |
+| Inbox            | Replies, and tasks handed to a person                         | Open tasks under "To do"                                     |
+| Content          | Blog articles and LinkedIn posts                              | Pieces that need approval                                    |
+| Pipeline         | Companies, and who must never be contacted                    | -                                                            |
+| Agents           | What each agent did, and buttons to start one                 | -                                                            |
+| Reports          | Morning reports, and your questions                           | -                                                            |
+| Learning         | How the agents change over time                               | Lessons, playbooks and experiments that wait for your answer |
+| Website messages | What visitors sent through the website's forms                | Unread messages                                              |
+| Activity log     | What was done in the panel, and in which sign-in              | -                                                            |
+| Settings         | Stop, sending, agents, sender, targets, facts, health checks  | -                                                            |
+| Guide            | This text                                                     | -                                                            |
 
 The button at the top left folds the menu away. On a phone it opens the menu.
 
@@ -70,7 +71,7 @@ Do these in this order.
 2. **Settings, "Sender".** Name, title, postal address. A dry run and live sending are refused without the name and the postal address.
 3. **Settings, "Facts".** Read the approved claims and the offers. Confirm only claims you can prove.
 4. **Settings, "Targeting".** The panel comes with four regions and all five segments on. Under the plan only the United States and the first two segments, "Funded scale-ups hiring engineers" and "Agencies and consultancies short of capacity", are on until 1 March 2027. Check that the others are off, and switch off what is not. Leave "Contacting named people" off.
-5. **Settings, "Agents" and "Operations".** Switch the scout off until the starter list is in. Then press "Start again" beside "Kill switch". From then on the agents start by themselves at their set times and spend model budget. Sending stays off.
+5. **Settings, "Agents" and "Operations".** Switch the scout off until the starter list is in. Then press "Start again" beside "Kill switch". From then on the agents start by themselves at their set times and spend model budget. On working days the outreach agent prepares up to three messages for you to read. If you want none until you ask, set "Messages prepared a day" to 0 under "Targeting". Sending stays off.
 6. **Pipeline.** If demo data is loaded, press "Clear demo data". Press "Import starter list". With the settings of step 4 the box offers 11 of the 66 companies. The others are left out because nobody in their country may be emailed under the present settings, or because their segment is switched off; the box names both. That is intended: press the button again each time a region or a segment is switched on. Then add the domains of clients, past clients, partners, competitors and anyone else who must not get a sales email under "Do not contact".
 7. **Settings, "Operations", "Start a dry run".** Only with a test company of your own. See [starting to send](#starting-to-send).
 8. **Have the mailboxes set up** by the developer, each for sending and for reading.
@@ -80,10 +81,10 @@ The buttons for a dry run and for going live stay greyed out while something is 
 
 ### Every morning
 
-The morning report is written at 08:00 Tbilisi time (another hour if you set one). On a quiet day the routine takes about five minutes. Reading email drafts properly takes longer: allow a few minutes for each.
+The morning report is written at 08:00 Tbilisi time (another hour if you set one). On a quiet day the routine takes about five minutes. Reading messages and their research properly takes longer: allow a few minutes for each.
 
 1. **Read the report.** Overview, box "Morning report", "Read all of it". It also arrives by email if that is set up. It covers yesterday and says what waits for you. If the chief of staff cannot write it, you get one with the key numbers only. If there is none by 09:30, go to step 4.
-2. **Clear the approvals.** Outreach, tab "Needs approval": answers to people who wrote are listed first. Then Content, tab "Needs approval". Then Learning, if its number is not zero. If Pipeline shows "Waiting for your decision", decide those companies.
+2. **Clear the approvals.** Outreach, tab "Needs approval": answers to people who wrote are listed first. On working days the new messages are ready by about 08:00. LinkedIn notes, if you use them, wait in the Inbox. Then Content, tab "Needs approval". Then Learning, if its number is not zero. If Pipeline shows "Waiting for your decision", decide those companies.
 3. **Answer the handoffs.** Inbox, tab "To do". "Wants a meeting" and "Reply needed" are at the top. Do them before anything else that day. Then "Website messages", if its number is not zero. Approving an answer closes its task. The task stays open if part of their message is still yours to answer, a call is still to be arranged, or you have to decide whether to write to a colleague they named; the message after approving says which.
 4. **Look at health.** On Overview, look at the rows under "Needs you today" about sending, mailboxes, the scheduler and failures, and under "Agents" for "Standing still:" or a banner about the scheduler. If in doubt, open Settings, "Health".
 
@@ -94,8 +95,8 @@ The morning report is written at 08:00 Tbilisi time (another hour if you set one
 **What it shows**
 
 - "Needs you today": one row for each kind of thing waiting. Each row opens the right screen. "Nothing is waiting for you" means that.
-  - Trouble with the machine: "Sending switched itself off", "Mailboxes with trouble", "Cold email is on hold", "The scheduler has never called" or "has stopped calling", "Agent jobs that gave up", "Emails blocked by a rule", "Emails that failed to send", "Failed agent runs".
-  - Your work: "Replies and leads to pick up", "Emails to approve", "Articles and posts to approve", "Published pieces to look at again", "Unread website messages", "Lessons, playbooks and experiments to decide".
+  - Trouble with the machine: "Sending switched itself off", "Mailboxes with trouble", "First emails and follow-ups are on hold", "The scheduler has never called" or "has stopped calling", "Agent jobs that gave up", "Emails blocked by a rule", "Emails that failed to send", "Failed agent runs".
+  - Your work: "Replies and leads to pick up", "Messages to read", "Articles and posts to approve", "Published pieces to look at again", "Unread website messages", "Lessons, playbooks and experiments to decide".
 - "Last 7 days" (switch with "7 days" and "30 days"): "Companies found", "Emails sent", "People who replied", "Positive replies", "Website enquiries" (without job applications), "Meetings", "Content published" and "Model spend", with today's spend against the budget under it. The line under a figure compares it with the period before. In a rehearsal, "Emails sent" says how many were only rehearsed.
 - "Emails sent and replies, per day" (with "Show as a table") and "Companies by stage".
 - "Agents": when each last ran and runs next. "(paused)" means it will not run until whatever holds everything is removed. The inbox agent runs when a reply arrives.
@@ -103,11 +104,15 @@ The morning report is written at 08:00 Tbilisi time (another hour if you set one
 
 **Decisions made here**
 
-- What to do first. Replies before emails, emails before content.
+- What to do first. Replies before new messages, new messages before content.
 - Whether the machine is working. The system is meant to be woken every five minutes. "The scheduler has stopped calling" or "has never called" means that nothing runs and no mail is read or sent: press "Check the setup" and tell the developer. "Mailboxes with trouble" says what is wrong with the first mailbox, sending, reading or both, and opens Outreach, where the banners name every one.
 - Whether spend is in line. The bar under "Model spend" shows today and turns amber at 80% of the daily budget and red at the limit. The budget day runs from midnight UTC, which is 04:00 in Tbilisi.
 
 ### Outreach
+
+**How it works.** The agent prepares a few messages, each to one company. It researches the company first, then writes. Both wait here for you. On working days it prepares three messages unless you change the number in Settings, and they are ready by about 08:00. You can also ask for one yourself: see [Prepare a message](#prepare-a-message). Fewer can come, because the agent writes nothing when it finds no good reason to write.
+
+A message like this can still count as unsolicited commercial email in law, however well it is researched. The country rules, the way to unsubscribe and the lawyer's answer matter as before.
 
 **What it shows.** Under the title: "Sending:" Off, Dry run or Live; "Next email:" a time, "Within minutes", "On hold" or "None", with the reason; and "Limits, bounces and results", which jumps to the bottom of the page.
 
@@ -123,35 +128,42 @@ Six tabs:
 | -------------- | --------------------------------------------------------------------------------------------------- |
 | Needs approval | Drafts waiting for you. Answers first, then follow-ups, then first emails, the oldest first         |
 | Scheduled      | Approved, not yet gone, by planned time                                                             |
-| Sent           | Gone (or rehearsed), with who approved it: a person, together with others unread, or the checks     |
+| Sent           | Gone (or rehearsed), with who approved it. Older emails may say that nobody read them               |
 | Blocked        | Drafts a rule stopped when they were written                                                        |
 | Failed         | Could not be sent. "What happened:" says why                                                        |
 | Rejected       | Refused by a person, cancelled by a person or withdrawn by the system, with the reason where stored |
 
 You can search by name or subject, and filter by "Type" (first email, follow-up, answer to a reply). "Needs approval" also has "Checks"; "Sent" has "Result".
 
-**A card under "Needs approval"** shows the person or mailbox, the company, country and address, what kind of email it is, the subject and the text, and the lines that are added below when it is sent (your sender details and the way to unsubscribe). Beside it: "Why the agent wrote it", the signal it relies on, where the address was found, and the checks:
+If "Needs approval" is empty, the page says how messages come here. When the number of messages a day is 0, it says: "Messages are prepared only when you ask. Open a company in Pipeline and choose Prepare a message."
+
+**When 10 or more wait.** A notice says: "10 or more messages wait for you, so no new one is prepared by itself until you have decided about some." First emails, follow-ups and LinkedIn notes count, answers do not. You can still ask for a message yourself.
+
+**A card under "Needs approval"** shows the person or mailbox, the company, country and address, what kind of email it is, the subject and the text, and the lines that are added below when it is sent (your sender details and the way to unsubscribe). The research stands beside the message on a wide screen, and above it on a phone. See [how to read the research](#how-to-read-the-research). The card also has "Why the agent wrote it", where the address was found, and the checks:
 
 - "Passed every check" (green).
-- "Check this" (amber): read it with that in mind. When it quotes a sentence about a certificate, a partnership or an award, check on their record that they really hold it, and make sure that the sentence speaks of them and not of us. Such an email always waits for a person, also on "Auto".
+- "Check this" (amber): read it with that in mind. When it quotes a sentence about a certificate, a partnership or an award, check on their record that they really hold it, and make sure that the sentence speaks of them and not of us.
 - "Stopped by a rule" (red): it cannot be approved as it stands.
 - "Recipient rule" or "Always needs a person": information about the country.
 
+"Not sent before", with a date, stands on some follow-ups. The days between two emails are not over yet, the person is away, or their mail server sent an email back. You can approve it now; it leaves after that date.
+
 **Buttons**
 
-- "Approve", then confirm. A first email or follow-up goes out between 08:00 and 16:00 the recipient's time, on a working day, within the daily limits. An answer goes out at the next turn, at any hour. The message that follows says when it goes out, or why it waits (sending off, a dry run, a paused segment, mail that has not been read, or how many emails are ahead of it).
+- "Approve", then confirm. You approve this text to this address, with this research. If one of them changed after you opened the page, the panel refuses and asks you to read it again. A first email or follow-up goes out between 08:00 and 16:00 the recipient's time, on a working day, within the daily limits. An answer goes out at the next turn, at any hour. The message that follows says when it goes out, or why it waits (sending off, a dry run, a segment that is off or paused, mail that has not been read, or how many emails are ahead of it).
 - "Edit" (on a blocked or outdated draft, "Fix and approve"): change "Subject" and "Email", then "Approve this text". There is no saving without approving; "Stop editing" leaves the draft as it was. Do not add a signature. Your text is checked again. A follow-up keeps the subject of the first email.
-- "Reject" (on a blocked draft, "Discard"): a "Reason" is required. "And from now on" chooses between "Turn down only this email", not contacting this person again, and not contacting this company again. The words of the reason stop nobody; the choice does.
+- "Ask again": the message is rejected and a new one is prepared. You choose "Research again and write a new message" or "Keep this research and write the message again". Under "What should be different? (optional)" say what you want. The agent follows it as far as the approved facts allow. The new message waits here like every other. If a new one may not be written, the panel says why and the old draft stays.
+- "Research and write it again" stands in place of "Ask again" when a message has no research. Such a message cannot be approved or edited. This is so for drafts from before research was required. Some of these had been approved already: they came back here and wait for you again.
+- "Reject" (on a blocked draft, "Discard"): it is not sent. A "Reason" is required. "And from now on" chooses between "Turn down only this email", not contacting this person again, and not contacting this company again. The words of the reason stop nobody; the choice does.
 - "Send it to ... instead", on an answer, when they wrote from another address than the one on record: you choose which of the two it goes to.
-- If a card says "This may not be sent", the reason concerns the recipient, not the wording, and rejecting it is all you can do.
-- "Select all on this page", then "Reject selected": one reason for all of them.
-- "Approve N clean drafts unread" approves first emails and follow-ups that have no warning and whose country does not ask for a person, up to 100 at a time. It takes the search and filters in use into account. You type the number to confirm. Nobody will have read these emails: read them first.
+- If a card says "This may not be sent", the reason concerns the recipient, not the wording. You cannot approve it. The card says whether you can have it written again or only reject it.
+- "Select all on this page", then "Reject selected": one reason for all of them. Approving works for one message at a time only.
 
 **Scheduled and Failed**
 
-- "Planned for" is the earliest time. "On hold" with "Why it waits:" means that the segment is switched off, the campaign is paused, or a task in the Inbox asks what a message means for this company; the email goes out when that is over.
+- "Planned for" is the earliest time. "On hold" with "Why it waits:" means that the segment is switched off, messages for the segment are paused, or a task in the Inbox asks what a message means for this company; the email goes out when that is over.
 - "Do not send" takes an approved email out of the queue. It cannot be scheduled again; the agent may write a new one. An email that has left cannot be called back.
-- "Try again" is offered for a failed email only if it certainly never left. It returns to "Needs approval". Fix the mail problem first. "Set aside" closes the matter. An email that may have arrived is never sent again: look in the "Sent" folder of the mailbox named. An email that is refused each time is given up after about a day, or after a week when several are refused, and then stands here.
+- "Try again" is offered for a failed email only if it certainly never left. It returns to "Needs approval", and you decide again. Without research you can only have it researched and written again, or reject it. Fix the mail problem first. "Set aside" closes the matter. An email that may have arrived is never sent again: look in the "Sent" folder of the mailbox named. An email that is refused each time is given up after about a day, or after a week when several are refused, and then stands here.
 - If you turn down or set aside an approved answer that never left, its task in the Inbox opens again, unless you also stopped them.
 
 **The bottom of the page**
@@ -162,7 +174,7 @@ You can search by name or subject, and filter by "Type" (first email, follow-up,
 
 **What to check before you approve**
 
-1. **The reason for writing is true.** Open the source of the signal. Is it this company, recent, and does it say what the email says?
+1. **The reason for writing is true.** Open the page behind each fact that the message uses. Is it about this company, is it recent, and does it say what the message says? The panel cannot check this for you: see [how to read the research](#how-to-read-the-research).
 2. **The recipient is right.** Right company, right country, and a mailbox where this message makes sense.
 3. **Every statement about us is true** and something you would repeat on a call. No price, no promise, no number you cannot prove.
 4. **It reads like a person.** Right greeting, plain words, one clear question.
@@ -170,7 +182,46 @@ You can search by name or subject, and filter by "Type" (first email, follow-up,
 
 The email is signed with the sender's name. Approve only what that person would sign.
 
-**What your edits and rejections teach.** The panel keeps the agent's original next to your version. Each night the coach compares them and can turn a repeated change into a lesson. A rejection reason is read by the coach, and by the agent. Write it as a rule: "Do not mention their funding round if it is older than six months", not "weak".
+**What your edits and rejections teach.** The panel keeps the agent's original next to your version. Each night the coach compares them and can turn a repeated change into a lesson. A reason you give when you reject or ask again is read by the coach, and by the agent. Write it as a rule: "Do not mention their funding round if it is older than six months", not "weak".
+
+**Follow-ups.** One person gets at most three emails: the first, a second after 4 days and a third 6 days after that, unless you change the days in Settings. These days are the earliest, not a promise. A follow-up is written only when there is a new reason: something new from fresh research, or something they wrote to us. The research shows it under "Why write again". Without a new reason nothing is written, and the agent looks again a week later. Every follow-up waits for you, like the first email.
+
+A follow-up is held while the days between two emails are not over, while the person is away, and for a week after their mail server sent an email back. You may ask for it earlier: it is then written, but it does not leave before the date on the card. When somebody answers, their follow-ups stop.
+
+### How to read the research
+
+The heading is "Research" beside a message or a LinkedIn note, and "Latest research on this company" beside an answer. Under it stands when it was done.
+
+| Part                          | What it tells you                                                                                                                                 |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "You asked for this"          | You asked for this message. What you wanted to say stands with it                                                                                 |
+| "What they do"                | The company in a few words                                                                                                                        |
+| "What happened lately"        | The facts found, each with the date the page gives and a link to the page. "No recent news was found." means that the agent looked and found none |
+| "About ..."                   | The same about the person. Only when contacting named people is on                                                                                |
+| "Why it fits" and "The angle" | Why the agent thinks they may need us, and what the message is built on. These are the agent's opinion, not facts                                 |
+| "Why write again"             | On a follow-up: the new reason, "From your conversation with them" or "From new research"                                                         |
+| "What could not be found out" | What the agent looked for and did not find. Do not let the message sound as if we knew it                                                         |
+| "Pages it opened"             | Every page the agent read for this                                                                                                                |
+
+**Warnings**
+
+- "This page could not be read by the check. Open it before you rely on this." The fact is not confirmed. Open the link yourself.
+- "This page does not name the company. Make sure that it is about them before you rely on this." It may be about another company.
+- "This research is ... days old. Ask again if something may have changed." It appears after 14 days.
+- "No research was done for this message. It cannot be approved." Use "Research and write it again".
+
+**What the system checks.** For each fact without the first warning, the agent had to give a sentence from the page. The system checks that the sentence stands on that page, that the figures in the fact are in the sentence, and that the page bears out the date.
+
+**What it cannot check, so you must**
+
+- **The meaning.** A sentence can stand on the page and still be used wrongly. "They will open an office only if sales grow" is not "they will open an office". Open the link and read the lines around it.
+- **The right company.** If the company's name is an ordinary word, a page about something else can seem to name it.
+- **The date.** If the only date on a page is today's date at the top, it can be taken for the date of the news.
+- **People.** While contacting named people is off, research that gives the full name of a person on record at the company is refused. A name that is not on record, or a surname alone, can get through. Take it out.
+- **Figures from the scout.** A figure that the scout noted earlier, under "On record", is checked less strictly than one from this research.
+- **Older research.** Research saved before the check for the company's name existed does not carry that warning.
+
+If you cannot confirm a fact, do not approve a message that uses it. Take it out with "Edit", or ask again.
 
 ### Inbox
 
@@ -180,9 +231,11 @@ Four tabs.
 
 **To do** is your work list, in two groups: "Waiting for you" and "LinkedIn notes to send". Each card says why it is there ("Wants a meeting", "Reply needed", "Needs a look", "Other", "LinkedIn note"), what they wrote, the agent's "Our answer", "Suggested answer" or "Blocked draft", background about the person, and "Whole conversation". A card also warns you when they have asked not to be contacted, when outreach to the company is stopped, when a colleague of theirs has already written back, or when they have written again since.
 
-- "Review it in Outreach" (or "See what stopped it") takes you to approve the answer.
+- "Review it in Outreach" (or "See what stopped it in Outreach") takes you to the answer. **An answer waits for you like every message.** You approve it in Outreach, not here. The latest research on the company stands beside it. An answer can be approved without research.
+- "Ask again", under an answer that waits or is blocked, rejects it and has another one written. You can say what should be different. The task stays here until you have dealt with it.
+- "Latest research on this company" and "Research this company" help you to prepare for a call or an answer of your own. Nothing is written or sent.
 - "It is not queued to send": the suggestion will not go by itself. "Copy answer" and send it from your own mail program.
-- "Mark done" asks "How did it end?": "Meeting booked", "Answered", "Not a fit" or "Other", with a note. "Meeting booked" moves the company to "Meeting" and ends follow-ups. "Not a fit" sets the company aside (unless it is won or lost): sequences to everyone there end, unsent emails are cancelled and dates to come back are cleared; it is not an opt-out. "Answered" and "Other" only record the result.
+- "Mark done" asks "How did it end?": "Meeting booked", "Answered", "Not a fit" or "Other", with a note. "Meeting booked" moves the company to "Meeting" and ends follow-ups. "Not a fit" sets the company aside (unless it is won or lost): follow-ups to everyone there end, unsent emails are cancelled and dates to come back are cleared; it is not an opt-out. "Answered" and "Other" only record the result.
 - "Dismiss" moves the task to "Done" without a result. You can open it again there.
 - "Open the reply" shows the message with its history.
 - "Erase details" appears where the task is about their data.
@@ -202,7 +255,39 @@ Four tabs.
 | "Delivery failure notice about ... that matches no email"                     | It may be forged, so nothing changed. If you know the address is wrong, stop writing to it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | "Read a message" or "Read ... messages in ... that the system could not read" | Open the mailbox and read them: one may be an answer or an opt-out                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
-**LinkedIn notes** are for people who may not be emailed. Nothing on LinkedIn is automated: "Copy note", "Open their LinkedIn profile", send it yourself, then "Mark as sent". If a card says "Do not send this note", dismiss it. If it says "Do not send this note as it is", edit the note or ask again: a rule has changed since it was written. "Mark as sent" records the text on your screen. If somebody changed the note after you opened the page, it is not recorded, and you see what the note says now. Nobody gets a second note: once one is marked as sent, the company's page says when. For the same reason a dismissed note cannot be opened again while another one to them waits, or after one was sent.
+**Tasks about something you asked for.** When you ask for a message, for research or for another answer and nothing comes of it, the system tells you here, under "Needs a look".
+
+| The task says                        | What happened, and what to do                                                                                                                                                                                 |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "No message was prepared for ..."    | You asked for a message and none was written. The task says why, and keeps what you wanted to say. Ask again on the company's page if the reason is gone                                                      |
+| "The research on ... did not finish" | You asked for research. The task says why it stopped. Ask again if you still need it                                                                                                                          |
+| "No new answer was written to ..."   | You asked for another answer. The person still waits: answer yourself, or ask again                                                                                                                           |
+| "Nothing to write to ..."            | You did not ask for this one. The agent looked three times and found no good reason to write. It leaves this person alone until something on the record changes. You can still ask for a message              |
+| "A message to ... was withdrawn"     | The time we may keep this person's details was over, so the details and the message were erased. Nothing was sent. If you still want to write there, have the company researched again or add a contact there |
+
+One case comes without a task: when the daily clean-up erases a person, a blocked draft or a waiting request for them goes too.
+
+**LinkedIn notes** are for people without an email address on record, and only when contacting named people is on. Nothing on LinkedIn is automated: you send each note yourself. Each card shows the research and "Note to send".
+
+1. Read the research and the note, as you would with an email.
+2. Press "Copy note", then "Open their LinkedIn profile", and send it there.
+3. Come back and press "Mark as sent". The panel records the text on your screen. If somebody changed the note after you opened the page, it is not recorded, and you see what the note says now.
+
+The other buttons:
+
+- "Edit note", then "Save note". A note has at most 300 characters. The text is checked when you save.
+- "Ask again" works as in Outreach: this note is rejected and a new one is prepared.
+- "Reject" needs a reason, which the agent and the coach read. A rejected note stays closed. You can ask for another one on the company's page.
+- "Dismiss" puts the note away under "Done" without a reason.
+- "I sent it before" is for a note without research that you sent already. It records that, so that they are not written to twice.
+
+**When "Copy note" is missing.** Then the note must not go out as it is, and the card says why:
+
+- "No research was done for this note. Ask again, or dismiss it."
+- "Do not send this note as it is." A rule has changed since it was written. Edit the note or ask again.
+- "Do not send this note: ..." The person or the company may not be written to. The note itself is not shown. Dismiss it.
+
+**Nobody gets a second note.** Once one is marked as sent, the company's page says when. A dismissed note cannot always be opened again. The panel refuses it while another note to them waits, after one was sent, when the limit of people per company is reached, or when they may no longer be written to. The agent does not write by itself to somebody whose note you dismissed.
 
 **Replies** lists every message received from a prospect: "From", "What they said", "Read as" and "Received". "Read as" is how the message was understood: Interested, Question, Referral, Not now, Not interested, Unsubscribe, Out of office, Bounce, Other or "Not read yet". Open one to see the conversation and "About this message". Under "Correct the reading" you are offered what can still change:
 
@@ -214,7 +299,7 @@ Four tabs.
 
 **Come back later** holds people who said "not now". On the day they named, they appear under "To do"; "Add to To do" does it earlier. Nothing is sent to them by itself. People at stopped companies are left out.
 
-**Done** lists closed tasks with "Result" and "Note". "Open again" is offered for tasks a person closed. It is refused when the person has since objected or been erased.
+**Done** lists closed tasks with "Result" and "Note". "Open again" is offered for tasks a person closed. It is refused when the person has since objected or been erased. For LinkedIn notes there are more reasons, given above.
 
 **Decisions made here**
 
@@ -249,7 +334,7 @@ The system reads the inbox of the outreach mailboxes, not the spam folder, and s
 
 ### Pipeline
 
-**Companies.** "Waiting for your decision", at the top when there is something to decide, lists companies that reach the lowest fit score and are still "New": "Qualify" makes a company ready for outreach, "Not a fit" sets it aside. The strip of stages filters the list: "New", "Qualified", "Contacted", "Engaged", "Meeting", "Won", "Lost", "Not a fit". Search by name or domain; filter by "Stage", "Segment", "Country" and "Demo rows". Columns: "Company", "Country", "Segment", "Stage", "Fit" (0 to 100, how well it matches what we look for), "Contacts", "Latest signal", "Last activity". "Results since the start" compares segments and countries.
+**Companies.** "Waiting for your decision", at the top when there is something to decide, lists companies that reach the lowest fit score and are still "New": "Qualify" makes a company ready for outreach, "Not a fit" sets it aside. Nobody there is written to before you qualify the company or ask for a message. The strip of stages filters the list: "New", "Qualified", "Contacted", "Engaged", "Meeting", "Won", "Lost", "Not a fit". Search by name or domain; filter by "Stage", "Segment", "Country" and "Demo rows". Columns: "Company", "Country", "Segment", "Stage", "Fit" (0 to 100, how well it matches what we look for), "Contacts", "Latest signal", "Last activity". "Results since the start" compares segments and countries.
 
 **Buttons above the list**
 
@@ -257,17 +342,17 @@ The system reads the inbox of the outreach mailboxes, not the spam folder, and s
 - "Import starter list": real companies researched by hand, without people, for the scout to work on. It takes those whose country is open and whose segment is switched on, and says which it leaves out. Press it again after you switch a region or a segment on: what is on record already is not added twice. Once named people are on, it also takes companies in countries closed to email, for LinkedIn notes.
 - "Load demo data" (on an empty system) and "Clear demo data". While demo data is loaded you can neither add nor import companies. Clearing removes the fictional companies, people, emails, articles and reports, the demo's own lessons, playbook versions and experiments, and what you did to them. What you wrote or set yourself while trying things out stays, and the real agents follow it: a playbook written by hand (Learning, Playbooks), changed settings (Settings) and your entries on the do-not-contact list. Look at these three after clearing. To undo a hand-written playbook, activate the earlier version there.
 
-**A company's page** has "Research" (with sources), "Contacts", "Conversation", "For a person" and "History", and beside them "Contact rules" for its country, "Record" and "Leave them alone". Banners at the top say when the company is stopped or on the do-not-contact list.
+**A company's page** has "Prepare a message", "Latest research", "On record" (what the scout found, with sources), "Contacts", "Conversation", "For a person" and "History", and beside them "Contact rules" for its country, "Record" and "Leave them alone". Banners at the top say when the company is stopped or on the do-not-contact list.
 
 - "Qualify" and "Not a fit", while nobody has written to it.
 - "Mark won" and "Mark lost" need a "Reason". They cancel unsent first emails and follow-ups and stop new outreach. An answer to someone who wrote to us is kept. "Mark lost" also clears the dates to come back to people there.
-- "Put back" (on a closed company) returns it to the stage it had reached. Ended sequences do not start again.
+- "Put back" (on a closed company) returns it to the stage it had reached. Follow-ups that were ended do not start again.
 - "Stop outreach": a pause. Nobody there is written to first until a person presses "Lift the stop"; people who wrote to us still get their answer. If the company's domain is on the do-not-contact list, nothing is sent there, with or without the stop.
 - "Never contact": the whole domain goes on the do-not-contact list, and not even an answer leaves.
 - "Stop contacting", beside a person or mailbox. You say whose decision it is: your own stops that one address; "They asked us to stop" also stops the rest of the company. The button "They asked us to stop" turns an earlier decision of your own into theirs.
 - "Erase details": see [deleting data](#someone-asks-us-to-delete-their-data-what-do-we-do).
 - "Add a mailbox" (with named people on, "Add a person or a mailbox"): the address exactly as published, and the page where you found it.
-- "Research again": the scout researches the company once more. It costs one scout run of the model budget.
+- "Research again" (under "On record"): the scout looks for news and contacts and scores the company afresh. It costs one scout run of the model budget. "Research this company" is something else: see [Prepare a message](#prepare-a-message).
 - "Correct the country or the legal form" (under "Record"), then "Save correction". The country is two letters, such as GB, US or AE. It decides who there may be emailed, and a United Kingdom company needs its legal form, with the page that states it.
 
 **Do not contact.** Enter an "Email address or domain", choose "Whose decision is it?", add a note if you like, and press "Add to the list". A domain covers every address at it and at its subdomains. One that many people or companies share, such as gmail.com or co.uk, is refused: enter one address, or the company's own domain. "They asked us to stop" is permanent and also stops the rest of their company. "Our own decision" can be taken back with "Remove". So can a bounce, if you believe the mail server was wrong: the address is tried again with the next email. Entries marked "Cannot be removed" stay.
@@ -278,22 +363,48 @@ The system reads the inbox of the outreach mailboxes, not the spam folder, and s
 - **Whether a company is worth writing to**, when it waits for your decision.
 - **Where a deal stands.** Mark "Won" and "Lost" when you know, so the figures are true and no one keeps writing.
 
+### Prepare a message
+
+You can ask for a message to a company at any time. Open the company in Pipeline and find the panel "Prepare a message".
+
+1. "Who should it go to?" Choose the mailbox or person. The list says what it would be, for example "General mailbox, email 1 of 3". Somebody with an email address gets an email. A LinkedIn note is offered only for a person without one, when contacting named people is on.
+2. "What do you want to say? (optional)" The agent builds the message around it. Leave it empty to let the research decide. This is a wish, not a source: a fact or figure that stands only there is left out of the message.
+3. Press "Prepare a message". The agent researches the company first, then writes. This takes a few minutes and costs model budget. What one message with its research costs has not been measured yet: the run on the outreach agent's page shows it.
+
+The message then waits under Outreach, or in the Inbox if it is a LinkedIn note. The panel shows "Read it" when it is ready. **Nothing is sent by asking.**
+
+**The fit score.** The panel may say "The fit score is below your bar of 65. If you ask, a message is prepared anyway. All other rules still apply.", with your own bar in place of 65. Your choice counts for more than the score, also for a company that is still "New" or has no score yet. It lifts nothing else: country rules, stops, the do-not-contact list and the limits hold as before. The choice stays with the company, so its score holds up no later message either.
+
+**When something stands in the way**, the panel says what. Often there is an "Open it" link.
+
+- A message to them is being prepared, or one waits for your decision.
+- An earlier message was blocked, or failed and never left. Deal with that one first.
+- The last email may have arrived, so it is not written a second time.
+- A LinkedIn note was sent to them, so no second one is written.
+- "The next email to ... is not sent before ..." You can have it prepared now. It leaves after that date.
+
+**"Nobody here can be written to at present."** The reasons stand below it. Examples: there is no contact or address on record, they replied and you are in conversation with them, the company is closed or stopped, the country or region does not allow it, or the segment is off. Where it can help, the panel suggests adding a contact or having the company researched again.
+
+**"Latest research"** shows the newest research by the outreach agent, laid out as described in [how to read the research](#how-to-read-the-research). "Research this company" has it done again without writing a message. It costs one run of the model budget. **"On record"** is something else: what the scout noted about the company.
+
+If nothing comes of your request, see [the answer below](#i-asked-for-a-message-and-none-came-why).
+
 ### Agents
 
 **What it shows.** One card for each agent, and the "Scheduler" panel with what its last call did. Banners say when the scheduler is not calling, the model's key is missing or today's budget is used up.
 
-| Agent          | What it does                                   | When it runs (panel time)                                                         | Button                                                      |
-| -------------- | ---------------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| Scout          | Finds and researches companies                 | Four times between 06:00 and 20:00                                                | "Find companies", "Research imported companies"             |
-| Outreach       | Writes first emails and follow-ups             | 07:00, 11:00, 15:00, Monday to Friday                                             | "Write drafts"                                              |
-| Inbox          | Reads replies, drafts answers, hands you leads | When a reply arrives                                                              | none                                                        |
-| Marketing      | Plans and writes the blog and LinkedIn         | Plan Monday 08:30; article Tuesday 09:00; posts Wednesday, Thursday, Friday 10:00 | "Plan the week", "Write an article", "Write LinkedIn posts" |
-| Coach          | Studies results and proposes improvements      | 02:00 every night                                                                 | "Review results"                                            |
-| Chief of staff | Writes the report and answers your questions   | 08:00 every day                                                                   | "Write the morning report"                                  |
+| Agent          | What it does                                                  | When it runs (panel time)                                                         | Button                                                      |
+| -------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Scout          | Finds and researches companies                                | Four times between 06:00 and 20:00                                                | "Find companies", "Research imported companies"             |
+| Outreach       | Researches a company, then prepares a message for you to read | 05:30, 06:30, 07:30, Monday to Friday                                             | "Prepare the next message"                                  |
+| Inbox          | Reads replies, drafts answers, hands you leads                | When a reply arrives                                                              | none                                                        |
+| Marketing      | Plans and writes the blog and LinkedIn                        | Plan Monday 08:30; article Tuesday 09:00; posts Wednesday, Thursday, Friday 10:00 | "Plan the week", "Write an article", "Write LinkedIn posts" |
+| Coach          | Studies results and proposes improvements                     | 02:00 every night                                                                 | "Review results"                                            |
+| Chief of staff | Writes the report and answers your questions                  | 08:00 every day                                                                   | "Write the morning report"                                  |
 
-The number of scout runs, the report hour and the number of articles and posts can be changed in Settings. The marketing days are those for one article and three posts a week. A piece that is still missing is tried again on later working days.
+The number of scout runs, the number of messages a day, the report hour and the number of articles and posts can be changed in Settings. Outreach prepares one message in each run. The last run is at 07:30 and the others are one hour apart before it; the times above are those for three messages a day. With 0 there are none. The marketing days are those for one article and three posts a week. A piece that is still missing is tried again on later working days.
 
-Each card shows its autonomy, when it runs next, the last seven days (runs, cost, failures), its last run and "Open the trace". A run button that cannot be used says why. "Write the morning report" asks first, because the report is then emailed to the team if that is set up. "Write drafts" and "Write an article" ask first when the agent is on "Auto", because the result can go out without your approval.
+Each card shows its autonomy (for outreach "Every message waits for you", for the inbox agent "Every answer waits for you"), when it runs next, the last seven days (runs, cost, failures), its last run and "Open the trace". A run button that cannot be used says why. "Write the morning report" asks first, because the report is then emailed to the team if that is set up. "Write an article" asks first when marketing is on "Auto", because the article can go out without your approval. "Prepare the next message" does not ask: the message waits for you. The agent chooses the person itself, and a follow-up that is due comes before a first email.
 
 **An agent's page** shows its setup ("Change in Settings"), charts of runs and spend, a table of "Runs", its playbook and its active lessons. **A run's page** shows why it ended, what it cost, its closing summary, what it produced and every step it took. A run "Stopped at a limit" reached a limit on turns, time or money; "Stopped by the kill switch" means that somebody pressed "Stop everything" while it ran; "Refused by the model" means the model declined; "Failed" means an error.
 
@@ -360,28 +471,28 @@ Seven tabs. Each part has its own save button. If the same part was changed mean
 - "Mailboxes": how many emails each mailbox may send a day at present, and when its warm-up began.
 - "Sending limits": "Save sending limits" asks first. As delivered: 30 emails per mailbox a day once warmed up, 5 in the first week, 5 more each week; arrival between 08:00 and 16:00 the recipient's time, on working days; at least 4 minutes between emails from one mailbox; one email a day to any company; sending stops above 3% bounces. Also here: the address the unsubscribe links point to. Do not raise the limits or change that address without the developer.
 
-**Agents.** "Model for all agents", "Second reading of outreach drafts" (a second model checks every draft; leave it on), and for each agent: "Enabled" (off means it never runs), "Autonomy", "Model" (shown with its price), "Effort". Model and effort change quality and cost; leave them unless you have a reason. Switching outreach, inbox or marketing to "Auto" asks you to confirm. What "Auto" means:
+**Agents.** "Model for all agents", "Second reading of outreach drafts" (a second model checks every draft; leave it on, or drafts are checked only by the fixed rules and by you), and for each agent: "Enabled" (off means it never runs), "Autonomy", "Model" (shown with its price), "Effort". Model and effort change quality and cost; leave them unless you have a reason.
 
-| Agent     | On "Auto"                                                                                                                                                                           |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Scout     | Good matches are qualified at once. This is how it starts                                                                                                                           |
-| Outreach  | Emails that pass the checks are sent unread, except to countries that require a person (most of Europe) and those that mention a certificate, partnership or award of the recipient |
-| Inbox     | Answers to questions and to "not now" are sent unread. Interest still comes to you, and so does an answer that mentions a certificate, partnership or award of theirs               |
-| Marketing | Articles are published unread. LinkedIn posts still wait                                                                                                                            |
-| Coach     | Lessons, playbooks and experiments take effect from the next run, unread, except a text a check holds for you                                                                       |
+**Outreach and the inbox agent have no "Autonomy".** In its place stands "Every message waits for you. No setting changes this." For the other agents, this is what "Auto" means. Switching marketing to "Auto" asks you to confirm.
 
-With the scout on "Review", every company it finds waits in Pipeline until a person qualifies it. Putting outreach or the inbox agent back on "Review" also returns their approved, unread emails to "Needs approval" instead of sending them.
+| Agent     | On "Auto"                                                                                                                         |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Scout     | Good matches are qualified at once, and outreach may prepare messages to them. Each of those waits for you. This is how it starts |
+| Marketing | Articles are published unread. LinkedIn posts still wait                                                                          |
+| Coach     | Lessons, playbooks and experiments take effect from the next run, unread, except a text a check holds for you                     |
 
-**Sender.** Who the emails are from: "Name" (a real person who signs every email), "Title", "Company", "Website", "Postal address", "Line that says the email is commercial" (under first emails and follow-ups; {company} stands for the company's name) and "Say that an AI wrote the email". "How an email looks" previews the result. Choosing "Never" for the AI line, or emptying the commercial line, is a legal question; ask the lawyer first.
+With the scout on "Review", every company it finds waits in Pipeline until a person qualifies it. You can also ask for a message there without qualifying the company.
 
-**Targeting.** "Contacting named people" (see [section 4](#contacting-named-people)), "Regions" we write to, "Limits" (lowest fit score, people per company, emails drafted per run, scout runs per day, companies per scout run, days before each follow-up), "Segments" (who we look for and what we offer them; switch on, off or "Edit"; each needs a name of its own), and a read-only table, "Who may be emailed in which country". The table is deliberately cautious and is not legal advice. Switching a segment off also holds its approved first emails and follow-ups until it is switched on again.
+**Sender.** Who the emails are from: "Name" (a real person who signs every email), "Title", "Company", "Website", "Postal address", "Line that says the email is commercial" (under first emails and follow-ups; {company} stands for the company's name) and "Say that an AI wrote the email". The choices for that line are "On emails no person approved", "On every email" and "Never". The system starts with the first. Because you approve every email now, the first choice adds the line to none. "How an email looks" previews the result. Choosing "Never" for the AI line, or emptying the commercial line, is a legal question; ask the lawyer first.
+
+**Targeting.** "Contacting named people" (see [section 4](#contacting-named-people)), "Regions" we write to, "Limits" (lowest fit score, people per company, messages prepared a day, scout runs per day, companies per scout run, days before each follow-up), "Segments" (who we look for and what we offer them; switch on, off or "Edit"; each needs a name of its own), and a read-only table, "Who may be emailed in which country". "Messages prepared a day" goes from 0 to 5 and starts at 3; 0 means that messages are prepared only when you ask. "Lowest fit score" starts at 65. Companies below it are kept and not written to, unless you ask for a message. The table of countries is deliberately cautious and is not legal advice. Switching a segment off also holds its approved first emails and follow-ups until it is switched on again.
 
 **Facts.** What the agents may say about the company.
 
 - "Approved claims": add, edit or remove. "Unconfirmed claims" are statements that were taken off the website, or that nobody has confirmed. The agents must not make them until a person presses "Confirm" and answers "Yes, approve it". Confirm only what you can prove to a client who asks.
 - Also: "The company in short", "Words and stack" (including words the agents never use), "Booking link" and "Offers". The agents state the offers as fact, as they do the claims. They are told to offer the booking link when they answer someone who showed interest, not in a first email or a follow-up.
 - A word that the agents never use cannot stand in a text they work from, and the other way round. Otherwise they would be told to use a word that blocks their drafts. The word is recognised with any kind of hyphen or a short dash (–) inside it, with two spaces or a line break between its parts, and with invisible characters, as text copied from a web page or a word processor can have. Write a word of two parts with a space: "risk free" also finds "risk-free". Written with a hyphen it finds only the hyphen, which is why "lock-in" does not stop "you can lock in the date". The panel refuses the change, names the word and the place, and says what to change first. This holds for all texts on this tab, for the unconfirmed claim you want to confirm, for every text of a segment, for the content pillars and who LinkedIn posts speak for, and for the sender's name, title and website. It does not hold for the texts that the system itself puts under an email (company, postal address, commercial line), because no agent writes from them. A lesson or playbook with such a word is refused too when you save or accept it. One that is already in use is not checked again when you add a word: read those in Learning.
-- After a change, emails that wait or are approved are checked again, and those that no longer pass are blocked. An approved email that no person read returns to "Needs approval" when its turn to leave comes, if only the recipient's own record now speaks for a certificate, a partnership or an award in it. The checks recognise figures about the company, prices, client names, certificates and awards, not every promise: read what waits.
+- After a change, emails that wait or are approved are checked again, and those that no longer pass are blocked. The checks recognise figures about the company, prices, client names, certificates and awards, not every promise: read what waits.
 - "Published, but not carried by the fact sheet" and "Removed, but still said elsewhere" appear when there is something to clean up. See [the answer below](#a-published-article-states-something-we-no-longer-claim-what-now).
 
 **Data, report and content.** How many days people's details are kept: 30 for those never written to, 365 for those who never answered or objected, 730 for those who answered; the agents' work records are emptied after 90. The public privacy notice states all four, so tell the developer if you change one; the panel warns while the two differ. Erased details cannot be recovered. "Morning report": hour, email on or off, recipients (empty means those who receive website messages). "Content plan": articles and posts per week, and who LinkedIn posts speak for. "Content pillars": the subject areas, each with a name of its own.
@@ -392,7 +503,7 @@ With the scout on "Review", every company it finds waits in Pipeline until a per
 
 ### Approving while an agent is on "Review"
 
-Every email, answer, article, lesson, playbook version and experiment waits until a person approves it. Nothing times out into sending. Agents keep drafting while sending is off, and drafting costs money.
+Every article, lesson, playbook version and experiment of an agent on "Review" waits until a person approves it. **Messages to potential clients and answers to their replies always wait**, and the sender refuses an email that no person approved. Nothing times out into sending. Agents keep drafting while sending is off, and drafting costs money.
 
 ### Every LinkedIn post
 
@@ -404,7 +515,7 @@ Settings, "Operations", "Sending". Go in three stages:
 
 1. **Off.** Agents research and write. Approved emails wait. Replies are still read once mailboxes are set up. Use this time to fill in "Sender", check "Facts", and see that "Health" is complete. Reject practice drafts; do not approve them.
 2. **Dry run** ("Start a dry run"). Approved emails pass every check, are marked as sent, and reach nobody. It needs the sender's name and postal address and two secrets the developer sets (GROWTH_SECRET and CRON_SECRET), demo data cleared and the kill switch off; no mailbox. Rehearse with a test company of your own, not with prospects (the [runbook](runbook.md#stage-2-rehearsal) shows how). Anything you "answered" in a rehearsal was never received.
-3. **Live** ("Go live"). The button also needs every mailbox set up for sending **and** reading, demo data cleared and the kill switch off. The box that opens lists the mailboxes with today's limits, how many approved emails and answers wait and how many can leave within 24 hours, their countries, whether named people are written to, which agents are on "Auto", and anything else to check. It also says that the panel cannot check the law. Go on only if a lawyer has answered in writing whether general mailboxes may be written to from Georgia. Read it, type "send live" and press "Send live". Any other words are refused and nothing changes.
+3. **Live** ("Go live"). The button also needs every mailbox set up for sending **and** reading, demo data cleared and the kill switch off. The box that opens lists the mailboxes with today's limits, how many approved emails and answers wait and how many can leave within 24 hours, their countries, whether named people are written to, that every email waits until a person has read and approved it, which agents are on "Auto" for their own work, and anything else to check. It also says that the panel cannot check the law. Go on only if a lawyer has answered in writing whether general mailboxes may be written to from Georgia. Read it, type "send live" and press "Send live". Any other words are refused and nothing changes.
 
 **Emails approved and waiting start to leave**, so look at "Scheduled" first. Rehearsed emails stop counting as sent, and those people go back to where they were before the rehearsal.
 
@@ -428,7 +539,7 @@ Then: Settings, "Targeting", "Contacting named people", "Switch on", type "a law
 
 ### Stopping everything
 
-Settings, "Operations", "Stop everything", and confirm. No agent runs, and nothing is sent or published. What is under way ends first: an answer a model is already writing, whose work is kept, the one email or post being handed over, and one round of reading mail. An email, answer, article, lesson, playbook or experiment that an agent on "Auto" finishes in that moment waits for a person. Companies the scout saves in that moment are kept as usual. No morning report or alert is emailed, and the daily clean-up of old details waits. Drafts and data stay. Check that the label at the top right says "All stopped".
+Settings, "Operations", "Stop everything", and confirm. No agent runs, and nothing is sent or published. What is under way ends first: an answer a model is already writing, whose work is kept, the one email or post being handed over, and one round of reading mail. An article, lesson, playbook or experiment that an agent on "Auto" finishes in that moment waits for a person. Companies the scout saves in that moment are kept as usual. No morning report or alert is emailed, and the daily clean-up of old details waits. Drafts and data stay. Check that the label at the top right says "All stopped".
 
 Incoming mail is **not read** while everything is stopped, so a "please stop" sent as a reply is not recorded until you press "Start again". The website and the unsubscribe link in our emails keep working.
 
@@ -450,12 +561,22 @@ Go down this list. The line under the Outreach title, its banners and Settings, 
 4. It was not yet 08:00 to 16:00 on a working day where the recipient is. The system uses winter time for each country and one time for the whole United States, so the window can be some hours early or late by the recipient's own clock. It does not know public holidays.
 5. A limit was reached: the mailbox's daily number, one email a day per company, or the gap between emails.
 6. A mailbox cannot be read, so first emails and follow-ups are on hold (next question).
-7. The segment is switched off, the campaign is paused, or an open task asks what a message means for the company: "Scheduled" shows "On hold", and the card says which.
+7. The segment is switched off, messages for the segment are paused, or an open task asks what a message means for the company: "Scheduled" shows "On hold", and the card says which.
 8. The email was stopped at the last check (they unsubscribed, someone there replied, a setting changed): see "Rejected", "Blocked" or "Needs approval".
 9. The mail server failed: see the banner and "Failed".
 10. Something needed is missing, or the scheduler is not running.
 
-If no drafts appear at all: outreach writes on weekdays only, needs companies at "Qualified" or "Contacted" with a mailbox it may write to, and stops when the daily budget is used up.
+If no new messages appear at all: the outreach agent prepares them early on working days only. It needs companies at "Qualified" or "Contacted" with a mailbox it may write to, or a company you chose yourself. It prepares none by itself when 10 or more wait for you, when "Messages prepared a day" is 0, when the agent is switched off, or when the daily budget is used up. It also writes nothing when the research gives no good reason to write.
+
+### I asked for a message and none came. Why?
+
+Look at the company's page first: it says whether the message is being prepared, waits for you, or cannot be written. Then look at Inbox, "To do". If the request ended without a message, a task there says why.
+
+- **Today's model budget is used up.** Your request is kept: "Queued. Today's model budget is used up, so it starts after 00:00 UTC." That is 04:00 in Tbilisi. The messages of the timetable are not prepared until then either. You can raise the budget in Settings, "Operations".
+- **The agent is busy.** Your request starts after its present work.
+- **The kill switch is on.** A new request is refused and nothing changes. One that was waiting already stays in the queue until somebody presses "Start again".
+- **The outreach agent is switched off.** A new request is refused: "Outreach is switched off." One that was waiting already is cancelled, and a task in the Inbox tells you. Messages already written stay, and you can still approve or reject them. "Ask again" on an answer needs the inbox agent instead.
+- **The agent found nothing true and useful to say**, or its text broke a rule. The task gives the reason. A text that a rule stopped is under Outreach, "Blocked".
 
 ### Why do first emails wait although the mailbox works?
 
@@ -463,7 +584,7 @@ An opt-out can arrive in any of our mailboxes. While sending is live, no first e
 
 ### An approved email has not gone out: where is it in the queue?
 
-Outreach, "Scheduled". The list is in order of planned time, and "Planned for" is the earliest moment, not a promise. When several are due, answers go first, then follow-ups, then first emails, the oldest first, each only within its recipient's working hours. Each mailbox's daily limit is shared between the time zones that have emails waiting, and answers count towards it, so in a mailbox's first week a few answers can use much of the day. The message shown after approving says how many are ahead when the email cannot go the same day. "On hold" and "Why it waits:" mean a paused plan or an open task about the company. If the row is gone, look under "Sent", "Failed", "Rejected", "Blocked" or "Needs approval": an email is checked once more just before it leaves.
+Outreach, "Scheduled". The list is in order of planned time, and "Planned for" is the earliest moment, not a promise. When several are due, answers go first, then follow-ups, then first emails, the oldest first, each only within its recipient's working hours. Each mailbox's daily limit is shared between the time zones that have emails waiting, and answers count towards it, so in a mailbox's first week a few answers can use much of the day. The message shown after approving says how many are ahead when the email cannot go the same day. "On hold" and "Why it waits:" mean a segment that is off or paused, or an open task about the company. If the row is gone, look under "Sent", "Failed", "Rejected", "Blocked" or "Needs approval": an email is checked once more just before it leaves.
 
 ### Why is this draft blocked?
 
@@ -472,11 +593,11 @@ The red box on the card says. Usual reasons:
 - The address is a named person's, and contacting named people is off.
 - The country allows only a general mailbox, or no unsolicited email at all.
 - For the United Kingdom, the company's legal form is not on record.
-- The region is switched off, the company is closed (for example won, lost or at "Meeting"), or its fit score is too low.
+- The region is switched off, the company is closed (for example won, lost or at "Meeting"), or its fit score is too low and nobody asked for a message to it.
 - The address or domain is on the do-not-contact list, outreach to the company or to one sharing its website address is stopped, or the address is a private free-mail one.
 - The text says something about us that is not among the approved facts, names a price, is too long or too short, greets the wrong name, or has a gap left in it.
 
-Wording problems can be repaired with "Fix and approve". If a true statement was stopped only because it is not an approved fact, the card links to "Settings, under facts": add it there, then come back. Problems with the recipient cannot be repaired: press "Discard".
+Wording problems can be repaired with "Fix and approve". If a true statement was stopped only because it is not an approved fact, the card links to "Settings, under facts": add it there, then come back. "Ask again" has the message written anew where that is allowed. Without research there is only "Research and write it again". Problems with the recipient cannot be repaired by changing the text: press "Discard".
 
 ### How do I stop writing to a company?
 
@@ -495,7 +616,7 @@ If someone asks by reply or through the unsubscribe link, the system does it its
 
 Inbox, "Replies", open the message. Under "Correct the reading" press "This was no opt-out", type "this was no opt-out" and press "Take them off the list". Do this only if the message cannot be understood as "do not write to me" in any words.
 
-The address comes off the do-not-contact list, the person counts as interested, and the message goes to "To do" for a person to answer. Nothing is sent, and no sequence starts again. The stop on the company is lifted if it came from this message alone; otherwise the message says that it stays.
+The address comes off the do-not-contact list, the person counts as interested, and the message goes to "To do" for a person to answer. Nothing is sent, and no follow-ups start again. The stop on the company is lifted if it came from this message alone; otherwise the message says that it stays.
 
 If the message came from somebody we do not know who only named them, the button is offered whatever the words. Otherwise it is not offered when the message only says to stop, is about their data or a complaint, or when there is more on record than this message (for example a click on the unsubscribe link, a second message, or somebody here was told). The panel then says "The opt-out stands:" and why. Leave it so.
 
@@ -548,6 +669,7 @@ These figures are the model's cost as the system calculates it from its price li
 ### Something was approved or published by mistake. Can I undo it?
 
 - Approved email, not gone: "Scheduled", "Do not send".
+- Rejected message: it stays rejected. Ask for a new one on the company's page.
 - Sent email: no. Write to the person yourself.
 - Published article: open it, "Unpublish".
 - LinkedIn post: delete it on LinkedIn.

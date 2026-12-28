@@ -19,6 +19,7 @@ import type {
   ReplyClass,
   ResearchBrief,
 } from "@/lib/growth/types";
+import { ANSWERED } from "../agents/inbox";
 import { one, q, tx } from "../db";
 import { checkEmailCopy, researchContext } from "../guards";
 import { withoutDisclosure } from "../mail/compose";
@@ -40,8 +41,15 @@ import {
   type StoppedCompany,
   suppress,
 } from "../store/crm";
-import { cancelUnsent, classify, createHandoff, getEmail, type HandoffRow } from "../store/emails";
-import { logEvent } from "../store/runs";
+import {
+  cancelUnsent,
+  classify,
+  createHandoff,
+  getEmail,
+  NOTE_MARK,
+  type HandoffRow,
+} from "../store/emails";
+import { answersUnderWay, logEvent, type UnderWay } from "../store/runs";
 import { getSettings } from "../store/settings";
 import { regionStops } from "../targets";
 import { textKey } from "./emails";
@@ -76,9 +84,6 @@ export const HANDOFF_KINDS = [
   "other",
   "linkedin_touch",
 ] as const;
-
-/** Set between a handoff's brief and what the person wrote when closing it. The brief is erased under retention. */
-const NOTE_MARK = "\n\nClosing note: ";
 
 /** Asked to be left alone, as opposed to an address that only bounced. */
 const STOPPED: ContactStatus[] = ["unsubscribed", "do_not_contact"];
@@ -370,6 +375,10 @@ export interface Todo {
   answer: Message | null;
   /** The print of that answer while another one can be asked for in its place, or null. */
   answerKey: string | null;
+  /** The last answer was turned down, and another one is still to come. */
+  nextAnswer: UnderWay | null;
+  /** The last answer was turned down and none is to come, so another one can be asked for from here. */
+  mayAskAnother: boolean;
   thread: Message[];
   /** For a LinkedIn note the research it was written with, for a reply the newest on the company. Null without any. */
   brief: ResearchBrief | null;
@@ -432,7 +441,7 @@ export async function listTodos(
   const contactIds = [...new Set(rows.flatMap((h) => (h.contact_id ? [h.contact_id] : [])))];
   const companyIds = [...new Set(rows.flatMap((h) => (h.company_id ? [h.company_id] : [])))];
   const settings = await getSettings();
-  const [emails, stopped, problems, answers, answered, briefs, fixes] = await Promise.all([
+  const [emails, stopped, problems, answers, answered, briefs, fixes, coming] = await Promise.all([
     emailsOf(contactIds),
     askedToStop(contactIds),
     noteProblems(rows),
@@ -446,6 +455,7 @@ export async function listTodos(
       : [],
     Promise.all(rows.map(briefBeside)),
     Promise.all(rows.map((h) => noteFixes(h, settings))),
+    answersUnderWay(rows.flatMap((h) => (h.email_id ? [h.email_id] : []))),
   ]);
 
   const items = rows.map((row, i): Todo => {
@@ -461,6 +471,8 @@ export async function listTodos(
       (!reply && handoff.kind === "review"
         ? theirs.filter((e) => e.direction === "out" && e.status === "blocked").pop()
         : undefined);
+    const turnedDown = reply !== undefined && answer?.status === "rejected";
+    const nextAnswer = (turnedDown && coming.get(reply.id)) || null;
     return {
       handoff,
       contactStatus: contact_status,
@@ -483,6 +495,12 @@ export async function listTodos(
         answer?.kind === "reply" && ["pending_approval", "blocked"].includes(answer.status)
           ? textKey(answer)
           : null,
+      nextAnswer,
+      mayAskAnother:
+        turnedDown &&
+        !nextAnswer &&
+        reply.classification !== null &&
+        ANSWERED.includes(reply.classification),
       thread: theirs.filter(inThread).map(toMessage),
       brief: briefs[i],
       noteKey: handoff.kind === "linkedin_touch" ? noteKey(handoff) : null,

@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { plainReason } from "@/lib/admin/failure";
 import { apart, isEchoable } from "@/lib/growth/quality";
 import type { Settings } from "@/lib/growth/settings";
 import {
@@ -45,10 +46,11 @@ import {
   updateHandoff,
 } from "../store/emails";
 import { logEvent } from "../store/runs";
+import { clearNoAnswer, tellNoAnswer } from "./no-answer";
 import { CLOSING, factsBlock, json, learnedBlock, today, UNTRUSTED, type RunPlan } from "./shared";
 
 /** The classes that are followed by an answer. Everyone else hears nothing more. */
-const ANSWERED: ReplyClass[] = ["interested", "question", "referral", "not_now"];
+export const ANSWERED: ReplyClass[] = ["interested", "question", "referral", "not_now"];
 /** The classes a person takes over, so the model must say what that person needs to know. */
 const HANDED_OVER: ReplyClass[] = ["interested", "question", "referral", "other"];
 /** How many messages of one person are read by the model in a day. Each run costs money and goes before other work. */
@@ -401,12 +403,15 @@ const LEFT_FOR_PERSON = "Still to be answered by a person: ";
 
 /** The brief of a to-do without what an earlier answer had left open: the new answer says that for itself. */
 function withoutLeft(brief: string): string {
+  if (brief.startsWith(LEFT_FOR_PERSON)) return "";
   const at = brief.lastIndexOf(`\n\n${LEFT_FOR_PERSON}`);
   return at < 0 ? brief : brief.slice(0, at);
 }
 
 /** Whether an answer to this message is stored that nobody has turned down: it waits, is on its way or has left. */
-async function hasAnswer(email: Email): Promise<boolean> {
+export async function hasAnswer(
+  email: Pick<Email, "contact_id" | "message_id" | "created_at">,
+): Promise<boolean> {
   const row = await one(
     `select 1 from growth.emails
      where contact_id = $1 and direction = 'out' and kind = 'reply' and status not in ('rejected', 'cancelled')
@@ -497,6 +502,11 @@ function draftReplyTool(c: Case): ToolDef {
         (anonymous
           ? "something they asked; it stands in their message."
           : input.left_for_person.trim());
+      if (c.again) {
+        // It may say why an earlier request came to nothing, or have become the one about this message only now.
+        await clearNoAnswer(c.email.id);
+        c.handoff = await openTask(c.email.id);
+      }
       if (c.handoff) {
         await updateHandoff(c.handoff.id, {
           brief: [
@@ -824,6 +834,9 @@ const openTask = (emailId: number) =>
     [emailId],
   );
 
+/** How a person asks once more, for the end of a reason. */
+export const ANSWER_AGAIN = "use Ask again in this to-do";
+
 /**
  * A run that writes the answer to a reply again because a person asked for another one, with their wish as `note`. The
  * reply keeps the class it was given. Null when it no longer needs an answer: its class gets none, a newer message has
@@ -887,12 +900,8 @@ ${note?.trim() ? json(note.trim()) : "They left no note."}
       // After an error the job is tried again, or the tick hands the request back (settleLeftovers).
       if (c.answered || result.status === "error") return;
       const now = await getContact(contact.id);
-      if (!now || now.purged_at) return;
-      const open = await one(
-        `select 1 from growth.handoffs where email_id = $1 and status = 'open' limit 1`,
-        [email.id],
-      );
-      if (open) return;
+      // Somebody else's answer that is there by now is what was asked for.
+      if (!now || now.purged_at || (await hasAnswer(email))) return;
       const newer = await newerMessage(c);
       // The agent's own words may name a colleague, who is not written down while named people are off.
       const anonymous = classification === "referral" && !settings.outreach.namedContacts;
@@ -901,18 +910,15 @@ ${note?.trim() ? json(note.trim()) : "They left no note."}
           ? "They have written again since and do not want to go on."
           : newer === "unread"
             ? "They have written again since, and that message is answered instead."
-            : (result.error ??
-              (result.summary && !anonymous
-                ? `The inbox agent wrote: ${result.summary}`
-                : "The inbox agent ended without one"));
-      await createHandoff({
-        kind: "review",
-        contact_id: contact.id,
-        company_id: company.id,
-        email_id: email.id,
-        run_id: result.runId,
-        title: `No new answer was written to ${whoIs(c)}`,
-        brief: `You asked for another answer. ${reason.replace(/([^.!?])$/, "$1.")}`,
+            : !result.error && result.summary && !anonymous
+              ? `The inbox agent wrote: ${result.summary}`
+              : plainReason(result.error ?? "The inbox agent ended without one", ANSWER_AGAIN);
+      await tellNoAnswer({
+        email,
+        contact,
+        company,
+        reason: reason.replace(/([^.!?])$/, "$1."),
+        runId: result.runId,
       });
     },
   };

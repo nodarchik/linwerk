@@ -958,6 +958,9 @@ export async function markBounced(id: number) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Handoffs: the things only a person should do (take a call, answer a warm lead, send a LinkedIn message).
 
+/** Set between a handoff's brief and what the person wrote when closing it. The brief is erased under retention. */
+export const NOTE_MARK = "\n\nClosing note: ";
+
 export interface HandoffRow extends Handoff {
   contact_name: string | null;
   contact_email: string | null;

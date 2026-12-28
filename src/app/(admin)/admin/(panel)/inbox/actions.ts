@@ -22,9 +22,9 @@ import {
   stopWriting,
 } from "@/lib/server/growth/admin/inbox";
 import { STOP_REASONS } from "@/lib/server/growth/admin/pipeline";
-import { AGAIN, askAgain } from "@/lib/server/growth/admin/prepare";
+import { AGAIN, askAgain, askForAnother } from "@/lib/server/growth/admin/prepare";
 
-/* None of these sends anything, and only askNoteAgainAction starts an agent, so all but that one work while the kill
+/* None of these sends anything, and only the two that ask again start an agent, so all but those work while the kill
    switch is on or demo data is loaded. */
 
 /** A print of the note and the research that were on the screen: see noteKey. */
@@ -71,6 +71,16 @@ export const askNoteAgainAction = adminAction("handled a to-do", {
   run: async (input) => {
     const { jobId, message } = await askAgain({ kind: "note", ...input });
     // The work takes minutes: it goes on after the answer, within the maxDuration of the page.
+    after(() => runNow(jobId));
+    return message;
+  },
+});
+
+export const askForAnotherAction = adminAction("handled a to-do", {
+  // The id of their message: the answer to it was turned down, so there is no draft to name.
+  input: z.object({ id, wish: optionalText(1000) }),
+  run: async ({ id, wish }) => {
+    const { jobId, message } = await askForAnother(id, wish);
     after(() => runNow(jobId));
     return message;
   },

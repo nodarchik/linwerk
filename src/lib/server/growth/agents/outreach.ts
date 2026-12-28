@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { plainReason } from "@/lib/admin/failure";
 import { fold } from "@/lib/growth/fold";
 import { stripQuoted } from "@/lib/growth/inbound";
 import { CONNECTION_NOTE_LIMIT, connectionNoteProblems } from "@/lib/growth/quality";
@@ -212,6 +213,9 @@ const sentence = (text: string) => {
   return /[.!?]$/.test(line) ? line : `${line}.`;
 };
 
+/** How a person asks once more, for the end of a reason. */
+export const MESSAGE_AGAIN = "ask for the message again on the company's page";
+
 /** The to-do about a message that a person asked for and that was not prepared. It gives them back what they wrote. */
 export const unanswered = ({ contact, company }: Target, reason: string, note?: string) => ({
   kind: "review" as const,
@@ -224,7 +228,9 @@ export const unanswered = ({ contact, company }: Target, reason: string, note?: 
 /** A request never ends in silence. One that failed is tried again, or handed over by the tick (settleLeftovers). */
 async function afterRequest(item: Item, result: LoopResult): Promise<void> {
   if (result.status === "error" || item.saved || (await isGone(item))) return;
-  const reason = item.closed ?? result.error ?? "The run ended without a message or a reason";
+  const reason =
+    item.closed ??
+    plainReason(result.error ?? "The run ended without a message or a reason", MESSAGE_AGAIN);
   await createHandoff({ ...unanswered(item, reason, item.request?.note), run_id: result.runId });
 }
 

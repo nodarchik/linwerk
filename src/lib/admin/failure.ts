@@ -1,5 +1,7 @@
 /* What a failed run, job or question stored, put into plain words. */
 
+import { KILL_SWITCH_STOP } from "@/lib/growth/types";
+
 export interface Failure {
   /** The text before the model's error, for example `Scout: "prospect" failed 2 times. ` */
   before: string;
@@ -18,15 +20,25 @@ export interface Failure {
 const MODEL_ERROR =
   /The model API answered (an error|\d{3}): [\s\S]*?(?=\s+(?:You can ask it again\.|These are the key numbers)|$)/;
 
-function inWords(status: string, raw: string): string {
-  if (status === "401" || status === "403") return "The model service did not accept the API key.";
+type Cause = "key" | "credit" | "busy" | "request" | "unreachable" | "broken";
+
+const CAUSES: Record<Cause, string> = {
+  key: "The model service did not accept the API key.",
+  credit: "The account at the model service has no credit left, or has reached its spending limit.",
+  busy: "The model service was too busy or had a fault.",
+  request: "The model service did not accept the request.",
+  unreachable: "The model service could not be reached.",
+  broken: "The model service stopped with an error.",
+};
+
+function causeOf(status: string, raw: string): Cause {
+  if (/credit balance|usage limits?\b|billing_error/i.test(raw)) return "credit";
+  if (status === "401" || status === "403") return "key";
   if (/^(?:429|5\d\d)$/.test(status) || /overloaded_error|rate_limit_error/.test(raw))
-    return "The model service was too busy or had a fault.";
-  if (status !== "an error") return "The model service did not accept the request.";
+    return "busy";
+  if (status !== "an error") return "request";
   // Without a status there was no answer, unless the service broke off in the middle of one.
-  return /connection|timed out|fetch failed/i.test(raw)
-    ? "The model service could not be reached."
-    : "The model service stopped with an error.";
+  return /connection|timed out|fetch failed/i.test(raw) ? "unreachable" : "broken";
 }
 
 /** Finds an error of the model service in a stored text; null when there is none and the text can be shown as it is. */
@@ -36,10 +48,88 @@ export function modelFailure(text: string): Failure | null {
   const [raw, status] = match;
   return {
     before: text.slice(0, match.index),
-    plain: inWords(status, raw),
+    plain: CAUSES[causeOf(status, raw)],
     raw,
     after: text.slice(match.index + raw.length),
   };
+}
+
+const TELL =
+  "tell whoever looks after the system. The error itself is kept in the agent's records, under Agents.";
+
+/** What a person can do about each cause. `again` is how they ask once more, `Again` the same as a new sentence. */
+const REMEDIES: Record<Cause, (again: string, Again: string) => string> = {
+  key: (again) =>
+    `A valid key has to be put into the system's hosting settings first. Then ${again}.`,
+  credit: (again) => `Add credit or raise the limit there first. Then ${again}.`,
+  busy: (again) => `This usually passes. Wait a while, then ${again}.`,
+  unreachable: (again) =>
+    `This usually passes. Wait a while, then ${again}. If it happens again, ${TELL}`,
+  request: () => `Asking once more is unlikely to help, so ${TELL}`,
+  broken: (_, Again) => `${Again}. If it happens again, ${TELL}`,
+};
+
+/** The other ends of a job or a run that the system writes for its own records, in the words of an owner. */
+const ENDS: [RegExp, string | null, (again: string, Again: string) => string][] = [
+  [
+    /^The daily budget of \$[\d.]+ is used up$/,
+    null,
+    (again) =>
+      `It starts afresh at 00:00 UTC. After that, or once you have raised it in Settings, ${again}.`,
+  ],
+  [
+    new RegExp(`^${KILL_SWITCH_STOP}$`),
+    "The kill switch was turned on while the agent was at work.",
+    (again) => `Switch it off in Settings, then ${again}.`,
+  ],
+  [
+    /^(?:Outreach|Inbox) is switched off$/,
+    null,
+    (again) => `Switch it on in Settings, under Agents, then ${again}.`,
+  ],
+  [
+    /^The model declined this request$/,
+    null,
+    () =>
+      "The same request will probably be declined again, so it is better written or looked up by hand.",
+  ],
+  [
+    /^Ran out of time\b/,
+    "The agent ran out of time before it had a result.",
+    (_, Again) => `${Again}.`,
+  ],
+  [
+    /^(?:Reached the limit of \d+ |The model's output was cut off |The model paused |The model stopped unexpectedly|The conversation reached the length )/,
+    "The agent reached the limit of what one attempt may take before it had a result.",
+    (_, Again) => `${Again}. If it ends the same way, it is better done by hand.`,
+  ],
+  [
+    /^The function ended before the (?:job|run) finished$/,
+    "The work was cut off before it was finished.",
+    (_, Again) => `${Again}.`,
+  ],
+  [/^The (?:run|[a-z]+ agent) ended without /, null, (_, Again) => `${Again}.`],
+];
+
+/**
+ * Why something a person asked for came to nothing, and what they can do about it, from what the job or its run has
+ * stored. A rule of the panel or the agent's own words are sentences already and are kept. With `failed` the text is an
+ * error of the system, which nobody wrote for a reader: it is left out, and stays in the records.
+ */
+export function plainReason(stored: string, again: string, failed = false): string {
+  const text = stored.trim();
+  const Again = `${again.charAt(0).toUpperCase()}${again.slice(1)}`;
+  const sentence = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`);
+  const model = MODEL_ERROR.exec(text);
+  if (model) {
+    const cause = causeOf(model[1], model[0]);
+    return `${CAUSES[cause]} ${REMEDIES[cause](again, Again)}`;
+  }
+  const end = ENDS.find(([pattern]) => pattern.test(text));
+  if (end) return `${sentence(end[1] ?? text)} ${end[2](again, Again)}`;
+  return failed
+    ? `Something went wrong inside the system. ${Again}. If it happens again, ${TELL}`
+    : sentence(text);
 }
 
 /** What the system's own network error says when no mail server answered. A server's own words are shown as they are. */

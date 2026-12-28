@@ -711,7 +711,10 @@ export async function approveEdited(
   const subject = fixed ? email.subject : text.subject.replace(/\s+/g, " ").trim();
   const body = text.body.trim();
   const same = subject === email.subject && body === email.body_text;
-  if (same && email.status !== "blocked") return approveDraft(id, seen);
+  if (same && email.status !== "blocked") {
+    const { warnings } = await standing(item, settings);
+    return `${await approveDraft(id, seen)}${toCheck([...(email.guard?.warnings ?? []), ...warnings])}`;
+  }
 
   const now = await standing({ ...item, email: { ...email, subject, body_text: body } }, settings);
   insist(now);
@@ -738,8 +741,17 @@ export async function approveEdited(
       throw new Refusal(CHANGED);
     throw decided(latest);
   }
-  return `${await confirmation(item, settings)}${task}`;
+  return `${await confirmation(item, settings)}${task}${toCheck(now.warnings)}`;
 }
+
+/**
+ * What a text approved from the form still asks a person to look at. No card has shown what the checks say about their
+ * own words. The row under Scheduled has the same from guard.warnings.
+ */
+const toCheck = (warnings: string[]) =>
+  warnings.length
+    ? ` Check this: ${joined([...new Set(warnings)])}. Until it is sent it is under Scheduled, where "Do not send" stops it.`
+    : "";
 
 /** Sends an answer to the other of the two addresses the person is known by. It still waits for approval after that. */
 export async function setAnswerAddress(id: number, seen: string, to: string): Promise<string> {

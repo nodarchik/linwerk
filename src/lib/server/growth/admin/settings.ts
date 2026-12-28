@@ -863,11 +863,18 @@ export const limits = spec({
     companiesPerRun: whole(1, 20),
   }),
   run: async ({ seen, gaps, maxContactsPerCompany, preparedPerDay, ...scout }) => {
-    const { minFitScore } = scout;
+    const { minFitScore, runsPerDay, companiesPerRun } = scout;
     let lowered = false;
     const sequenceDays = gaps.reduce((days, gap) => [...days, days.at(-1)! + gap], [0]);
     await save(
-      `Limits: fit score ${minFitScore}, ${plural(maxContactsPerCompany, "person", "people")} per company, emails on days ${sequenceDays.join(", ")}`,
+      [
+        `Limits: fit score ${minFitScore}`,
+        `${plural(maxContactsPerCompany, "person", "people")} per company`,
+        `${plural(preparedPerDay, "message", "messages")} prepared a day`,
+        `${plural(runsPerDay, "scout run", "scout runs")} a day`,
+        `${plural(companiesPerRun, "company", "companies")} per scout run`,
+        `emails on days ${sequenceDays.join(", ")}`,
+      ].join(", "),
       (s) => {
         mustMatch(seen, versionOf("limits", s));
         lowered = minFitScore < s.scout.minFitScore;

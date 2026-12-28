@@ -125,7 +125,7 @@ export function Corrections({
               confirm={{
                 title: `Is ${name} interested?`,
                 description:
-                  "Their message goes to To do, so that you or a colleague can answer it. Automated emails to them stay stopped, and nothing is sent.",
+                  "Their message goes to To do, so that you or a colleague can answer it. No follow-ups are prepared for them, and nothing is sent.",
                 label: "Mark as interested",
               }}
             />
@@ -134,7 +134,7 @@ export function Corrections({
         {canPause && (
           <Choice
             title="Not now"
-            description="Keeps the automated emails stopped and notes when to come back to them. Open follow-up to-dos are dismissed."
+            description="Keeps the follow-ups stopped and notes when to come back to them. Open follow-up to-dos are dismissed."
           >
             <ActionForm
               action={comeBackAction}

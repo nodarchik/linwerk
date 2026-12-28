@@ -51,10 +51,11 @@ export function ApproachPanel({ company, settings }: { company: Company; setting
         )}
         <div className="border-t pt-3 text-muted-foreground">
           <p>{rule.note}</p>
-          <p className="mt-1">
-            {rule.review && approach.email !== "none" && "A person approves every email. "}
-            {rule.source && <ExternalLink href={rule.source}>Source of the rule</ExternalLink>}
-          </p>
+          {rule.source && (
+            <p className="mt-1">
+              <ExternalLink href={rule.source}>Source of the rule</ExternalLink>
+            </p>
+          )}
         </div>
       </div>
     </Panel>

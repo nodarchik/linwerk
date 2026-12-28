@@ -111,39 +111,46 @@ export function listPlaybooks(agent?: string) {
 const lockPlaybook = (client: PoolClient, agent: string) =>
   client.query(`select pg_advisory_xact_lock(hashtext($1))`, [`linwerk.growth.playbook.${agent}`]);
 
-/** Adds the next version of an agent's playbook. Activating it retires the one in force. */
-export function addPlaybook(p: {
+interface NewPlaybook {
   agent: AgentId;
   body: string;
   change_note: string;
   created_by: string;
   activate: boolean;
-}): Promise<Playbook> {
-  return tx(async (client) => {
-    await lockPlaybook(client, p.agent);
-    const { rows: v } = await client.query<{ next: number }>(
-      `select coalesce(max(version), 0) + 1 as next from growth.playbooks where agent = $1`,
+}
+
+/** Stores the next version. The caller holds the lock of the agent's playbook. */
+async function insertVersion(client: PoolClient, p: NewPlaybook): Promise<Playbook> {
+  const { rows: v } = await client.query<{ next: number }>(
+    `select coalesce(max(version), 0) + 1 as next from growth.playbooks where agent = $1`,
+    [p.agent],
+  );
+  if (p.activate) {
+    await client.query(
+      `update growth.playbooks set status = 'retired' where agent = $1 and status = 'active'`,
       [p.agent],
     );
-    if (p.activate) {
-      await client.query(
-        `update growth.playbooks set status = 'retired' where agent = $1 and status = 'active'`,
-        [p.agent],
-      );
-    }
-    const { rows } = await client.query<Playbook>(
-      `insert into growth.playbooks (agent, version, body, change_note, status, created_by)
-       values ($1, $2, $3, $4, $5, $6) returning *`,
-      [
-        p.agent,
-        v[0].next,
-        p.body.trim(),
-        p.change_note.trim(),
-        p.activate ? "active" : "proposed",
-        p.created_by,
-      ],
-    );
-    return rows[0];
+  }
+  const { rows } = await client.query<Playbook>(
+    `insert into growth.playbooks (agent, version, body, change_note, status, created_by)
+     values ($1, $2, $3, $4, $5, $6) returning *`,
+    [
+      p.agent,
+      v[0].next,
+      p.body.trim(),
+      p.change_note.trim(),
+      p.activate ? "active" : "proposed",
+      p.created_by,
+    ],
+  );
+  return rows[0];
+}
+
+/** Adds the next version of an agent's playbook. Activating it retires the one in force. */
+export function addPlaybook(p: NewPlaybook): Promise<Playbook> {
+  return tx(async (client) => {
+    await lockPlaybook(client, p.agent);
+    return insertVersion(client, p);
   });
 }
 
@@ -165,6 +172,36 @@ export function addFirstPlaybook(agent: AgentId, body: string): Promise<boolean>
       [agent, body.trim()],
     );
     return rowCount === 1;
+  });
+}
+
+/**
+ * Puts the present starting text in force as the next version, when the version in force is word for word one of the
+ * `former` ones. Null, with nothing changed, for any other text, and when the agent was given the present text before:
+ * then a person has gone back to the old one, and that is their decision.
+ */
+export function renewFirstPlaybook(
+  agent: AgentId,
+  body: string,
+  former: readonly string[],
+): Promise<Playbook | null> {
+  return tx(async (client) => {
+    // Read under the lock: a person may be saving a text of their own, or another tick be doing the same.
+    await lockPlaybook(client, agent);
+    const { rowCount } = await client.query(
+      `select 1 from growth.playbooks where agent = $1 and status = 'active' and body = any($2::text[])
+         and not exists (select 1 from growth.playbooks where agent = $1 and created_by = 'seed' and body = $3)`,
+      [agent, former.map((text) => text.trim()), body.trim()],
+    );
+    if (!rowCount) return null;
+    return insertVersion(client, {
+      agent,
+      body,
+      change_note:
+        "The software was updated, and with it the starting text. Nobody had changed the version before this one, so the new starting text takes its place.",
+      created_by: "seed",
+      activate: true,
+    });
   });
 }
 

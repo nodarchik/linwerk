@@ -139,7 +139,7 @@ export function needsFrom(
       key: "emails",
       count: p.emails,
       label: "Messages to read",
-      hint: "Each comes with its research. Nothing goes out until you decide",
+      hint: "Nothing goes out until you decide",
       href: links.outreach,
     },
     {

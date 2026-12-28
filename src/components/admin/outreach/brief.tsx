@@ -25,9 +25,9 @@ const OLD = 14;
 const ageInDays = (at: Date) => Math.floor((Date.now() - at.getTime()) / 86_400_000);
 
 /** "14 Dec 2026", "Dec 2026" or "2026", as exactly as the page gave it. Anything else is shown as it is. */
-function dateLabel(date: string): string {
+function dateLabel(date: string): ReactNode {
   const [, year, month, day = "01"] = /^(\d{4})-(\d\d)(?:-(\d\d))?$/.exec(date) ?? [];
-  if (!year || Number.isNaN(Date.parse(`${year}-${month}-${day}`))) return date;
+  if (!year || Number.isNaN(Date.parse(`${year}-${month}-${day}`))) return <bdi>{date}</bdi>;
   const label = `${dayLabel(`${year}-${month}-${day}`)} ${year}`;
   return date.length > 7 ? label : label.replace(/^\d+ /, "");
 }
@@ -48,16 +48,35 @@ function Warning({ children }: { children: ReactNode }) {
   );
 }
 
-/** Each thing found, with its date and the page that says it. */
+/** What the page says in its own words: only this was compared with it, and the fact above may say more. */
+function Words({ finding: { quote, sentence, checked } }: { finding: Finding }) {
+  const text = (checked && sentence?.trim()) || quote.trim();
+  if (!text) return null;
+  return (
+    <p className="text-muted-foreground">
+      {checked ? "The page says" : "Quote given by the agent, not checked"}: “<bdi>{text}</bdi>”
+    </p>
+  );
+}
+
+/**
+ * Each thing found, with the words, the date and the page behind it. Texts from the web and from the agent stand in
+ * <bdi>: a character in them that turns the direction of text round then cannot reverse the site beside them.
+ */
 function Findings({ items }: { items: Finding[] }) {
   return (
     <ul className="flex flex-col gap-2.5">
       {items.map((f, i) => (
         <li key={i}>
-          <p>{f.fact}</p>
+          <p>
+            <bdi>{f.fact}</bdi>
+          </p>
+          <Words finding={f} />
           <p className="text-muted-foreground">
-            {f.date && `${dateLabel(f.date)} · `}
-            <ExternalLink href={f.url}>{siteOf(f.url) ?? f.url}</ExternalLink>
+            {f.date ? dateLabel(f.date) : "No date confirmed"} ·{" "}
+            <ExternalLink href={f.url}>
+              <bdi>{siteOf(f.url) ?? f.url}</bdi>
+            </ExternalLink>
           </p>
           {!f.checked && (
             <Warning>
@@ -193,10 +212,15 @@ export function Brief({
                   const site = siteOf(url);
                   return (
                     <li key={i}>
-                      <ExternalLink href={url}>{title || (site ?? url)}</ExternalLink>
+                      <ExternalLink href={url}>
+                        <bdi>{title || (site ?? url)}</bdi>
+                      </ExternalLink>
                       {/* A page's title does not say where the link leads. */}
                       {site && title && title.replace(/^www\./, "") !== site && (
-                        <span className="text-muted-foreground"> ({site})</span>
+                        <span className="text-muted-foreground">
+                          {" "}
+                          (<bdi>{site}</bdi>)
+                        </span>
                       )}
                     </li>
                   );

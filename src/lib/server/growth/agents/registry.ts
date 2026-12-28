@@ -1,6 +1,6 @@
 import "server-only";
 import { closedReason, usableChannel } from "@/lib/growth/compliance";
-import type { Settings } from "@/lib/growth/settings";
+import { AGENT_LABELS, type Settings } from "@/lib/growth/settings";
 import { AGENT_IDS, type AgentId, type Company, type Job } from "@/lib/growth/types";
 import type { sendTeamEmail } from "@/lib/server/mail";
 import { one } from "../db";
@@ -13,9 +13,11 @@ import {
   stoppedCompanyFor,
 } from "../store/crm";
 import { MAX_UNDECIDED, waitingForDecision } from "../store/emails";
-import { addFirstPlaybook, agentsWithPlaybook } from "../store/learning";
+import { addFirstPlaybook, agentsWithPlaybook, renewFirstPlaybook } from "../store/learning";
+import { logEvent } from "../store/runs";
 import * as chief from "./chief";
 import * as coach from "./coach";
+import { FORMER_PLAYBOOKS } from "./former-playbooks";
 import * as inbox from "./inbox";
 import * as marketing from "./marketing";
 import * as outreach from "./outreach";
@@ -216,12 +218,28 @@ const SEEDS: Record<AgentId, string> = {
   chief: chief.seedPlaybook,
 };
 
-/** Gives every agent without a playbook its first version, and returns the agents that got one. */
+/**
+ * Gives every agent without a playbook its first version, and returns the agents that got one. An agent whose playbook
+ * still is, word for word, the starting text of an older version of the code gets the present one as its next version;
+ * the activity feed tells of that. A text that anybody changed stays.
+ */
 export async function ensureSeedPlaybooks(): Promise<AgentId[]> {
   const have = new Set(await agentsWithPlaybook());
   const seeded: AgentId[] = [];
   for (const agent of AGENT_IDS) {
-    if (!have.has(agent) && (await addFirstPlaybook(agent, SEEDS[agent]))) seeded.push(agent);
+    if (!have.has(agent)) {
+      if (await addFirstPlaybook(agent, SEEDS[agent])) seeded.push(agent);
+      continue;
+    }
+    const former = FORMER_PLAYBOOKS[agent];
+    const renewed = former && (await renewFirstPlaybook(agent, SEEDS[agent], former));
+    if (renewed) {
+      await logEvent(
+        "playbook.renewed",
+        `Replaced by the new starting text: ${AGENT_LABELS[agent].name} playbook version ${renewed.version}`,
+        { refType: "playbook", refId: renewed.id },
+      );
+    }
   }
   return seeded;
 }

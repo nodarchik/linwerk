@@ -296,6 +296,8 @@ export interface Finding {
   date: string | null;
   /** The sentence on the page that says it. */
   quote: string;
+  /** The whole sentence on the page around the quote, as the check found it. Absent in research saved before it was stored, and for a page that came without text. */
+  sentence?: string;
   url: string;
   /** Whether code found the quote on the page. False for a page that came without text, such as a scanned PDF. */
   checked: boolean;

@@ -63,7 +63,7 @@ export async function TodoView({ params }: { params: SearchParams }) {
       <Group title="Waiting for you" todos={answers} />
       <Group
         title="LinkedIn notes to send"
-        description="These people may not be emailed. Send each note yourself on LinkedIn; nothing there is automated."
+        description="For people who may not be emailed, or who had no email address on record when the note was written. Send each note yourself on LinkedIn; nothing there is automated."
         todos={notes}
       />
       {total > view.perPage || view.page > 1 ? (

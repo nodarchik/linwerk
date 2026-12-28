@@ -473,11 +473,11 @@ The refusal quotes the text as it is written. The rules about length, links, unf
 9. The country is blocked. If it is not, and it is the UK, the legal form is missing, not a corporate one, or without its page.
 10. The kind of mailbox does not fit (below).
 11. The sequence has no such step. Three emails are the default.
-12. For a first email: two other people at the company were already contacted (`maxContactsPerCompany`).
+12. For a first email: two other people at the company were already contacted (`maxContactsPerCompany`), by email or, while the email is written and approved, by a LinkedIn note.
 13. The fit score is missing or below 65 (`minFitScore`). This one is ignored at sending time, so that a later change of score does not cut a running sequence.
 14. The company is marked won, lost, disqualified or meeting.
 
-At drafting time `guards.ts` also counts drafts that wait for approval towards point 12, so that one run does not write to too many people at one company. At sending time only approved and sent emails count.
+When an email is drafted or approved, `guards.ts` also counts drafts that wait for approval and LinkedIn notes that were not dismissed towards point 12, so that not too many people at one company are written to. Somebody with a note and an email counts once. At sending time only approved and sent emails count.
 
 **Stopping a company.** Every opt-out stops the whole company (`outreach_stopped_at`), by whichever way it came, and so does "Stop outreach" on its page. The unsent emails to it are withdrawn. Answers to people there who write to us still go out. "Lift the stop" frees the related records too, but never an address on the suppression list. "Never contact" puts the whole domain on that list, which stops answers as well. Neither the panel nor a stop takes a domain that many share (`isSharedDomain`).
 

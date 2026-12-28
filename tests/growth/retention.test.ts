@@ -1678,12 +1678,14 @@ test("research is kept while a message rests on it, and goes when nothing needs 
     if (close) await emails.closeHandoff(note, "dismissed");
     return id;
   };
-  const inUse = [await withNote(400, false)];
+  const inUse: number[] = [];
   for (const status of ["draft", "blocked", "pending_approval", "approved", "sending"])
     inUse.push(await withEmail(400, status));
   const recent = await make(89);
   const older = [await make(91), await withEmail(91, "rejected"), await withNote(91, true)];
   const old = [await make(366), await withEmail(366, "sent"), await withNote(366, true)];
+  // Last, because a person has one open note at a time.
+  inUse.push(await withNote(400, false));
   const mails = (await db.q("select 1 from growth.emails")).length;
 
   await purge();

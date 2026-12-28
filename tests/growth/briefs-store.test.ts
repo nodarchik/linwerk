@@ -143,7 +143,13 @@ test("a LinkedIn note cannot be stored without saying what research it rests on"
     draft: "Hello",
   } as const;
   // @ts-expect-error `npm run types` fails here once the research can be left out without a word.
-  assert.equal((await emails.createHandoff(note)).research_brief_id, null);
+  const bare = await emails.createHandoff(note);
+  assert.equal(bare.research_brief_id, null);
+  await assert.rejects(
+    emails.createHandoff({ ...note, research_brief_id: null }),
+    /already has a note waiting/,
+  );
+  await emails.closeHandoff(bare.id, "dismissed");
   const brief = await addBrief({ company_id: c.id, contact_id: k.id, what_they_do: "x" });
   const stored = await emails.createHandoff({ ...note, research_brief_id: brief.id });
   assert.equal(stored.research_brief_id, brief.id);

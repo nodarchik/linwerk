@@ -268,6 +268,27 @@ test("a follow-up is held back while the campaign of the first email is paused, 
   assert.doesNotMatch((await wayTo(await person(await company()), s)).stops.join(), paused);
 });
 
+test("whoever had a note counts against the limit for a first email, and a note and an email count once", async () => {
+  const { wayTo, crm, emails } = await load();
+  const s = settings();
+  const c = await company();
+  const [first, second] = [await byProfile(c), await byProfile(c)];
+  const third = await person(c);
+  const stops = async (t: Target) => (await wayTo(t, s)).stops.join();
+  await emails.closeHandoff((await note(first)).id, "done");
+  // The same person has an email as well, since an address was found.
+  await email({ ...first, contact: { ...first.contact, email: `found@${c.domain}` } });
+  assert.deepEqual([await stops(third), await stops(second)], ["", ""]);
+  const open = await note(second);
+  assert.match(await stops(third), /^2 people at this company have already been contacted/);
+  const { checkRecipient } = await import("@/lib/server/growth/guards");
+  assert.equal((await checkRecipient(third, 1, s)).ok, true, "a follow-up opens nothing new");
+  assert.equal((await checkRecipient(third, 0, s, { isReply: true })).ok, true);
+  await emails.closeHandoff(open.id, "dismissed");
+  assert.equal(await stops(third), "");
+  assert.equal(await crm.contactedAtCompany(c.id, third.contact.id), 0, "as the sender counts");
+});
+
 test("a note obeys a no, a region that is off, the stage and the room at the company, not the law on email", async () => {
   const { noteStops, crm, db } = await load();
   const s = settings();

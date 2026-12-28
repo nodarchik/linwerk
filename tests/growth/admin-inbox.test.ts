@@ -302,6 +302,36 @@ test("a to-do closed by mistake is opened again, but not one that no longer appl
   assert.equal((await handoffOf(note.id)).status, "open");
 });
 
+test("a note is not opened again while another to the same person waits, or was sent", async () => {
+  const { dismissHandoff, reopenHandoff } = await inbox();
+  await allowNamed();
+  const who = await lead(profile);
+  const first = await todo(who, "linkedin_touch", { draft: NOTE });
+  await dismissHandoff(first.id);
+  const second = await todo(who, "linkedin_touch", { draft: NOTE });
+  await assert.rejects(reopenHandoff(first.id), /Another LinkedIn note to them is waiting already/);
+  assert.equal((await handoffOf(first.id)).status, "dismissed");
+  assert.equal(await markSent(second), "Marked as sent");
+  await assert.rejects(reopenHandoff(first.id), /was sent to them already/);
+  // The one that was sent can itself be opened again.
+  assert.match(await reopenHandoff(second.id), /Back in To do/);
+
+  // Both at the same moment, and one beside a new note.
+  const other = await lead(profile);
+  const notes = [];
+  for (let i = 0; i < 2; i++) {
+    const note = await todo(other, "linkedin_touch", { draft: NOTE });
+    await dismissHandoff(note.id);
+    notes.push(note);
+  }
+  const ends = await Promise.allSettled([
+    ...notes.map((note) => reopenHandoff(note.id)),
+    todo(other, "linkedin_touch", { draft: NOTE }),
+  ]);
+  assert.equal(ends.filter((e) => e.status === "fulfilled").length, 1);
+  assert.equal((await openHandoffs()).filter((h) => h.contact_id === other.contact.id).length, 1);
+});
+
 test("a to-do is closed once, and a LinkedIn note only as sent or dismissed", async () => {
   const { finishHandoff, dismissHandoff } = await inbox();
   const who = await lead();
@@ -321,7 +351,7 @@ test("a to-do is closed once, and a LinkedIn note only as sent or dismissed", as
 
 test("mark as sent closes the LinkedIn to-do and records the touch", async () => {
   const { listDone } = await inbox();
-  const { linkedinTouchesAtCompany } = await import("@/lib/server/growth/store/emails");
+  const { contactedAtCompany } = await import("@/lib/server/growth/store/crm");
   await allowNamed();
   const who = await lead({
     email: null,
@@ -333,7 +363,7 @@ test("mark as sent closes the LinkedIn to-do and records the touch", async () =>
 
   assert.equal(await markSent(h), "Marked as sent");
   assert.equal((await handoffOf(h.id)).status, "done");
-  assert.equal(await linkedinTouchesAtCompany(who.company.id), 1);
+  assert.equal(await contactedAtCompany(who.company.id, undefined, { notes: true }), 1);
   assert.ok((await contactOf(who.contact.id)).last_contacted_at);
   assert.equal(await stageOf(who.company.id), "contacted");
   await assert.rejects(markSent(h), /marked done already/);
@@ -392,7 +422,7 @@ const todosNow = async () =>
 
 test("a note without research is neither sent nor edited, but one that had gone out is recorded", async () => {
   const { editNote, noteKey, dismissHandoff, listDone } = await inbox();
-  const { linkedinTouchesAtCompany } = await import("@/lib/server/growth/store/emails");
+  const { contactedAtCompany } = await import("@/lib/server/growth/store/crm");
   await allowNamed();
   const who = await lead({ ...profile, stage: "qualified" });
   const old = await todo(who, "linkedin_touch", { draft: NOTE, research: false });
@@ -406,7 +436,7 @@ test("a note without research is neither sent nor edited, but one that had gone 
   assert.equal(await markSent(old, { alreadySent: true }), "Recorded as sent");
   assert.equal((await handoffOf(old.id)).status, "done");
   assert.ok((await contactOf(who.contact.id)).last_contacted_at);
-  assert.equal(await linkedinTouchesAtCompany(who.company.id), 1);
+  assert.equal(await contactedAtCompany(who.company.id, undefined, { notes: true }), 1);
   assert.equal(await stageOf(who.company.id), "contacted");
   const done = await listDone(view({}, { view: null, kind: null }));
   assert.equal(done.rows[0].outcome, "Note sent");
@@ -514,7 +544,7 @@ test("an edited note passes the checks of the agent's, and only as it was on the
 
 test("a rejected note keeps its reason and stays closed", async () => {
   const { rejectNote, noteKey, reopenHandoff } = await inbox();
-  const { linkedinTouchesAtCompany } = await import("@/lib/server/growth/store/emails");
+  const { contactedAtCompany } = await import("@/lib/server/growth/store/crm");
   await allowNamed();
   const who = await lead(profile);
   const h = await todo(who, "linkedin_touch", { draft: NOTE });
@@ -523,7 +553,7 @@ test("a rejected note keeps its reason and stays closed", async () => {
   assert.equal(await rejectNote(h.id, noteKey(h), "Too vague"), "Note rejected");
   const row = await handoffOf(h.id);
   assert.deepEqual([row.status, row.reject_reason], ["dismissed", "Too vague"]);
-  assert.equal(await linkedinTouchesAtCompany(who.company.id), 0);
+  assert.equal(await contactedAtCompany(who.company.id, undefined, { notes: true }), 0);
   await assert.rejects(rejectNote(h.id, noteKey(h), "Again"), /dismissed already/);
   await assert.rejects(reopenHandoff(h.id), /was rejected, so it stays closed/);
 });

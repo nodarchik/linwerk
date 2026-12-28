@@ -40,6 +40,14 @@ export class DuplicateEmail extends Error {
   }
 }
 
+/** The person already has a LinkedIn note that waits. Two of them could both be sent. */
+export class DuplicateNote extends Error {
+  constructor() {
+    super("This person already has a note waiting");
+    this.name = "DuplicateNote";
+  }
+}
+
 /** The person's details were erased while something about them was being written, so nothing of it may be stored. */
 export class ErasedContact extends Error {
   constructor() {
@@ -935,16 +943,26 @@ type NewHandoff = {
 
 /**
  * Raises a task for a person. When the details of whom it is about were erased while it was being written, only the
- * fact that there is something to look at is kept.
+ * fact that there is something to look at is kept. Throws DuplicateNote for a LinkedIn note to somebody who has one
+ * waiting.
  */
 export function createHandoff(h: NewHandoff): Promise<Handoff> {
   return tx(async (client) => {
-    // The lock lets an erasure that comes next wait until this task is there to be erased with the rest.
+    const isNote = h.kind === "linkedin_touch";
+    // The lock lets an erasure that comes next wait until this task is there to be erased with the rest. For a note it
+    // is the full one, so that of two notes to one person the second sees the first (reopenHandoff takes it as well).
     const { rows: known } = await client.query<{ purged_at: Date | null }>(
-      `select purged_at from growth.contacts where id = $1 for key share`,
+      `select purged_at from growth.contacts where id = $1 for ${isNote ? "update" : "key share"}`,
       [h.contact_id ?? null],
     );
     const erased = known.some((k) => k.purged_at !== null);
+    if (isNote && !erased) {
+      const { rowCount } = await client.query(
+        `select 1 from growth.handoffs where contact_id = $1 and kind = 'linkedin_touch' and status = 'open' limit 1`,
+        [h.contact_id ?? null],
+      );
+      if (rowCount) throw new DuplicateNote();
+    }
     const { rows } = await client.query<Handoff>(
       `insert into growth.handoffs (kind, contact_id, company_id, email_id, run_id, title, brief, draft,
          research_brief_id)
@@ -1002,23 +1020,6 @@ export function listHandoffs(o: { status?: Handoff["status"]; limit?: number } =
 
 export async function closeHandoff(id: number, status: "done" | "dismissed") {
   await q(`update growth.handoffs set status = $2, closed_at = now() where id = $1`, [id, status]);
-}
-
-/**
- * How many people at a company a LinkedIn note has been written for, `exceptContactId` left out. Notes a person
- * dismissed do not count.
- */
-export async function linkedinTouchesAtCompany(
-  companyId: number,
-  exceptContactId?: number,
-): Promise<number> {
-  const row = await one<{ n: number }>(
-    `select count(distinct contact_id)::int as n from growth.handoffs
-     where company_id = $1 and kind = 'linkedin_touch' and status <> 'dismissed'
-       and ($2::int is null or contact_id is distinct from $2)`,
-    [companyId, exceptContactId ?? null],
-  );
-  return row?.n ?? 0;
 }
 
 /**

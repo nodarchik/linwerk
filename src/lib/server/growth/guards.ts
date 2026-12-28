@@ -26,8 +26,11 @@ export async function checkRecipient(
     // The company's domain too: "never write to acme.com" covers an address that acme.com publishes on another domain.
     contact.email ? isSuppressed(contact.email, company.domain) : null,
     // Only a first email opens a new conversation at the company, so only that one counts against the limit. Drafts
-    // that wait for approval count too, or a run would write to more people there than may be written to.
-    step === 0 && !o.isReply ? contactedAtCompany(company.id, contact.id, { drafts: true }) : 0,
+    // that wait for approval count too, or a run would write to more people there than may be written to. So do
+    // LinkedIn notes: whoever had one has been written to.
+    step === 0 && !o.isReply
+      ? contactedAtCompany(company.id, contact.id, { drafts: true, notes: true })
+      : 0,
     // Their other record may be the one that was stopped: acme.com after eu.acme.com asked to be left alone.
     o.isReply ? null : stoppedFamily(contact, company),
   ]);

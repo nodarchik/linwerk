@@ -35,6 +35,7 @@ import {
 } from "../store/crm";
 import {
   DuplicateEmail,
+  DuplicateNote,
   ErasedContact,
   companyEmails,
   createHandoff,
@@ -849,8 +850,6 @@ const saveLinkedinNote = (item: Item): ToolDef =>
           `Not saved. Fix these and call save_linkedin_note again:\n${blocks.map((b) => `- ${b}`).join("\n")}`,
         );
       }
-      if (await hasOpenHandoff(contact.id, "linkedin_touch"))
-        throw close(item, "This person already has a note waiting.");
 
       const who = [contact.full_name, contact.title].filter(Boolean).join(", ");
       const handoff = await createHandoff({
@@ -866,6 +865,9 @@ const saveLinkedinNote = (item: Item): ToolDef =>
         ].join("\n"),
         draft: note,
         research_brief_id: brief.id,
+      }).catch((err: unknown) => {
+        if (!(err instanceof DuplicateNote)) throw err;
+        throw close(item, `${err.message}.`);
       });
       item.saved = true;
       item.closed = "This person's note is already saved.";

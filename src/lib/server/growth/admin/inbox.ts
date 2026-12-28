@@ -915,6 +915,26 @@ async function setAside(db: PoolClient, handoff: Handoff): Promise<string> {
   }${datesCleared(dates)}.`;
 }
 
+/**
+ * Throws when the person has another LinkedIn note that waits or was sent: they would get two. The lock on the person
+ * is the one createHandoff takes, so a note that is stored or opened at the same moment is seen here or sees this one.
+ */
+async function onlyNote(db: PoolClient, { id, contact_id }: Handoff) {
+  await db.query(`select 1 from growth.contacts where id = $1 for update`, [contact_id]);
+  const { rows } = await db.query<{ status: string }>(
+    `select status from growth.handoffs
+     where contact_id = $1 and id <> $2 and kind = 'linkedin_touch' and status in ('open', 'done')
+     order by status = 'open' desc limit 1`,
+    [contact_id, id],
+  );
+  if (!rows.length) return;
+  throw new Refusal(
+    rows[0].status === "open"
+      ? "Another LinkedIn note to them is waiting already, so this one stays closed."
+      : "Another LinkedIn note was sent to them already, so this one stays closed.",
+  );
+}
+
 /** Opens a to-do again that a person closed by mistake. What closing it did to the company is not undone. */
 export async function reopenHandoff(id: number): Promise<string> {
   const handoff = await one<Handoff & { reopenable: boolean }>(
@@ -946,6 +966,7 @@ export async function reopenHandoff(id: number): Promise<string> {
       [id],
     );
     if (!rows.length) throw new Refusal("This is in To do already.");
+    if (handoff.kind === "linkedin_touch") await onlyNote(db, handoff);
     await record(db, "handoff.reopened", `Opened again: ${handoff.title}`, "handoff", id, {
       was: handoff.status,
     });
@@ -1033,7 +1054,7 @@ const otherWords = (note: Handoff) =>
 
 /**
  * A person has sent the LinkedIn note by hand. The handoff closed as done is what counts as the touch
- * (linkedinTouchesAtCompany, and the retention rule's "last written to"); the person and company are dated too.
+ * (contactedAtCompany with `notes`, and the retention rule's "last written to"); the person and company are dated too.
  *
  * A note without research may not be sent any more. With `alreadySent` a person says that such a note had gone out
  * before: that is only recorded, so no rule is checked. `seen` is the noteKey of what was on the screen: the record may

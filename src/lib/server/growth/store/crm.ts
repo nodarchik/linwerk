@@ -896,20 +896,26 @@ export async function postponeNewContact(id: number, days: number) {
  * How many people at a company have been written to, or have an approved message waiting to go. A draft nobody has
  * approved does not count: it may never go, and at send time it would cancel a colleague's approved first email. Nor
  * does a bounce, which reached nobody. With `drafts`, people with a message waiting for approval count as well: that
- * is the number to go by when deciding whether to write one more draft.
+ * is the number to go by when deciding whether to write one more draft. With `notes`, so do people for whom a LinkedIn
+ * note was written, unless it was dismissed. Somebody with a note and an email is one person.
  */
 export async function contactedAtCompany(
   companyId: number,
   exceptContactId?: number,
-  o: { drafts?: boolean } = {},
+  o: { drafts?: boolean; notes?: boolean } = {},
 ): Promise<number> {
   const row = await one<{ n: number }>(
-    `select count(distinct e.contact_id)::int as n from growth.emails e
-     where e.company_id = $1 and e.direction = 'out' and ($2::int is null or e.contact_id <> $2)
-       -- A failed email with a time of sending was interrupted, and may have arrived: see sender.ts.
-       and (e.status in ('approved', 'sending', 'sent') or (e.status = 'failed' and e.sent_at is not null)
-         or ($3::boolean and e.status = 'pending_approval'))`,
-    [companyId, exceptContactId ?? null, o.drafts ?? false],
+    `select count(distinct m.contact_id)::int as n from (
+       select e.contact_id from growth.emails e
+       where e.company_id = $1 and e.direction = 'out'
+         -- A failed email with a time of sending was interrupted, and may have arrived: see sender.ts.
+         and (e.status in ('approved', 'sending', 'sent') or (e.status = 'failed' and e.sent_at is not null)
+           or ($3::boolean and e.status = 'pending_approval'))
+       union all
+       select h.contact_id from growth.handoffs h
+       where $4::boolean and h.company_id = $1 and h.kind = 'linkedin_touch' and h.status <> 'dismissed') m
+     where $2::int is null or m.contact_id <> $2`,
+    [companyId, exceptContactId ?? null, o.drafts ?? false, o.notes ?? false],
   );
   return row?.n ?? 0;
 }

@@ -7,7 +7,7 @@ import { one } from "./db";
 import { checkRecipient, stoppedFamily } from "./guards";
 import { pausedWork } from "./mail/holds";
 import { contactedAtCompany, knownDomains, type Target } from "./store/crm";
-import { firstLeft, linkedinTouchesAtCompany } from "./store/emails";
+import { firstLeft } from "./store/emails";
 
 /**
  * Whether a person may be written to, first or again, and how. The run that writes and the panel that offers it ask
@@ -53,12 +53,11 @@ export const regionStops = (
  */
 export async function noteStops(target: Target, settings: Settings): Promise<string[]> {
   const { contact, company } = target;
-  const [{ suppressed }, related, emailed, noted] = await Promise.all([
+  const [{ suppressed }, related, others] = await Promise.all([
     knownDomains([company.domain]),
     stoppedFamily(contact, company),
-    contactedAtCompany(company.id, contact.id, { drafts: true }),
     // Their own notes do not count, or nobody could be written another one.
-    linkedinTouchesAtCompany(company.id, contact.id),
+    contactedAtCompany(company.id, contact.id, { drafts: true, notes: true }),
   ]);
   const stops: string[] = [];
   if (!settings.outreach.namedContacts)
@@ -73,9 +72,9 @@ export async function noteStops(target: Target, settings: Settings): Promise<str
   }
   stops.push(...regionStops(contact, company, settings));
   const limit = settings.outreach.maxContactsPerCompany;
-  if (emailed + noted >= limit) {
+  if (others >= limit) {
     stops.push(
-      `${emailed + noted} people at this company have already been contacted (the limit is ${limit})`,
+      `${others} people at this company have already been contacted (the limit is ${limit})`,
     );
   }
   const stage = stageProblem(company.stage);

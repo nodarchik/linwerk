@@ -1529,6 +1529,9 @@ function spamInSubject(subject: string, context: string): boolean {
   });
 }
 
+/** The numbers in digits, each whole: "1,200" and not "1" and "200". */
+const numbersIn = (s: string): string[] => s.match(/\d+(?:[.,]\d+)*/g) ?? [];
+
 export function lintEmail(
   d: EmailDraft,
   facts: FactSheet,
@@ -1651,26 +1654,34 @@ export function lintEmail(
     ...forbiddenProblems(all, facts, d.companyName),
     ...priceProblems(all, facts, d.context, true, d.companyName, reader.figures),
   );
+  // The name in the greeting was cut off above, so a sentence in the same line begins with what was left of it.
+  const cut = claimed !== body ? unwrapped(claimed) : null;
+  const shown = (sentence: string) =>
+    cut?.replace(/^[^\S\n]+/, "").startsWith(sentence)
+      ? sentence.replace(/^(?:\s*\p{Lu}[\p{L}.'’-]*){0,3}\s*[,.:;!\p{Pd}]+\s*/u, "")
+      : sentence;
+  const { figures } = reader;
   for (const sentence of theirs) {
     // The first line of a sentence says nothing that the whole of it does not.
     if ([...theirs].some((s) => s !== sentence && s.includes(sentence))) continue;
     warnings.push(
-      `"${sentence}": their record mentions it, and Linwerk may not claim it; check there that they hold it, and make sure it says this of them and not of us`,
+      `"${shown(sentence)}": their record mentions it, and Linwerk may not claim it; check there that they hold it, and make sure it says this of them and not of us`,
     );
   }
-  const { figures } = reader;
   for (const sentence of figures.keys()) {
     if ([...figures.keys()].some((s) => s !== sentence && s.includes(sentence))) continue;
     // "Team of 40" and "40 engineers" are one figure in one sentence: the longer wording stands for both.
-    const named = [...figures]
-      .flatMap(([s, list]) => (sentence.includes(s) ? [...list] : []))
+    // "120 customers in 12 countries" are two, and so are "40 engineers in 40 countries".
+    const wordings = [...figures].flatMap(([s, list]) => (sentence.includes(s) ? [...list] : []));
+    const named = [...new Set(wordings)]
       .sort((a, b) => b.length - a.length)
       .filter((f, k, all) => {
-        const digits = /\d[\d.,]*/.exec(f)?.[0];
-        return !all.slice(0, k).some((o) => (digits ? o.includes(digits) : o === f));
+        const [number] = numbersIn(f);
+        const once = numbersIn(sentence).filter((n) => n === number).length === 1;
+        return !once || !all.slice(0, k).some((o) => numbersIn(o).includes(number));
       });
     warnings.push(
-      `"${sentence}": only the research has ${named.map((f) => `"${f}"`).join(" and ")}; check it there, and make sure the sentence says it of them and not of us`,
+      `"${shown(sentence)}": only the research has ${named.map((f) => `"${f}"`).join(" and ")}; check it there, and make sure the sentence says it of them and not of us`,
     );
   }
   return { blocks, warnings, ...(theirs.size || figures.size ? { needsReview: true } : {}) };

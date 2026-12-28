@@ -454,6 +454,47 @@ test("in a person's own words a figure that is plainly said of us is refused", (
   }
 });
 
+test("the warning names every figure of a sentence, and one in two wordings once", () => {
+  for (const [text, ...figures] of [
+    ["You serve 120 customers in 12 countries.", "120 customers", "12 countries"],
+    ["You serve 1,200 customers in 12 countries.", "1,200 customers", "12 countries"],
+    ["You employ 40 engineers in 40 countries.", "40 engineers", "40 countries"],
+    ["You employ a team of 40 engineers.", "40 engineers"],
+  ])
+    assert.deepEqual(
+      toCheck(lint(text, { ...read, byPerson: true }).warnings),
+      [{ sentence: text, named: figures }],
+      text,
+    );
+});
+
+test("the warning quotes a sentence in the line of the greeting from its first word", () => {
+  const sentence = "I saw that you plan to hire 30 engineers in 2027.";
+  const quotedIn = (body: string, over: Partial<EmailDraft> = {}) =>
+    toCheck(lint("", { body, firstName: "Casey", ...over }).warnings).map((w) => w.sentence);
+  const note = { subject: "LinkedIn note", step: null, byPerson: true };
+  for (const greeting of [
+    "Hi Casey, ",
+    "Hello Casey! ",
+    "Dear Casey: ",
+    "Hi Casey - ",
+    "Hi Casey Sample, ",
+  ])
+    for (const over of [note, {}])
+      assert.deepEqual(
+        quotedIn(`${greeting}${sentence} ${words(40)}.`, over),
+        [sentence],
+        greeting,
+      );
+  // Broken into lines by a mail program.
+  const broken = "Hi Casey, I saw that you plan to hire 30 engineers\nin 2027.";
+  assert.deepEqual(quotedIn(`${broken} ${words(40)}.`), [sentence]);
+  // A name at the start of a sentence stays where it is.
+  const named = "Sample Works, with 40 engineers, has a second product.";
+  for (const gap of [", ", ",\n\n", "\n\n"])
+    assert.deepEqual(quotedIn(`Hi Casey${gap}${named} ${words(40)}.`), [named], gap);
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The way from the check to the card
 

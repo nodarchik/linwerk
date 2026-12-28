@@ -978,6 +978,7 @@ async function system(settings: Settings): Promise<string> {
     researchBlock(named),
     `## What makes a message worth answering
 - Build it on one fact from the brief you saved, or from the record where you have checked it: true, specific, and dated where there is a date. Say it the way the brief or the record does, no more precisely, and place it in time in ordinary words. This fact is the reader's proof that the email is meant for them. One is enough; a list of facts reads as surveillance.
+- Say a figure from the brief as theirs, in so many words: "your 40 engineers", "you raised €20 million", or with the company's name. In other words it is refused, because it could be read as a figure or a price of Linwerk.
 - Say why the fact suggests a need, in the terms of the reader's job. This link is where you use judgement: what does an event like this usually put on the desk of someone with this title? Offer it as something you suppose, because you are looking from outside and they know better.
 - Then say what Linwerk does about it: one offer, one or two of the approved facts, in plain words. Start from the angle and offer given for the person, and take another offer only when the brief clearly calls for it.
 - Make one small ask that can be answered in a line, such as whether this is something they are looking at. Asking for interest is easier to say yes to than a call, so propose no meeting and send no booking link; what is said above about calls is for later, once they have answered. Two asks compete, and the reader answers neither.

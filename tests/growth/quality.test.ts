@@ -218,6 +218,87 @@ test("a figure from a page they or anybody else published is no figure of ours",
     assert.equal(blocks({ body: body(theirs), context }), "", theirs);
 });
 
+test("a figure that only research has passes only where it is plainly said of the reader", () => {
+  const research =
+    "The audit costs EUR 9,000. We are 40 engineers strong. They raised $20 million in May. Delivery times fell by 30%. 20 years of experience. Running since 2018.";
+  const context = { record: "Sells route planning.", research };
+  const companyName = "Sample Works Ltd";
+  const check = (sentence: string) => blocks({ body: body(sentence), context, companyName });
+  for (const ours of [
+    "An audit of the old planner is EUR 9,000, and your team keeps the report.",
+    "Next to that, 40 engineers are ready to join your team.",
+    "You would pay EUR 9,000 for the audit.",
+    "The audit would come to EUR 9,000.",
+    "Your audit is EUR 9,000.",
+    "Your investment of EUR 9,000 covers the audit.",
+    "An investment of EUR 9,000 gets you the whole report.",
+    "If you spent EUR 9,000, you had the whole report.",
+    "The audit is EUR 9,000 for Sample Works.",
+    "Backed by $20 million in funding, the team can start on your planner.",
+    "You could draw on 40 engineers in Tbilisi.",
+    "There is a team of 40 engineers here.",
+    "You have 40 engineers on call.",
+    "You have a bench of 40 engineers.",
+    "With us, you have 40 engineers.",
+    "You have access to 40 engineers.",
+    "Your dedicated team of 40 engineers starts in May.",
+    "Meet your 40 engineers.",
+    "That means you have 40 engineers.",
+    "Your 40 engineers are ready to start.",
+    "Your 40 engineers would join from Tbilisi.",
+    "We can give you the 40 engineers you have wanted.",
+    "40 engineers for Sample Works can start in May.",
+    "Your costs would have dropped by 30%.",
+    "Teams with outside engineers ship 30% faster.",
+    "You are 30% faster with outside engineers.",
+    "The people behind this have 20 years of experience.",
+    "The bench has worked together since 2018.",
+  ])
+    assert.notEqual(check(ours), "", ours);
+  for (const theirs of [
+    "You raised $20 million in May, and we suppose hiring is next.",
+    "I read about your $20 million round.",
+    "We read about the $20 million round you raised.",
+    "I read about the $20 million round in May.",
+    "Sample Works raised $20 million in May.",
+    "Sample Works Ltd closed a $20 million round in May.",
+    "Your 40 engineers would keep the planner.",
+    "With your 40 engineers in Leeds, we suppose that hiring is slow.",
+    "Your team of 40 engineers has a new depot to cover.",
+    "We read that you have 40 engineers.",
+    "You employ about 40 engineers.",
+    "You now have a team of 40 engineers.",
+    "Sample Works has 40 engineers.",
+    "The 40 engineers at Sample Works have a new depot to cover.",
+    "We can help the 40 engineers you have.",
+    "Your site says that you employ 40 engineers.",
+    "Your delivery times fell by 30%.",
+    "You have run depots since 2018.",
+    "Your 20 years of experience show.",
+  ])
+    assert.equal(check(theirs), "", theirs);
+  // Broken into lines by a mail program.
+  assert.equal(check("We have read with interest that you raised\n$20 million in May."), "");
+  assert.equal(check("We have read with interest that you now have\n40 engineers in Leeds."), "");
+  // On the company's own record the older, wider rule goes on.
+  const record = { record: research, research: "" };
+  assert.equal(
+    blocks({ body: body("With 40 engineers in Leeds, hiring is slow."), context: record }),
+    "",
+  );
+  assert.equal(
+    blocks({ body: body("We can help the 40 engineers you have."), context: record }),
+    "",
+  );
+  // A note takes no amount but theirs either.
+  const note = (text: string) => connectionNoteProblems(text, sheet, context, companyName);
+  assert.deepEqual(
+    note("Hello Test, I read that Sample Works raised $20 million. I would like to connect."),
+    [],
+  );
+  assert.notDeepEqual(note("Hello Test, an audit is EUR 9,000. I would like to connect."), []);
+});
+
 test("a figure is excused only by the same whole figure of the same kind", () => {
   const context =
     "Raised $20M in 2026 and 20 million users since. Grew 20% to 120 staff on 20 November 2026 and November 20, 2026. Runs 24/7 on K20 nodes, 1,200 customers.";

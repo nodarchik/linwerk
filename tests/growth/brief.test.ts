@@ -308,6 +308,11 @@ test("a figure in words, a currency and a certificate are compared as well", asy
     /"two hundred" in what_they_do[^]*"HIPAA" in what_they_do is on no page/,
   );
   await does("Runs twelve depots and is SOC-2 certified.");
+
+  // A certificate in a fact has to stand in its own quote, and not only somewhere on the page.
+  await refused(one("They are HIPAA certified", plans), /"HIPAA" is not in the quote/);
+  await refused(one("They hold a SOC 2 report", plans), /"SOC 2" is not in the quote/);
+  await one("They have a SOC-2 report", "SOC 2 report on request.");
 });
 
 test("a date and a year hold only as far as the page bears them out", async () => {
@@ -353,13 +358,61 @@ test("a date and a year hold only as far as the page bears them out", async () =
   assert.equal(await of(`${filler}20 December 2026. ${filler}${said}`, "2026-12-20"), null);
   assert.equal(
     await of(`Posted in January 2026. In December the firm ${said.slice(9)}`, "2026-12"),
-    "2026",
+    null,
+    "that was the December before",
   );
   assert.equal(await of(said, "2026-12-20", {}, "https://news.example/2026/12/story"), "2026-12");
   assert.equal(
     await of(said, "2026-12-20", {}, "https://news.example/2026-12-20-leeds"),
     "2026-12-20",
   );
+});
+
+test("of several dates the one that belongs to the sentence counts, and an older one speaks against it", async () => {
+  const url = "https://news.example/story";
+  const said = "The firm opened an office in Leeds.";
+  const of = async (text: string, date: string, at = url) => {
+    const { save } = await saver({ pages: { [at]: text } });
+    const quote = "opened an office in Leeds";
+    const brief = await save({ findings: [finding({ fact: "An office", quote, date, url: at })] });
+    return brief.findings[0].date;
+  };
+  const filler = "Routes are planned for hauliers every day. ".repeat(30);
+  const [today, old] = ["2026-12-20", "2019-03-12"];
+  // Many news sites begin with the date of today, and name other stories and the last change of the page.
+  const article = `Sunday, 20 December 2026\nNews\n12 March 2019\n${said}`;
+  for (const text of [
+    article,
+    `20 December 2026\nBy Test Writer, 12 March 2019\n${filler}${said}`,
+    `12 March 2019\n${said}\nRelated: 20 December 2026 Another depot`,
+    `12 March 2019\n${said}\nLast updated: 20 December 2026`,
+    `Updated 20 December 2026, first published 12 March 2019.\n${said}`,
+  ]) {
+    assert.equal(await of(text, today), null, text);
+    assert.equal(await of(text, old), old, text);
+  }
+  for (const text of [
+    `${said}\nRelated: 20 December 2026 Another depot`,
+    `${said}\nLast updated: 20 December 2026`,
+    // Whether a date stands over its item or under it cannot be told.
+    `20 December 2026\n${said}\n12 March 2019`,
+    `20 December 2026. ${filler}${said}\n12 March 2019`,
+  ])
+    assert.equal(await of(text, today), null, text);
+  assert.equal(
+    await of(`20 December 2026\n${said}`, today, "https://n.example/2019/03/12/a"),
+    null,
+  );
+  // What does not speak against it.
+  for (const text of [
+    `12 March 2019 A depot opened.\n20 December 2026\n${said}`,
+    `20 December 2026\n${said}\nRelated: 12 March 2019 A depot`,
+    `20 December 2026\nThe firm, founded in 2018, opened an office in Leeds.`,
+    `Posted 20 December 2026\nThe firm opened an office in Leeds that is to grow until 2028.`,
+    `${said}\nPublished 20 December 2026`,
+  ])
+    assert.equal(await of(text, today), today, text);
+  assert.equal(await of(`Am 20. Dezember 2026 the firm opened an office in Leeds.`, today), today);
 });
 
 test("nothing about Linwerk gets in as a fact about them", async () => {
@@ -558,6 +611,7 @@ test("after an email without research, new means dated after it", async () => {
   await refused(dated(dateAgo(-20)), none);
   // A date that the page does not give proves nothing.
   await refused(dated(dateAgo(3), "In May 2019"), none);
+  await refused(dated(dateAgo(0), `${dateAgo(0)}\n12 March 2019\n`), none);
   assert.ok(await dated(dateAgo(3)));
 });
 

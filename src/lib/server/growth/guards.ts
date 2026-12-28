@@ -1,7 +1,7 @@
 import "server-only";
 import { judgeRecipient } from "@/lib/growth/compliance";
 import { mailboxKind } from "@/lib/growth/compliance-rules";
-import { apart, isEchoable, isGreeting, lintEmail } from "@/lib/growth/quality";
+import { apart, isEchoable, isGreeting, type Known, lintEmail } from "@/lib/growth/quality";
 import type { Settings } from "@/lib/growth/settings";
 import { signedName } from "@/lib/growth/sign-off";
 import type { Company, Contact, Email, GuardVerdict, ResearchBrief } from "@/lib/growth/types";
@@ -85,28 +85,26 @@ export function namesToGreet(
  *
  * Of a brief, only what was read on a page counts: not why they fit, the angle, the reason to write or the wish of
  * whoever asked. Those are opinions, and a figure in them would pass as a fact. A finding that could not be compared with
- * its page counts as little: its quote may be made up.
+ * its page counts as little: its quote may be made up. So does one whose page does not name the company: it may be about
+ * anybody. The brief is kept apart from the record, because the check is stricter with it (see Known).
  */
 export function researchContext(
   c: Pick<Company, "name" | "industry" | "summary" | "signals" | "fit_reason">,
   brief?: Pick<ResearchBrief, "what_they_do" | "findings" | "person"> | null,
-): string {
+): Known {
   const read = brief
     ? [
         brief.what_they_do,
-        ...[...brief.findings, ...(brief.person ?? [])].filter((f) => f.checked).map((f) => f.fact),
+        ...[...brief.findings, ...(brief.person ?? [])]
+          .filter((f) => f.checked && !f.unnamed)
+          .map((f) => f.fact),
       ]
     : [];
-  return apart(
-    ...[
-      c.name,
-      c.industry,
-      c.summary,
-      c.fit_reason,
-      ...c.signals.map((s) => s.detail),
-      ...read,
-    ].filter((s): s is string => !!s),
-  );
+  const record = [c.name, c.industry, c.summary, c.fit_reason, ...c.signals.map((s) => s.detail)];
+  return {
+    record: apart(...record.filter((s): s is string => !!s)),
+    research: apart(...read.filter(Boolean)),
+  };
 }
 
 /**

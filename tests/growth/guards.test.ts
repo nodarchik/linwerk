@@ -100,7 +100,7 @@ test("the recipient may be named when its name has a word in it that is not to b
   }
 });
 
-test("a finding that could not be compared with its page supports no figure", async () => {
+test("a finding that was not compared, or whose page does not name the company, supports no figure", async () => {
   const { researchContext } = await load();
   const finding = (fact: string, checked: boolean) => ({
     fact,
@@ -109,13 +109,14 @@ test("a finding that could not be compared with its page supports no figure", as
     url: "https://news.example/report.pdf",
     checked,
   });
-  const text = researchContext((await target()).company, {
+  const elsewhere = { ...finding("Has 80 vans", true), unnamed: true as const };
+  const { research: text } = researchContext((await target()).company, {
     what_they_do: "Sells software.",
-    findings: [finding("Has 40 engineers", true), finding("Has 70 depots", false)],
+    findings: [finding("Has 40 engineers", true), finding("Has 70 depots", false), elsewhere],
     person: [finding("Leads 90 people", false)],
   });
   assert.match(text, /40 engineers/);
-  assert.doesNotMatch(text, /70 depots|90 people/);
+  assert.doesNotMatch(text, /70 depots|80 vans|90 people/);
 });
 
 test("what was only thought about a company supports no figure", async () => {
@@ -129,7 +130,7 @@ test("what was only thought about a company supports no figure", async () => {
     reason_to_write: "Has 53 depots.",
     owner_note: "Has 54 depots.",
   };
-  const text = researchContext((await target()).company, brief);
+  const { research: text } = researchContext((await target()).company, brief);
   assert.match(text, /40 engineers/);
   assert.doesNotMatch(text, /5\d depots/);
 });

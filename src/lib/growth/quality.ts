@@ -591,7 +591,7 @@ function tiedToUs(text: string, at: number, hit: string): boolean {
   const front = /[^.!?\n]*$/.exec(text.slice(0, at).replace(/[.!?](?=\S)/g, "_"))?.[0] ?? "";
   const back = /^[^\n]*?(?=[.!?](?:\s|$)|\n|$)/.exec(text.slice(at + hit.length))?.[0] ?? "";
   const before = front.split(new RegExp(NEW_CLAUSE, "gi")).at(-1)!;
-  if (THEIRS_BEFORE.test(before)) return false;
+  if (THEIRS_BEFORE.test(before) || COUNT_THEY_HAVE.test(back)) return false;
   const after = back.split(new RegExp(NEW_CLAUSE, "gi"))[0];
   return (
     saidOfUs(text, at) ||
@@ -599,6 +599,138 @@ function tiedToUs(text: string, at: number, hit: string): boolean {
     TIED_TO_US.test(hit + after) ||
     OURS_AFTER.test(after) ||
     (TERMS.test(before) && WE_THEN.test(back))
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Figures from research. Any page that was opened may have put one there, so it passes only where it is said of the reader
+
+/**
+ * What is known about the other party. `record` is the company's record; `research` is what an agent has just read about
+ * it on the web, which nobody has looked at. A text given alone counts as a record.
+ */
+export interface Known {
+  record: string;
+  research: string;
+}
+
+const asKnown = (known: string | Known): Known =>
+  typeof known === "string" ? { record: known, research: "" } : known;
+const allOf = (known: string | Known): string =>
+  typeof known === "string" ? known : apart(known.record, known.research);
+
+/** Stands for the reader's company while a sentence is read. */
+const THEIR_NAME = "readerco";
+const READER = String.raw`\b(?<!\b(?:if|once|until|unless|so|so that|means?|ensures?|sure|sure that)\s)(?:you|your\s+(?:own\s+)?(?:team|company|firm|business|group|people|staff)|${THEIR_NAME})\b`;
+const YOUR_OWN = String.raw`(?<!\b(?:meet|be|become|becomes|get|gets|is|are|as|choose|pick|build|assemble|here['’]?s)\s)\b(?:your|${THEIR_NAME}['’]s?)`;
+/** "You have", "you've just", "you say that you". A "could" or a "will" is not among it: that would be an offer. */
+const HAVING = String.raw`(?:['’](?:ve|re|s)|\s+(?:have|has|had|are|is|were|was|been|just|recently|also|already|now|currently|still))`;
+const TEAM = String.raw`(?:(?:engineering|software|product|platform|data|web|it|development|support)\s+)?(?:team|staff|crew|workforce|company|firm|office|group|department)`;
+const ABOUT = String.raw`(?:about|around|some|over|more than|nearly|almost|roughly|at least|only|just|the|an?|all|another|further|total of)`;
+const COUNT = String.raw`(?:${ABOUT}\s+)*(?:${TEAM}\s+of\s+)?(?:${ABOUT}\s+)*$`;
+const ADJECTIVES = String.raw`(?:(?:own|current|present|whole|entire|recent|in-house|existing|growing|remaining|other)\s+)*`;
+const patterns = (...sources: string[]) => sources.map((source) => new RegExp(source, "i"));
+
+/** In front of a head count: "you have", "your team of", "their name employs", "your site says". */
+const COUNT_OF_THEIRS = patterns(
+  String.raw`${YOUR_OWN}\s+${ADJECTIVES}(?:${TEAM}\s+(?:of|has|had|employs|employed|counts)\s+)?${COUNT}`,
+  String.raw`${READER}${HAVING}*\s+(?:employ(?:s|ed|ing)?|hired|hiring|recruiting|looking\s+for|runs?|running|ran|operat(?:e|es|ed|ing)|owns?|owned|counts?|serv(?:e|es|ed|ing)|grew|grown|built|opened|won|delivered|completed|worked\s+with|reached|passed|lists?|listed|mentions?|mentioned)(?:\s+(?:to|by))?\s+${COUNT}`,
+  String.raw`\byour\s+(?:web\s?site|site|careers\s+page|team\s+page|page|blog|report|profile|post)\s+(?:says?|said|lists?|listed|mentions?|mentioned|names|counts|shows)\s+(?:that\s+)?${COUNT}`,
+);
+const YOU_HAVE_COUNT = new RegExp(String.raw`${READER}${HAVING}+\s+${COUNT}`, "i");
+/** Behind it: "the 40 engineers you have". What we would give them goes on otherwise: "you have access to". */
+const COUNT_THEY_HAVE = new RegExp(
+  String.raw`^(?:\s+in\s+[\w-]+)?\s+(?:that\s+)?(?:you|your\s+(?:team|company)|${THEIR_NAME})(?:['’]ve|\s+(?:have|has|already|now|currently|just|recently))*(?:['’]ve|\s+(?:have|has|employs?|employed|hired|runs?|list(?:ed)?|mention(?:ed)?))(?=\s*(?:[,.;:!?)]|$)|\s+(?:in|now|today|already|would|will|could|can|and|so|who|are|is|keep|do|need)\b)`,
+  "i",
+);
+const COUNT_AT_THEIRS = new RegExp(String.raw`^\s+(?:at|of|in)\s+${THEIR_NAME}\b`, "i");
+/** Behind a head count: these people are being offered, whoever "has" them. */
+const ON_OFFER =
+  /\b(?:ready|available|free|here|on call|standing by|stand by|waiting|at your (?:side|disposal|service)|on your side|behind you|to (?:call|draw|count|rely) on|(?:could|can|will|would) (?:join|start)|join(?:ing)? you)\b/i;
+const FROM_US =
+  /^(?:\s+[\w-]+){0,3}\s+(?:from|at|with|by|through|via|of|behind|on)\s+(?:us|ours?|linwerk)\b/i;
+
+const NO_MODAL = String.raw`(?:(?!(?:would|will|could|can|may|might|should|must|we|our|us|linwerk)\b)[\w-]+\s+)`;
+/** A percentage is theirs when something of theirs has changed by it. What "falls by 30%" may be a promise. */
+const SHARE_OF_THEIRS = patterns(
+  String.raw`(?:${READER}${HAVING}*\s+|${YOUR_OWN}\s+${NO_MODAL}{1,6})(?:grew|grown|fell|fallen|rose|risen|dropped|increased|decreased|climbed|had)\s+(?:(?:its|your|the)\s+)?${NO_MODAL}{0,2}(?:${ABOUT}\s+)*$`,
+);
+const SHARE_NOUN =
+  /^\s+(?:(?:revenue|sales|annual|yearly)\s+)?(?:growth|rise|increase|jump|drop|fall|share)\b/i;
+const YEARS_OF_THEIRS = patterns(
+  String.raw`${YOUR_OWN}\s+${ADJECTIVES}(?:${ABOUT}\s+)*$`,
+  String.raw`${READER}${HAVING}+\s+${NO_MODAL}{0,4}(?:${ABOUT}\s+)*$`,
+);
+const SINCE_OF_THEIRS = patterns(
+  String.raw`(?:${READER}|${YOUR_OWN}(?!\s+(?:[\w-]+\s+)?(?:engineers|developers|specialists|experts|bench)\b))\s+${NO_MODAL}{0,8}$`,
+);
+
+const MONEY_NOUN =
+  "(?:round|raise|funding|grant|revenue|turnover|valuation|sales|acquisition|seed|series\\s+[a-h])";
+const MONEY_WORDS = String.raw`(?:(?:new|recent|latest|last|first|second|fresh|growth|annual|yearly|seed|funding|series\s+[a-h])\s+)*`;
+const SPENT =
+  "(?:raised|secured|closed|invested|received|opened|built|won|bought|sold|signed|spent|earned|made|acquired|reported|announced)";
+const SUM = String.raw`(?:${ABOUT}\s+)*$`;
+/** An amount is theirs when they raised or spent it. An "investment of" may be what we ask for. */
+const MONEY_OF_THEIRS = patterns(
+  String.raw`${READER}${HAVING}*\s+${SPENT}\s+(?:your\s+)?(?:${ABOUT}\s+)*(?:${MONEY_WORDS}${MONEY_NOUN}\s+(?:of|worth)\s+)?${SUM}`,
+  String.raw`${YOUR_OWN}\s+${MONEY_WORDS}${MONEY_NOUN}\s+(?:of|worth|reached|came\s+to|was)\s+${SUM}`,
+);
+const YOUR_SUM = new RegExp(String.raw`${YOUR_OWN}\s+${MONEY_WORDS}${SUM}`, "i");
+const NEWS_OF_SUM = new RegExp(
+  String.raw`\b(?:read|saw|seen|heard|noticed|news|congratulations|congrats)\s+(?:(?:about|of|on)\s+)?${SUM}`,
+  "i",
+);
+const SUM_NOUN = String.raw`(?:\s+(?:in|of))?\s+${MONEY_WORDS}${MONEY_NOUN}\b`;
+const IS_ROUND = new RegExp(`^${SUM_NOUN}`, "i");
+const SUM_THEY_RAISED = new RegExp(
+  String.raw`^(?:${SUM_NOUN})?\s+(?:that\s+|which\s+)?${READER}${HAVING}*\s+${SPENT}\b`,
+  "i",
+);
+
+/** The sentence around a hit, in front of it and behind it, with the reader's company under one name. */
+function aroundHit(text: string, at: number, length: number, recipient: string) {
+  const name = fold(recipient).trim();
+  const forms = [...new Set([name, name.replace(LEGAL_FORM, "")])].filter(Boolean).map(escapeRe);
+  const named = new RegExp(`(?<![\\p{L}\\p{N}])(?:${forms.join("|")})(?![\\p{L}\\p{N}])`, "gu");
+  const neutral = (s: string) => (forms.length ? s.replace(named, THEIR_NAME) : s);
+  // Every character keeps its place there, so a sentence is read on over the end of a line.
+  const whole = unwrapped(text);
+  return {
+    before: neutral(whole.slice(0, at))
+      .split(/[.!?](?=\s)|\n/)
+      .at(-1)!,
+    after: neutral(whole.slice(at + length)).split(/[.!?](?=\s|$)|\n/)[0],
+  };
+}
+
+/**
+ * Whether a figure that only research has is plainly said of the reader: "your 40 engineers", "you raised €20 million",
+ * their name. Other words may turn it into a claim or an offer of ours, and no list sees all of those: "the audit would
+ * come to €9,000", "there is a team of 40 engineers here". A figure that is refused here costs a rewrite.
+ */
+function saidOfReader(text: string, at: number, hit: string, what: string, recipient: string) {
+  const { before, after } = aroundHit(text, at, hit.length, recipient);
+  if (FROM_US.test(after)) return false;
+  const has = (list: RegExp[]) => list.some((re) => re.test(before));
+  if (what === "money")
+    return (
+      has(MONEY_OF_THEIRS) ||
+      SUM_THEY_RAISED.test(after) ||
+      (IS_ROUND.test(after) && (YOUR_SUM.test(before) || NEWS_OF_SUM.test(before)))
+    );
+  if (what === "a percentage")
+    return has(SHARE_OF_THEIRS) || (SHARE_NOUN.test(after) && YEARS_OF_THEIRS[0].test(before));
+  if (what === "a founding date") return has(SINCE_OF_THEIRS);
+  if (ON_OFFER.test(after.split(new RegExp(NEW_CLAUSE, "gi"))[0])) return false;
+  // "With us, you have 40 engineers."
+  const ours = /\b(?:we|us|ours?|linwerk)\b/i.test(before.replace(WE_READ, ""));
+  if (what === "a figure for years in business") return !ours && has(YEARS_OF_THEIRS);
+  return (
+    has(COUNT_OF_THEIRS) ||
+    (!ours && YOU_HAVE_COUNT.test(before)) ||
+    COUNT_THEY_HAVE.test(after) ||
+    COUNT_AT_THEIRS.test(after)
   );
 }
 
@@ -764,15 +896,17 @@ function isTheirDistinction(text: string, at: number, hit: string, what: string,
 function findClaims(
   original: string,
   facts: FactSheet,
-  context = "",
+  context: string | Known = "",
   recipient = "",
   theirs?: Set<string>,
 ): Map<string, Claim> {
   const read = readings(original);
-  const known = everyReading(context);
+  const { record: onRecord, research } = asKnown(context);
+  const known = everyReading(allOf(context));
   const record = theirs ? norm(known) : "";
   const statements = approvedStatements(facts);
-  const figures = figuresIn(known);
+  const figures = figuresIn(everyReading(onRecord));
+  const researched = figuresIn(everyReading(research));
   const found = new Map<string, Claim>();
   // Taken before anything is let through, so that a claim is quoted alike whatever is known about the reader.
   const quotes = new Map<string, string>();
@@ -797,7 +931,13 @@ function findClaims(
         !AND_ANOTHER.test(text.slice(m.index + m[0].length))
       )
         continue;
-      if (isTheirs(hit, what, figures) && !tiedToUs(text, m.index, m[0])) continue;
+      if (isTheirs(hit, what, figures)) {
+        if (!tiedToUs(text, m.index, m[0])) continue;
+      } else if (
+        isTheirs(hit, what, researched) &&
+        saidOfReader(text, m.index, m[0], what, recipient)
+      )
+        continue;
       if (theirs && !denied && !name && isTheirDistinction(text, m.index, m[0], what, record)) {
         theirs.add(sentenceAt(original, origin(m.index)));
         continue;
@@ -907,13 +1047,14 @@ export function forbiddenIn(text: string, terms: string[]): { term: string; sent
 
 /**
  * Statements about Linwerk that are not on the approved list. `context` is what is known about the other party
- * (their funding, their open roles): a figure that comes from there is theirs, not a claim of ours. `recipient` is the
- * name of the company the text goes to, which is no client name in "we help companies like Example".
+ * (their funding, their open roles): a figure that comes from there is theirs, not a claim of ours. One that only their
+ * `research` has must also be plainly said of them. `recipient` is the name of the company the text goes to, which is no
+ * client name in "we help companies like Example".
  */
 export function claimProblems(
   text: string,
   facts: FactSheet,
-  context = "",
+  context: string | Known = "",
   recipient = "",
 ): string[] {
   return [
@@ -973,57 +1114,74 @@ function isTheirMoney(sentence: string, at: number, hit: string): boolean {
  * person makes, so each one has to stand on the fact sheet in the same words. An amount from the research record (a
  * funding round) is the other party's own and may be quoted back, unless its clause ties it to us. In a sentence about
  * costs it reads as a price of ours, unless the sentence is plainly about them and their money. A rate by the hour, day
- * or month on their record excuses nothing: anybody's web page may state one. Each line is read by itself; with
- * `wrapped`, also the sentences that run on in the next one.
+ * or month on their record excuses nothing: anybody's web page may state one. An amount that only research has must be
+ * plainly said of them (see saidOfReader), `recipient` being their name. Each line is read by itself; with `wrapped`,
+ * also the sentences that run on in the next one.
  */
 export function priceProblems(
   text: string,
   facts: FactSheet,
-  context = "",
+  context: string | Known = "",
   wrapped = false,
+  recipient = "",
 ): string[] {
   const approved = approvedText(facts);
-  const theirs = figuresIn(everyReading(context)).filter((f) => f.kind === "money");
+  const { record, research } = asKnown(context);
+  const amountsIn = (s: string) => figuresIn(everyReading(s)).filter((f) => f.kind === "money");
+  const [theirs, researched] = [amountsIn(record), amountsIn(research)];
+  type Amount = Pick<Figure, "value" | "currency"> | null;
+  const isIn = (list: Figure[], a: Amount) =>
+    list.some((f) => f.value === a?.value && f.currency === a.currency);
   /** Each refused amount as it is written, with what makes a figure of theirs read as a price. */
   const found = new Map<string, [quote: string, why: string]>();
   const judge = (
     { text: sentence, written }: Reading,
     m: RegExpExecArray,
     hit: string,
-    onRecord: boolean,
+    amount: Amount,
+    /** The text as it is given, of which another reading joins the lines. */
+    inLines: boolean,
   ) => {
+    const onRecord = isIn(theirs, amount);
+    const known = onRecord || isIn(researched, amount);
     const word = COSTS.exec(sentence)?.[0];
     // "The $20 million round we read about" is their money, whoever else is in the clause.
     const tied =
       !RAISED_BEFORE.test(sentence.slice(0, m.index)) &&
       !RAISED_AFTER.test(sentence.slice(m.index + hit.length)) &&
       tiedToUs(sentence, m.index, m[0]);
-    if (onRecord && !tied && (!word || isTheirMoney(sentence, m.index, hit))) return;
+    const theirOwn = onRecord
+      ? !tied
+      : known && saidOfReader(sentence, m.index, m[0], "money", recipient);
+    if (theirOwn && (!word || isTheirMoney(sentence, m.index, hit))) return;
+    // The words that make it theirs may stand in the line before, and the joined text has this amount as well.
+    if (known && !onRecord && inLines) return;
     const why = word
       ? `; it reads as our price because of the word "${word.toLowerCase()}"`
       : "; it is on their record, but reads here as an amount of ours";
-    found.set(hit, [quoted(written(m.index, m[0].length)), onRecord ? why : ""]);
+    found.set(hit, [quoted(written(m.index, m[0].length)), known ? why : ""]);
   };
   const texts = wrapped ? [text, unwrapped(text)] : [text];
-  for (const sentence of texts.flatMap((t) => t.split(/\n+|(?<=[.!?])\s+/)).flatMap(readings)) {
+  const sentences = texts.flatMap((t, i) =>
+    t
+      .split(/\n+|(?<=[.!?])\s+/)
+      .flatMap(readings)
+      .map((sentence) => ({ sentence, inLines: wrapped && i === 0 })),
+  );
+  for (const { sentence, inLines } of sentences) {
     for (const m of sentence.text.matchAll(PRICE)) {
       const g = m.groups ?? {};
       const figure = g.bare ? null : figureOf(g);
       if (figure && figure.kind !== "money" && (figure.kind === "percent" || !g.rate)) continue;
       const hit = norm(m[0]).trim();
       if (hasPhrase(approved, hit)) continue;
-      const onRecord =
-        !g.rate && theirs.some((f) => f.value === figure?.value && f.currency === figure.currency);
-      judge(sentence, m, hit, onRecord);
+      judge(sentence, m, hit, g.rate ? null : figure, inLines);
     }
     for (const m of sentence.text.matchAll(PRICE_IN_WORDS)) {
       const hit = norm(m[0]).trim();
       if (hasPhrase(approved, hit)) continue;
-      const figure = figureInWords(m.groups ?? {});
-      const onRecord =
-        !m.groups?.rate &&
-        theirs.some((f) => f.value === figure?.value && f.currency === figure.currency);
-      judge(sentence, m, hit, onRecord);
+      const g = m.groups ?? {};
+      judge(sentence, m, hit, g.rate ? null : figureInWords(g), inLines);
     }
   }
   const problems = [...found.values()].map(
@@ -1095,8 +1253,8 @@ export interface EmailDraft {
   /** The first name on record, or null for a shared mailbox. */
   firstName: string | null;
   senderName: string;
-  /** Research on the recipient's company, so their own figures are not mistaken for claims. */
-  context: string;
+  /** What is known about the recipient's company, so their own figures are not mistaken for claims. */
+  context: string | Known;
   /** Linwerk's own sites, the only ones an email may link to besides those on the fact sheet. */
   sites?: string[];
   /** The recipient's company. Some are called like their address (Booking.com), and may be addressed so. */
@@ -1146,7 +1304,7 @@ export function lintEmail(
   if (first && /^\s*(?:re|fwd?|aw|tr)\s*:/i.test(subject)) {
     blocks.push('A first email must not pretend to be a reply or a forward ("Re:", "Fwd:")');
   }
-  if (!reply && spamInSubject(subject, d.context))
+  if (!reply && spamInSubject(subject, allOf(d.context)))
     blocks.push("The subject uses words that read as spam");
   if (subject.length > 8 && subject === subject.toUpperCase() && /[A-Z]/.test(subject)) {
     blocks.push("The subject is in capitals");
@@ -1238,7 +1396,7 @@ export function lintEmail(
   blocks.push(
     ...claimMessages(found),
     ...forbiddenProblems(all, facts, d.companyName),
-    ...priceProblems(all, facts, d.context, true),
+    ...priceProblems(all, facts, d.context, true, d.companyName),
   );
   for (const sentence of theirs) {
     // The first line of a sentence says nothing that the whole of it does not.
@@ -1271,13 +1429,13 @@ const PITCHES: RegExp[] = [
 /**
  * What stops a LinkedIn note from being a plain request to connect. A German appeal court treats an unsolicited
  * LinkedIn message as email advertising, on reasoning that rests on an EU ruling, so a note carries no offer, no
- * link and no price in any country. `context` is the research: an amount found there is the other party's own.
+ * link and no price in any country. `context` is what is known of them: an amount found there is the other party's own.
  * `recipient` is the name of their company, which is no pitch.
  */
 export function connectionNoteProblems(
   note: string,
   facts: FactSheet,
-  context = "",
+  context: string | Known = "",
   recipient = "",
 ): string[] {
   const out: string[] = [];
@@ -1287,7 +1445,8 @@ export function connectionNoteProblems(
     out.push(`${text.length} characters; LinkedIn cuts a note at ${CONNECTION_NOTE_LIMIT}`);
   if (ANY_LINK.test(text)) out.push("A link or an address; a connection request carries none");
   // An approved price is still a price, so the fact sheet's approvals do not count here.
-  if (priceProblems(text, { ...facts, approvedClaims: [], offers: [] }, context, true).length)
+  const nothingApproved = { ...facts, approvedClaims: [], offers: [] };
+  if (priceProblems(text, nothingApproved, context, true, recipient).length)
     out.push("An amount of money or a rate; a connection request states no price");
   const isName = nameOf(recipient);
   const read = readings(unwrapped(text));

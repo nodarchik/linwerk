@@ -106,7 +106,7 @@ const findingInput = (about: string) =>
       .string()
       .nullable()
       .describe(
-        "When it happened or was published, as YYYY-MM-DD, YYYY-MM or YYYY, as exactly as the page says. It is compared with the page: what does not stand near the quote, at the top of the page or in its address is left out. Null when the page gives no date.",
+        "When it happened or was published, as YYYY-MM-DD, YYYY-MM or YYYY, as exactly as the page says. It is compared with the page: the date in the sentence counts, then the nearest one in front of it, then the top of the page and its address. Where dates disagree the later one is left out, so take the article's own page rather than a list of news. Null when the page gives no date.",
       ),
     quote: z
       .string()
@@ -310,6 +310,10 @@ function readFindings(
       );
     for (const figure of missingFigures(fact, [quote]))
       problems.push(`${about}: the figure "${figure}" is not in the quote you give for it`);
+    const certified = certificatesIn(quote);
+    for (const [key, name] of certificatesIn(fact))
+      if (!certified.has(key))
+        problems.push(`${about}: "${name}" is not in the quote you give for it`);
     const years = yearsIn(`${page.text}\n${quote}\n${page.url.replace(/[/_-]/g, " ")}`);
     for (const year of yearsIn(fact))
       if (!years.includes(year))
@@ -428,7 +432,7 @@ async function reasonProblem(
   const last = left.sort().at(-1) ?? "";
   return theirs.some((f) => isAfter(f.date, last))
     ? null
-    : `Nothing you found is dated after our last email to them (${last}). A date counts only as far as it stands near the quote, at the top of the page or in its address. Find something that happened since then, with its date, or call skip`;
+    : `Nothing you found is dated after our last email to them (${last}). A date counts only as far as the page bears it out, and not where a nearer or an older one stands beside the quote. Find something that happened since then, with its date, or call skip`;
 }
 
 /** Saves the research on one company. `subject.brief` then holds it. */
@@ -533,7 +537,7 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
         ...(undated.length ? { dates: undated } : {}),
         ...(unnamed.length
           ? {
-              may_be_another_company: `These stand on pages that do not name ${company.name}. Build on them only when you know that they are about this company: ${unnamed.map((f) => `"${f.fact.slice(0, 80)}"`).join(", ")}`,
+              may_be_another_company: `These stand on pages that do not name ${company.name}. Build on them only when you know that they are about this company. A message may not repeat their figures: ${unnamed.map((f) => `"${f.fact.slice(0, 80)}"`).join(", ")}`,
             }
           : {}),
         next: contact ? "Now write the message, or skip." : "Finish with your closing words.",

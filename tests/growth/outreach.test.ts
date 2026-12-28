@@ -1437,7 +1437,8 @@ test("a number of theirs may be quoted, and a head count of ours from the wish m
 });
 
 test("a sum of money counts as a fact when a page states it, and not when only an opinion or the wish does", async () => {
-  const k = await person(await company());
+  const c = await company();
+  const k = await person(c);
   const url = "https://news.example/round";
   const quote = "The company closed a $20M round in November.";
   const round = () =>
@@ -1456,7 +1457,11 @@ test("a sum of money counts as a fact when a page states it, and not when only a
   const out = await run(
     await settingsWith(),
     [
-      reply([...page(NEWS.url, NEWS.text), ...page(url, quote), save({})]),
+      reply([
+        ...page(NEWS.url, NEWS.text),
+        ...page(url, `${c.name} in the news. ${quote}`),
+        save({}),
+      ]),
       reply([round()]),
       (r) => {
         assert.match(resultsIn(r)[0].content, /"\$20m" is a price or an amount/i);
@@ -1490,7 +1495,8 @@ test("a draft that rests on a sum from its research is approved and sent", async
       publicBaseUrl: "https://linwerk.example",
     },
   });
-  const k = await person(await company());
+  const c = await company();
+  const k = await person(c);
   const url = "https://news.example/round";
   const quote = "The company closed a $20M round in November.";
   const findings = [{ fact: "Closed a $20M round in November", date: null, quote, url }];
@@ -1499,7 +1505,7 @@ test("a draft that rests on a sum from its research is approved and sent", async
     settings,
     [
       reply([
-        ...page(url, quote),
+        ...page(url, `${c.name} in the news. ${quote}`),
         call("save_brief", briefInput({ contact_id: k.id, person_findings: [], findings })),
       ]),
       reply([draft(k, { body })]),
@@ -1587,42 +1593,45 @@ test("a follow-up that repeats us stores nothing and counts as a skip", async ()
   assert.equal(await outreachRun(settings), null, "set aside");
 });
 
-test("a price and a head count of an unrelated page do not become ours", async () => {
-  const k = await person(await company());
-  const url = "https://somebody-else.example/offer";
-  const quotes = ["A senior engineer costs €5,000 a month.", "We have 40 engineers."];
-  const body = BODY.replace(
-    "Each one starts with a trial period, and there is no recruitment fee.",
-    "A senior engineer from us is yours for €5,000 a month. There is a bench of 40 engineers behind this.",
-  );
-  const problems = (r: ModelRequest) => {
-    const said = resultsIn(r).at(-1)!.content;
-    assert.match(said, /€5,000 a month" is a price/);
-    assert.match(said, /40 engineers" is a company figure/);
-    return reply([draft(k, { body })]);
-  };
-  const out = await run(
-    await settingsWith(),
-    [
-      reply([
-        ...page(url, quotes.join(" ")),
-        call(
-          "save_brief",
-          briefInput({
-            contact_id: k.id,
-            person_findings: [],
-            findings: quotes.map((quote) => ({ fact: quote, date: null, quote, url })),
-          }),
-        ),
-      ]),
-      reply([draft(k, { body })]),
-      problems,
-      problems,
-      reply("Done."),
-    ],
-    { bare: true },
-  );
-  assert.equal(out.emails[0].status, "blocked");
+test("a price and a head count from research do not become ours", async () => {
+  const quotes = ["The audit costs EUR 9,000.", "We are 40 engineers strong."];
+  const trial = "Each one starts with a trial period, and there is no recruitment fee.";
+  const offer =
+    "An audit of the old planner is EUR 9,000, and 40 engineers are ready to join your team.";
+  // On a page of an unrelated firm, and on one that names the company.
+  for (const named of [false, true]) {
+    const c = await company();
+    const k = await person(c);
+    const url = "https://somebody-else.example/offer";
+    const problems = (r: ModelRequest) => {
+      const said = resultsIn(r).at(-1)!.content;
+      assert.match(said, /eur 9,000" is a price/);
+      assert.match(said, /40 engineers" is a company figure/);
+      return reply([draft(k, { body: BODY.replace(trial, offer) })]);
+    };
+    const out = await run(
+      await settingsWith(),
+      [
+        reply([
+          ...page(url, `${named ? c.name : ""} ${quotes.join(" ")}`),
+          call(
+            "save_brief",
+            briefInput({
+              contact_id: k.id,
+              person_findings: [],
+              findings: quotes.map((quote) => ({ fact: quote, date: null, quote, url })),
+            }),
+          ),
+        ]),
+        reply([draft(k, { body: BODY.replace(trial, offer) })]),
+        problems,
+        problems,
+        reply("Done."),
+      ],
+      { bare: true },
+    );
+    assert.equal(out.emails.at(-1)!.status, "blocked");
+  }
 });
 
 test("a follow-up that is written early is held until it is due", async () => {

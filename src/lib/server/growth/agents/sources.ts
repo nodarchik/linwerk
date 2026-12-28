@@ -1,4 +1,5 @@
 import "server-only";
+import { unwrapped } from "@/lib/growth/quality";
 
 /**
  * How what an agent says about a page is compared with the page: the figures in a text, one form for an address, and
@@ -76,3 +77,156 @@ export const quoted = (s: string) =>
   comparable(s)
     .replace(/^(?:["']|\.{3})+|(?:["']|\.{3})+$/g, "")
     .trim();
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Where a quotation stands on a page, and what the page says around it
+
+/** Stands for the end of a line while a page is compared. It occurs in no text. */
+const LINE = "\ue000";
+const END = new RegExp(`[.!?]["')\\]]* |${LINE}`);
+const NOT = /\b(?:not|never|no(?!\. ?\d)|cannot|nor|neither|without)\b|n't\b/;
+/** What makes "5" in "raised 5 million" or "5.4" another figure. */
+const GOES_ON = /^(?:[.,]\d| ?%| ?(?:per ?cent|percent|thousand|million|billion)\b)/;
+
+export type Quotation =
+  | {
+      /** The sentence it stands in, from its first word to its last. */
+      sentence: string;
+      /** The text on both sides of it, and the top of the page. */
+      around: string;
+    }
+  | { problem: "missing" | "cut" | "denied" };
+
+/** How far from a quotation its date may stand, and how much of a page is its top. */
+const NEAR = 300;
+
+/**
+ * Finds a quotation on a page. It has to stand there in whole words and numbers, and not behind a "not" of the same
+ * sentence that was left out: "open an office" from "did not open an office" says the opposite of the page.
+ */
+export function findQuote(page: string, quote: string): Quotation {
+  const text = comparable(unwrapped(page.replace(/\r\n?/g, "\n")).replace(/\n/g, ` ${LINE} `));
+  const words = quoted(quote).split(" ").map(escaped);
+  if (!words[0]) return { problem: "missing" };
+  let problem: "missing" | "cut" | "denied" = "missing";
+  for (const m of text.matchAll(new RegExp(words.join(`[ ${LINE}]+`), "g"))) {
+    const before = text.slice(0, m.index);
+    const after = text.slice(m.index + m[0].length);
+    const cut =
+      (/^[\p{L}\p{N}]/u.test(m[0]) && /[\p{L}\p{N}]$/u.test(before)) ||
+      (/^\d/.test(m[0]) && /(?:\d[.,]|[$€£] ?)$/.test(before)) ||
+      (/[\p{L}\p{N}]$/u.test(m[0]) && /^[\p{L}\p{N}]/u.test(after)) ||
+      (/\d$/.test(m[0]) && GOES_ON.test(after));
+    if (cut) {
+      if (problem === "missing") problem = "cut";
+      continue;
+    }
+    const lead = before.split(END).at(-1)!;
+    if (NOT.test(lead)) {
+      problem = "denied";
+      continue;
+    }
+    const rest = after.split(END)[0];
+    const from = Math.max(0, m.index - NEAR);
+    const near = text.slice(from, m.index + m[0].length + NEAR);
+    return {
+      sentence: lead + m[0] + rest,
+      around: `${text.slice(0, Math.min(NEAR, from))} ; ${near}`,
+    };
+  }
+  return { problem };
+}
+
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A year in the foot of a page says nothing about what stands above it. */
+const withoutCopyright = (text: string) =>
+  text.replace(/(?:©|\(c\)|\bcopyright\b)[^\d\n]{0,20}\d{4}(?:\s?[-–]\s?\d{4})?/gi, " ");
+
+/** The years a text names. An amount or a count such as "2,000" or "$2000" is none. */
+export const yearsIn = (text: string): string[] => [
+  ...new Set(
+    withoutCopyright(text).match(
+      /(?<![\p{L}\d]|\d,|[$€£]\s?)(?:19|20)\d{2}(?![\p{L}\d%]|[.,]\d)/gu,
+    ) ?? [],
+  ),
+];
+
+/** The languages that the pages of companies we write to are mostly in. */
+const LANGUAGES = "en de fr nl es it pt sv da nb fi pl".split(" ");
+
+/** What the twelve months are called there, in the form texts are compared in, as patterns. */
+const MONTHS = Array.from({ length: 12 }, (_, i) => {
+  const day = new Date(Date.UTC(2026, i, 15));
+  const names = LANGUAGES.flatMap((language) =>
+    (["long", "short"] as const).flatMap((month) =>
+      [{ month }, { month, day: "numeric" } as const].map((form) =>
+        comparable(
+          new Intl.DateTimeFormat(language, { ...form, timeZone: "UTC" })
+            .formatToParts(day)
+            .find((p) => p.type === "month")!.value,
+        ).replace(/\.$/, ""),
+      ),
+    ),
+  );
+  // A month that is written as a number has no name.
+  const named = [...new Set(names)].filter((name) => /^\p{L}{3,}$/u.test(name));
+  return {
+    any: named.map(escaped).join("|"),
+    /** Those that are hardly another word: "may" and "march" count only beside a number. */
+    alone: named
+      .filter((name) => name.length > 4 && name !== "march")
+      .map(escaped)
+      .join("|"),
+  };
+});
+
+/**
+ * As much of a date (YYYY, YYYY-MM or YYYY-MM-DD) as the page bears out: what stands around the quotation, at the top of
+ * the page or in its address. Null when not even the year does, or when the sentence itself speaks of an earlier one.
+ */
+export function dateOnPage(date: string, found: Quotation, url: string): string | null {
+  const [year, month, day] = date.split("-");
+  if ("problem" in found) return null;
+  const own = yearsIn(found.sentence);
+  if (own.length && !own.includes(year) && own.some((y) => y < year)) return null;
+  const text = withoutCopyright(found.around);
+  const inUrl = (pattern: string) => new RegExp(`(?<!\\d)${pattern}(?!\\d)`).test(url);
+  if (!yearsIn(text).includes(year) && !inUrl(`${year}(?:[-/_]?\\d{2}(?:[-/_]?\\d{2})?)?`))
+    return null;
+  if (!month) return year;
+
+  const has = (pattern: string) =>
+    new RegExp(`(?<![\\p{L}\\d])(?:${pattern})(?![\\p{L}\\d])`, "u").test(text);
+  /** "December 2026", "3 December 2026", "December 3, 2026", "2026-12", "12/2026", "3.12.2026", "12/3/2026". */
+  const besideYear = (m: number) =>
+    has(`(?:${MONTHS[m - 1].any})\\.?,? (?:de |\\d{1,2}(?:st|nd|rd|th)?,? )?${year}`) ||
+    has(
+      `${year}[-/.]0?${m}|0?${m}[-/.]${year}|\\d{1,2}[-/.] ?0?${m}[-/.] ?${year}|0?${m}/\\d{1,2}/${year}`,
+    );
+  const m = Number(month);
+  const { any, alone } = MONTHS[m - 1];
+  const named = has(
+    `${alone}|\\d{1,2}(?:st|nd|rd|th|\\.)? (?:of |de )?(?:${any})|(?:${any})\\.? \\d{1,2}`,
+  );
+  // "Posted in January 2026", and further down "in December": that was the December before.
+  const latest = Math.max(
+    0,
+    ...MONTHS.keys()
+      .filter((i) => besideYear(i + 1))
+      .map((i) => i + 1),
+  );
+  const monthIsThere =
+    besideYear(m) ||
+    inUrl(`${year}[-/_]?${month}(?:[-/_]?\\d{2})?`) ||
+    (named && (!latest || m < latest));
+  if (!monthIsThere) return year;
+  if (!day) return date;
+
+  const d = `0?${Number(day)}`;
+  const dayIsThere =
+    has(`${d}(?:st|nd|rd|th|\\.)?,? (?:of |de )?(?:${any})|(?:${any})\\.? ${d}(?:st|nd|rd|th)?`) ||
+    has(`${year}[-/.]0?${m}[-/.]${d}|${d}[-/.] ?0?${m}[-/.] ?${year}|0?${m}/${d}/${year}`) ||
+    inUrl(`${year}[-/_]?${month}[-/_]?${day}`);
+  return dayIsThere ? date : `${year}-${month}`;
+}

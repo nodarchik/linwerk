@@ -93,7 +93,7 @@ export function page(url: string, text: string | null): Block[] {
 /** The invented page that research in these tests rests on. */
 export const NEWS = {
   url: "https://news.example/depot",
-  text: "Company news. The new depot in Leeds opened on 3 December with 12 loading bays. Read more.",
+  text: "Company news, December 2026. The new depot in Leeds opened on 3 December with 12 loading bays. Read more.",
   quote: "The new depot in Leeds opened on 3 December with 12 loading bays.",
 };
 

@@ -195,6 +195,123 @@ test("a page without text cannot be checked, and the finding says so", async () 
   );
 });
 
+test("a quote is whole words and numbers, and leaves out no denial in front of it", async () => {
+  const text = `Contrary to rumours, the company did not
+open a second office in Leeds. Today 1,500 engineers work on the planner. The company raised 5.4 million in a seed round.
+It raised $20 million later and pays 40% more. No login needed
+Products
+They run a depot in York`;
+  const { save } = await saver({ pages: { [NEWS.url]: text } });
+  const quote = (q: string, fact = "News") =>
+    save({ findings: [finding({ fact, quote: q, date: null })] });
+  await refused(quote("open a second office in Leeds"), /leaves out the "not"/);
+  for (const cut of [
+    "500 engineers work on the planner",
+    "The company raised 5",
+    "20 million later and pays",
+    "later and pays 40",
+    "ompany raised 5.4 million",
+    "The company raised 5.4 mill",
+  ])
+    await refused(quote(cut), /cut out of a longer word or number/);
+  for (const whole of [
+    "the company did not open a second office in Leeds",
+    "Today 1,500 engineers work on the planner.",
+    "The company raised 5.4 million",
+    "raised $20 million later and pays 40% more",
+    // The "No" stands in another line of a menu.
+    "They run a depot in York",
+  ])
+    assert.equal((await quote(whole)).findings[0].checked, true, whole);
+  // Once behind a "not" and once without one: the second place proves it.
+  const twice = await saver({
+    pages: { [NEWS.url]: "They did not open an office. In May they did open an office." },
+  });
+  await twice.save({
+    findings: [finding({ fact: "An office", quote: "open an office", date: null })],
+  });
+});
+
+test("a figure in words, a currency and a certificate are compared as well", async () => {
+  const text =
+    "The company plans routes for hauliers. We move 20 million parcels each year. Twelve depots, €3 million in sales. SOC 2 report on request.";
+  const { save } = await saver({ pages: { [NEWS.url]: text } });
+  const one = (fact: string, quote: string) =>
+    save({ findings: [finding({ fact, quote, date: null })] });
+  const plans = "The company plans routes for hauliers.";
+  const moves = "We move 20 million parcels each year";
+  await refused(one("They employ forty engineers", plans), /"forty" is not in the quote/);
+  await refused(
+    one("They raised twenty million dollars", moves),
+    /"twenty million dollars" is not in/,
+  );
+  await refused(one("They raised $20 million this year", moves), /"\$20 million" is not in/);
+  const sales = "Twelve depots, €3 million in sales";
+  await refused(one("Sales of $3 million", sales), /"\$3 million" is not in/);
+  await refused(one("3 million customers", sales), /"3 million" is not in/);
+  await one("They move twenty million parcels", moves);
+  await one("12 depots and sales of 3 million euros", sales);
+
+  const does = (what_they_do: string) => save({ what_they_do, findings: [], not_found: ["News"] });
+  await refused(
+    does("A SaaS firm of two hundred engineers, HIPAA compliant."),
+    /"two hundred" in what_they_do[^]*"HIPAA" in what_they_do is on no page/,
+  );
+  await does("Runs twelve depots and is SOC-2 certified.");
+});
+
+test("a date and a year hold only as far as the page bears them out", async () => {
+  const url = "https://news.example/story";
+  const of = async (text: string, date: string | null, over: Partial<Finding> = {}, at = url) => {
+    const { save } = await saver({ pages: { [at]: text } });
+    const quote = "opened an office in Leeds";
+    const brief = await save({
+      findings: [finding({ fact: "An office opened in Leeds", quote, date, url: at, ...over })],
+    });
+    return brief.findings[0].date;
+  };
+  const old = "In May 2019 the firm opened an office in Leeds for its planners.";
+  assert.equal(await of(old, "2026-12-20"), null);
+  assert.equal(await of(old, "2019-05"), "2019-05");
+  assert.equal(await of(old, "2019-05-07"), "2019-05");
+  await refused(
+    of(old, null, { fact: "They opened an office in December 2026" }),
+    /the year 2026 is not on the page/,
+  );
+  assert.equal(
+    await of("December 2026. The firm opened an office in Leeds in May 2019.", "2026-12"),
+    null,
+  );
+  const said = "The firm opened an office in Leeds.";
+  assert.equal(await of(said, "2026-12-20"), null);
+  assert.equal(await of(`${said}\n© 2026 Sample`, "2026"), null);
+  await refused(of(`${said}\n© 2026 Sample`, null, { fact: "An office in 2026" }), /year 2026/);
+  for (const head of [
+    "20 December 2026",
+    "December 20, 2026",
+    "Dec 20th, 2026",
+    "2026-12-20",
+    "20.12.2026",
+    "12/20/2026",
+    "20. Dezember 2026",
+    "20 décembre 2026",
+  ])
+    assert.equal(await of(`${head}\n${said}`, "2026-12-20"), "2026-12-20", head);
+  // Far below the head of a long page it still counts, and far from both it does not.
+  const filler = "Routes are planned for hauliers every day. ".repeat(30);
+  assert.equal(await of(`20 December 2026. ${filler}${said}`, "2026-12-20"), "2026-12-20");
+  assert.equal(await of(`${filler}20 December 2026. ${filler}${said}`, "2026-12-20"), null);
+  assert.equal(
+    await of(`Posted in January 2026. In December the firm ${said.slice(9)}`, "2026-12"),
+    "2026",
+  );
+  assert.equal(await of(said, "2026-12-20", {}, "https://news.example/2026/12/story"), "2026-12");
+  assert.equal(
+    await of(said, "2026-12-20", {}, "https://news.example/2026-12-20-leeds"),
+    "2026-12-20",
+  );
+});
+
 test("nothing about Linwerk gets in as a fact about them", async () => {
   const quote = "Linwerk has 150 engineers in Tbilisi.";
   const { save } = await saver({ pages: { [NEWS.url]: `${NEWS.text} ${quote}` } });
@@ -324,8 +441,15 @@ test("a follow-up needs a reason, and an old finding is none", async () => {
 test("after an email without research, new means dated after it", async () => {
   const t = await target();
   await written(null, t, 10);
-  const { save } = await saver({ target: t, step: 1 });
-  const dated = (date: string | null) => save({ ...research, findings: [finding({ date })] });
+  const quote = "The new depot in Leeds opened with 12 loading bays.";
+  const dated = async (date: string | null, onPage = date) => {
+    const { save } = await saver({
+      target: t,
+      step: 1,
+      pages: { [NEWS.url]: `${onPage ?? ""} ${quote}` },
+    });
+    return save({ ...research, findings: [finding({ date, quote })] });
+  };
   const none = /dated after our last email/;
   await refused(dated(null), none);
   await refused(dated(dateAgo(11)), none);
@@ -333,7 +457,29 @@ test("after an email without research, new means dated after it", async () => {
   // The year began before the email, so the finding may be older than it.
   await refused(dated(String(ago(10).getUTCFullYear())), none);
   await refused(dated(dateAgo(-20)), none);
+  // A date that the page does not give proves nothing.
+  await refused(dated(dateAgo(3), "In May 2019"), none);
   assert.ok(await dated(dateAgo(3)));
+});
+
+test("what stands on a page that could not be read is no reason to write again", async () => {
+  const { briefs } = await load();
+  const t = await target();
+  const over = { ...research, findings: [finding({ date: dateAgo(1) })] };
+  const none = /pages that could not be read/;
+  await written(null, t);
+  const { save } = await saver({ target: t, step: 1, pages: { [NEWS.url]: "" } });
+  await refused(save(over), none);
+  const old = await briefs.addBrief({
+    company_id: t.company.id,
+    contact_id: t.contact.id,
+    what_they_do: "x",
+    findings: [{ ...finding(), quote: "Something else entirely", checked: true }],
+    sources: [{ title: "News", url: NEWS.url }],
+  });
+  const { db } = await load();
+  await db.q("update growth.emails set research_brief_id = $1", [old.id]);
+  await refused(save(over), none);
 });
 
 test("a reason from the thread needs a message of theirs that was read and is no absence note", async () => {

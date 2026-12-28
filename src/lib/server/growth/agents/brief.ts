@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
-import { fold } from "@/lib/growth/fold";
+import { everyReading, fold } from "@/lib/growth/fold";
+import { certificatesIn, figuresIn as figuresWithUnits } from "@/lib/growth/quality";
 import type { Settings } from "@/lib/growth/settings";
 import type {
   Company,
@@ -14,7 +15,7 @@ import { isSharedMailbox } from "../guards";
 import { defineTool, ToolError, type RunCtx, type ToolDef } from "../llm/tools";
 import { addBrief, briefsByIds } from "../store/briefs";
 import { ErasedContact, thread } from "../store/emails";
-import { comparable, figuresIn, pageKey, quoted } from "./sources";
+import { dateOnPage, figuresIn, findQuote, pageKey, quoted, yearsIn } from "./sources";
 
 /**
  * The research an agent saves before it writes to somebody. What the model says about a page proves nothing, so every
@@ -89,7 +90,7 @@ const findingInput = (about: string) =>
       .string()
       .nullable()
       .describe(
-        "When it happened or was published, as YYYY-MM-DD, YYYY-MM or YYYY, as exactly as the page says. Null when the page gives no date.",
+        "When it happened or was published, as YYYY-MM-DD, YYYY-MM or YYYY, as exactly as the page says. It is compared with the page: what does not stand near the quote, at the top of the page or in its address is left out. Null when the page gives no date.",
       ),
     quote: z
       .string()
@@ -198,12 +199,55 @@ function sourcesOf(pages: Map<string, Page>, titles: BriefInput["source_titles"]
   return sources;
 }
 
-/** Compares findings with the pages they name. Adds what is wrong with them to `problems`. */
+/**
+ * The figures of a text that stand in none of the sources, as they are written: in digits or in words, and with the
+ * same currency or percent sign. A bare year is no figure here.
+ */
+function missingFigures(text: string, sources: string[]): string[] {
+  const read = sources.flatMap((s) => figuresWithUnits(everyReading(s)));
+  const known = new Set([
+    ...sources.flatMap((s) => figuresIn(s).map((f) => f.key)),
+    ...read.map((f) => `${f.value}${f.kind === "percent" ? "%" : ""}`),
+  ]);
+  const missing = figuresIn(text).flatMap((f) => (known.has(f.key) ? [] : [f.raw.trim()]));
+  for (const f of figuresWithUnits(everyReading(text))) {
+    const alike = read.filter((r) => r.value === f.value);
+    const same = alike.some((r) => r.kind === f.kind && r.currency === f.currency);
+    // In "30-40%" the sign belongs to both ends, and the day of a date is read in more than one way. The other reader
+    // sees to figures in digits, so here only their unit counts.
+    const inDigits = /\d/.test(f.raw);
+    const fine =
+      f.kind === "percent"
+        ? known.has(`${f.value}%`)
+        : f.kind === "count" && inDigits
+          ? !alike.length || alike.some((r) => r.kind === "count")
+          : same;
+    if (!same && !fine && !missing.some((raw) => f.raw.includes(raw))) missing.push(f.raw);
+  }
+  return [...new Set(missing)];
+}
+
+const CUT = {
+  missing: "is not on the page",
+  cut: "is cut out of a longer word or number on the page",
+  denied: 'leaves out the "not", "no" or "never" in front of it on the page',
+};
+const COPY = {
+  missing: "Copy the sentence as it stands there",
+  cut: "Give the whole sentence",
+  denied: "Give the whole sentence from its first word, and say in the fact what it says",
+};
+
+/**
+ * Compares findings with the pages they name. Adds what is wrong with them to `problems`. A date is kept as far as the
+ * page bears it out; `undated` gets a line on each that is not kept whole.
+ */
 function readFindings(
   given: FindingInput[],
   pages: Map<string, Page>,
   web: RunCtx["web"],
   problems: string[],
+  undated: string[],
 ): Finding[] {
   const listed = new Set([...web.found].map(pageKey));
   return given.flatMap(({ fact, date, quote, url }) => {
@@ -226,17 +270,32 @@ function readFindings(
     const sentence = quoted(quote);
     if (sentence.length < MIN_QUOTE_CHARS)
       problems.push(`${about}: the quote is too short to prove it. Give the whole sentence`);
-    else if (page.text && !comparable(page.text).includes(sentence))
+    const found = findQuote(page.text, quote);
+    if (sentence.length >= MIN_QUOTE_CHARS && page.text && "problem" in found)
       problems.push(
-        `${about}: its quote is not on the page ${page.url}. Copy the sentence as it stands there, or leave the finding out`,
+        `${about}: its quote ${CUT[found.problem]} ${page.url}. ${COPY[found.problem]}, or leave the finding out`,
       );
-    const inQuote = new Set(figuresIn(quote).map((f) => f.key));
-    for (const f of figuresIn(fact))
-      if (!inQuote.has(f.key))
-        problems.push(`${about}: the figure "${f.raw}" is not in the quote you give for it`);
+    for (const figure of missingFigures(fact, [quote]))
+      problems.push(`${about}: the figure "${figure}" is not in the quote you give for it`);
+    const years = yearsIn(`${page.text}\n${quote}\n${page.url.replace(/[/_-]/g, " ")}`);
+    for (const year of yearsIn(fact))
+      if (!years.includes(year))
+        problems.push(`${about}: the year ${year} is not on the page ${page.url}`);
     if (problems.length > before) return [];
+    // Nothing can be said about the date on a page that could not be read. The finding is marked as a whole.
+    const kept = date && page.text ? dateOnPage(date, found, page.url) : date;
+    if (kept !== date)
+      undated.push(
+        `${about}: the page does not bear out the date ${date}, so ${kept ? `only ${kept} was kept` : "it was saved without a date"}`,
+      );
     return [
-      { fact: fact.trim(), date, quote: quote.trim(), url: page.url, checked: page.text !== "" },
+      {
+        fact: fact.trim(),
+        date: kept,
+        quote: quote.trim(),
+        url: page.url,
+        checked: page.text !== "",
+      },
     ];
   });
 }
@@ -274,6 +333,10 @@ async function reasonProblem(
       ? null
       : "They have not written anything that could be the reason. Find something new about them, or call skip";
   }
+  // What nobody could compare with its page proves nothing.
+  const proven = findings.filter((f) => f.checked);
+  if (findings.length && !proven.length)
+    return "What you found stands on pages that could not be read, so it does not count as a reason. Find it on a page with text, or call skip";
   const told = await toldBefore(messages);
   if (told) {
     const had = told.map((f) => quoted(f.quote)).filter(Boolean);
@@ -281,15 +344,15 @@ async function reasonProblem(
       const now = quoted(quote);
       return !had.some((h) => h.includes(now) || now.includes(h));
     };
-    return findings.some(isNew)
+    return proven.some(isNew)
       ? null
       : "Everything you found was known when the last email was written. Find something that is new since then, or call skip";
   }
   const left = messages.filter(hasLeft).map((e) => day(e.sent_at ?? e.created_at));
   const last = left.sort().at(-1) ?? "";
-  return findings.some((f) => isAfter(f.date, last))
+  return proven.some((f) => isAfter(f.date, last))
     ? null
-    : `Nothing you found is dated after our last email to them (${last}). Find something that happened since then, with its date, or call skip`;
+    : `Nothing you found is dated after our last email to them (${last}). A date counts only as far as it stands near the quote, at the top of the page or in its address. Find something that happened since then, with its date, or call skip`;
 }
 
 /** Saves the research on one company. `subject.brief` then holds it. */
@@ -318,19 +381,21 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
       }
 
       const problems: string[] = [];
-      const findings = readFindings(given.findings, pages, ctx.web, problems);
+      const undated: string[] = [];
+      const findings = readFindings(given.findings, pages, ctx.web, problems, undated);
       const person = mayLookUp(contact, ctx.settings)
-        ? readFindings(given.person_findings ?? [], pages, ctx.web, problems)
+        ? readFindings(given.person_findings ?? [], pages, ctx.web, problems, undated)
         : null;
 
       const whatTheyDo = given.what_they_do.trim();
       if (!whatTheyDo) problems.push("what_they_do is empty");
-      const onPages = new Set(
-        [...pages.values()].flatMap((p) => figuresIn(p.text).map((f) => f.key)),
-      );
-      for (const f of figuresIn(whatTheyDo))
-        if (!onPages.has(f.key))
-          problems.push(`The figure "${f.raw}" in what_they_do is on no page you opened`);
+      const texts = [...pages.values()].map((p) => p.text);
+      for (const figure of missingFigures(whatTheyDo, texts))
+        problems.push(`The figure "${figure}" in what_they_do is on no page you opened`);
+      const certificates = certificatesIn(texts.join("\n"));
+      for (const [key, name] of certificatesIn(whatTheyDo))
+        if (!certificates.has(key))
+          problems.push(`"${name}" in what_they_do is on no page you opened`);
 
       // These texts say what may be written about them. A sentence about us must not become a fact that way.
       const names = ["linwerk", ctx.settings.facts.company].map((s) =>
@@ -384,6 +449,7 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
       ctx.bump("briefs_saved");
       return {
         brief_id: brief.id,
+        ...(undated.length ? { dates: undated } : {}),
         next: contact ? "Now write the message, or skip." : "Finish with your closing words.",
       };
     },

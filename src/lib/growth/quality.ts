@@ -1171,6 +1171,29 @@ const claimMessages = (found: Map<string, Claim>) => [
 export const isEchoable = (block: string): boolean =>
   / is a (?:company figure|percentage) that /.test(block);
 
+/**
+ * A block of claimMessages without what it says on how to word the claim. That part depends on what is known of the
+ * reader, so two readings of one text refuse the same claim when these are the same.
+ */
+export const claimOf = (block: string): string => {
+  const end = block.indexOf(`${NOT_APPROVED};`);
+  return end < 0 ? block : block.slice(0, end + NOT_APPROVED.length);
+};
+
+/**
+ * The blocks about a figure that is refused only for want of their own message: `known` are the blocks of the same text
+ * once that message counts as their record. What is refused there too is a claim of ours. Each block is given as claimOf
+ * has it.
+ */
+export function echoesOf(blocks: string[], known: string[]): { echoed: string[]; rest: string[] } {
+  const refused = new Set(known.map(claimOf));
+  const isEcho = (b: string) => isEchoable(b) && !refused.has(claimOf(b));
+  return {
+    echoed: [...new Set(blocks.filter(isEcho).map(claimOf))],
+    rest: blocks.filter((b) => !isEcho(b)),
+  };
+}
+
 /** Whether a block of checkEmailCopy is about the name in the greeting. It reads the wording in lintEmail. */
 export const isGreeting = (block: string): boolean => /^Greets "/.test(block);
 
@@ -1374,12 +1397,13 @@ export function priceProblems(
       !RAISED_BEFORE.test(sentence.slice(0, m.index)) &&
       !RAISED_AFTER.test(sentence.slice(m.index + hit.length)) &&
       tiedToUs(sentence, m.index, m[0]);
-    const theirOwn = onRecord
-      ? !tied
-      : known &&
-        saidOfReader(sentence, m.index, m[0], "money", recipient) &&
-        // Read in the whole text, for what the next sentence says.
-        !sharedWithUs(whole, at + origin(m.index), written(m.index, m[0].length), recipient, all);
+    const ofReader =
+      known && !onRecord && saidOfReader(sentence, m.index, m[0], "money", recipient);
+    // Read in the whole text, for what the next sentence says.
+    const shared =
+      ofReader &&
+      sharedWithUs(whole, at + origin(m.index), written(m.index, m[0].length), recipient, all);
+    const theirOwn = onRecord ? !tied : ofReader && !shared;
     if (theirOwn && (!word || isTheirMoney(sentence, m.index, hit))) {
       if (!onRecord && noted)
         noteFigure(
@@ -1395,7 +1419,9 @@ export function priceProblems(
       ? `; it reads as our price because of the word "${word.toLowerCase()}"`
       : onRecord
         ? "; it is on their record, but reads here as an amount of ours"
-        : HOW_TO_SAY(`you raised ${quoted(written(m.index, m[0].length))}`);
+        : shared === "behind"
+          ? TAKEN_BEHIND
+          : HOW_TO_SAY(`you raised ${quoted(written(m.index, m[0].length))}`);
     found.set(hit, [quoted(written(m.index, m[0].length)), known ? why : ""]);
   };
   const texts = wrapped ? [text, unwrapped(text)] : [text];

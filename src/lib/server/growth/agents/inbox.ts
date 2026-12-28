@@ -1,7 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { plainReason } from "@/lib/admin/failure";
-import { apart, isEchoable } from "@/lib/growth/quality";
+import { apart, echoesOf } from "@/lib/growth/quality";
 import type { Settings } from "@/lib/growth/settings";
 import {
   REPLY_CLASSES,
@@ -371,7 +371,7 @@ async function judgeReply(
     ...company,
     summary: apart(company.summary ?? "", email.subject, email.body_text),
   }).blocks;
-  const echoed = copy.blocks.filter((b) => isEchoable(b) && !known.includes(b));
+  const { echoed, rest } = echoesOf(copy.blocks, known);
 
   const review = echoed.map(
     (b) => `${b}; it repeats a figure from their message, check that it is not a claim about us`,
@@ -391,10 +391,7 @@ async function judgeReply(
   };
   return {
     recipientBlocks,
-    copyBlocks: [
-      ...copy.blocks.filter((b) => !echoed.includes(b)),
-      ...addedBySystem(draft.body, settings),
-    ],
+    copyBlocks: [...rest, ...addedBySystem(draft.body, settings)],
     verdict,
   };
 }

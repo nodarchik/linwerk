@@ -52,8 +52,8 @@ export const reopenHandoffAction = adminAction("handled a to-do", {
 });
 
 export const markNoteSentAction = adminAction("handled a to-do", {
-  input: z.object({ id, alreadySent: flag }),
-  run: ({ id, alreadySent }) => markNoteSent(id, { alreadySent }),
+  input: z.object({ id, seen, alreadySent: flag }),
+  run: ({ id, seen, alreadySent }) => markNoteSent(id, seen, { alreadySent }),
 });
 
 export const editNoteAction = adminAction("handled a to-do", {

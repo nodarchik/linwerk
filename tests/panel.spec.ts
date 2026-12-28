@@ -770,6 +770,39 @@ test("a LinkedIn note is edited, checked again and rejected with a reason", asyn
 });
 
 test("a LinkedIn note without research cannot be copied or sent, only recorded as sent before", async ({
+test("a LinkedIn note is marked as sent only as it was on the screen, and no second one is offered", async ({
+  page,
+}) => {
+  await withProspect({ person: "Ana Example", linkedin: true }, async (p) => {
+    const id = await p.todo("linkedin_touch", {
+      draft: "Hi Ana, I would be glad to connect.",
+      research_brief_id: await p.research(),
+    });
+    await enter(page, searched(links.inbox, p.name));
+    const main = page.getByRole("main");
+    // A colleague changes it while the page is open.
+    await db.query("update growth.handoffs set draft = 'Hi Ana, we met.' where id = $1", [id]);
+    await main.getByRole("button", { name: /^Mark as sent: / }).click();
+    const question = page.getByRole("alertdialog", { name: /^Have you sent the note/ });
+    await question.getByRole("button", { name: "Mark as sent" }).click();
+    await expect(question.getByText(/^Not marked as sent: .* "Hi Ana, we met\."$/)).toBeVisible();
+    await expectSound(page);
+    await question.getByRole("button", { name: "Cancel" }).click();
+    await expect(main.getByText("Hi Ana, we met.")).toBeVisible();
+    await main.getByRole("button", { name: /^Mark as sent: / }).click();
+    await question.getByRole("button", { name: "Mark as sent" }).click();
+    await expect(page.getByText("Marked as sent", { exact: true })).toBeVisible();
+
+    await page.goto(links.company(p.id), { waitUntil: "networkidle" });
+    await expect(main.getByText(/^A LinkedIn note was sent to them on /)).toBeVisible();
+    await expect(main.getByRole("button", { name: "Prepare a message", exact: true })).toHaveCount(
+      0,
+    );
+    await main.getByRole("link", { name: "Open it" }).click();
+    await expect(main.getByText("Note sent").first()).toBeVisible();
+  });
+});
+
   page,
 }) => {
   await withProspect({ person: "Ana Example", linkedin: true }, async (p) => {

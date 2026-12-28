@@ -203,6 +203,26 @@ test("an open note is in the way, and `except` leaves out the message that is ab
   assert.ok((await wayTo(byMail, s, { except: { emailId: e.id + 1 } })).inTheWay);
 });
 
+test("a note that was sent is in the way of another, and one that was turned down is not", async () => {
+  const { wayTo, emails, db } = await load();
+  const s = settings();
+  const t = await byProfile(await company());
+  const sent = await note(t);
+  await emails.closeHandoff(sent.id, "done");
+  await db.q("update growth.handoffs set closed_at = '2026-12-03T09:00Z' where id = $1", [sent.id]);
+  await emails.closeHandoff((await note(t)).id, "dismissed");
+  assert.deepEqual((await wayTo(t, s, { chosen: true })).inTheWay, {
+    kind: "note",
+    id: sent.id,
+    status: "done",
+    text: "A LinkedIn note was sent to them on 3 December 2026, so no second one is written.",
+  });
+  // One that waits as well is named first: something can be done about it.
+  const open = await note(t);
+  assert.equal((await wayTo(t, s)).inTheWay!.id, open.id);
+  assert.equal((await wayTo(t, s, { except: { handoffId: open.id } })).inTheWay!.id, sent.id);
+});
+
 test("a chosen company is not held up by its fit score, and by everything else as before", async () => {
   const { wayTo, crm } = await load();
   const s = settings();

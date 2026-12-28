@@ -81,12 +81,13 @@ function NoteText({ todo: { handoff: h, brief, noteFixes } }: { todo: Todo }) {
 /** What a person can decide about a LinkedIn note, besides dismissing it. */
 function NoteDecisions({ todo, who }: { todo: Todo; who: string }) {
   const { handoff: h, brief, noteKey } = todo;
+  if (noteKey === null) return null;
   // Only what has happened already is recorded for a note without research, so that also holds for one that must not
   // be sent now.
   const sentBefore = !brief && (
     <ConfirmAction
       action={markNoteSentAction}
-      hidden={{ id: h.id, alreadySent: "on" }}
+      hidden={{ id: h.id, seen: noteKey, alreadySent: "on" }}
       trigger="I sent it before"
       aria-label={`I sent it before: ${h.title}`}
       confirm={{
@@ -96,13 +97,13 @@ function NoteDecisions({ todo, who }: { todo: Todo; who: string }) {
       }}
     />
   );
-  if (todo.noteProblem || noteKey === null) return sentBefore;
+  if (todo.noteProblem) return sentBefore;
   return (
     <>
       {brief && !todo.noteFixes.length && (
         <ConfirmAction
           action={markNoteSentAction}
-          hidden={{ id: h.id }}
+          hidden={{ id: h.id, seen: noteKey }}
           trigger="Mark as sent"
           aria-label={`Mark as sent: ${h.title}`}
           confirm={{

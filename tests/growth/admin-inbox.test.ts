@@ -127,6 +127,11 @@ const contactOf = (id: number) =>
     id,
   );
 const handoffOf = (id: number) => get<Handoff>("select * from growth.handoffs where id = $1", id);
+/** Marks a note as sent from a page that shows it as it is stored now. */
+const markSent = async (h: Pick<Handoff, "id">, o?: { alreadySent: boolean }) => {
+  const { markNoteSent, noteKey } = await inbox();
+  return markNoteSent(h.id, noteKey(await handoffOf(h.id)), o);
+};
 const openHandoffs = async () => {
   const { q } = await db();
   return q<Handoff>("select * from growth.handoffs where status = 'open' order by id");
@@ -298,7 +303,7 @@ test("a to-do closed by mistake is opened again, but not one that no longer appl
 });
 
 test("a to-do is closed once, and a LinkedIn note only as sent or dismissed", async () => {
-  const { finishHandoff, dismissHandoff, markNoteSent } = await inbox();
+  const { finishHandoff, dismissHandoff } = await inbox();
   const who = await lead();
   const h = await todo(who);
   await dismissHandoff(h.id);
@@ -307,7 +312,7 @@ test("a to-do is closed once, and a LinkedIn note only as sent or dismissed", as
   await assert.rejects(dismissHandoff(h.id), /dismissed already/);
   assert.equal(await stageOf(who.company.id), "engaged", "a refused close changes nothing");
   await assert.rejects(finishHandoff(999, "other"), /no longer exists/);
-  await assert.rejects(markNoteSent(h.id), /not a LinkedIn note/);
+  await assert.rejects(markSent(h), /not a LinkedIn note/);
 
   const note = await todo(await lead({ email: null, status: "new" }), "linkedin_touch");
   await assert.rejects(finishHandoff(note.id, "answered"), /Mark as sent/);
@@ -315,7 +320,7 @@ test("a to-do is closed once, and a LinkedIn note only as sent or dismissed", as
 });
 
 test("mark as sent closes the LinkedIn to-do and records the touch", async () => {
-  const { markNoteSent, listDone } = await inbox();
+  const { listDone } = await inbox();
   const { linkedinTouchesAtCompany } = await import("@/lib/server/growth/store/emails");
   await allowNamed();
   const who = await lead({
@@ -326,18 +331,18 @@ test("mark as sent closes the LinkedIn to-do and records the touch", async () =>
   });
   const h = await todo(who, "linkedin_touch", { draft: "Hi Dana" });
 
-  assert.equal(await markNoteSent(h.id), "Marked as sent");
+  assert.equal(await markSent(h), "Marked as sent");
   assert.equal((await handoffOf(h.id)).status, "done");
   assert.equal(await linkedinTouchesAtCompany(who.company.id), 1);
   assert.ok((await contactOf(who.contact.id)).last_contacted_at);
   assert.equal(await stageOf(who.company.id), "contacted");
-  await assert.rejects(markNoteSent(h.id), /marked done already/);
+  await assert.rejects(markSent(h), /marked done already/);
   const done = await listDone(view({}, { view: null, kind: null }));
   assert.equal(done.rows[0].outcome, "Note sent");
 });
 
 test("a note must not be sent, and the to-do says why, once named people are off or the company is stopped", async () => {
-  const { markNoteSent, listTodos } = await inbox();
+  const { listTodos } = await inbox();
   const { stopCompanyOutreach, clearCompanyStop } = await import("@/lib/server/growth/store/crm");
   await allowNamed();
   const who = await lead({ email: null, status: "new" });
@@ -348,17 +353,17 @@ test("a note must not be sent, and the to-do says why, once named people are off
 
   await stopCompanyOutreach(who.company.id, "They are merging");
   assert.match((await problem())!, /outreach to Firm \d+ is stopped/);
-  await assert.rejects(markNoteSent(h.id), /must not be sent: outreach to Firm/);
+  await assert.rejects(markSent(h), /must not be sent: outreach to Firm/);
   await clearCompanyStop(who.company.id);
   await allowNamed(false);
   assert.match((await problem())!, /switched off in Settings/);
-  await assert.rejects(markNoteSent(h.id), /switched off in Settings/);
+  await assert.rejects(markSent(h), /switched off in Settings/);
   assert.equal((await handoffOf(h.id)).status, "open");
   assert.equal((await contactOf(who.contact.id)).last_contacted_at, null);
 });
 
 test("a note must not be sent while another record of the same company is stopped", async () => {
-  const { markNoteSent, listTodos } = await inbox();
+  const { listTodos } = await inbox();
   const { stopCompanyOutreach, clearCompanyStop, upsertCompany } =
     await import("@/lib/server/growth/store/crm");
   await allowNamed();
@@ -373,9 +378,9 @@ test("a note must not be sent while another record of the same company is stoppe
   assert.equal(await problem(), null, "a domain that ends in the same letters is another company");
   await stopCompanyOutreach(eu.id, "They asked");
   assert.match((await problem())!, /outreach to eu\.firm\d+\.example is stopped/);
-  await assert.rejects(markNoteSent(h.id), /must not be sent: outreach to eu/);
+  await assert.rejects(markSent(h), /must not be sent: outreach to eu/);
   await clearCompanyStop(eu.id);
-  await markNoteSent(h.id);
+  await markSent(h);
   assert.equal((await handoffOf(h.id)).status, "done");
 });
 
@@ -386,37 +391,56 @@ const todosNow = async () =>
   (await (await inbox()).listTodos(view({}, { view: null, kind: null }))).items;
 
 test("a note without research is neither sent nor edited, but one that had gone out is recorded", async () => {
-  const { markNoteSent, editNote, noteKey, dismissHandoff, listDone } = await inbox();
+  const { editNote, noteKey, dismissHandoff, listDone } = await inbox();
   const { linkedinTouchesAtCompany } = await import("@/lib/server/growth/store/emails");
   await allowNamed();
   const who = await lead({ ...profile, stage: "qualified" });
   const old = await todo(who, "linkedin_touch", { draft: NOTE, research: false });
   assert.equal((await todosNow())[0].brief, null);
-  await assert.rejects(markNoteSent(old.id), /No research was done for this note/);
+  await assert.rejects(markSent(old), /No research was done for this note/);
   await assert.rejects(editNote(old.id, noteKey(old), NOTE), /No research was done for this note/);
   assert.equal((await handoffOf(old.id)).status, "open");
 
   // It says what has happened, so it counts although no note may be sent any more.
   await allowNamed(false);
-  assert.equal(await markNoteSent(old.id, { alreadySent: true }), "Recorded as sent");
+  assert.equal(await markSent(old, { alreadySent: true }), "Recorded as sent");
   assert.equal((await handoffOf(old.id)).status, "done");
   assert.ok((await contactOf(who.contact.id)).last_contacted_at);
   assert.equal(await linkedinTouchesAtCompany(who.company.id), 1);
   assert.equal(await stageOf(who.company.id), "contacted");
   const done = await listDone(view({}, { view: null, kind: null }));
   assert.equal(done.rows[0].outcome, "Note sent");
-  await assert.rejects(markNoteSent(old.id, { alreadySent: true }), /marked done already/);
+  await assert.rejects(markSent(old, { alreadySent: true }), /marked done already/);
 
   await allowNamed();
   const researched = await todo(await lead(profile), "linkedin_touch", { draft: NOTE });
-  await assert.rejects(markNoteSent(researched.id, { alreadySent: true }), /Use Mark as sent/);
+  await assert.rejects(markSent(researched, { alreadySent: true }), /Use Mark as sent/);
   assert.equal((await handoffOf(researched.id)).status, "open");
   const third = await todo(await lead(profile), "linkedin_touch", { research: false });
   assert.equal(await dismissHandoff(third.id), "Dismissed");
 });
 
+test("a note that was edited after the page was loaded is not recorded with words nobody sent", async () => {
+  const { editNote, markNoteSent, noteKey } = await inbox();
+  await allowNamed();
+  const h = await todo(await lead(profile), "linkedin_touch", { draft: NOTE });
+  const seen = noteKey(h);
+  const now = NOTE.replace("would be glad", "would like");
+  await editNote(h.id, seen, now);
+  await assert.rejects(markNoteSent(h.id, seen), (err: Error) => {
+    assert.match(err.message, /^Not marked as sent: the note has changed/);
+    assert.ok(err.message.includes(now), "it shows what is stored");
+    return true;
+  });
+  assert.equal((await handoffOf(h.id)).status, "open");
+  // The old text had gone out: it is put back, and then the record is true.
+  await editNote(h.id, noteKey(await handoffOf(h.id)), NOTE);
+  assert.equal(await markNoteSent(h.id, seen), "Marked as sent");
+  assert.equal((await handoffOf(h.id)).draft, NOTE);
+});
+
 test("a waiting note is held to the rules in force now", async () => {
-  const { markNoteSent, editNote, noteKey, dismissHandoff, reopenHandoff } = await inbox();
+  const { editNote, noteKey, dismissHandoff, reopenHandoff } = await inbox();
   const { getSettings, saveSettings } = await import("@/lib/server/growth/store/settings");
   const { q } = await db();
   await allowNamed();
@@ -434,14 +458,14 @@ test("a waiting note is held to the rules in force now", async () => {
   const { regions } = await getSettings();
   await saveSettings({ regions: { ...regions, US: false } });
   assert.match(String((await shown())[0]), /^the region .+ is switched off in settings$/);
-  await assert.rejects(markNoteSent(h.id), /must not be sent: the region/);
+  await assert.rejects(markSent(h), /must not be sent: the region/);
   await dismissHandoff(h.id);
   await assert.rejects(reopenHandoff(h.id), /stays closed: the region/);
   await saveSettings({ regions });
   await reopenHandoff(h.id);
   await q("update growth.companies set stage = 'lost' where id = $1", [who.company.id]);
   assert.deepEqual(await shown(), ['the company is marked "lost"', []]);
-  await assert.rejects(markNoteSent(h.id), /marked "lost"/);
+  await assert.rejects(markSent(h), /marked "lost"/);
   await q("update growth.companies set stage = 'qualified' where id = $1", [who.company.id]);
 
   // A word can be corrected, so the note stays open for that.
@@ -450,7 +474,7 @@ test("a waiting note is held to the rules in force now", async () => {
   await saveSettings({ facts: { ...facts, forbiddenTerms } });
   const word = '"glad to connect" is on the list of words not to use';
   assert.deepEqual(await shown(), [null, [word]]);
-  await assert.rejects(markNoteSent(h.id), /Change this first: "glad to connect"/);
+  await assert.rejects(markSent(h), /Change this first: "glad to connect"/);
   assert.equal((await handoffOf(h.id)).status, "open");
   await editNote(
     h.id,
@@ -458,7 +482,7 @@ test("a waiting note is held to the rules in force now", async () => {
     NOTE.replace("would be glad to connect", "would like to connect"),
   );
   assert.deepEqual(await shown(), [null, []]);
-  assert.equal(await markNoteSent(h.id), "Marked as sent");
+  assert.equal(await markSent(h), "Marked as sent");
   await saveSettings({ facts });
 });
 
@@ -549,12 +573,12 @@ test("a to-do about someone's data offers to erase it, as long as there is somet
 });
 
 test("a note is not recorded as sent to someone who asked not to be contacted", async () => {
-  const { markNoteSent, listTodos } = await inbox();
+  const { listTodos } = await inbox();
   const { suppress } = await import("@/lib/server/growth/store/crm");
   const who = await lead({ email: null, status: "new" });
   const h = await todo(who, "linkedin_touch");
   await suppress("domain", `firm${n}.example`, "manual");
-  await assert.rejects(markNoteSent(h.id), /must not be sent/);
+  await assert.rejects(markSent(h), /must not be sent/);
   assert.equal((await handoffOf(h.id)).status, "open");
   const { items } = await listTodos(view({}, { view: null, kind: null }));
   assert.equal(items[0].stopped, true);

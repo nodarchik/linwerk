@@ -334,7 +334,7 @@ The word "refused" below means that code refuses it, whatever the model says.
 - **Writes:** emails, campaigns, LinkedIn handoffs.
 - **Refused:** anyone who is not on the list; a second email for the same step; a text that says to a colleague what the first was told: 60% of its three-word runs about the company, with the offer and the closing question left out; a recipient who no longer passes [section 6](#6-who-may-be-written-to); a text that breaks the rules below.
 - **After the third failed attempt** the draft is saved as "blocked". It holds up that person's sequence until someone corrects and approves it, or discards it. When a draft is rejected, a later run writes a new one. Someone skipped three times on the same research comes off the list, with a task for a person. Someone whose draft the model declines gets a run alone, and after a second refusal or three broken runs is left out for 30 days.
-- **LinkedIn notes** exist only while named contacts are on, for people without a usable address, blocked countries included. A note has at most 300 characters and no offer, price or link. It becomes a task, and a person sends it by hand.
+- **LinkedIn notes** exist only while named contacts are on, for people without a usable address, blocked countries included. A note has at most 300 characters and no offer, price or link. It becomes a task, and a person sends it by hand. Nobody gets a second one.
 
 **The text rules** (`quality.ts`). The same function is there for a person's edit:
 

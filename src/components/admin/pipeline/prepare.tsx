@@ -174,10 +174,14 @@ function InTheWay({
 }) {
   if (!inTheWay) return null;
   const note = inTheWay.kind === "note";
-  const waits = note || inTheWay.status === "pending_approval";
+  const waits = inTheWay.status === (note ? "open" : "pending_approval");
   // Searched for by the company, because a long list has more than one page.
   const href = note
-    ? viewHref(links.inbox, {}, { kind: "linkedin_touch", q: company.name })
+    ? viewHref(
+        links.inbox,
+        {},
+        { view: waits ? null : "done", kind: "linkedin_touch", q: company.name },
+      )
     : viewHref(links.outreach, {}, { view: VIEW[inTheWay.status] ?? null, q: company.name });
   return (
     <div>

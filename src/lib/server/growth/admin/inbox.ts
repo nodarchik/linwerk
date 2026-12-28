@@ -1025,21 +1025,30 @@ export async function rejectNote(id: number, seen: string, reason: string): Prom
   return "Note rejected";
 }
 
+/** The note was changed after the page was loaded. The old text may have gone out by now, so the person has to decide. */
+const otherWords = (note: Handoff) =>
+  new Refusal(
+    `Not marked as sent: the note has changed since the page was loaded. If you sent other words, put them in with "Edit note" first. It now reads: "${(note.draft ?? "").replace(/\s+/g, " ").trim()}"`,
+  );
+
 /**
  * A person has sent the LinkedIn note by hand. The handoff closed as done is what counts as the touch
  * (linkedinTouchesAtCompany, and the retention rule's "last written to"); the person and company are dated too.
  *
  * A note without research may not be sent any more. With `alreadySent` a person says that such a note had gone out
- * before: that is only recorded, so nothing is checked.
+ * before: that is only recorded, so no rule is checked. `seen` is the noteKey of what was on the screen: the record may
+ * not hold words that the person never sent.
  */
 export async function markNoteSent(
   id: number,
+  seen: string,
   { alreadySent = false }: { alreadySent?: boolean } = {},
 ): Promise<string> {
   const handoff = await one<Handoff>(`select * from growth.handoffs where id = $1`, [id]);
   if (handoff && handoff.kind !== "linkedin_touch") {
     throw new Refusal("This is not a LinkedIn note.");
   }
+  if (handoff?.status === "open" && noteKey(handoff) !== seen) throw otherWords(handoff);
   if (alreadySent) {
     if (handoff?.status === "open" && handoff.research_brief_id !== null)
       throw new Refusal("Research was done for this note. Use Mark as sent.");
@@ -1057,12 +1066,17 @@ export async function markNoteSent(
   return tx(async (db) => {
     const { rows } = await db.query<Handoff>(
       `update growth.handoffs set status = 'done', closed_at = now()
-       where id = $1 and status = 'open' and kind = 'linkedin_touch' and (research_brief_id is null) = $2
-       returning *`,
-      [id, alreadySent],
+       where ${SAME_NOTE} and (research_brief_id is null) = $4 returning *`,
+      [id, handoff?.draft ?? null, handoff?.research_brief_id ?? null, alreadySent],
     );
     const note = rows[0];
-    if (!note) throw await alreadyClosed(db, id);
+    if (!note) {
+      const { rows: open } = await db.query<Handoff>(
+        `select * from growth.handoffs where id = $1 and status = 'open'`,
+        [id],
+      );
+      throw open[0] ? otherWords(open[0]) : await alreadyClosed(db, id);
+    }
     await db.query(
       `update growth.contacts set last_contacted_at = now(), updated_at = now() where id = $1`,
       [note.contact_id],

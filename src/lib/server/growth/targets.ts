@@ -107,20 +107,27 @@ async function emailInTheWay(contactId: number, step: number, except?: number) {
   return row && { kind: "email" as const, id: row.id, status: row.status, text: aboutEmail(row) };
 }
 
-async function noteInTheWay(contactId: number, except?: number) {
-  const row = await one<{ id: number; status: string }>(
-    `select id, status from growth.handoffs
-     where contact_id = $1 and kind = 'linkedin_touch' and status = 'open' and ($2::int is null or id <> $2)
-     order by id desc limit 1`,
+/** A note that waits, or one that was sent. One that was turned down is not in the way of another. */
+async function noteInTheWay(contactId: number, settings: Settings, except?: number) {
+  const row = await one<{ id: number; status: string; closed_at: Date | null }>(
+    `select id, status, closed_at from growth.handoffs
+     where contact_id = $1 and kind = 'linkedin_touch' and status in ('open', 'done')
+       and ($2::int is null or id <> $2)
+     order by status = 'open' desc, id desc limit 1`,
     [contactId, except ?? null],
   );
-  return (
-    row && {
-      kind: "note" as const,
-      ...row,
-      text: "A LinkedIn note to them is waiting in the Inbox already.",
-    }
-  );
+  if (!row) return null;
+  const { id, status, closed_at } = row;
+  const on =
+    closed_at &&
+    new Intl.DateTimeFormat("en-GB", { timeZone: settings.timezone, dateStyle: "long" }).format(
+      closed_at,
+    );
+  const text =
+    status === "open"
+      ? "A LinkedIn note to them is waiting in the Inbox already."
+      : `A LinkedIn note was sent to them${on ? ` on ${on}` : ""}, so no second one is written.`;
+  return { kind: "note" as const, id, status, text };
 }
 
 /** What a person has paused or still has to decide, and demo data. `followUpTo` is somebody who has had an email. */
@@ -162,7 +169,7 @@ export async function wayTo(target: Target, settings: Settings, o: WayOptions = 
     const [stops, held, inTheWay] = await Promise.all([
       noteStops({ contact, company }, settings),
       heldBack(company, settings),
-      noteInTheWay(contact.id, o.except?.handoffId),
+      noteInTheWay(contact.id, settings, o.except?.handoffId),
     ]);
     return { channel: "linkedin", step, stops: [...stops, ...held], inTheWay };
   }

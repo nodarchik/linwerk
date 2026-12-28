@@ -6,7 +6,7 @@ Read these six points first:
 
 - A new system is **stopped**: the kill switch is on until somebody presses "Start again" in Settings. Sending is **off** as well. Nothing reaches a prospect until a person turns it on.
 - An email you approve while sending is off **waits, and leaves when sending goes live**. Do not approve practice drafts you would not send.
-- **No message reaches a potential client before a person has read and approved it.** Each one is researched first, and you see the research and the draft together. No setting changes this.
+- **No message reaches a potential client before a person has read and approved it.** First emails, follow-ups and LinkedIn notes are researched first, and you see the research and the draft together. An answer to somebody who wrote to us can come without research. No setting changes this.
 - "Auto" on an agent means that its work takes effect without a person reading it. Outreach and the inbox agent have no such setting. Marketing and the coach start on "Review". The scout starts on "Auto"; it sends nothing.
 - "Stop everything" also stops the reading of incoming mail. To stop only the emails, set sending to "Off".
 - While the panel shows "Demo data", the companies are fictional and nothing runs: no agent, no sending, no publishing, no reading of mail.
@@ -114,7 +114,7 @@ The morning report is written at 08:00 Tbilisi time (another hour if you set one
 
 A message like this can still count as unsolicited commercial email in law, however well it is researched. The country rules, the way to unsubscribe and the lawyer's answer matter as before.
 
-**What it shows.** Under the title: "Sending:" Off, Dry run or Live; "Next email:" a time, "Within minutes", "On hold" or "None", with the reason; and "Limits, bounces and results", which jumps to the bottom of the page.
+**What it shows.** Under the title: "First emails and follow-ups are researched first. Every message waits here for your decision." Then "Sending:" Off, Dry run or Live; "Next email:" a time, "Within minutes", "On hold" or "None", with the reason; and "Limits, bounces and results", which jumps to the bottom of the page.
 
 A banner appears when something holds email back:
 
@@ -135,35 +135,40 @@ Six tabs:
 
 You can search by name or subject, and filter by "Type" (first email, follow-up, answer to a reply). "Needs approval" also has "Checks"; "Sent" has "Result".
 
-If "Needs approval" is empty, the page says how messages come here. When the number of messages a day is 0, it says: "Messages are prepared only when you ask. Open a company in Pipeline and choose Prepare a message."
+If "Needs approval" is empty, the page says how messages come here. There are three texts:
 
-**When 10 or more wait.** A notice says: "10 or more messages wait for you, so no new one is prepared by itself until you have decided about some." First emails, follow-ups and LinkedIn notes count, answers do not. You can still ask for a message yourself.
+- As the system is delivered: "The outreach agent researches and prepares a few messages on weekdays. You can also ask for one on a company's page."
+- When the number of messages a day is 0: "Messages are prepared only when you ask. Open a company in Pipeline and choose Prepare a message."
+- When the agent is off: "The outreach agent is switched off, so no message is prepared. Switch it on in Settings, under Agents." The link "Open Settings, Agents" stands below it. While the agent is off you cannot ask for a message either.
+
+**When 10 or more wait.** A notice says: "10 or more messages wait for you, so no new one is prepared by itself until you have decided about some." First emails, follow-ups and LinkedIn notes count, answers do not. If a note is among them, the link "LinkedIn notes are in the Inbox" stands beside it. You can still ask for a message yourself. The notice is not shown when the agent is off or the number of messages a day is 0.
 
 **A card under "Needs approval"** shows the person or mailbox, the company, country and address, what kind of email it is, the subject and the text, and the lines that are added below when it is sent (your sender details and the way to unsubscribe). The research stands beside the message on a wide screen, and above it on a phone. See [how to read the research](#how-to-read-the-research). The card also has "Why the agent wrote it", where the address was found, and the checks:
 
 - "Passed every check" (green).
-- "Check this" (amber): read it with that in mind. When it quotes a sentence about a certificate, a partnership or an award, check on their record that they really hold it, and make sure that the sentence speaks of them and not of us.
-- "Stopped by a rule" (red): it cannot be approved as it stands.
-- "Recipient rule" or "Always needs a person": information about the country.
+- "Check this" (amber): read it with that in mind. When it quotes a sentence about a certificate, a partnership or an award, check on their record that they really hold it, and make sure that the sentence speaks of them and not of us. When it says that only the research has a figure, find that figure in the research, read the sentence of the page beside it, and open the page if in doubt. Then make sure that the message says it of them and not of us. If you cannot confirm it, take the figure out with "Edit", or ask again. On an answer, look in the research that the answer was written with.
+- "Stopped by a rule" (red): a rule stopped it when it was written, or stops it now. In most cases the text has to change first. A draft that was stopped only for a head count, a year or a percentage that the research has is different: press "Fix and approve" and check the figure. If it is true and said of them, you can approve the text, changed or not.
+- "Recipient rule": what the rules say about this recipient, for example about their country. It is information.
 
-"Not sent before", with a date, stands on some follow-ups. The days between two emails are not over yet, the person is away, or their mail server sent an email back. You can approve it now; it leaves after that date.
+"Not sent before", with a date, stands on some follow-ups. The days between two emails are not over yet, the person is away, or an email to them came back. You can approve it now; it leaves after that date. If you know that they are back, you can [end the wait](#a-person-who-is-away) on the company's page.
 
 **Buttons**
 
 - "Approve", then confirm. You approve this text to this address, with this research. If one of them changed after you opened the page, the panel refuses and asks you to read it again. A first email or follow-up goes out between 08:00 and 16:00 the recipient's time, on a working day, within the daily limits. An answer goes out at the next turn, at any hour. The message that follows says when it goes out, or why it waits (sending off, a dry run, a segment that is off or paused, mail that has not been read, or how many emails are ahead of it).
-- "Edit" (on a blocked or outdated draft, "Fix and approve"): change "Subject" and "Email", then "Approve this text". There is no saving without approving; "Stop editing" leaves the draft as it was. Do not add a signature. Your text is checked again. A follow-up keeps the subject of the first email.
-- "Ask again": the message is rejected and a new one is prepared. You choose "Research again and write a new message" or "Keep this research and write the message again". Under "What should be different? (optional)" say what you want. The agent follows it as far as the approved facts allow. The new message waits here like every other. If a new one may not be written, the panel says why and the old draft stays.
+- "Edit" (on a blocked or outdated draft, "Fix and approve"): change "Subject" and "Email", then "Approve this text". There is no saving without approving; "Stop editing" leaves the draft as it was. Do not add a signature. Your text is checked again. A head count, a year or a percentage that the research has is allowed in your own words, unless the sentence says it of us. The panel does not point to such a figure when you approve your own text, so check it yourself. A price, or another amount of money that is not plainly said of them, is refused, also in your own words. A follow-up keeps the subject of the first email.
+- "Ask again": the message is rejected and a new one is prepared. You choose "Research again and write a new message" or "Keep this research and write the message again". Under "What should be different? (optional)" say what you want. The agent follows it as far as the approved facts allow. The new message waits here like every other. If none can be written, a to-do in the Inbox says why. For an answer there is no such choice: it is written again from the conversation, without new research.
+- Where no new first email or follow-up can be written, "Ask again" is not offered. The reason stands in its place, for example "No new message can be written: The segment "..." is switched off." You can still decide about the draft you have, if it may be sent.
 - "Research and write it again" stands in place of "Ask again" when a message has no research. Such a message cannot be approved or edited. This is so for drafts from before research was required. Some of these had been approved already: they came back here and wait for you again.
 - "Reject" (on a blocked draft, "Discard"): it is not sent. A "Reason" is required. "And from now on" chooses between "Turn down only this email", not contacting this person again, and not contacting this company again. The words of the reason stop nobody; the choice does.
 - "Send it to ... instead", on an answer, when they wrote from another address than the one on record: you choose which of the two it goes to.
-- If a card says "This may not be sent", the reason concerns the recipient, not the wording. You cannot approve it. The card says whether you can have it written again or only reject it.
+- If a card says "This may not be sent", other words do not help: the reason concerns the recipient, or the message has no research. You cannot approve it. The card says whether you can have it written again. If not, it says "All you can do is reject it." (on a blocked draft, "discard it").
 - "Select all on this page", then "Reject selected": one reason for all of them. Approving works for one message at a time only.
 
 **Scheduled and Failed**
 
 - "Planned for" is the earliest time. "On hold" with "Why it waits:" means that the segment is switched off, messages for the segment are paused, or a task in the Inbox asks what a message means for this company; the email goes out when that is over.
 - "Do not send" takes an approved email out of the queue. It cannot be scheduled again; the agent may write a new one. An email that has left cannot be called back.
-- "Try again" is offered for a failed email only if it certainly never left. It returns to "Needs approval", and you decide again. Without research you can only have it researched and written again, or reject it. Fix the mail problem first. "Set aside" closes the matter. An email that may have arrived is never sent again: look in the "Sent" folder of the mailbox named. An email that is refused each time is given up after about a day, or after a week when several are refused, and then stands here.
+- "Try again" is offered for a failed email only if it certainly never left. It returns to "Needs approval", and you decide again. If the person is away, the message that follows names the date from which it can go out. Without research you can only have it researched and written again, or reject it. Fix the mail problem first. "Set aside" closes the matter. An email that may have arrived is never sent again: look in the "Sent" folder of the mailbox named. An email that is refused each time is given up after about a day, or after a week when several are refused, and then stands here.
 - If you turn down or set aside an approved answer that never left, its task in the Inbox opens again, unless you also stopped them.
 
 **The bottom of the page**
@@ -174,9 +179,9 @@ If "Needs approval" is empty, the page says how messages come here. When the num
 
 **What to check before you approve**
 
-1. **The reason for writing is true.** Open the page behind each fact that the message uses. Is it about this company, is it recent, and does it say what the message says? The panel cannot check this for you: see [how to read the research](#how-to-read-the-research).
+1. **The reason for writing is true.** For each fact that the message uses, compare three things: what the message says, what the fact says, and the sentence of the page under it. Then open the page. Is it about this company, and is it recent? The panel cannot check this for you: see [how to read the research](#how-to-read-the-research).
 2. **The recipient is right.** Right company, right country, and a mailbox where this message makes sense.
-3. **Every statement about us is true** and something you would repeat on a call. No price, no promise, no number you cannot prove.
+3. **Every statement about us is true** and something you would repeat on a call. No price, no promise, no number you cannot prove. The checks know many forms of such claims, but not every way to say them. Your reading is the last check.
 4. **It reads like a person.** Right greeting, plain words, one clear question.
 5. **In an answer or follow-up**, read "They wrote" or "Earlier in this thread" and check that it replies to what was actually said.
 
@@ -186,37 +191,55 @@ The email is signed with the sender's name. Approve only what that person would 
 
 **Follow-ups.** One person gets at most three emails: the first, a second after 4 days and a third 6 days after that, unless you change the days in Settings. These days are the earliest, not a promise. A follow-up is written only when there is a new reason: something new from fresh research, or something they wrote to us. The research shows it under "Why write again". Without a new reason nothing is written, and the agent looks again a week later. Every follow-up waits for you, like the first email.
 
-A follow-up is held while the days between two emails are not over, while the person is away, and for a week after their mail server sent an email back. You may ask for it earlier: it is then written, but it does not leave before the date on the card. When somebody answers, their follow-ups stop.
+A follow-up is held while the days between two emails are not over, while the person is away, and for a week after an email to them came back. If an absence note names no date, the wait is five days, or a week when the inbox agent had to read the note. You may ask for it earlier: it is then written, but it does not leave before the date on the card. The wait also holds a follow-up that you have approved already: it stays under "Scheduled" with the later date. A person can [end the wait](#a-person-who-is-away). When somebody answers, their follow-ups stop.
 
 ### How to read the research
 
 The heading is "Research" beside a message or a LinkedIn note, and "Latest research on this company" beside an answer. Under it stands when it was done.
 
-| Part                          | What it tells you                                                                                                                                 |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "You asked for this"          | You asked for this message. What you wanted to say stands with it                                                                                 |
-| "What they do"                | The company in a few words                                                                                                                        |
-| "What happened lately"        | The facts found, each with the date the page gives and a link to the page. "No recent news was found." means that the agent looked and found none |
-| "About ..."                   | The same about the person. Only when contacting named people is on                                                                                |
-| "Why it fits" and "The angle" | Why the agent thinks they may need us, and what the message is built on. These are the agent's opinion, not facts                                 |
-| "Why write again"             | On a follow-up: the new reason, "From your conversation with them" or "From new research"                                                         |
-| "What could not be found out" | What the agent looked for and did not find. Do not let the message sound as if we knew it                                                         |
-| "Pages it opened"             | Every page the agent read for this                                                                                                                |
+**Beside an answer** you see the newest research. If the answer was written with an older one, the card says: "The answer was written with older research. Ask again to have one written with this." The older research is folded under "Research this answer was written with". Open it when you check the facts in that answer.
+
+| Part                          | What it tells you                                                                                                                                                                          |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| "You asked for this"          | You asked for this message. What you wanted to say stands with it                                                                                                                          |
+| "What they do"                | The company in a few words. This is the agent's own summary                                                                                                                                |
+| "What happened lately"        | The facts found, in the agent's words. Under each one stand the words of the page, the date and a link to the page. "No recent news was found." means that the agent looked and found none |
+| "About ..."                   | The same about the person. Only when contacting named people is on                                                                                                                         |
+| "Why it fits" and "The angle" | Why the agent thinks they may need us, and what the message is built on. These are the agent's opinion, not facts                                                                          |
+| "Why write again"             | On a follow-up: the new reason, "From your conversation with them" or "From new research"                                                                                                  |
+| "What could not be found out" | What the agent looked for and did not find. Do not let the message sound as if we knew it                                                                                                  |
+| "Pages it opened"             | Every page the agent read for this                                                                                                                                                         |
+
+**Compare each fact with the words of the page.** The fact is what the agent says. The line under it is what the page says:
+
+- "The page says:" and then the sentence of the page that the fact rests on. The system found it there. Read both. Does the sentence say everything that the fact says? It stands in the language of the page, and a very long one is cut. Older research has only the part that the agent quoted: then open the page and read what stands around it.
+- "Quote given by the agent, not checked:" and then a quote. The system could not read the page, so nobody has confirmed the quote. Do not rely on it before you have found it on the page.
+- "No date confirmed" stands where the date would be. The page did not show the date, so the news may be old. Find out how old it is before you use it.
 
 **Warnings**
 
-- "This page could not be read by the check. Open it before you rely on this." The fact is not confirmed. Open the link yourself.
+- "This page could not be read by the check. Open it before you rely on this." Neither the fact nor its date is confirmed. Open the link yourself.
 - "This page does not name the company. Make sure that it is about them before you rely on this." It may be about another company.
-- "This research is ... days old. Ask again if something may have changed." It appears after 14 days.
+- "This research is ... days old. Ask again if something may have changed." It appears after 14 days. Beside an answer and on the company's page the second sentence is "Have the company researched again if something may have changed."
 - "No research was done for this message. It cannot be approved." Use "Research and write it again".
 
-**What the system checks.** For each fact without the first warning, the agent had to give a sentence from the page. The system checks that the sentence stands on that page, that the figures in the fact are in the sentence, and that the page bears out the date.
+**What the system checks.** For each fact without the first warning, it checks that:
+
+- the quoted words stand on that page, and the agent opened the page for this research;
+- the figures in the fact are in the quoted words. Common ways to write a sum in other languages are known: "20 Mio. Euro" on the page can be "€20 million" in the fact;
+- a year in the fact is the one that the page gives for that sentence;
+- the page bears out the date. If it bears out only the month or the year, only that is shown;
+- a fact that says certified, partner, award or client rests on words that say so too. ISO, SOC, HIPAA, GDPR, PCI and Cyber Essentials are compared by name.
+
+The agent opens no page on LinkedIn, and this research uses none from Facebook, Instagram, X and similar sites.
 
 **What it cannot check, so you must**
 
-- **The meaning.** A sentence can stand on the page and still be used wrongly. "They will open an office only if sales grow" is not "they will open an office". Open the link and read the lines around it.
+- **The meaning.** A sentence can stand on the page and still be used wrongly. "They will open an office only if sales grow" is not "they will open an office". Compare the fact with the sentence of the page. If in doubt, open the link and read the lines around it.
+- **Certificates and partners.** The system does not notice that a company is only working towards a certificate, or has lost it. "Is working towards ISO 27001" can become "is ISO 27001 certified". For a certificate not named above, it does not compare which one it is.
+- **What they do.** Only the figures and certificates in this text are looked up on the pages. The rest is not checked. Compare it with their website before a message relies on it.
 - **The right company.** If the company's name is an ordinary word, a page about something else can seem to name it.
-- **The date.** If the only date on a page is today's date at the top, it can be taken for the date of the news.
+- **The date.** Where a page gives little, an old story can still get a wrong, newer date. For example, the only date is today's date at the top, and the text says only "7 years ago".
 - **People.** While contacting named people is off, research that gives the full name of a person on record at the company is refused. A name that is not on record, or a surname alone, can get through. Take it out.
 - **Figures from the scout.** A figure that the scout noted earlier, under "On record", is checked less strictly than one from this research.
 - **Older research.** Research saved before the check for the company's name existed does not carry that warning.
@@ -233,7 +256,9 @@ Four tabs.
 
 - "Review it in Outreach" (or "See what stopped it in Outreach") takes you to the answer. **An answer waits for you like every message.** You approve it in Outreach, not here. The latest research on the company stands beside it. An answer can be approved without research.
 - "Ask again", under an answer that waits or is blocked, rejects it and has another one written. You can say what should be different. The task stays here until you have dealt with it.
-- "Latest research on this company" and "Research this company" help you to prepare for a call or an answer of your own. Nothing is written or sent.
+- "Ask again" also stands under an answer that was rejected, when no other one is on its way. While another one is on its way, the task says so in place of the button: it has not started yet, an earlier try did not work and it is tried again, or it is being written.
+- If no other answer was written, the open task says "You asked for another answer. None was written." and then the reason. This goes away when you ask again.
+- "Latest research on this company" and "Research this company" help you to prepare for a call or an answer of your own. Nothing is written or sent. Where the company may not be researched, a sentence stands in place of the button, for example "... cannot be researched: outreach to it is stopped." It gives the reason: a stop on the company or on one that shares its website address, the do-not-contact list, a closed country or region, or demo data.
 - "It is not queued to send": the suggestion will not go by itself. "Copy answer" and send it from your own mail program.
 - "Mark done" asks "How did it end?": "Meeting booked", "Answered", "Not a fit" or "Other", with a note. "Meeting booked" moves the company to "Meeting" and ends follow-ups. "Not a fit" sets the company aside (unless it is won or lost): follow-ups to everyone there end, unsent emails are cancelled and dates to come back are cleared; it is not an opt-out. "Answered" and "Other" only record the result.
 - "Dismiss" moves the task to "Done" without a result. You can open it again there.
@@ -255,19 +280,21 @@ Four tabs.
 | "Delivery failure notice about ... that matches no email"                     | It may be forged, so nothing changed. If you know the address is wrong, stop writing to it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | "Read a message" or "Read ... messages in ... that the system could not read" | Open the mailbox and read them: one may be an answer or an opt-out                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
-**Tasks about something you asked for.** When you ask for a message, for research or for another answer and nothing comes of it, the system tells you here, under "Needs a look".
+**Tasks about something you asked for.** When you ask for a message, for research or for another answer and nothing comes of it, the system tells you here, under "Needs a look". If a task about the same message from them is open already, a missing answer is reported in that task.
 
-| The task says                        | What happened, and what to do                                                                                                                                                                                 |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "No message was prepared for ..."    | You asked for a message and none was written. The task says why, and keeps what you wanted to say. Ask again on the company's page if the reason is gone                                                      |
-| "The research on ... did not finish" | You asked for research. The task says why it stopped. Ask again if you still need it                                                                                                                          |
-| "No new answer was written to ..."   | You asked for another answer. The person still waits: answer yourself, or ask again                                                                                                                           |
-| "Nothing to write to ..."            | You did not ask for this one. The agent looked three times and found no good reason to write. It leaves this person alone until something on the record changes. You can still ask for a message              |
-| "A message to ... was withdrawn"     | The time we may keep this person's details was over, so the details and the message were erased. Nothing was sent. If you still want to write there, have the company researched again or add a contact there |
+The task gives the reason in plain words and, where something can be done, the next step. For example: "The model service could not be reached. This usually passes. Wait a while, then ask for the message again on the company's page." Some reasons need the developer first, such as "The model service did not accept the API key." If the account at the model service has no credit left, or has reached its spending limit, add credit or raise the limit there first. The error itself is not in the task. If a run failed, you find it on the page of that run, under Agents.
+
+| The task says                        | What happened, and what to do                                                                                                                                                                                                     |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "No message was prepared for ..."    | You asked for a message and none was written. The task says why and what to do next, and keeps what you wanted to say. Ask again on the company's page once the reason is gone                                                    |
+| "The research on ... did not finish" | You asked for research. The task says why it stopped and what to do next. Ask again on the company's page if you still need it                                                                                                    |
+| "No new answer was written to ..."   | You asked for another answer, none was written, and no task about their message was open. The person still waits: answer yourself, or press "Ask again" in the task. If you ask again, the task becomes "... waits for an answer" |
+| "Nothing to write to ..."            | You did not ask for this one. The agent looked three times and found no good reason to write. It leaves this person alone until something on the record changes. You can still ask for a message                                  |
+| "A message to ... was withdrawn"     | The time we may keep this person's details was over, so the details and the message were erased. Nothing was sent. If you still want to write there, have the company researched again or add a contact there                     |
 
 One case comes without a task: when the daily clean-up erases a person, a blocked draft or a waiting request for them goes too.
 
-**LinkedIn notes** are for people without an email address on record, and only when contacting named people is on. Nothing on LinkedIn is automated: you send each note yourself. Each card shows the research and "Note to send".
+**LinkedIn notes** are for people without an email address on record, and only when contacting named people is on. Nothing on LinkedIn is automated: you send each note yourself. Each card shows the research and "Note to send". "Check this" stands on some notes, with the sentences to compare with the research, as on an email: a figure, a certificate, a partnership or an award. Do that before you copy the note.
 
 1. Read the research and the note, as you would with an email.
 2. Press "Copy note", then "Open their LinkedIn profile", and send it there.
@@ -275,29 +302,29 @@ One case comes without a task: when the daily clean-up erases a person, a blocke
 
 The other buttons:
 
-- "Edit note", then "Save note". A note has at most 300 characters. The text is checked when you save.
-- "Ask again" works as in Outreach: this note is rejected and a new one is prepared.
+- "Edit note", then "Save note". A note has at most 300 characters. The text is checked when you save. As in an email, a head count, a year or a percentage from the research is allowed if it is said of them. A link, a price, or another amount of money that is not plainly said of them is refused.
+- "Ask again" works as in Outreach: this note is rejected and a new one is prepared. Where no new one can be written, the reason stands in place of the button.
 - "Reject" needs a reason, which the agent and the coach read. A rejected note stays closed. You can ask for another one on the company's page.
 - "Dismiss" puts the note away under "Done" without a reason.
 - "I sent it before" is for a note without research that you sent already. It records that, so that they are not written to twice.
 
 **When "Copy note" is missing.** Then the note must not go out as it is, and the card says why:
 
-- "No research was done for this note. Ask again, or dismiss it."
-- "Do not send this note as it is." A rule has changed since it was written. Edit the note or ask again.
+- No research was done for this note. It cannot be edited or sent. Ask again if the button is there; if not, dismiss it.
+- "Do not send this note as it is." A rule has changed since it was written. Edit the note, or ask again where that is offered. The card says what has to change first.
 - "Do not send this note: ..." The person or the company may not be written to. The note itself is not shown. Dismiss it.
 
-**Nobody gets a second note.** Once one is marked as sent, the company's page says when. A dismissed note cannot always be opened again. The panel refuses it while another note to them waits, after one was sent, when the limit of people per company is reached, or when they may no longer be written to. The agent does not write by itself to somebody whose note you dismissed.
+**Nobody gets a second note.** Once one is marked as sent, the company's page says when. A dismissed note cannot always be opened again. The panel refuses it while another note to them waits, after one was sent, when the limit of people per company is reached, or when they may no longer be written to. A note that the system closed stays closed. The agent does not write by itself to somebody whose note you dismissed.
 
 **Replies** lists every message received from a prospect: "From", "What they said", "Read as" and "Received". "Read as" is how the message was understood: Interested, Question, Referral, Not now, Not interested, Unsubscribe, Out of office, Bounce, Other or "Not read yet". Open one to see the conversation and "About this message". Under "Correct the reading" you are offered what can still change:
 
 - "Mark as interested". The message goes to "To do" for a person to answer. Nothing is sent.
-- "Come back later", with a number of days (90 unless you change it). Automated emails stay stopped.
+- "Come back later", with a number of days (90 unless you change it). The follow-ups stay stopped.
 - "Mark as not interested". Withdraws unsent emails to them.
 - "Stop contacting them". You say whose decision it is (see [stopping a company](#how-do-i-stop-writing-to-a-company)).
 - "This was no opt-out", on some messages read as an opt-out. See [the answer below](#a-reply-was-read-as-an-opt-out-by-mistake-what-now).
 
-**Come back later** holds people who said "not now". On the day they named, they appear under "To do"; "Add to To do" does it earlier. Nothing is sent to them by itself. People at stopped companies are left out.
+**Come back later** holds people who said "not now". On the day they named, they appear under "To do". If the date has come and they are not there yet, press "Add to To do". Before the date there is no such button. Nothing is sent to them by itself. People at stopped companies are left out.
 
 **Done** lists closed tasks with "Result" and "Note". "Open again" is offered for tasks a person closed. It is refused when the person has since objected or been erased. For LinkedIn notes there are more reasons, given above.
 
@@ -350,9 +377,10 @@ The system reads the inbox of the outreach mailboxes, not the spam folder, and s
 - "Stop outreach": a pause. Nobody there is written to first until a person presses "Lift the stop"; people who wrote to us still get their answer. If the company's domain is on the do-not-contact list, nothing is sent there, with or without the stop.
 - "Never contact": the whole domain goes on the do-not-contact list, and not even an answer leaves.
 - "Stop contacting", beside a person or mailbox. You say whose decision it is: your own stops that one address; "They asked us to stop" also stops the rest of the company. The button "They asked us to stop" turns an earlier decision of your own into theirs.
+- "They are back", beside somebody who is away: see [below](#a-person-who-is-away).
 - "Erase details": see [deleting data](#someone-asks-us-to-delete-their-data-what-do-we-do).
 - "Add a mailbox" (with named people on, "Add a person or a mailbox"): the address exactly as published, and the page where you found it.
-- "Research again" (under "On record"): the scout looks for news and contacts and scores the company afresh. It costs one scout run of the model budget. "Research this company" is something else: see [Prepare a message](#prepare-a-message).
+- "Research again" (under "On record"): the scout looks for news and contacts and scores the company afresh. It costs one scout run of the model budget. "Research this company" is something else: see [Prepare a message](#prepare-a-message). Neither button is shown for demo data, for a company that is stopped or on the do-not-contact list, for one that shares its website address with such a company, or in a closed country or region.
 - "Correct the country or the legal form" (under "Record"), then "Save correction". The country is two letters, such as GB, US or AE. It decides who there may be emailed, and a United Kingdom company needs its legal form, with the page that states it.
 
 **Do not contact.** Enter an "Email address or domain", choose "Whose decision is it?", add a note if you like, and press "Add to the list". A domain covers every address at it and at its subdomains. One that many people or companies share, such as gmail.com or co.uk, is refused: enter one address, or the company's own domain. "They asked us to stop" is permanent and also stops the rest of their company. "Our own decision" can be taken back with "Remove". So can a bounce, if you believe the mail server was wrong: the address is tried again with the next email. Entries marked "Cannot be removed" stay.
@@ -362,6 +390,21 @@ The system reads the inbox of the outreach mailboxes, not the spam folder, and s
 - **Which companies to take out.** Existing clients, competitors, friends, anyone who should not get a sales email: do it before sending starts.
 - **Whether a company is worth writing to**, when it waits for your decision.
 - **Where a deal stands.** Mark "Won" and "Lost" when you know, so the figures are true and no one keeps writing.
+
+### A person who is away
+
+When an automatic note says that somebody is away, or an email to them came back, their follow-ups wait. Under "Contacts" the page then says: "No follow-up goes to them before ... They are away, or an email to them came back."
+
+If you know that they are back, press "They are back". The panel asks "Is ... back?" and tells you what happens:
+
+- The wait ends. The days between two emails still count.
+- A follow-up that you have approved already goes out without asking you again. If you do not want that, first press "Do not send" under Outreach, "Scheduled".
+- A follow-up that still waits for you stays there for your decision.
+- If no follow-up is written yet, the planned day of the next one stays as it is. The message after the click names that day. To write sooner, use "Prepare a message".
+
+After an email that came back, press it only if you know that the mailbox works again.
+
+The update of the software that brought these waits also set some for people who were on record already. Such a wait can be up to 30 days too long. "They are back" ends it too.
 
 ### Prepare a message
 
@@ -373,7 +416,13 @@ You can ask for a message to a company at any time. Open the company in Pipeline
 
 The message then waits under Outreach, or in the Inbox if it is a LinkedIn note. The panel shows "Read it" when it is ready. **Nothing is sent by asking.**
 
-**The fit score.** The panel may say "The fit score is below your bar of 65. If you ask, a message is prepared anyway. All other rules still apply.", with your own bar in place of 65. Your choice counts for more than the score, also for a company that is still "New" or has no score yet. It lifts nothing else: country rules, stops, the do-not-contact list and the limits hold as before. The choice stays with the company, so its score holds up no later message either.
+**How far it is.** Until the message is there, the company's page says one of these:
+
+- "You asked for a message to ... It has not started yet." It waits for its turn. The agent may be busy, everything may be stopped, or today's model budget is used up.
+- "You asked for a message to ... An earlier try did not work, and it is tried again." You need not do anything.
+- "A message to ... is being prepared." The agent is at work on it. This is also shown when the timetable, and not you, chose the person.
+
+**The fit score.** The panel may say "The fit score is below your bar of 65. If you ask, a message is prepared anyway. All other rules still apply.", with your own bar in place of 65. Your choice counts for more than the score, also for a company that is still "New" or has no score yet. It lifts nothing else: country rules, stops, the do-not-contact list and the limits hold as before. The choice stays with the company, so its score holds up no follow-up either. But the agent does not write a first message by itself to anybody at a company below the bar: ask for each one here.
 
 **When something stands in the way**, the panel says what. Often there is an "Open it" link.
 
@@ -383,9 +432,11 @@ The message then waits under Outreach, or in the Inbox if it is a LinkedIn note.
 - A LinkedIn note was sent to them, so no second one is written.
 - "The next email to ... is not sent before ..." You can have it prepared now. It leaves after that date.
 
+**"Who cannot be written to now (...)"** stands under the form when a message can go to some people there and not to others. The number says how many. Open it to see each person or mailbox with the reasons. If two would be called the same, the address stands beside the name.
+
 **"Nobody here can be written to at present."** The reasons stand below it. Examples: there is no contact or address on record, they replied and you are in conversation with them, the company is closed or stopped, the country or region does not allow it, or the segment is off. Where it can help, the panel suggests adding a contact or having the company researched again.
 
-**"Latest research"** shows the newest research by the outreach agent, laid out as described in [how to read the research](#how-to-read-the-research). "Research this company" has it done again without writing a message. It costs one run of the model budget. **"On record"** is something else: what the scout noted about the company.
+**"Latest research"** shows the newest research by the outreach agent, laid out as described in [how to read the research](#how-to-read-the-research). "Research this company" has it done again without writing a message. It costs one run of the model budget. While you wait, the page says that it has not started yet, that an earlier try did not work and it is tried again, or that the agent is researching the company now. **"On record"** is something else: what the scout noted about the company.
 
 If nothing comes of your request, see [the answer below](#i-asked-for-a-message-and-none-came-why).
 
@@ -411,7 +462,7 @@ Each card shows its autonomy (for outreach "Every message waits for you", for th
 **Decisions made here**
 
 - **Whether to start a run yourself.** Rarely needed: the timetable does the work. A run costs money.
-- **What went wrong.** For a failed run, open it, read the red banner, and send it to the developer if it repeats.
+- **What went wrong.** For a failed run, open it, read the red banner, and send it to the developer if it repeats. "The account at the model service has no credit left, or has reached its spending limit." is for whoever pays that account: add credit or raise the limit there.
 
 ### Reports
 
@@ -431,7 +482,13 @@ Three tabs. This is how the agents improve. With the coach on "Review", as it st
 
 **Playbooks** are an agent's whole method, in text. Pick the agent. A proposed version is shown line by line against the one in force (plus is added, minus is removed): "Activate" or "Reject". A rejected version cannot be activated later. "Edit by hand" writes your own version ("Save and activate"). Earlier versions can be compared and activated again.
 
-**Experiments** compare ways of doing something. A proposed one runs only after "Start it", and only one runs at a time: conclude the running one before you start the next. When the coach proposes to conclude, choose "Accept and conclude" or "Let it go on"; "Conclude" ends one yourself and asks "What did it show?". With fewer than 50 people for each variant, it cannot show a difference.
+**After an update of the software.** An update can bring a new starting text for a playbook.
+
+- If nobody had changed the playbook, the new text takes its place by itself, as a new version. Its author is "Starting version", and its note begins "The software was updated, and with it the starting text." To go back, activate the earlier version. It then stays.
+- If you or the coach had changed the playbook, it stays in force as it is. The panel does not tell you about the new text. Read the outreach agent's playbook after an update, and change what still describes the old way of working.
+- A proposed version that was written before the update still waits, but it was written against the old text. Where a new text has taken its place, the panel says "Proposed before version ... came into force. Activating it drops what changed since." Read every line before you press "Activate". When in doubt, reject it.
+
+**Experiments** compare ways of doing something. A proposed one runs only after "Start it", and only one runs at a time: conclude the running one before you start the next. When the coach proposes to conclude, choose "Accept and conclude" or "Let it go on"; "Conclude" ends one yourself and asks "What did it show?". The coach plans at least 50 people for each variant, because fewer cannot show a difference. Below about 100 a difference still means little. At a few messages a day this takes months, so expect few answers from experiments on messages.
 
 **Decisions made here**
 
@@ -485,7 +542,7 @@ With the scout on "Review", every company it finds waits in Pipeline until a per
 
 **Sender.** Who the emails are from: "Name" (a real person who signs every email), "Title", "Company", "Website", "Postal address", "Line that says the email is commercial" (under first emails and follow-ups; {company} stands for the company's name) and "Say that an AI wrote the email". The choices for that line are "On emails no person approved", "On every email" and "Never". The system starts with the first. Because you approve every email now, the first choice adds the line to none. "How an email looks" previews the result. Choosing "Never" for the AI line, or emptying the commercial line, is a legal question; ask the lawyer first.
 
-**Targeting.** "Contacting named people" (see [section 4](#contacting-named-people)), "Regions" we write to, "Limits" (lowest fit score, people per company, messages prepared a day, scout runs per day, companies per scout run, days before each follow-up), "Segments" (who we look for and what we offer them; switch on, off or "Edit"; each needs a name of its own), and a read-only table, "Who may be emailed in which country". "Messages prepared a day" goes from 0 to 5 and starts at 3; 0 means that messages are prepared only when you ask. "Lowest fit score" starts at 65. Companies below it are kept and not written to, unless you ask for a message. The table of countries is deliberately cautious and is not legal advice. Switching a segment off also holds its approved first emails and follow-ups until it is switched on again.
+**Targeting.** "Contacting named people" (see [section 4](#contacting-named-people)), "Regions" we write to, "Limits" (lowest fit score, people per company, messages prepared a day, scout runs per day, companies per scout run, days before each follow-up), "Segments" (who we look for and what we offer them; switch on, off or "Edit"; each needs a name of its own), and a read-only table, "Who may be emailed in which country", which begins with "A person approves every message in every country." "Messages prepared a day" goes from 0 to 5 and starts at 3; 0 means that messages are prepared only when you ask. "Lowest fit score" starts at 65. Companies below it are kept and not written to, unless you ask for a message. The table of countries is deliberately cautious and is not legal advice. Switching a segment off also holds its approved first emails and follow-ups until it is switched on again.
 
 **Facts.** What the agents may say about the company.
 
@@ -507,7 +564,7 @@ Every article, lesson, playbook version and experiment of an agent on "Review" w
 
 ### Every LinkedIn post
 
-No setting publishes a post without a person, and nothing is ever automated on a LinkedIn account. Notes to individuals are sent by you, by hand.
+No setting publishes a post without a person. Where the company's LinkedIn page is connected, the system posts what you approved. Nothing is ever automated on a person's own LinkedIn account. Notes to individuals are sent by you, by hand.
 
 ### Starting to send
 
@@ -566,14 +623,14 @@ Go down this list. The line under the Outreach title, its banners and Settings, 
 9. The mail server failed: see the banner and "Failed".
 10. Something needed is missing, or the scheduler is not running.
 
-If no new messages appear at all: the outreach agent prepares them early on working days only. It needs companies at "Qualified" or "Contacted" with a mailbox it may write to, or a company you chose yourself. It prepares none by itself when 10 or more wait for you, when "Messages prepared a day" is 0, when the agent is switched off, or when the daily budget is used up. It also writes nothing when the research gives no good reason to write.
+If no new messages appear at all: the outreach agent prepares them early on working days only. It needs companies at "Qualified" or "Contacted" that reach the lowest fit score and have a mailbox it may write to. It does not write first to a company below that score: open the company and use "Prepare a message". It prepares none by itself when 10 or more wait for you, when "Messages prepared a day" is 0, when the agent is switched off, or when the daily budget is used up. It also writes nothing when the research gives no good reason to write.
 
 ### I asked for a message and none came. Why?
 
-Look at the company's page first: it says whether the message is being prepared, waits for you, or cannot be written. Then look at Inbox, "To do". If the request ended without a message, a task there says why.
+Look at the company's page first: it says whether the message has not started yet, is tried again after a failed try, is being prepared, waits for you, or cannot be written. Then look at Inbox, "To do". If the request ended without a message, a task there says why and what you can do.
 
 - **Today's model budget is used up.** Your request is kept: "Queued. Today's model budget is used up, so it starts after 00:00 UTC." That is 04:00 in Tbilisi. The messages of the timetable are not prepared until then either. You can raise the budget in Settings, "Operations".
-- **The agent is busy.** Your request starts after its present work.
+- **The agent is busy.** Your request starts after its present work: "Queued. The outreach agent is at work on something else and starts on this after it."
 - **The kill switch is on.** A new request is refused and nothing changes. One that was waiting already stays in the queue until somebody presses "Start again".
 - **The outreach agent is switched off.** A new request is refused: "Outreach is switched off." One that was waiting already is cancelled, and a task in the Inbox tells you. Messages already written stay, and you can still approve or reject them. "Ask again" on an answer needs the inbox agent instead.
 - **The agent found nothing true and useful to say**, or its text broke a rule. The task gives the reason. A text that a rule stopped is under Outreach, "Blocked".
@@ -584,7 +641,7 @@ An opt-out can arrive in any of our mailboxes. While sending is live, no first e
 
 ### An approved email has not gone out: where is it in the queue?
 
-Outreach, "Scheduled". The list is in order of planned time, and "Planned for" is the earliest moment, not a promise. When several are due, answers go first, then follow-ups, then first emails, the oldest first, each only within its recipient's working hours. Each mailbox's daily limit is shared between the time zones that have emails waiting, and answers count towards it, so in a mailbox's first week a few answers can use much of the day. The message shown after approving says how many are ahead when the email cannot go the same day. "On hold" and "Why it waits:" mean a segment that is off or paused, or an open task about the company. If the row is gone, look under "Sent", "Failed", "Rejected", "Blocked" or "Needs approval": an email is checked once more just before it leaves.
+Outreach, "Scheduled". The list is in order of planned time, and "Planned for" is the earliest moment, not a promise. A follow-up to somebody who is away has a later date; see [a person who is away](#a-person-who-is-away). When several are due, answers go first, then follow-ups, then first emails, the oldest first, each only within its recipient's working hours. Each mailbox's daily limit is shared between the time zones that have emails waiting, and answers count towards it, so in a mailbox's first week a few answers can use much of the day. The message shown after approving says how many are ahead when the email cannot go the same day. "On hold" and "Why it waits:" mean a segment that is off or paused, or an open task about the company. If the row is gone, look under "Sent", "Failed", "Rejected", "Blocked" or "Needs approval": an email is checked once more just before it leaves.
 
 ### Why is this draft blocked?
 
@@ -597,7 +654,7 @@ The red box on the card says. Usual reasons:
 - The address or domain is on the do-not-contact list, outreach to the company or to one sharing its website address is stopped, or the address is a private free-mail one.
 - The text says something about us that is not among the approved facts, names a price, is too long or too short, greets the wrong name, or has a gap left in it.
 
-Wording problems can be repaired with "Fix and approve". If a true statement was stopped only because it is not an approved fact, the card links to "Settings, under facts": add it there, then come back. "Ask again" has the message written anew where that is allowed. Without research there is only "Research and write it again". Problems with the recipient cannot be repaired by changing the text: press "Discard".
+Wording problems can be repaired with "Fix and approve". If a true statement was stopped only because it is not an approved fact, the card links to "Settings, under facts": add it there, then come back. If it was stopped only for a head count, a year or a percentage from the research, check the figure; you can then approve it with "Fix and approve". "Ask again" has the message written anew where that is allowed. Without research there is only "Research and write it again". Problems with the recipient cannot be repaired by changing the text: press "Discard".
 
 ### How do I stop writing to a company?
 
@@ -691,7 +748,7 @@ Look in two places. The erasure in one leaves the other's records alone, so do b
 
 In Pipeline, open the company, and press "Erase details" beside the person or mailbox (the same button is on a task about their data). Type "erase" and press "Erase for good". Leave "Never write to them again" on: it keeps the address on the do-not-contact list and nothing else, and stops writing to their company until a person lifts that stop. Switch it off only when they want none of this.
 
-This removes their name, address, profile and messages from the growth system, also from the agents' notes. Neither erasure reaches your mail accounts or database backups: delete their mail yourself and tell the developer. The founder decides and answers, within the date on the task; the website promises an answer within 30 days.
+This removes their name, address, profile and messages from the growth system, also from the agents' notes. Neither erasure reaches your mail accounts or database backups: delete their mail yourself and tell the developer. If the person is not on record, the research on a company can still name them, for example when a news page quoted them. The panel cannot remove that, so ask the developer to search for the name. The founder decides and answers, within the date on the task; the website promises an answer within 30 days.
 
 ### The panel names something like CRON_SECRET. Who does that?
 

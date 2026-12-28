@@ -32,7 +32,7 @@ Written 23 December 2026 for the owners of Linwerk. It covers the twelve weeks f
 - No survey was found on how buyers choose a software outsourcing or staff augmentation provider. This document borrows from surveys of B2B buyers in general.
 - Nothing was found on how Gulf buyers use content. Everything here about the Gulf rests on less evidence than the rest.
 - "Assumption:" marks a statement with no source behind it. Titles, workloads, review steps and targets are recommendations, not findings.
-- What the software does was read in its code on 25 December 2026. Nothing has been run against a real model or LinkedIn, and no article has been published on the real site yet.
+- What the software does was read in its code on 25 December 2026, and the parts about outreach and LinkedIn notes on 28 December. Nothing has been run against a real model or LinkedIn, and no article has been published on the real site yet.
 
 ## The audience and what it needs to see
 

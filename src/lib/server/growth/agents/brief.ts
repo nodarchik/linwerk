@@ -25,6 +25,7 @@ import {
   withoutCountryOfMoney,
 } from "./languages";
 import {
+  addsNoName,
   dateOnPage,
   directionEncoded,
   figuresIn,
@@ -36,6 +37,7 @@ import {
   quoted,
   withoutDirection,
   yearsIn,
+  type Quotation,
 } from "./sources";
 
 /**
@@ -199,6 +201,8 @@ type BriefInput = z.infer<z.ZodObject<typeof shared>> & {
   reason_from?: "research" | "thread";
 };
 
+type Found = Exclude<Quotation, { problem: string }>;
+
 interface Page {
   url: string;
   text: string;
@@ -295,12 +299,22 @@ const COPY = {
   denied: "Give the whole sentence from its first word, and say in the fact what it says",
 };
 
+/** What is stored of the sentence around a quotation: the sentence, or the mark that there is more of it. */
+function sentenceOf(
+  found: Found,
+  mayKeep: (found: Found) => boolean,
+): Pick<Finding, "sentence" | "longer"> {
+  if (found.shown && mayKeep(found)) return { sentence: found.shown };
+  return found.added.some((s) => /[\p{L}\p{N}]/u.test(s)) ? { longer: true } : {};
+}
+
 /**
  * Compares findings with the pages they name. Adds what is wrong with them to `problems`. A date is kept as far as the
  * page bears it out; `undated` gets a line on each that is not kept whole. A finding is marked when nothing on its page
  * ties it to the company: another one may have a similar name. It is kept, since the press often uses a trade name.
  * The sentence of the page is stored with it when it `mayKeep`: whoever reads the research then sees what a quotation
- * has left out, as in "failed to | open an office".
+ * has left out, as in "failed to | open an office". Where only the quotation is stored and the sentence says more, the
+ * finding is marked, and the card sends the reader to the page.
  */
 function readFindings(
   given: FindingInput[],
@@ -309,7 +323,7 @@ function readFindings(
   web: RunCtx["web"],
   problems: string[],
   undated: string[],
-  mayKeep: (sentence: string) => boolean,
+  mayKeep: (found: Found) => boolean,
 ): Finding[] {
   const listed = new Set([...web.found].map(pageKey));
   // A page that sent the reader on is known under both addresses, with one text.
@@ -375,9 +389,7 @@ function readFindings(
         fact: fact.trim(),
         date: kept,
         quote: quote.trim(),
-        ...("shown" in found && found.shown && mayKeep(found.sentence)
-          ? { sentence: found.shown }
-          : {}),
+        ...("problem" in found ? {} : sentenceOf(found, mayKeep)),
         url: directionEncoded(page.url),
         checked: page.text !== "",
         ...(isAbout(page) ? {} : { unnamed: true as const }),
@@ -547,8 +559,11 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
           ctx.web,
           problems,
           undated,
-          // What the quotation may not say does not come in with the sentence around it.
-          (sentence) => !aboutUs(sentence) && (named || !namesOneOf(sentence)),
+          // What the quotation may not say does not come in with the sentence around it. While nobody may be looked up,
+          // the agent leaves people out of its quotation, and most of them are not on record.
+          ({ sentence, added }) =>
+            !aboutUs(sentence) &&
+            (named || (!namesOneOf(sentence) && addsNoName(added, company.name))),
         );
       const findings = read(given.findings);
       const person = named ? read(given.person_findings ?? []) : null;

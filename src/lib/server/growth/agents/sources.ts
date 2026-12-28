@@ -1,6 +1,7 @@
 import "server-only";
 import { withoutLegalForm } from "@/lib/growth/legal-forms";
 import { unwrapped } from "@/lib/growth/quality";
+import { PARTICLE } from "../erase";
 import { latinDigits, SCALE_WORDS } from "./languages";
 
 /**
@@ -63,10 +64,11 @@ export function pageKey(url: string): string {
 }
 
 /**
- * Characters that turn the direction of the text beside them, and spaces of no width. In a title from a page they can
- * make another address of the one that stands behind it. The joiners stay: some scripts and emoji need them.
+ * Characters that turn the direction of the text beside them, and others that are not seen and can stand inside a word.
+ * In a title from a page they can make another address of the one that stands behind it. The joiners stay: some scripts
+ * and emoji need them.
  */
-const DIRECTION = /[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const DIRECTION = /[\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u206f]/g;
 export const withoutDirection = (s: string) => s.replace(DIRECTION, "");
 /** The same for an address, which has to lead to the same page as before. */
 export const directionEncoded = (url: string) => url.replace(DIRECTION, encodeURIComponent);
@@ -82,8 +84,14 @@ const evened = (s: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/**
+ * A text in small letters, with every character in its place. "İ" is the only capital whose small form is longer. The
+ * text is lowered as a whole, because the form of a Greek letter depends on the end of its word.
+ */
+const small = (s: string) => s.replace(/\u0130/g, "i").toLowerCase();
+
 /** Text as it is compared: evened, and without case. */
-export const comparable = (s: string) => evened(s).toLowerCase();
+export const comparable = (s: string) => small(evened(s));
 
 /** The sentence as it was quoted, without the quotation marks or the dots a writer puts around it. */
 export const quoted = (s: string) =>
@@ -148,6 +156,31 @@ export function namesPerson(text: string, fullName: string): boolean {
 /** Stands for the end of a line while a page is compared. It occurs in no text. */
 const LINE = "\ue000";
 const END = new RegExp(`[.!?]["')\\]]* |${LINE}`);
+/** Letters of a script that has no capitals, where nothing tells a name from another word. Georgian counts as small. */
+const NO_CAPITALS = /[\p{Lo}\p{Script=Georgian}]/u;
+const SMALL_FIRST = /^(?!\p{Script=Georgian})\p{Ll}/u;
+/** What a full stop belongs to without ending a sentence: "J. Sample", "Dr. Sample", "Sample Ltd. has", "20 Mio. Euro". */
+const SHORTENED =
+  /(?<![\p{L}\p{N}]|\p{L}')(?:\p{L}|dr|prof|mrs?|ms|inc|ltd|co|corp|st|nr|bzw|ca|ggf|mio|mrd|tsd)$/iu;
+
+/** Whether a sentence goes on behind a full stop at `at`, whatever stands in front of it: "Ltd. has", "3. Dezember". */
+function goesOnBehind(text: string, at: number, next: string): boolean {
+  if (SMALL_FIRST.test(next)) return true;
+  return (
+    /(?<!\d)\d{1,2}$/.test(text.slice(Math.max(0, at - 3), at)) && MONTH_FIRST.test(small(next))
+  );
+}
+
+/** Whether what END has found in a text with its capitals ends a sentence. In doubt it goes on: too much is shown then. */
+function isEnd(text: string, at: number, mark: string): boolean {
+  if (mark[0] !== ".") return true;
+  const next = text.slice(at + mark.length, at + mark.length + 20);
+  if (goesOnBehind(text, at, next)) return false;
+  const front = text.slice(Math.max(0, at - 6), at);
+  // "No." alone is an answer.
+  return !SHORTENED.test(front) && !(/(?<!\p{L})no$/iu.test(front) && /^\d/.test(next));
+}
+
 const NOT = /\b(?:not|never|no(?!\. ?\d)|cannot|nor|neither|without)\b|n't\b/;
 /** What makes "5" in "raised 5 million" or "5.4" another figure. */
 const GOES_ON = new RegExp(`^(?:[.,]\\d| ?%| ?(?:per ?cent|percent)\\b|[ -]?${SCALE_WORDS})`, "u");
@@ -162,6 +195,8 @@ export type Quotation =
       /** That sentence as the page writes it, and the same cut to a length that can be shown beside others. */
       sentence: string;
       shown: string;
+      /** What the sentence has in front of the quotation and behind it. */
+      added: [front: string, behind: string];
     }
   | { problem: "missing" | "cut" | "denied" };
 
@@ -170,19 +205,42 @@ const SHOWN_CHARS = 400;
 const SHOWN_BEFORE = 150;
 
 /**
- * A long sentence, cut around the quotation that stands in it from `at` to `end`. Dots say where something is missing.
- * No cut is made in front of a capital, so that a name is not left in half: it could not be found again to be erased.
- * Empty when there is no place for a cut.
+ * Whether a text may be cut at a place: at the space behind a comma or a similar mark, unless a capital follows, or
+ * between two words in small letters of which neither is a small word of a last name.
+ */
+function mayCut(text: string, at: number): boolean {
+  if (text[at] !== " ") return false;
+  const front = text.slice(text.lastIndexOf(" ", at - 1) + 1, at);
+  const next = text.slice(at + 1).split(" ", 1)[0];
+  if (/[,;:\u060c\u061b]["')\]]*$/.test(front)) return !/^[^\p{L}]*\p{Lu}/u.test(next);
+  return [front, next].every((word) => {
+    const bare = word.replace(/^["'([]+|["')\]]+$/g, "");
+    // A full stop inside a sentence belongs to a short form: "Jan v. d. Berg".
+    return SMALL_FIRST.test(bare) && !/[\p{Lu}.]/u.test(bare) && !PARTICLE.test(bare);
+  });
+}
+
+/**
+ * A long sentence, cut around the quotation that stands in it from `at` to `end`. The quotation itself is never
+ * shortened, however long it is. Dots say where something is missing. No cut is made beside a capital or a small word
+ * of a last name, nor between two words of a script without capitals, so that a name is not left in half: it could not
+ * be found again to be erased. Empty when there is no such place.
  */
 function cutAround(sentence: string, at: number, end: number): string {
   if (sentence.length <= SHOWN_CHARS) return sentence;
+  const mayBegin = (i: number) => i <= 0 || mayCut(sentence, i - 1);
+  const mayEnd = (i: number) => i >= sentence.length || mayCut(sentence, i);
   let from = end <= SHOWN_CHARS ? 0 : Math.max(0, at - SHOWN_BEFORE);
-  while (from > 0 && from < at && !/^ [^\p{Lu}]/u.test(sentence.slice(from - 1, from + 1))) from++;
-  let to = Math.min(sentence.length, from + SHOWN_CHARS);
-  while (to < sentence.length && to > from + 1 && !/^ [^\p{Lu}]/u.test(sentence.slice(to, to + 2)))
-    to--;
-  if (to <= at) return "";
-  return `${from ? "..." : ""}${sentence.slice(from, to)}${to < sentence.length ? "..." : ""}`;
+  const earliest = from - SHOWN_BEFORE;
+  while (from < at && !mayBegin(from)) from++;
+  while (from > earliest && !mayBegin(from)) from--;
+  if (!mayBegin(from)) return "";
+  let to = Math.min(sentence.length, Math.max(end, from + SHOWN_CHARS));
+  const latest = to + SHOWN_BEFORE;
+  while (to > end && !mayEnd(to)) to--;
+  while (to < latest && !mayEnd(to)) to++;
+  if (!mayEnd(to)) return "";
+  return `${from > 0 ? "..." : ""}${sentence.slice(from, to)}${to < sentence.length ? "..." : ""}`;
 }
 
 /**
@@ -191,9 +249,10 @@ function cutAround(sentence: string, at: number, end: number): string {
  */
 export function findQuote(page: string, quote: string): Quotation {
   const written = evened(unwrapped(page.replace(/\r\n?/g, "\n")).replace(/\n/g, ` ${LINE} `));
-  const text = written.toLowerCase();
-  // A few capitals of other languages are longer in small letters. Then the places are those of the small ones.
-  const original = written.length === text.length ? written : text;
+  const text = small(written);
+  const ends = [...written.matchAll(new RegExp(END, "g"))]
+    .filter((e) => isEnd(written, e.index, e[0]))
+    .map((e) => ({ from: e.index, to: e.index + e[0].length }));
   const words = quoted(quote).split(" ").map(escaped);
   if (!words[0]) return { problem: "missing" };
   let problem: "missing" | "cut" | "denied" = "missing";
@@ -209,20 +268,32 @@ export function findQuote(page: string, quote: string): Quotation {
       if (problem === "missing") problem = "cut";
       continue;
     }
-    const lead = before.split(END).at(-1)!;
+    const from = ends.findLast((e) => e.to <= m.index)?.to ?? 0;
+    const lead = text.slice(from, m.index);
     if (NOT.test(lead)) {
       problem = "denied";
       continue;
     }
-    // A quotation with its full stop is a whole sentence already. What follows is the next one.
-    const rest = /[.!?]["')\]]*$/.test(m[0]) ? "" : after.split(END)[0];
-    const from = m.index - lead.length;
-    const to = m.index + m[0].length + rest.length;
+    const behind = m.index + m[0].length;
+    // A quotation with its full stop is a whole sentence already, unless the page goes on in small letters: "Ltd. has".
+    const mark = /[.!?]["')\]]*$/.exec(m[0]);
+    const isWhole =
+      mark !== null &&
+      !(
+        mark[0][0] === "." &&
+        written[behind] === " " &&
+        goesOnBehind(written, m.index + mark.index, written.slice(behind + 1, behind + 21))
+      );
+    const to = isWhole ? behind : (ends.find((e) => e.from >= behind)?.from ?? text.length);
     const stop = /^[.!?]["')\]]*/.exec(text.slice(to))?.[0].length ?? 0;
     const lines = new RegExp(` ?${LINE} ?`, "g");
     const inLine = (s: string) => s.replace(lines, " ");
-    const [front, quotation] = [original.slice(from, m.index), m[0]].map(inLine);
-    const whole = inLine(original.slice(from, to + stop));
+    const [front, quotation, rest] = [
+      written.slice(from, m.index),
+      m[0],
+      written.slice(behind, to + stop),
+    ].map(inLine);
+    const whole = inLine(written.slice(from, to + stop));
     const sentence = whole.trim();
     const at = front.length - (whole.length - whole.trimStart().length);
     return {
@@ -231,6 +302,7 @@ export function findQuote(page: string, quote: string): Quotation {
       to,
       sentence,
       shown: cutAround(sentence, at, at + quotation.length),
+      added: [front, rest],
     };
   }
   return { problem };
@@ -252,6 +324,13 @@ export const yearsIn = (text: string): string[] => [
     ) ?? [],
   ),
 ];
+
+const either = (names: string[]) =>
+  names
+    .filter(Boolean)
+    .flatMap((n) => n.split("|"))
+    .sort((a, b) => b.length - a.length)
+    .join("|");
 
 /** The languages that the pages of companies we write to are mostly in. */
 const LANGUAGES = "en de fr nl es it pt sv da nb fi pl".split(" ");
@@ -282,6 +361,56 @@ const MONTHS = Array.from({ length: 12 }, (_, i) => {
   };
 });
 
+/** The name of a month at the start of a text: "3. Dezember". */
+const MONTH_FIRST = new RegExp(`^(?:${either(MONTHS.map((m) => m.any))})(?!\\p{L})`, "u");
+
+/**
+ * Months and weekdays as they are written with a capital. Only whole names, and only in the two languages that write
+ * them so: "Jan", "Julio", "Domingo" and "Maja" are people.
+ */
+const CALENDAR = new Set(
+  ["en", "de"].flatMap((language) => {
+    const named = (form: Intl.DateTimeFormatOptions, month: number, day: number) =>
+      new Intl.DateTimeFormat(language, { ...form, timeZone: "UTC" })
+        .format(new Date(Date.UTC(2026, month, day)))
+        .toLowerCase();
+    return [
+      ...Array.from({ length: 12 }, (_, i) => named({ month: "long" }, i, 15)),
+      ...Array.from({ length: 7 }, (_, i) => named({ weekday: "long" }, 0, i + 1)),
+    ];
+  }),
+);
+
+/** Words that sentences begin with and that are no names. */
+const OPENERS = new Set(
+  `a after also an and as at before but by during earlier following for from has have here his how however if in it its
+   last later more my no not now of on once one our she since so that the their then there these they this those though
+   to today under until we when where while with within yesterday you your
+   am an auf aus bei bis damit das der die diese dieser ein eine er es für heute ihr im in mit nach sein seit sie so
+   unser unsere und vom von vor wir zu zum zur
+   au avec dans depuis en l la le les nous notre pour une
+   con desde el las los nuestra nuestro para una
+   het naar ons onze op sinds voor`.split(/\s+/),
+);
+
+/**
+ * Whether what a sentence adds in front of its quotation and behind it can name nobody, as far as its capitals tell: it
+ * has none but in the company's own name, in a month or a weekday, and in an ordinary first word. An address of an email
+ * mostly holds a name, and in a script without capitals nothing tells.
+ */
+export function addsNoName([front, behind]: [string, string], company: string): boolean {
+  const wordsIn = (s: string) => s.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  const own = new Set(wordsIn(company).map(plain));
+  if (/@|\[at\]|\(at\)/i.test(`${front} ${behind}`)) return false;
+  const first = wordsIn(front).findIndex((w) => /\p{L}/u.test(w));
+  return [...wordsIn(front), ...wordsIn(behind)].every((word, i) => {
+    if (NO_CAPITALS.test(word)) return false;
+    if (!/\p{Lu}/u.test(word)) return true;
+    const name = small(word);
+    return own.has(plain(word)) || CALENDAR.has(name) || (i === first && OPENERS.has(name));
+  });
+}
+
 /** How far from a sentence its date may stand, and how much of a page is its top. */
 const NEAR = 300;
 
@@ -299,12 +428,6 @@ interface FoundDate extends PageDate {
   ofPage: boolean;
 }
 
-const either = (names: string[]) =>
-  names
-    .filter(Boolean)
-    .flatMap((n) => n.split("|"))
-    .sort((a, b) => b.length - a.length)
-    .join("|");
 const MONTH_NAME = `(?<name>${either(MONTHS.map((m) => m.any))})\\.?`;
 const YEAR = "(?<year>(?:19|20)\\d{2})";
 const MONTH = "(?<month>0?[1-9]|1[0-2])";

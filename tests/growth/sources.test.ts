@@ -736,7 +736,9 @@ test("a sentence that names somebody on record is not kept while nobody may be l
     assert.ok(!("sentence" in (await one(text, HIRED, { named: false }))));
   // Otherwise it stays, as a quotation may name them.
   assert.equal((await one(HIRE, HIRED)).sentence, HIRE);
-  assert.equal((await one(SAID, OFFICE, { named: false })).sentence, SAID);
+  // Of the names in it, the company's own is none that has to stay out.
+  const theirs = { named: false, target: await target({}, "Sample Works") };
+  assert.equal((await one(SAID, OFFICE, theirs)).sentence, SAID);
 });
 
 test("a sentence that names Linwerk is not kept", async () => {

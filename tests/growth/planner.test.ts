@@ -59,14 +59,14 @@ test("a weekday has the slots the settings ask for, at local times", async () =>
 
   assert.deepEqual(times("2026-12-22", settingsWith()), [
     "02:00 coach/nightly",
+    "05:30 outreach/draft",
     "06:00 scout/prospect",
-    "07:00 outreach/draft",
+    "06:30 outreach/draft",
+    "07:30 outreach/draft",
     "08:00 chief/daily",
     "09:00 marketing/blog",
     "09:30 scout/prospect",
-    "11:00 outreach/draft",
     "13:00 scout/prospect",
-    "15:00 outreach/draft",
     "16:30 scout/prospect",
   ]);
   const monday = settingsWith({
@@ -76,12 +76,12 @@ test("a weekday has the slots the settings ask for, at local times", async () =>
   });
   assert.deepEqual(times("2026-12-21", monday), [
     "02:00 coach/nightly",
+    "05:30 outreach/draft",
     "06:00 scout/prospect",
+    "06:30 outreach/draft",
     "07:00 chief/daily",
-    "07:00 outreach/draft",
+    "07:30 outreach/draft",
     "08:30 marketing/plan",
-    "11:00 outreach/draft",
-    "15:00 outreach/draft",
   ]);
   // Saturday: research, the review and the report go on; nobody is written to and nothing is planned.
   assert.deepEqual(times("2026-12-26", monday), [
@@ -209,6 +209,20 @@ test("each post has its own day and number", async () => {
   assert.deepEqual(at(25, 0, 5), []);
 });
 
+test("outreach prepares as many messages a day as the settings say, the last at half past seven", async () => {
+  const { slotsOn } = await planner();
+  const times = (preparedPerDay: number) => {
+    const s = settingsWith({ outreach: { preparedPerDay } });
+    return slotsOn("2026-12-22", s)
+      .filter((x) => x.agent === "outreach")
+      .map((x) => clock(x.at, s.timezone).slice(11));
+  };
+  assert.deepEqual(times(0), []);
+  assert.deepEqual(times(1), ["07:30"]);
+  assert.deepEqual(times(5), ["03:30", "04:30", "05:30", "06:30", "07:30"]);
+  assert.deepEqual(times(50), times(5), "never more than five");
+});
+
 test("what is due depends on the clock and the zone", async () => {
   const { dueSlots } = await planner();
   const due = (at: Date, s = settingsWith()) =>
@@ -220,7 +234,7 @@ test("what is due depends on the clock and the zone", async () => {
   assert.deepEqual(due(tbilisi("2026-12-22", "02:00")), ["coach/nightly 2026-12-22 02:00"]);
   assert.deepEqual(due(tbilisi("2026-12-22", "08:03")), [
     "chief/daily 2026-12-22 08:00",
-    "outreach/draft 2026-12-22 07:00",
+    "outreach/draft 2026-12-22 07:30",
     "scout/prospect 2026-12-22 06:00",
   ]);
   // The same moment is still the evening before in New York, hours after the last slot there.
@@ -246,9 +260,14 @@ test("a missed slot is made up within a few hours, dropped after that, and never
   // Down since Friday night, back on Tuesday at 15:30: one round of work, each the most recent of its kind.
   const back = dueSlots(settingsWith(), tbilisi("2026-12-22", "15:30"));
   assert.deepEqual(back.map((s) => `${s.kind} ${clock(s.at, "Asia/Tbilisi").slice(11)}`).sort(), [
-    "draft 15:00",
     "prospect 13:00",
   ]);
+  // Back in the morning: one message, not the three of the day.
+  const morning = dueSlots(settingsWith(), tbilisi("2026-12-22", "09:00"));
+  assert.deepEqual(
+    morning.filter((s) => s.agent === "outreach").map((s) => clock(s.at, "Asia/Tbilisi").slice(11)),
+    ["07:30"],
+  );
 });
 
 test("agents that are switched off, and quotas of zero, get no jobs", async () => {
@@ -468,7 +487,7 @@ test("the preview shows the next slot of each agent", async () => {
   const show = (x: { kind: string; at: Date } | null) =>
     x && `${x.kind} ${clock(x.at, s.timezone)}`;
   assert.equal(show(next.scout), "prospect 2026-12-25 16:30");
-  assert.equal(show(next.outreach), "draft 2026-12-28 07:00");
+  assert.equal(show(next.outreach), "draft 2026-12-28 05:30");
   assert.equal(show(next.marketing), "plan 2026-12-28 08:30");
   assert.equal(show(next.chief), "daily 2026-12-26 08:00");
   assert.equal(next.coach, null);

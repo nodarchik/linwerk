@@ -152,6 +152,7 @@ async function mail(status: string, o: Record<string, unknown> = {}) {
     subject: "Subject",
     original_body: "The agent's text.",
     body_text: "The agent's text.",
+    approved_by: status === "approved" ? "person" : null,
     ...o,
   };
   const keys = Object.keys(row);

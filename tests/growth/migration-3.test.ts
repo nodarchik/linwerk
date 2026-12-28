@@ -10,7 +10,7 @@ after(async () => {
   await getPool().end();
 });
 
-test("a database at version 2 gets migration 3, keeps its rows and takes the new values", async () => {
+test("a database at version 2 gets the later ones, keeps its rows and takes the new values", async () => {
   const { MIGRATIONS } = await import("@/lib/server/growth/schema");
   const { getPool } = await import("@/lib/server/db");
   const pool = getPool();
@@ -36,6 +36,7 @@ test("a database at version 2 gets migration 3, keeps its rows and takes the new
     { id: 1 },
     { id: 2 },
     { id: 3 },
+    { id: 4 },
   ]);
 
   const added = {

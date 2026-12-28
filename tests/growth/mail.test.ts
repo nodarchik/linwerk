@@ -297,7 +297,7 @@ test("a live send calls the transport once and records what left", async () => {
   );
   assert.match(
     mail.text,
-    /\n\nHi Test, a short note\. .+\?\n\nTest Sender\nFounder, Linwerk\n1 Test Street/,
+    /^Hi Test, a short note\. .+\?\n\nTest Sender\nFounder, Linwerk\n1 Test Street/,
   );
   assert.ok(mail.text.includes(mail.unsubscribeUrl!));
   assert.match(

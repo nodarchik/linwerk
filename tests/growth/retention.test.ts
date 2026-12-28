@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS } from "@/lib/growth/settings";
 import type { Contact, ContactStatus, Email, Handoff } from "@/lib/growth/types";
 import { scripted } from "./fake-model";
 import { resetDatabase } from "./helpers";
+import { storeEmail } from "./stored-email";
 
 /* The daily work on people's records: erasing what is no longer needed, and bringing back those who said "later". */
 
@@ -72,7 +73,7 @@ async function email(to: Contact, o: { sent?: number; status?: string; transport
     "select count(*)::int as step from growth.emails where contact_id = $1 and direction = 'out'",
     [to.id],
   );
-  const mail = await emails.createOutbound({
+  const mail = await storeEmail({
     contact_id: to.id,
     company_id: to.company_id,
     step,
@@ -83,8 +84,8 @@ async function email(to: Contact, o: { sent?: number; status?: string; transport
     guard: { ok: true, blocks: [], warnings: [] },
   });
   await db.q(
-    `update growth.emails set status = $2, sent_at = $3, transport = $4, updated_at = coalesce($3, updated_at)
-     where id = $1`,
+    `update growth.emails set status = $2, sent_at = $3, transport = $4, updated_at = coalesce($3, updated_at),
+       approved_by = case when $2 = 'approved' then 'person' end where id = $1`,
     [
       mail.id,
       o.status ?? (o.sent === undefined ? "pending_approval" : "sent"),
@@ -1465,7 +1466,7 @@ test("our answers to a person behind a shared mailbox are erased with what they 
   const { crm, emails, db } = await load();
   const { contact } = await sharedMailbox();
   const answer = async (to: string, days: number, status = "sent", by = contact) => {
-    const mail = await emails.createOutbound({
+    const mail = await storeEmail({
       contact_id: by.id,
       company_id: by.company_id,
       kind: "reply",
@@ -1477,7 +1478,8 @@ test("our answers to a person behind a shared mailbox are erased with what they 
       guard: { ok: true, blocks: [], warnings: [] },
     });
     await db.q(
-      "update growth.emails set status = $2, created_at = $3, sent_at = $4, transport = 'smtp' where id = $1",
+      `update growth.emails set status = $2, created_at = $3, sent_at = $4, transport = 'smtp', approved_by = 'person'
+       where id = $1`,
       [mail.id, status, ago(days), status === "sent" ? ago(days) : null],
     );
     return mail.id;
@@ -1485,7 +1487,7 @@ test("our answers to a person behind a shared mailbox are erased with what they 
   const client = (await sharedMailbox()).contact;
   await db.q("update growth.companies set stage = 'won' where id = $1", [client.company_id]);
   const own = [await answer(contact.email!, 731), await answer(contact.email!, 729)];
-  const first = await emails.createOutbound({
+  const first = await storeEmail({
     contact_id: contact.id,
     company_id: contact.company_id,
     step: 0,

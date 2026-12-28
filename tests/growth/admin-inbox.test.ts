@@ -3,6 +3,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { parseView, type SearchParams } from "@/lib/admin/view";
 import type { CompanyStage, ContactStatus, Handoff, ReplyClass } from "@/lib/growth/types";
 import { resetDatabase } from "./helpers";
+import { storeEmail } from "./stored-email";
 
 // The inbox of the admin panel: what closing a to-do does, the corrections of a wrongly read reply, and the people to
 // come back to.
@@ -46,7 +47,7 @@ async function lead(
 ) {
   const { upsertCompany, upsertContact, setCompanyStage } =
     await import("@/lib/server/growth/store/crm");
-  const { createOutbound, saveInbound } = await import("@/lib/server/growth/store/emails");
+  const { saveInbound } = await import("@/lib/server/growth/store/emails");
   const { q } = await db();
   n += 1;
   const domain = `firm${n}.example`;
@@ -65,7 +66,7 @@ async function lead(
     o.comeBack ?? null,
   ]);
   if (!email) return { company, contact, reply: null };
-  const sent = await createOutbound({
+  const sent = await storeEmail({
     contact_id: contact.id,
     company_id: company.id,
     step: 0,
@@ -199,7 +200,6 @@ test("closing as not a fit ends the outreach to the company, and is no opt-out",
   const { finishHandoff } = await inbox();
   const { upsertContact, isSuppressed, setContactStatus } =
     await import("@/lib/server/growth/store/crm");
-  const { createOutbound } = await import("@/lib/server/growth/store/emails");
   const { q } = await db();
   const who = await lead({ status: "interested" });
   const { contact: colleague } = await upsertContact({
@@ -215,7 +215,7 @@ test("closing as not a fit ends the outreach to the company, and is no opt-out",
     `update growth.contacts set status = 'replied', next_step_at = now() + interval '9 days' where id = $1`,
     [later.id],
   );
-  const next = await createOutbound({
+  const next = await storeEmail({
     contact_id: colleague.id,
     company_id: who.company.id,
     step: 1,
@@ -409,7 +409,6 @@ test("a note is not recorded as sent to someone who asked not to be contacted", 
 
 test("to-dos: replies before LinkedIn notes, the longest waiting first, with the reply and its answer", async () => {
   const { listTodos, inboxCounts } = await inbox();
-  const { createOutbound } = await import("@/lib/server/growth/store/emails");
   const { q } = await db();
   const note = await todo(await lead({ email: null, status: "new" }), "linkedin_touch");
   const newer = await todo(await lead(), "meeting");
@@ -418,7 +417,7 @@ test("to-dos: replies before LinkedIn notes, the longest waiting first, with the
   await q(`update growth.handoffs set created_at = now() - interval '3 days' where id = $1`, [
     older.id,
   ]);
-  await createOutbound({
+  await storeEmail({
     contact_id: who.contact.id,
     company_id: who.company.id,
     kind: "reply",
@@ -496,11 +495,10 @@ test("replies are filtered by how they were read, unread ones included, with the
 
 test("correction: not interested withdraws what is waiting and keeps what needs checking", async () => {
   const { markNotInterested } = await inbox();
-  const { createOutbound } = await import("@/lib/server/growth/store/emails");
   const who = await lead({ status: "interested" });
   await todo(who, "meeting");
   const check = await todo(who, "review", { title: "They ask what data we hold" });
-  const draft = await createOutbound({
+  const draft = await storeEmail({
     contact_id: who.contact.id,
     company_id: who.company.id,
     kind: "reply",
@@ -616,14 +614,13 @@ const leaving = async () => {
 
 test("correction: a misread no becomes interest, for a person to answer, and nothing is sent", async () => {
   const { markInterested } = await inbox();
-  const { createOutbound } = await import("@/lib/server/growth/store/emails");
   const { q } = await db();
   const who = await lead({
     stage: "contacted",
     status: "not_interested",
     classification: "not_interested",
   });
-  await createOutbound({
+  await storeEmail({
     contact_id: who.contact.id,
     company_id: who.company.id,
     step: 1,

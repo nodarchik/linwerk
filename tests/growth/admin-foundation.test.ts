@@ -406,7 +406,7 @@ test("the growth system prints no error to the log as it came", () => {
 
 /** The words of the Activity log, and the actions that are listed under them. */
 const LOGGED: Record<string, string> = {
-  "approved an email": "approveClean approveDraft approveEdited",
+  "approved an email": "approveDraft approveEdited",
   "approved content": "approveContent",
   "asked for a report": "ask writeToday",
   "changed an email":

@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { usableChannel } from "@/lib/growth/compliance";
 import { claimProblems } from "@/lib/growth/quality";
-import { DEFAULT_SETTINGS, mergeSettings, type Settings } from "@/lib/growth/settings";
+import {
+  DEFAULT_SETTINGS,
+  mergeSettings,
+  settingsInForce,
+  type Settings,
+} from "@/lib/growth/settings";
 import { teachingProblems } from "@/lib/growth/teaching";
 import { resetDatabase, SHIPPED_KILL_SWITCH } from "./helpers";
 
@@ -123,4 +128,36 @@ test("the Gulf segment names countries as the country table has them", () => {
     assert.equal(usableChannel(code, DEFAULT_SETTINGS), null, code);
     assert.equal(usableChannel(code, named), "linkedin", code);
   }
+});
+
+test("a stored setting that would let a message leave unread does not count, and is not stored again", async () => {
+  const { getSettings, saveSettings } = await store();
+  const { q } = await import("@/lib/server/growth/db");
+  const auto = { enabled: true, autonomy: "auto", model: null, effort: null };
+  await q("insert into growth.settings (key, value) values ('main', $1)", [
+    {
+      agents: { outreach: auto, inbox: auto, marketing: auto },
+      outreach: { draftsPerRun: 20, preparedPerDay: 40 },
+    },
+  ]);
+  const s = await getSettings();
+  assert.deepEqual(
+    [s.agents.outreach.autonomy, s.agents.inbox.autonomy, s.agents.marketing.autonomy],
+    ["review", "review", "auto"],
+  );
+  assert.equal(s.outreach.preparedPerDay, 5, "never more than the timetable has room for");
+
+  const saved = await saveSettings({ agents: { outreach: auto } } as never);
+  assert.equal(saved.agents.outreach.autonomy, "review");
+  const [{ value }] = await q("select value from growth.settings where key = 'main'");
+  assert.equal(value.agents.outreach.autonomy, undefined);
+  assert.equal(value.agents.inbox.autonomy, undefined);
+  assert.equal(value.agents.marketing.autonomy, "auto");
+});
+
+test("the number of messages prepared a day is a whole number from 0 to 5", () => {
+  const perDay = (preparedPerDay: unknown) =>
+    settingsInForce({ outreach: { preparedPerDay } }).outreach.preparedPerDay;
+  assert.deepEqual([0, 5, 6, -1, 2.4, Number.NaN].map(perDay), [0, 5, 5, 0, 2, 3]);
+  assert.equal(settingsInForce({}).outreach.preparedPerDay, 3);
 });

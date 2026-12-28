@@ -4,6 +4,7 @@ import { teachingProblems } from "@/lib/growth/teaching";
 import { AGENT_IDS, type Autonomy } from "@/lib/growth/types";
 import { call, reply, scripted } from "./fake-model";
 import { resetDatabase } from "./helpers";
+import { storeEmail } from "./stored-email";
 
 before(resetDatabase);
 after(async () => {
@@ -42,7 +43,7 @@ async function modules() {
 }
 
 async function draft(n: number, body: string, o: { variant?: string } = {}) {
-  const { crm, emails } = await modules();
+  const { crm } = await modules();
   const { company } = await crm.upsertCompany({
     name: `Test Company ${n}`,
     domain: `company${n}.example`,
@@ -55,7 +56,7 @@ async function draft(n: number, body: string, o: { variant?: string } = {}) {
     email: `person${n}@company${n}.example`,
     email_kind: "named",
   });
-  return emails.createOutbound({
+  return storeEmail({
     contact_id: contact.id,
     company_id: company.id,
     step: 0,

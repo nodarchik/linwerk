@@ -6,6 +6,7 @@ import { parseView } from "@/lib/admin/view";
 import { DEFAULT_SETTINGS } from "@/lib/growth/settings";
 import type { Company, Contact, Email, EmailStatus, GuardVerdict } from "@/lib/growth/types";
 import { resetDatabase } from "./helpers";
+import { briefFor, storeEmail } from "./stored-email";
 
 process.env.GROWTH_SECRET = "a-test-secret-of-enough-length";
 delete process.env.OUTREACH_MAILBOXES;
@@ -94,9 +95,10 @@ async function draft(
     kind: "sequence" | "reply";
     in_reply_to: string;
     send_after: Date;
+    research_brief_id: null;
   }> = {},
 ): Promise<Email> {
-  return store.createOutbound({
+  return storeEmail({
     contact_id: who.contact.id,
     company_id: who.company.id,
     kind: o.kind,
@@ -108,6 +110,7 @@ async function draft(
     guard: o.guard ?? CLEAN,
     in_reply_to: o.in_reply_to,
     send_after: o.send_after,
+    research_brief_id: o.research_brief_id,
   });
 }
 
@@ -308,41 +311,43 @@ test("rejecting needs a reason, and a decided email cannot be rejected again", a
   assert.match((await send("Again")).message, /rejected already/);
 });
 
-test("approving the clean ones leaves warnings, answers and countries that want a person", async () => {
-  const clean = await draft(await prospect());
-  const other = await draft(await prospect());
-  const warned = await draft(await prospect(), { guard: { ...CLEAN, warnings: ["Long subject"] } });
-  const review = await draft(await prospect({ country: "BE" }), {
-    guard: { ...CLEAN, needsReview: true },
-  });
-  const answer = await draft(await prospect(), { kind: "reply", step: null });
-  const gone = await prospect();
-  const stopped = await draft(gone);
-  await crm.setContactStatus(gone.contact.id, "unsubscribed");
-
-  const { drafts: refs, toRead } = await panel.togetherDrafts(queue(), DEFAULT_SETTINGS);
-  assert.equal(toRead, 1, "the one for a country whose rule asks for a person is counted");
+test("there is no way to approve several drafts at once, or one that was not read", async () => {
+  // Only the two approvals of one draft are left. Rejecting may still be done for several.
   assert.deepEqual(
-    refs.map((r) => r.id),
-    [clean.id, other.id],
+    Object.keys(panel).filter((name) => /approv/i.test(name)),
+    ["approveDraft", "approveEdited"],
   );
-  assert.deepEqual(
-    (await panel.togetherDrafts(queue({ check: "warnings" }), DEFAULT_SETTINGS)).drafts,
-    [],
-  );
+  assert.ok(!Object.keys(panel).some((name) => /together|clean/i.test(name)));
+  const email = await draft(await prospect());
+  await assert.rejects(panel.approveDraft(email.id, ""));
+  assert.equal((await reload(email)).status, "pending_approval");
+});
 
-  // One of them is changed by a colleague after the page was drawn; the others are smuggled in.
-  await store.editEmail(other.id, other.subject, `${BODY}!`, CLEAN);
-  const said = await panel.approveClean([
-    ...refs,
-    ...[warned, review, answer, stopped].map((e) => ({ id: e.id, key: panel.textKey(e) })),
-  ]);
-  assert.match(said, /^1 draft approved\. 5 drafts were left/);
-  assert.equal((await reload(clean)).status, "approved");
-  assert.equal((await reload(clean)).approved_by, "bulk", "nobody has read it");
-  for (const e of [other, warned, review, answer, stopped])
-    assert.equal((await reload(e)).status, "pending_approval");
-  await assert.rejects(panel.approveClean(refs), /None was approved/);
+test("a first email without research cannot be approved, and an answer needs none", async () => {
+  const bare = await draft(await prospect(), { research_brief_id: null });
+  const [card] = await panel.describeDrafts(
+    (await panel.findEmails(queue())).rows,
+    DEFAULT_SETTINGS,
+  );
+  assert.match(card.stops.join(), /No research was done for this message/);
+  await assert.rejects(approve(bare), /may not be sent: .*No research was done/);
+  await assert.rejects(edit(bare, BODY.replace("Could", "Would")), /No research was done/);
+  assert.equal((await reload(bare)).status, "pending_approval");
+
+  const { answer } = await conversation();
+  assert.equal(answer.research_brief_id, null);
+  await approve(answer);
+  assert.equal((await reload(answer)).status, "approved");
+});
+
+test("other research behind the same words asks for another look", async () => {
+  const who = await prospect();
+  const email = await draft(who);
+  const other = await briefFor({ contact_id: who.contact.id, company_id: who.company.id });
+  await db.q(`update growth.emails set research_brief_id = $2 where id = $1`, [email.id, other.id]);
+  await assert.rejects(approve(email));
+  assert.equal((await reload(email)).status, "pending_approval");
+  await approve(await reload(email));
 });
 
 test("a second approval changes nothing, one after the other or at the same moment", async () => {
@@ -425,7 +430,7 @@ async function conversation(
     received_at: new Date(),
   }))!;
   const body = "Hello,\n\nThank you for the question. A colleague will write with the details.";
-  const answer = await store.createOutbound({
+  const answer = await storeEmail({
     contact_id: who.contact.id,
     company_id: who.company.id,
     kind: "reply",
@@ -460,20 +465,19 @@ const withClaim = async (claim: string | null) => {
   return getSettings();
 };
 
-test("a draft with a claim that was withdrawn since cannot be approved, alone, together or edited", async () => {
+test("a draft with a claim that was withdrawn since cannot be approved, as it is or edited", async () => {
   const claimed = BODY.replace("our senior", "our 150+ specialists and our senior");
   let settings = await withClaim("150+ specialists");
   const email = await draft(await prospect(), { body: claimed });
-  assert.equal((await panel.togetherDrafts(queue(), settings)).drafts.length, 1, "clean at first");
+  const cards = async () => panel.describeDrafts((await panel.findEmails(queue())).rows, settings);
+  assert.deepEqual((await cards())[0].fixes, [], "clean at first");
 
   settings = await withClaim(null);
-  const [card] = await panel.describeDrafts((await panel.findEmails(queue())).rows, settings);
+  const [card] = await cards();
   assert.deepEqual(card.stops, [], "the person may be written to");
   assert.match(card.fixes.join(), /150/, "the screen says what to correct");
   await assert.rejects(approve(email), /Change this first: .*150/);
   await assert.rejects(edit(email, claimed.replace("Could", "Would")), /Change this first: .*150/);
-  assert.deepEqual((await panel.togetherDrafts(queue(), settings)).drafts, []);
-  await assert.rejects(panel.approveClean([panel.refOf(email)]), /None was approved/);
   assert.equal((await reload(email)).status, "pending_approval");
 
   await edit(email, BODY);
@@ -705,16 +709,13 @@ test("an approval holds only for the address that was read", async () => {
   await db.q(`update growth.emails set to_addr = $2 where id = $1`, [c.answer.id, c.contact.email]);
   const { subject, body_text: body } = c.answer;
   const next = { subject, body, guard: CLEAN, sendAfter: null };
-  assert.equal(await store.approveEmail(c.answer.id, null, "person", { to: seen }), false);
+  assert.equal(await store.approveEmail(c.answer.id, null, { to: seen }), false);
   assert.equal(
     await store.approveWithText(c.answer.id, { subject, body }, next, { to: seen }),
     false,
   );
   assert.equal((await reload(c.answer)).status, "pending_approval");
-  assert.equal(
-    await store.approveEmail(c.answer.id, null, "person", { to: c.contact.email }),
-    true,
-  );
+  assert.equal(await store.approveEmail(c.answer.id, null, { to: c.contact.email }), true);
 });
 
 test("an edit that comes too late does not replace what a colleague has just approved", async () => {
@@ -751,33 +752,6 @@ test("an edit that comes too late does not replace what a colleague has just app
   }
   const row = await reload(email);
   assert.deepEqual([row.status, row.body_text, row.approved_body], ["approved", BODY, BODY]);
-});
-
-test("approving together takes the number of drafts, typed, and adds the line about the assistant", async () => {
-  const { performAction } = await import("@/lib/server/growth/admin/perform");
-  await draft(await prospect());
-  await draft(await prospect());
-  const { drafts } = await panel.togetherDrafts(queue(), DEFAULT_SETTINGS);
-  const send = (typed: string) => {
-    const form = new FormData();
-    form.append("drafts", panel.packRefs(drafts));
-    form.append("typed", typed);
-    return performAction(panel.approveTogetherSpec, form);
-  };
-  assert.deepEqual((await send("")).fields, { typed: "Type 2 to confirm" });
-  assert.deepEqual((await send("3")).fields, { typed: "Type 2 to confirm" });
-  assert.match((await send(" 2 ")).message, /^2 drafts approved\./);
-  const { rows } = await panel.findEmails(queue({ view: "scheduled" }));
-  assert.deepEqual(
-    rows.map((r) => r.email.approved_by),
-    ["bulk", "bulk"],
-  );
-  assert.match(panel.frame(rows[0], DEFAULT_SETTINGS).opening!, /AI assistant/);
-  assert.equal(
-    panel.frame(rows[0], DEFAULT_SETTINGS).opening,
-    panel.lineOnUnread(DEFAULT_SETTINGS),
-    "the dialog shows the line that is added",
-  );
 });
 
 test("the selected drafts are rejected with one reason, each only if it is as it was on the screen", async () => {
@@ -838,8 +812,8 @@ test("an approved email that is held by a paused segment or campaign says so", a
   assert.equal((await panel.sendingState(settings)).heldByPlan, null, "one of the two can go");
   // However many held ones are in front of it: the sender looks past them.
   await db.q(
-    `insert into growth.emails (contact_id, company_id, direction, kind, step, subject, body_text, status, send_after)
-     select contact_id, company_id, 'out', 'sequence', 0, subject, body_text, 'approved', now() - interval '1 day'
+    `insert into growth.emails (contact_id, company_id, direction, kind, step, subject, body_text, status, approved_by, research_brief_id, send_after)
+     select contact_id, company_id, 'out', 'sequence', 0, subject, body_text, 'approved', 'person', research_brief_id, now() - interval '1 day'
      from growth.emails cross join generate_series(1, 120) where id = $1`,
     [off.id],
   );
@@ -1063,11 +1037,6 @@ test("an approval says how many are ahead when the day's limit cannot take them 
       /^Approved\. Mail to us lies unread, so it waits until every mailbox has been read\./;
     const early = await draft(await prospect());
     assert.match(await approve(early), unread);
-    const first = await draft(await prospect());
-    assert.match(
-      await panel.approveClean([panel.refOf(first)]),
-      /^1 draft approved\. Mail to us lies unread, so it waits/,
-    );
     assert.doesNotMatch(await approve((await conversation()).answer), /unread/);
     await db.q(`delete from growth.emails`);
     await db.kvSet("imap:a@out.example:read_at", new Date().toISOString());
@@ -1086,21 +1055,4 @@ test("an approval says how many are ahead when the day's limit cannot take them 
     const answered = await conversation();
     assert.doesNotMatch(await approve(answered.answer), /daily limit/);
   });
-});
-
-test("approving together looks past any number of drafts that may not go now", async () => {
-  // Clean when they were written, and refused by the fact sheet as it stands.
-  const stale = `${BODY}\n\nWe have delivered 300 projects.`;
-  for (let i = 0; i < 101; i++) await draft(await prospect(), { body: stale });
-  await draft(await prospect(), {
-    guard: { ...CLEAN, policy: "DE: review", needsReview: true },
-  });
-  const good = [await draft(await prospect()), await draft(await prospect())];
-
-  const together = await panel.togetherDrafts(queue(), DEFAULT_SETTINGS);
-  assert.deepEqual(
-    together.drafts.map((d) => d.id),
-    good.map((e) => e.id),
-  );
-  assert.equal(together.toRead, 1);
 });

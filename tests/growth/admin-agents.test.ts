@@ -4,6 +4,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { parseView } from "@/lib/admin/view";
 import { AGENT_IDS } from "@/lib/growth/types";
 import { resetDatabase } from "./helpers";
+import { storeEmail } from "./stored-email";
 
 // A key that is not one, and an address nothing listens on: no test here may reach the model.
 process.env.ANTHROPIC_API_KEY = "sk-ant-test-not-a-real-key";
@@ -87,7 +88,7 @@ test("a start whose result leaves the system without an approval asks first", as
         .map((kind) => `${agent}/${kind}`),
     );
   assert.deepEqual(asked("review"), ["chief/daily"]);
-  assert.deepEqual(asked("auto"), ["outreach/draft", "marketing/blog", "chief/daily"]);
+  assert.deepEqual(asked("auto"), ["marketing/blog", "chief/daily"]);
   // The button on Agents asks through the same words as the one on Reports.
   assert.equal(runQuestion("chief", "daily", "auto"), WRITE_REPORT);
   for (const file of ["agents/run-buttons.tsx", "reports/report-buttons.tsx"])
@@ -411,7 +412,6 @@ test("a run shows the effort it had, and an old title no credential", async () =
 test("the trace keeps the order of events, links what was made and hides credentials", async () => {
   const { runTrace, createRun, addStep, finishRun, enqueueJob } = await load();
   const { upsertCompany, upsertContact } = await import("@/lib/server/growth/store/crm");
-  const { createOutbound } = await import("@/lib/server/growth/store/emails");
 
   const job = await enqueueJob({
     agent: "outreach",
@@ -433,7 +433,7 @@ test("the trace keeps the order of events, links what was made and hides credent
     source: `scout run ${run.id}`,
   });
   const { contact } = await upsertContact({ company_id: company.id, email: "info@acme.example" });
-  const email = await createOutbound({
+  const email = await storeEmail({
     contact_id: contact.id,
     company_id: company.id,
     run_id: run.id,

@@ -5,6 +5,7 @@ import type { Company, Contact, Email, GrowthEvent, Handoff } from "@/lib/growth
 import type { ModelMessage, ModelRequest } from "@/lib/server/growth/llm/model";
 import { call, reply, scripted } from "./fake-model";
 import { resetDatabase } from "./helpers";
+import { storeEmail } from "./stored-email";
 
 before(resetDatabase);
 after(async () => {
@@ -21,11 +22,46 @@ beforeEach(async () => {
 
 const load = async () => ({
   ...(await import("@/lib/server/growth/agents/outreach")),
+  outreachRun: nextRun,
   ...(await import("@/lib/server/growth/llm/loop")),
   ...(await import("@/lib/server/growth/db")),
   crm: await import("@/lib/server/growth/store/crm"),
   store: await import("@/lib/server/growth/store/emails"),
 });
+
+/** The run that a slot starts, or null when it is nobody's turn. Only a message that a person asked for says why not. */
+async function nextRun(settings: Settings) {
+  const { outreachRun } = await import("@/lib/server/growth/agents/outreach");
+  const plan = await outreachRun(settings);
+  if (plan && "skip" in plan) throw new Error(plan.skip);
+  return plan;
+}
+
+/** What a run is told about each person, for everybody whose turn it is, one run after the other. */
+async function inTurn(settings: Settings) {
+  const { q } = await import("@/lib/server/growth/db");
+  const before = await q<{ id: number; next_step_at: Date | null }>(
+    "select id, next_step_at from growth.contacts",
+  );
+  const all: Record<string, unknown>[] = [];
+  for (let plan = await nextRun(settings); plan; plan = await nextRun(settings)) {
+    const people = peopleIn(plan.task);
+    assert.equal(people.length, 1, "one message a run");
+    all.push(...people);
+    await postpone(people[0].contact_id as number);
+  }
+  for (const c of before)
+    await q("update growth.contacts set next_step_at = $2 where id = $1", [c.id, c.next_step_at]);
+  return all;
+}
+
+/** Lets others have their turn before this person. */
+async function postpone(id: number) {
+  const { q } = await import("@/lib/server/growth/db");
+  await q("update growth.contacts set next_step_at = now() + interval '9 days' where id = $1", [
+    id,
+  ]);
+}
 
 type Change = { autonomy?: "review" | "auto"; outreach?: Partial<Settings["outreach"]> };
 
@@ -173,7 +209,7 @@ const peopleIn = (task: string) =>
 async function sendFirst(c: Company, k: Contact, settings: Settings) {
   const { crm, store } = await load();
   const { composeBody, footer } = await import("@/lib/server/growth/mail/compose");
-  const email = await store.createOutbound({
+  const email = await storeEmail({
     contact_id: k.id,
     company_id: c.id,
     step: 0,
@@ -236,7 +272,7 @@ test("the model is given the research, the angle and the rules, and nothing vola
   const box = await mailbox(await company({ country: "BE" }));
 
   const plan = await outreachRun(settings);
-  const people = peopleIn(plan!.task);
+  const people = await inTurn(settings);
   const named = people.find((p) => p.contact_id === k.id)!;
   assert.equal(named.address, "named person");
   assert.equal(named.first_name, "Test");
@@ -262,19 +298,21 @@ test("the model is given the research, the angle and the rules, and nothing vola
   );
 });
 
-test("on auto the email is approved for sending at once, unless the country asks for a person", async () => {
+test("every email waits for a person, whatever the settings and the country say", async () => {
   const settings = await settingsWith({ autonomy: "auto" });
   const gb = await person(await company());
   const fi = await person(await company({ country: "FI" }));
-  const out = await run(settings, [reply([draft(gb), draft(fi)]), reply("Wrote two.")]);
+  await run(settings, [reply([draft(gb)]), reply("Wrote one.")]);
+  const out = await run(settings, [reply([draft(fi)]), reply("Wrote one.")]);
   const by = new Map(out.emails.map((e) => [e.contact_id, e]));
-  assert.equal(by.get(gb.id)?.status, "approved");
-  assert.ok(by.get(gb.id)!.send_after!.getTime() <= Date.now());
-  assert.equal(by.get(fi.id)?.status, "pending_approval");
+  for (const { id } of [gb, fi]) {
+    const e = by.get(id)!;
+    assert.deepEqual([e.status, e.approved_by, e.send_after], ["pending_approval", null, null]);
+  }
   assert.equal(by.get(fi.id)?.guard?.needsReview, true);
 });
 
-test("an email that speaks of a certificate of theirs waits for a person, also on auto", async () => {
+test("an email that speaks of a certificate of theirs waits with a warning", async () => {
   const k = await person(
     await company({ summary: "Health software, SOC 2 certified. An AWS Advanced Partner." }),
   );
@@ -410,10 +448,10 @@ test("the second reading can send a draft back; its verdict decides what is save
     reply("Done."),
   ]);
   assert.equal(out.emails.length, 1);
-  assert.equal(out.emails[0].status, "approved");
+  assert.equal(out.emails[0].status, "pending_approval");
 });
 
-test("when the second reading cannot run, the draft waits for a person even on auto", async () => {
+test("when the second reading cannot run, the draft waits with a warning", async () => {
   const k = await person(await company());
   const out = await run(await settingsWith({ autonomy: "auto", outreach: { llmReview: true } }), [
     reply([draft(k)]),
@@ -530,14 +568,15 @@ test("someone who unsubscribes while the run is going is not written to", async 
   assert.equal((await q("select 1 from growth.emails")).length, 0);
 });
 
-test("the list: follow-ups first, a limit per company, a third at most for LinkedIn", async () => {
+test("whose turn it is: follow-ups first, a limit per company, LinkedIn notes last", async () => {
   const { outreachRun } = await load();
-  const settings = await settingsWith({ outreach: { draftsPerRun: 6 } });
+  const settings = await settingsWith();
   // Twenty-five people nobody may email, ranked above everyone else, must not hide the ones below them.
   const de = await company({ country: "DE", fit_score: 99 });
   for (let i = 0; i < 25; i++) await person(de, { full_name: `Test Blocked ${i}` });
   const crowded = await company({ fit_score: 95 });
-  for (let i = 0; i < 4; i++) await person(crowded, { full_name: `Test Crowd ${i}` });
+  const crowd = [];
+  for (let i = 0; i < 4; i++) crowd.push(await person(crowded, { full_name: `Test Crowd ${i}` }));
   const old = await company({ fit_score: 70 });
   const due = await person(old);
   await sendFirst(old, due, settings);
@@ -549,11 +588,27 @@ test("the list: follow-ups first, a limit per company, a third at most for Linke
       linkedin_url: `https://www.linkedin.com/in/test-${i}`,
     });
   }
-  const people = peopleIn((await outreachRun(settings))!.task);
-  assert.equal(people[0].contact_id, due.id);
+  const next = async () => peopleIn((await outreachRun(settings))!.task)[0];
+  assert.deepEqual([(await next()).contact_id, (await next()).write], [due.id, "email 2 of 3"]);
+  await postpone(due.id);
+  // Two people at one company, and then no more of them, however many are left there.
+  for (let i = 0; i < 2; i++) {
+    const p = await next();
+    assert.equal(p.write, "email 1 of 3");
+    const k = crowd.find((c) => c.id === p.contact_id)!;
+    await storeEmail({
+      contact_id: k.id,
+      company_id: crowded.id,
+      step: 0,
+      subject: "Backend roles",
+      body_text: BODY,
+      to_addr: k.email!,
+      guard: { ok: true, blocks: [], warnings: [] },
+    });
+  }
   assert.deepEqual(
-    people.map((p) => p.write),
-    ["email 2 of 3", "email 1 of 3", "email 1 of 3", "a LinkedIn note", "a LinkedIn note"],
+    (await inTurn(settings)).map((p) => p.write),
+    Array(4).fill("a LinkedIn note"),
   );
 });
 
@@ -591,12 +646,13 @@ test("skipping postpones the person and records the reason", async () => {
   const c = await company();
   const mid = await person(c);
   await sendFirst(c, mid, settings);
+  await run(settings, [
+    reply([call("skip", { contact_id: mid.id, reason: "Nothing new to add." })]),
+    reply("Skipped."),
+  ]);
   const out = await run(settings, [
-    reply([
-      call("skip", { contact_id: fresh.id, reason: "The only signal has no date." }),
-      call("skip", { contact_id: mid.id, reason: "Nothing new to add." }),
-    ]),
-    reply("Skipped both."),
+    reply([call("skip", { contact_id: fresh.id, reason: "The only signal has no date." })]),
+    reply("Skipped."),
   ]);
   const days = async (id: number) =>
     ((await crm.getContact(id))!.next_step_at!.getTime() - Date.now()) / 86_400_000;
@@ -604,7 +660,7 @@ test("skipping postpones the person and records the reason", async () => {
   assert.ok((await days(mid.id)) > 6);
   const events = out.events.filter((e) => e.type === "contact.skipped");
   assert.equal(events.length, 2);
-  assert.match(events[0].summary, /The only signal has no date/);
+  assert.match(events[1].summary, /The only signal has no date/);
   assert.equal(out.emails.length, 1, "only the email sent earlier");
   assert.equal(await outreachRun(settings), null, "neither is offered again tomorrow");
 });
@@ -701,7 +757,7 @@ test("a company in a segment that is switched off gets neither a first email, a 
     email_kind: null,
     linkedin_url: "https://www.linkedin.com/in/test-person",
   });
-  assert.equal(peopleIn((await outreachRun(on))!.task).length, 3);
+  assert.equal((await inTurn(on)).length, 3);
   const off = {
     ...on,
     segments: on.segments.map((s) => (s.key === "agency-overflow" ? { ...s, enabled: false } : s)),
@@ -726,7 +782,7 @@ test("a paused campaign is left out, also for people whose first email belonged 
   const c = await company();
   const due = await person(c);
   await sendFirst(c, due, settings);
-  assert.equal(peopleIn((await outreachRun(settings))!.task).length, 2);
+  assert.equal((await inTurn(settings)).length, 2);
   await pause(campaign.id);
   assert.equal(await outreachRun(settings), null);
   await pause(campaign.id, "active");
@@ -876,9 +932,10 @@ test("a draft that waits for a colleague counts as well", async () => {
   const settings = await settingsWith();
   const c = await company();
   const [a, b] = [await person(c), await person(c, { full_name: "Second Person" })];
+  await run(settings, [reply([draft(a)]), reply("Wrote one.")]);
   const out = await run(settings, [
-    reply([draft(a), draft(b, { body: OTHER_BODY.replace("Hello Test,", "Hello Second,") })]),
-    reply("Wrote two."),
+    reply([draft(b, { body: OTHER_BODY.replace("Hello Test,", "Hello Second,") })]),
+    reply("Wrote one."),
   ]);
   const [first, second] = out.emails;
   assert.deepEqual(first.guard!.warnings, []);
@@ -894,8 +951,8 @@ test("two people at one company do not get the same text, greeting aside", async
   const [a, b] = [await person(c), await person(c, { full_name: "Second Person" })];
   const again = (body: string) => draft(b, { body: body.replace("Hello Test,", "Hello Second,") });
   const fact = BODY.split("\n")[2];
+  await run(settings, [reply([draft(a)]), reply("Wrote one.")]);
   const out = await run(settings, [
-    reply([draft(a)]),
     reply([again(BODY)]),
     (r) => {
       assert.match(resultsIn(r)[0].content, /A colleague there has had this text or most of it/);
@@ -907,13 +964,13 @@ test("two people at one company do not get the same text, greeting aside", async
       // The offer and the question at the end may be the same, however short the new thought is.
       return reply([again(BODY.replace(fact, "The Leeds depot opens in May, so routes change."))]);
     },
-    reply("Wrote two."),
+    reply("Wrote one."),
   ]);
   assert.deepEqual(
     out.emails.map((e) => [e.contact_id, e.status]),
     [
-      [a.id, "approved"],
-      [b.id, "approved"],
+      [a.id, "pending_approval"],
+      [b.id, "pending_approval"],
     ],
   );
 
@@ -934,14 +991,15 @@ test("two people at one company do not get the same text, greeting aside", async
     const d = await company();
     const [first, second] = [await person(d), await person(d, { full_name: "Second Person" })];
     let said = "";
+    await run(settings, [reply([draft(first)]), reply("Wrote one.")]);
     await run(settings, [
-      reply([draft(first)]),
       reply([draft(second, { body: text.replace("Hello Test,", "Hello Second,") })]),
       (r) => {
         said = resultsIn(r)[0].content;
-        return reply("One is left.");
+        return reply("Left open.");
       },
     ]);
+    await postpone(second.id);
     assert.match(said, /A colleague there has had this text or most of it/, text);
   }
 
@@ -967,13 +1025,8 @@ test("a person erased while their draft is read a second time is let go without 
     },
     (r) => {
       assert.match(resultsIn(r)[0].content, /were erased in the meantime.*Go on with the next/);
-      return reply([
-        draft(k, { body }),
-        call("skip", { contact_id: k.id, reason: "x" }),
-        draft(other),
-      ]);
+      return reply([draft(k, { body }), call("skip", { contact_id: k.id, reason: "x" })]);
     },
-    verdict("pass"),
     reply("Done."),
   ]);
   const { onDone, ...options } = (await outreachRun(settings))!;
@@ -985,7 +1038,11 @@ test("a person erased while their draft is read a second time is let go without 
   });
   await onDone?.(result);
   assert.equal(result.status, "ok", result.error);
-  const emails = await q<Email>("select * from growth.emails");
+  const { emails } = await run(settings, [
+    reply([draft(other)]),
+    verdict("pass"),
+    reply("Wrote one."),
+  ]);
   assert.deepEqual(
     emails.map((e) => e.contact_id),
     [other.id],
@@ -1035,11 +1092,12 @@ test("someone skipped three times on the same research leaves the list until the
   const due = () => q("update growth.contacts set next_step_at = now() - interval '1 minute'");
   for (let i = 1; i <= 3; i++) {
     await due();
+    await run(settings, [
+      reply([call("skip", { contact_id: k.id, reason: `Nothing new, ${i}.` })]),
+      reply("Skipped."),
+    ]);
     const out = await run(settings, [
-      reply([
-        call("skip", { contact_id: k.id, reason: `Nothing new, ${i}.` }),
-        call("skip", { contact_id: fresh.id, reason: `No event, ${i}.` }),
-      ]),
+      reply([call("skip", { contact_id: fresh.id, reason: `No event, ${i}.` })]),
       reply("Skipped."),
     ]);
     assert.equal(out.handoffs.length, i < 3 ? 0 : 2, `after skip ${i}`);
@@ -1087,17 +1145,11 @@ async function declined(settings: Settings, ...before: ModelMessage[]) {
 test("one person the model declines to write to does not stop outreach for the others", async () => {
   const { crm, outreachRun, q } = await load();
   const settings = await settingsWith();
-  const done = await person(await company({ fit_score: 95 }));
   const bad = await person(await company({ fit_score: 90 }));
   const last = await person(await company({ fit_score: 70 }));
 
-  // The first is written to, the second makes the model decline.
-  assert.deepEqual(await declined(settings, reply([draft(done)])), [done.id, bad.id, last.id]);
-  assert.deepEqual(
-    await declined(settings),
-    [bad.id],
-    "the next run is for the likely cause alone",
-  );
+  assert.deepEqual(await declined(settings), [bad.id]);
+  assert.deepEqual(await declined(settings), [bad.id], "one more try, for them alone");
 
   const days = ((await crm.getContact(bad.id))!.next_step_at!.getTime() - Date.now()) / 86_400_000;
   assert.ok(days > 29, "declined twice: left out for some weeks");
@@ -1189,7 +1241,7 @@ test("someone wrongly suspected of a refusal is written to and the list goes on"
   const settings = await settingsWith();
   const innocent = await person(await company({ fit_score: 95 }));
   const other = await person(await company({ fit_score: 70 }));
-  assert.deepEqual(await declined(settings), [innocent.id, other.id]);
+  assert.deepEqual(await declined(settings), [innocent.id]);
   const out = await run(settings, [reply([draft(innocent)]), reply("Done.")]);
   assert.deepEqual(
     peopleIn(out.plan.task).map((p) => p.contact_id),
@@ -1234,39 +1286,20 @@ test("the playbook and the lessons are quoted as material in front of the rules,
   assert.doesNotMatch(system, /^#{1,2} (?:Changes to the rules|New rules)/m);
 });
 
-test("on auto, drafts written while everything is being stopped wait for a person, and no reading is paid for", async () => {
+test("a draft written while everything is being stopped is kept, and no reading is paid for", async () => {
   const { saveSettings } = await import("@/lib/server/growth/store/settings");
-  const stopping = async (answer: ModelMessage) => {
-    await saveSettings({ killSwitch: true });
-    return answer;
-  };
-  const settings = await settingsWith({ autonomy: "auto", outreach: { llmReview: true } });
+  const settings = await settingsWith({ outreach: { llmReview: true } });
   try {
-    const first = await person(await company());
-    const second = await person(await company());
-    const out = await run(
-      settings,
-      [() => stopping(reply([draft(first), draft(second)]))],
-      "stopped",
-    );
+    const k = await person(await company());
+    const stopping = async () => {
+      await saveSettings({ killSwitch: true });
+      return reply([draft(k)]);
+    };
+    const out = await run(settings, [stopping], "stopped");
     assert.equal(out.requests.length, 1, "no second reading after the stop");
-    assert.equal(out.emails.length, 2, "what was written is kept");
-    for (const e of out.emails) {
-      assert.deepEqual([e.status, e.approved_by, e.send_after], ["pending_approval", null, null]);
-      assert.equal(e.guard!.needsReview, true, "it is not approved together with others");
-      assert.match(e.guard!.warnings.join(), /Everything was stopped while this was written/);
-    }
-
-    // The switch goes on during the second reading, which lets the draft pass.
-    await saveSettings({ killSwitch: false });
-    const third = await person(await company());
-    const later = await run(
-      settings,
-      [reply([draft(third)]), () => stopping(verdict("pass"))],
-      "stopped",
-    );
-    assert.equal(later.emails.at(-1)!.contact_id, third.id);
-    assert.equal(later.emails.at(-1)!.status, "pending_approval");
+    const [e, ...more] = out.emails;
+    assert.equal(more.length, 0);
+    assert.deepEqual([e.status, e.approved_by, e.send_after], ["pending_approval", null, null]);
   } finally {
     await saveSettings({ killSwitch: false });
   }

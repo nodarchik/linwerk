@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { resetDatabase } from "./helpers";
+import { storeEmail } from "./stored-email";
 
 before(resetDatabase);
 
@@ -432,7 +433,6 @@ test("a demo load fills every screen of the admin panel", async () => {
     "blocked",
     "bounced",
     "cancelled",
-    "draft",
     "failed",
     "pending_approval",
     "received",
@@ -648,7 +648,7 @@ test("every demo draft that waits can be approved, and the blocked one is blocke
   assert.match(blocked[0].blocks.join(), /150\+ engineers" is a company figure that/);
   assert.deepEqual(blocked[0].stored, blocked[0].blocks);
 
-  // Bulk approval has something to take, and there is one with a warning to look at.
+  // Some have nothing to look at but the text, and there is one with a warning.
   const pending = await verdicts(["pending_approval"], await settingsWith());
   assert.ok(pending.filter((v) => !v.warnings.length).length >= 3);
   assert.ok(pending.some((v) => v.warnings.length));
@@ -735,7 +735,7 @@ test("a demo email is never due, however long it has been approved", async () =>
     full_name: "Test Person",
     email: "test.person@due.example",
   });
-  await emails.createOutbound({
+  await storeEmail({
     contact_id: contact.id,
     company_id: company.id,
     step: 0,
@@ -756,7 +756,6 @@ test("a demo email is never due, however long it has been approved", async () =>
 test("clearing removes every demo row and leaves real ones exactly as they were", async () => {
   await wipe();
   const crm = await import("@/lib/server/growth/store/crm");
-  const emails = await import("@/lib/server/growth/store/emails");
   const content = await import("@/lib/server/growth/store/content");
   const learning = await import("@/lib/server/growth/store/learning");
   const reports = await import("@/lib/server/growth/store/reports");
@@ -817,7 +816,7 @@ test("clearing removes every demo row and leaves real ones exactly as they were"
     full_name: "Test Person",
     email: "test.person@kept.example",
   });
-  await emails.createOutbound({
+  await storeEmail({
     contact_id: contact.id,
     company_id: company.id,
     step: 0,

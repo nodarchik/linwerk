@@ -869,8 +869,8 @@ test("everything that waits for a person is in the chief's facts and in the plai
   const { pending } = await import("@/lib/server/growth/store/metrics");
   // As many of each kind as its place in this list, so that no count can stand in for another.
   await q(
-    `insert into growth.emails (direction, kind, subject, body_text, status)
-     select 'out', 'sequence', 's', 'b', x.status from (values ('pending_approval', 1), ('blocked', 2), ('failed', 3),
+    `insert into growth.emails (direction, kind, subject, body_text, status, approved_by)
+     select 'out', 'sequence', 's', 'b', x.status, case x.status when 'approved' then 'person' end from (values ('pending_approval', 1), ('blocked', 2), ('failed', 3),
        ('approved', 11)) x (status, n), generate_series(1, x.n)`,
   );
   await q(

@@ -9,6 +9,7 @@ import type { Mailbox } from "@/lib/server/growth/mail/mailboxes";
 import type { OutgoingMail } from "@/lib/server/growth/mail/smtp";
 import { call, reply, scripted } from "./fake-model";
 import { resetDatabase } from "./helpers";
+import { storeEmail } from "./stored-email";
 
 /** Every variable that could lead to a real service. None of them may be set in this file by accident. */
 const SERVICES = [
@@ -147,7 +148,7 @@ const BOX: Mailbox = {
 async function answeredProspect(text: string) {
   const { emails } = await load();
   const p = await prospect();
-  const first = await emails.createOutbound({
+  const first = await storeEmail({
     contact_id: p.contact.id,
     company_id: p.company.id,
     step: 0,
@@ -334,7 +335,7 @@ test("approved mail and content whose time has come go out", async () => {
   process.env.GROWTH_SECRET = "synthetic-secret-for-this-test";
   await only([], { sending: { mode: "live" } });
   const { company, contact } = await prospect();
-  const email = await emails.createOutbound({
+  const email = await storeEmail({
     contact_id: contact.id,
     company_id: company.id,
     step: 0,
@@ -344,7 +345,6 @@ test("approved mail and content whose time has come go out", async () => {
     status: "pending_approval",
     guard: { ok: true, blocks: [], warnings: [] },
   });
-  // By a person: what an agent approved on its own waits again while its autonomy asks for a review.
   assert.ok(await emails.approveEmail(email.id, new Date("2026-12-22T08:00:00Z")));
   const article = await createContent({
     channel: "blog",
@@ -432,7 +432,7 @@ test("an opt-out that arrives with a due follow-up stops it in the same tick", a
   const followUp = async (text: string) => {
     const p = await answeredProspect(text);
     await emails.advanceSequence(p.contact.id, 0, new Date("2026-12-22T00:00:00Z"));
-    const email = await emails.createOutbound({
+    const email = await storeEmail({
       contact_id: p.contact.id,
       company_id: p.company.id,
       step: 1,
@@ -857,6 +857,8 @@ test("every kind of job leads to a plan of its agent or a reason to skip it", as
   await skipped("scout", "prospect", { segment: "no-such-segment" });
   await skipped("scout", "enrich");
   await skipped("outreach", "draft");
+  await skipped("outreach", "brief", { companyId: 999 });
+  await skipped("inbox", "answer", { email_id: 999 });
   await skipped("inbox", "triage", { email_id: 999 });
   await skipped("inbox", "triage", { email_id: "1; drop table" });
   await skipped("coach", "nightly");
@@ -884,13 +886,17 @@ test("every kind of job leads to a plan of its agent or a reason to skip it", as
     triage: { email_id: filed.id },
     ask: { report_id: ask.id },
   };
-  for (const agent of AGENT_IDS) {
-    for (const kind of JOB_KINDS[agent]) {
-      const p = await plan(agent, kind, payloads[kind]);
-      assert.ok("task" in p, `${agent}/${kind}: ${"skip" in p ? p.skip : ""}`);
-      assert.equal(p.agent, agent);
-      assert.ok(p.system.length > 200 && p.tools.length > 0, `${agent}/${kind}`);
-    }
+  // These two have no plan yet, only a reason to skip them.
+  const planned = AGENT_IDS.flatMap((agent) =>
+    JOB_KINDS[agent]
+      .filter((kind) => !["brief", "answer"].includes(kind))
+      .map((kind) => ({ agent, kind })),
+  );
+  for (const { agent, kind } of planned) {
+    const p = await plan(agent, kind, payloads[kind]);
+    assert.ok("task" in p, `${agent}/${kind}: ${"skip" in p ? p.skip : ""}`);
+    assert.equal(p.agent, agent);
+    assert.ok(p.system.length > 200 && p.tools.length > 0, `${agent}/${kind}`);
   }
 });
 

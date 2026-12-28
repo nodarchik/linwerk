@@ -3,7 +3,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { mergeSettings, type Settings } from "@/lib/growth/settings";
 import type { Company, Contact, GrowthEvent } from "@/lib/growth/types";
 import { q } from "@/lib/server/growth/db";
-import { withoutDisclosure } from "@/lib/server/growth/mail/compose";
+import { disclosure, withoutDisclosure } from "@/lib/server/growth/mail/compose";
 import type { fetchNew } from "@/lib/server/growth/mail/imap";
 import { ingest, pollInboxes } from "@/lib/server/growth/mail/inbound";
 import { sendDue } from "@/lib/server/growth/mail/sender";
@@ -69,52 +69,63 @@ const interrupt = (id: number, minutes: number) =>
 // ---------------------------------------------------------------------------------------------------------------------
 // Who approved, and the line about the AI assistant
 
-test("an email records whether a person or an agent on its own approved it", async () => {
+test("only a person approves: no email is stored as approved, and the approval names a person", async () => {
   const p = await person();
-  assert.equal((await draft(p)).approved_by, "auto");
-  const waiting = await draft(await person(), { status: "pending_approval" });
+  await assert.rejects(
+    emails.createOutbound({
+      contact_id: p.contact.id,
+      company_id: p.company.id,
+      step: 0,
+      subject: "Your open roles",
+      body_text: BODY,
+      to_addr: p.contact.email!,
+      // As code that the types do not reach might ask for it.
+      status: "approved" as "blocked",
+      research_brief_id: null,
+      guard: { ok: true, blocks: [], warnings: [] },
+    }),
+    /cannot be stored as "approved": a person approves it/,
+  );
+  assert.equal((await q("select 1 from growth.emails")).length, 0);
+  const waiting = await draft(p, { status: "pending_approval" });
   assert.equal(waiting.approved_by, null);
   assert.equal(await emails.approveEmail(waiting.id, null), true);
   assert.equal((await email(waiting)).approved_by, "person");
-  for (const by of ["auto", "bulk"] as const) {
-    const other = await draft(await person(), { status: "pending_approval" });
-    await emails.approveEmail(other.id, null, by);
-    assert.equal((await email(other)).approved_by, by);
-  }
 });
 
 test("the AI line opens the emails the setting asks for, and only the text that is sent", async () => {
   const LINE =
     /^This email was written by an AI assistant working for Linwerk\. A person is responsible for what it sends\.\n\nHi Test, a short note\. .+\?\n\nTest Sender\n/;
   const PLAIN = /^Hi Test, a short note\. .+\?\n\nTest Sender\n/;
-  for (const [aiDisclosure, byAgent, byPerson] of [
-    ["auto_only", LINE, PLAIN],
-    ["always", LINE, LINE],
-    ["never", PLAIN, PLAIN],
+  // Emails sent before a person approved each one may carry "auto" or "bulk"; the line they had is worked out as then.
+  for (const [aiDisclosure, unread, byPerson] of [
+    ["auto_only", true, PLAIN],
+    ["always", true, LINE],
+    ["never", false, PLAIN],
   ] as const) {
-    const auto = await person();
     const read = await person();
-    const own = await draft(auto);
-    const approved = await draft(read, { status: "pending_approval" });
-    await emails.approveEmail(approved.id, null);
-    for (const e of [own, approved]) assert.equal((await email(e)).body_text, BODY);
+    const approved = await draft(read);
+    assert.equal((await email(approved)).body_text, BODY);
 
     const t = fake();
     const s = mergeSettings(settings(), { sender: { aiDisclosure } });
-    assert.equal((await send(t, s)).sent, 2);
-    const text = (p: Person) => t.calls.find((c) => c.mail.to === p.contact.email)!.mail.text;
-    assert.match(text(auto), byAgent, `${aiDisclosure}, approved by nobody`);
-    assert.match(text(read), byPerson, `${aiDisclosure}, approved by a person`);
-    assert.match(withoutDisclosure(text(auto)), PLAIN);
+    assert.equal((await send(t, s)).sent, 1);
+    const [{ mail }] = t.calls;
+    assert.match(mail.text, byPerson, `${aiDisclosure}, approved by a person`);
+    assert.match(withoutDisclosure(mail.text), PLAIN);
+    for (const by of ["auto", "bulk"] as const) assert.equal(disclosure(s, by) !== null, unread);
   }
   assert.equal(settings().sender.aiDisclosure, "auto_only", "the default");
 });
 
-test("an answer sent without a person carries the AI line as well", async () => {
+test("an answer carries the AI line only when the settings ask for it on every email", async () => {
   await answerTo(await person());
   const t = fake();
   await send(t);
-  assert.match(t.calls[0].mail.text, /^This email was written by an AI assistant/);
+  await answerTo(await person());
+  await send(t, mergeSettings(settings(), { sender: { aiDisclosure: "always" } }));
+  assert.match(t.calls[0].mail.text, /^Hi Test/);
+  assert.match(t.calls[1].mail.text, /^This email was written by an AI assistant/);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

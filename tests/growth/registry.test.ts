@@ -4,6 +4,7 @@ import type { Settings } from "@/lib/growth/settings";
 import type { Job } from "@/lib/growth/types";
 import type { RunPlan } from "@/lib/server/growth/agents/shared";
 import { resetDatabase } from "./helpers";
+import { storeEmail } from "./stored-email";
 
 const load = async () => ({
   ...(await import("@/lib/server/growth/agents/registry")),
@@ -17,7 +18,7 @@ before(resetDatabase);
 beforeEach(async () => {
   const { db } = await load();
   await db.q(`truncate growth.companies, growth.contacts, growth.emails, growth.runs, growth.events, growth.content,
-    growth.suppressions, growth.settings restart identity cascade`);
+    growth.suppressions, growth.handoffs, growth.settings restart identity cascade`);
 });
 after(async () => {
   const { getPool } = await import("@/lib/server/db");
@@ -166,4 +167,75 @@ test("the content runs count in the week of the moment they are given", async ()
   const post = await planFor(job("marketing", "linkedin", { slot: 2 }), inForce);
   assert.ok("task" in post);
   assert.match(post.task, /Write one LinkedIn post/);
+});
+
+/** So many first emails that wait for a decision, each to somebody at a company of their own. */
+async function waiting(count: number) {
+  const { crm } = await load();
+  for (let i = 0; i < count; i++) {
+    const c = await imported();
+    const { contact } = await crm.upsertContact({ company_id: c.id, email: `info@${c.domain}` });
+    await storeEmail({
+      contact_id: contact.id,
+      company_id: c.id,
+      step: 0,
+      subject: "Hello",
+      body_text: "Hello",
+      to_addr: contact.email!,
+      guard: { ok: true, blocks: [], warnings: [] },
+    });
+  }
+}
+
+test("with ten messages waiting for a decision the timetable prepares no other, and a person may", async () => {
+  const { planFor, settings, db } = await load();
+  const { createHandoff, waitingForDecision } = await import("@/lib/server/growth/store/emails");
+  const inForce = await settings.getSettings();
+  const skip = async (trigger: Job["trigger"]) => {
+    const plan = await planFor({ ...job("outreach", "draft"), trigger }, inForce);
+    return "skip" in plan ? plan.skip : null;
+  };
+  const nobody = "Nobody is due for a message";
+  await waiting(9);
+  assert.equal(await skip("schedule"), nobody);
+
+  // Not counted: an answer, an email that is decided, and another kind of task.
+  const [first] = await db.q("select contact_id, company_id from growth.emails limit 1");
+  await storeEmail({
+    contact_id: first.contact_id,
+    company_id: first.company_id,
+    kind: "reply",
+    step: null,
+    subject: "Re",
+    body_text: "Hello",
+    to_addr: "info@import.example",
+    guard: { ok: true, blocks: [], warnings: [] },
+  });
+  await createHandoff({ kind: "review", title: "Look", brief: "x" });
+  assert.equal(await waitingForDecision(), 9);
+  assert.equal(await skip("schedule"), nobody);
+
+  await createHandoff({ kind: "linkedin_touch", title: "Connect", brief: "x" });
+  assert.equal(await waitingForDecision(), 10);
+  assert.equal(
+    await skip("schedule"),
+    "10 messages already wait for a decision, so no new one is prepared by itself",
+  );
+  assert.equal(await skip("manual"), nobody);
+  await db.q("update growth.handoffs set status = 'done'");
+  assert.equal(await skip("schedule"), nobody);
+});
+
+test("research on a company is refused with the reason, before a run is planned", async () => {
+  const { planFor, settings, crm } = await load();
+  const inForce = await settings.getSettings();
+  const skip = async (payload: Record<string, unknown>) => {
+    const plan = await planFor(job("outreach", "brief", payload), inForce);
+    return "skip" in plan ? plan.skip : null;
+  };
+  assert.match((await skip({ companyId: 999 }))!, /no longer exists/);
+  assert.match((await skip({}))!, /no longer exists/);
+  const c = await imported();
+  await crm.stopCompanyOutreach(c.id, "asked");
+  assert.match((await skip({ companyId: c.id }))!, /has been stopped/);
 });

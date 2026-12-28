@@ -71,10 +71,10 @@ const why = (f: RecipientFacts, s: Settings = settings) => judgeRecipient(f, s).
 
 test("named people are off by default, also for settings saved before the switch existed", () => {
   assert.equal(defaults.outreach.namedContacts, false);
-  const saved = { outreach: { draftsPerRun: 9, sequenceDays: [0, 5] }, regions: { UK: false } };
+  const saved = { outreach: { preparedPerDay: 1, sequenceDays: [0, 5] }, regions: { UK: false } };
   const merged = mergeSettings(defaults, saved);
   assert.equal(merged.outreach.namedContacts, false);
-  assert.equal(merged.outreach.draftsPerRun, 9);
+  assert.equal(merged.outreach.preparedPerDay, 1);
   assert.equal(
     mergeSettings(defaults, { outreach: { namedContacts: true } }).outreach.namedContacts,
     true,
@@ -373,9 +373,26 @@ test("a reply passes the country rule, the region switch and the limits, but not
   assert.equal(reply({ contact: { status: "do_not_contact" } }).ok, false);
 });
 
+test("a company that a person chose is not held up by its fit score, but by everything else", () => {
+  const low = facts("US");
+  low.company.fit_score = 40;
+  assert.match(why(low), /fit score 40 is below the bar/);
+  low.company.chosen_at = new Date();
+  assert.equal(why(low), "");
+  low.company.fit_score = null;
+  assert.equal(why(low), "");
+  low.company.stage = "won";
+  assert.match(why(low), /The company is marked "won"/);
+  low.suppressed = "unsubscribed";
+  assert.notEqual(why({ ...low, company: { ...low.company, stage: "qualified" } }), "");
+});
+
 test("the sequence stops after the last touch and a company has a cap on people", () => {
   assert.equal(judgeRecipient(facts("US", { step: 2 }), settings).ok, true);
-  assert.match(judgeRecipient(facts("US", { step: 3 }), settings).blocks.join(), /allows 3 emails/);
+  assert.match(
+    judgeRecipient(facts("US", { step: 3 }), settings).blocks.join(),
+    /^At most 3 emails go to one person; this would be number 4$/,
+  );
   assert.equal(judgeRecipient(facts("US", { othersContacted: 1 }), settings).ok, true);
   assert.match(
     judgeRecipient(facts("US", { othersContacted: 2 }), settings).blocks.join(),

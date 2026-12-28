@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { DEFAULT_SETTINGS, type Settings } from "@/lib/growth/settings";
 import { resetDatabase } from "./helpers";
+import { storeEmail } from "./stored-email";
 
 const SECRETS = {
   ANTHROPIC_API_KEY: "sk-fake-anthropic-4711",
@@ -236,27 +237,26 @@ test("an agent is saved by itself, and going out without review needs a yes", as
     model: "default",
     effort: "default",
   });
-  for (const agent of ["outreach", "inbox", "marketing"] as const)
-    await refused(/has to be confirmed/, forms.agentSettings, await fields(agent));
+  await refused(/has to be confirmed/, forms.agentSettings, await fields("marketing"));
 
   const now = await accepted(forms.agentSettings, {
-    ...(await fields("outreach")),
+    ...(await fields("marketing")),
     sure: "auto",
     model: "claude-sonnet-5-6",
     effort: "high",
   });
   assert.deepEqual(now.agents, {
     ...DEFAULT_SETTINGS.agents,
-    outreach: { enabled: true, autonomy: "auto", model: "claude-sonnet-5-6", effort: "high" },
+    marketing: { enabled: true, autonomy: "auto", model: "claude-sonnet-5-6", effort: "high" },
   });
   onlyChanged(now, "agents");
 
   // Back to the defaults, and off. It is on auto already, so nothing has to be confirmed.
   const off = await accepted(forms.agentSettings, {
-    ...(await fields("outreach")),
+    ...(await fields("marketing")),
     enabled: undefined,
   });
-  assert.deepEqual(off.agents.outreach, {
+  assert.deepEqual(off.agents.marketing, {
     enabled: false,
     autonomy: "auto",
     model: null,
@@ -354,7 +354,7 @@ test("regions and limits: round trip and bounds", async () => {
     seen: forms.versionOf("limits", start),
     minFitScore: 70,
     maxContactsPerCompany: 1,
-    draftsPerRun: 10,
+    preparedPerDay: 4,
     runsPerDay: 2,
     companiesPerRun: 9,
     gaps: "3, 7,14",
@@ -362,7 +362,7 @@ test("regions and limits: round trip and bounds", async () => {
   const bad: [string, (string | number)[]][] = [
     ["minFitScore", [0, 39, 101, "", "6.5", "-70"]],
     ["maxContactsPerCompany", [0, 6]],
-    ["draftsPerRun", [0, 21]],
+    ["preparedPerDay", ["", -1, 6]],
     ["runsPerDay", [0, 13]],
     ["companiesPerRun", ["", 0, 21]],
     ["gaps", ["1", "61", "4, x", "-4", "2,2,2,2,2"]],
@@ -376,7 +376,7 @@ test("regions and limits: round trip and bounds", async () => {
   assert.deepEqual(now.outreach, {
     ...DEFAULT_SETTINGS.outreach,
     maxContactsPerCompany: 1,
-    draftsPerRun: 10,
+    preparedPerDay: 4,
     sequenceDays: [0, 3, 10, 24],
   });
   assert.deepEqual(forms.gapsOf(now.outreach.sequenceDays), [3, 7, 14]);
@@ -387,6 +387,12 @@ test("regions and limits: round trip and bounds", async () => {
     gaps: "",
   });
   assert.deepEqual(single.outreach.sequenceDays, [0]);
+  const none = await accepted(forms.limits, {
+    ...fields,
+    seen: forms.versionOf("limits", single),
+    preparedPerDay: 0,
+  });
+  assert.equal(none.outreach.preparedPerDay, 0, "nothing is prepared by itself");
 });
 
 test("a segment is edited without touching what the form does not show, or the others", async () => {
@@ -893,12 +899,10 @@ async function email(
   o: {
     body?: string;
     status?: "pending_approval" | "approved";
-    by?: "person" | "auto";
     kind?: "sequence" | "reply";
   } = {},
 ) {
-  const { emails, db } = await load();
-  const row = await emails.createOutbound({
+  const row = await storeEmail({
     contact_id: who.contact.id,
     company_id: who.company.id,
     kind: o.kind,
@@ -909,7 +913,6 @@ async function email(
     status: o.status ?? "pending_approval",
     guard: { ok: true, blocks: [], warnings: [], policy: "US: allow" },
   });
-  if (o.by) await db.q("update growth.emails set approved_by = $2 where id = $1", [row.id, o.by]);
   return row.id;
 }
 
@@ -921,8 +924,8 @@ test("removing a claim blocks the waiting emails that state it, and says how man
   await accepted(forms.addClaim, { text: claim });
   const body = `${BODY}\n\nWe have 40 engineers on staff.`;
   const waiting = await email(await prospect(), { body });
-  const approved = await email(await prospect(), { body, status: "approved", by: "person" });
-  const clean = await email(await prospect(), { status: "approved", by: "person" });
+  const approved = await email(await prospect(), { body, status: "approved" });
+  const clean = await email(await prospect(), { status: "approved" });
   assert.deepEqual(await forms.recheckWaiting(), { blocked: 0 }, "all pass while it is approved");
 
   const state = await send(forms.removeClaim, { claim });
@@ -987,8 +990,8 @@ test("switching named people off closes the notes and blocks the unsent emails t
   await accepted(forms.namedContacts, { on: 1, typed: "a lawyer has confirmed this" });
   const jane = await prospect({ local: "jane.roe" });
   const general = await prospect();
-  const toJane = await email(jane, { status: "approved", by: "person" });
-  const toInfo = await email(general, { status: "approved", by: "person" });
+  const toJane = await email(jane, { status: "approved" });
+  const toInfo = await email(general, { status: "approved" });
   const answer = await email(await prospect({ local: "john.doe" }), { kind: "reply" });
   const note = await emails.createHandoff({
     kind: "linkedin_touch",
@@ -1018,27 +1021,38 @@ test("switching named people off closes the notes and blocks the unsent emails t
   assert.deepEqual(await forms.namedWaiting(), { notes: 0, emails: 0 });
 });
 
-test("back on review, the message counts the emails the agent had approved by itself", async () => {
-  const { forms } = await load();
-  await email(await prospect(), { status: "approved", by: "auto" });
-  await email(await prospect(), { status: "approved", by: "auto" });
-  await email(await prospect(), { status: "approved", by: "person" });
-  await email(await prospect(), { status: "approved", by: "auto", kind: "reply" });
-  const save = async (agent: "outreach" | "inbox", autonomy: string) =>
-    send(forms.agentSettings, {
-      seen: forms.agentVersion(agent, await settings()),
-      agent,
-      enabled: "on",
-      autonomy,
-      model: "default",
-      effort: "default",
-      sure: "auto",
+test("nobody can let outreach or the inbox agent send without a person", async () => {
+  const { forms, store, db } = await load();
+  const save = async (agent: "outreach" | "inbox", autonomy: string) => ({
+    seen: forms.agentVersion(agent, await settings()),
+    agent,
+    enabled: "on",
+    autonomy,
+    model: "default",
+    effort: "default",
+    sure: "auto",
+  });
+  for (const agent of ["outreach", "inbox"] as const) {
+    assert.equal(forms.hasAutonomy(agent), false);
+    assert.ok(!forms.OUTWARD.includes(agent));
+    await refused(
+      /^Every message waits for you\. This cannot be changed\.$/,
+      forms.agentSettings,
+      await save(agent, "auto"),
+    );
+    // Saved from code, or left in the database by an earlier version: it counts for nothing.
+    await store.saveSettings({
+      agents: { [agent]: { enabled: true, autonomy: "auto", model: null, effort: null } },
     });
-  assert.equal((await save("outreach", "auto")).message, "Outreach saved");
-  assert.match((await save("outreach", "review")).message, /2 approved emails that no person read/);
-  assert.equal((await save("outreach", "review")).message, "Outreach saved");
-  await save("inbox", "auto");
-  assert.match((await save("inbox", "review")).message, /1 approved email that no person read is/);
+    assert.equal((await settings()).agents[agent].autonomy, "review");
+    await db.q(
+      `update growth.settings set value = jsonb_set(value, $1, '"auto"') where key = 'main'`,
+      [["agents", agent, "autonomy"]],
+    );
+    assert.equal((await settings()).agents[agent].autonomy, "review");
+    const saved = await send(forms.agentSettings, await save(agent, "review"));
+    assert.equal(saved.status, "ok", saved.message);
+  }
 });
 
 test("companies that wait for a decision are counted when the scout is on review or the bar drops", async () => {
@@ -1063,7 +1077,7 @@ test("companies that wait for a decision are counted when the scout is on review
       seen: forms.versionOf("limits", await settings()),
       minFitScore,
       maxContactsPerCompany: 2,
-      draftsPerRun: 6,
+      preparedPerDay: 2,
       runsPerDay: 4,
       companiesPerRun: 6,
       gaps: "4, 6",
@@ -1269,12 +1283,12 @@ test("the go-live dialog is told what would start", async () => {
   await store.saveSettings({
     agents: { inbox: { enabled: true, autonomy: "auto", model: null, effort: null } },
   });
-  for (let i = 0; i < 7; i++) await email(await prospect(), { status: "approved", by: "person" });
-  await email(await prospect(), { status: "approved", by: "auto", kind: "reply" });
+  for (let i = 0; i < 7; i++) await email(await prospect(), { status: "approved" });
+  await email(await prospect(), { status: "approved", kind: "reply" });
   await email(await prospect(), {});
   // A follow-up to someone who was only rehearsed is cancelled when sending goes live.
   const rehearsed = await prospect();
-  const first = await email(rehearsed, { status: "approved", by: "person" });
+  const first = await email(rehearsed, { status: "approved" });
   await db.q(
     `update growth.emails set status = 'sent', transport = 'dry_run', sent_at = now(),
        from_addr = 'nika@outreach.example' where id = $1`,
@@ -1290,7 +1304,8 @@ test("the go-live dialog is told what would start", async () => {
   assert.deepEqual(plan.countries, [{ name: "United States", emails: 8 }]);
   assert.deepEqual(
     plan.auto,
-    ["scout", "inbox", "chief"].filter((a) => a !== "chief"),
+    ["scout"],
+    "the answers wait for a person, whatever was saved for the inbox agent",
   );
   assert.equal(plan.named, false);
   assert.deepEqual(plan.also, []);

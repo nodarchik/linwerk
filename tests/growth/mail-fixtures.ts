@@ -10,6 +10,7 @@ import type { OutgoingMail } from "@/lib/server/growth/mail/smtp";
 import * as crm from "@/lib/server/growth/store/crm";
 import * as emails from "@/lib/server/growth/store/emails";
 import { resetDatabase } from "./helpers";
+import { storeEmail, type ToStore } from "./stored-email";
 
 /** What the tests of the mail path share: settings, invented people, a fake transport and a local mail server. */
 
@@ -51,8 +52,6 @@ export async function endMailTests() {
 const base: Settings = mergeSettings(DEFAULT_SETTINGS, {
   // The people here are named ones; whether they may be written to is tested with the recipient rules.
   outreach: { namedContacts: true },
-  // A draft made here is approved by its agent; with the agents on review the sender would hand it back to a person.
-  agents: { outreach: { autonomy: "auto" }, inbox: { autonomy: "auto" } },
   sender: { name: "Test Sender", title: "Founder", postalAddress: "1 Test Street, Testville" },
   sending: {
     mode: "live",
@@ -120,8 +119,9 @@ export async function person(o: { domain?: string; country?: string; email_sourc
 export const BODY =
   "Hi Test, a short note. Your careers page lists three open roles in the support team. Would it help if part of the routine questions were answered before they reach anyone?";
 
-export function draft(p: { contact: Contact }, over: Partial<emails.DraftInput> = {}) {
-  return emails.createOutbound({
+/** An email that a person has approved, with research on the company, unless `over` says otherwise. */
+export function draft(p: { contact: Contact }, over: Partial<ToStore> = {}) {
+  return storeEmail({
     contact_id: p.contact.id,
     company_id: p.contact.company_id,
     step: 0,

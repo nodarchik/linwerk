@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS, mergeSettings } from "@/lib/growth/settings";
 import type { ContactStatus } from "@/lib/growth/types";
 import type { SeenRecord } from "@/lib/server/growth/store/crm";
 import { resetDatabase } from "./helpers";
+import { storeEmail } from "./stored-email";
 
 /* What the CRM store promises the rest: who is stopped, what research may change, and what is worth researching. */
 
@@ -665,7 +666,7 @@ test("a person's request comes first and is done once, but never for whoever is 
 
 test("nobody is offered a follow-up that could not be stored, because one for that step failed", async () => {
   const store = await crm();
-  const { createOutbound, DuplicateEmail } = await import("@/lib/server/growth/store/emails");
+  const { DuplicateEmail } = await import("@/lib/server/growth/store/emails");
   const { q } = await db();
   const c = await company("acme.example");
   const { contact } = await person(c.id, { email: "info@acme.example" });
@@ -673,7 +674,7 @@ test("nobody is offered a follow-up that could not be stored, because one for th
     `update growth.contacts set status = 'in_sequence', sequence_step = 1, next_step_at = now() - interval '1 hour'`,
   );
   const write = (step: number) =>
-    createOutbound({
+    storeEmail({
       contact_id: contact.id,
       company_id: c.id,
       step,

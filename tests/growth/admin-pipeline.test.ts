@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import type { CompanyStage, EmailStatus } from "@/lib/growth/types";
 import { resetDatabase } from "./helpers";
+import { storeEmail } from "./stored-email";
 
 type Admin = typeof import("@/lib/server/growth/admin/pipeline");
 type Db = typeof import("@/lib/server/growth/db");
@@ -70,7 +71,7 @@ async function email(
   kind: "sequence" | "reply" = "sequence",
   step = 0,
 ) {
-  return emails.createOutbound({
+  return storeEmail({
     contact_id: to.id,
     company_id: to.company_id,
     kind,

@@ -438,25 +438,22 @@ test("an objection or a stop in the very moment of sending still counts", async 
   assert.deepEqual([back.status, back.attempts, back.message_id], ["approved", 0, null]);
   assert.equal(t.calls.length, 0);
 
-  // A country that asks for a person, set by hand at that moment: nobody has read this email.
+  // Its research goes at that moment, so nothing says any more what it rests on.
   await clearMailTables();
-  const moved = await person();
-  const unread = await draft(moved, { status: "pending_approval" });
-  await emails.approveEmail(unread.id, null, "bulk");
+  const bare = await draft(await person());
   await send(t, settings(), {
     current: async () => {
-      if (await claimed())
-        await q(`update growth.companies set country = 'FR' where id = $1`, [moved.company.id]);
+      if (await claimed()) await q(`delete from growth.research_briefs`);
       return settings();
     },
   });
   assert.equal(t.calls.length, 0);
-  assert.equal((await email(unread)).status, "approved");
-  await send(t);
-  assert.equal((await email(unread)).status, "pending_approval");
-  assert.equal(t.calls.length, 0);
+  const back2 = await email(bare);
+  assert.deepEqual(
+    [back2.status, back2.approved_by, back2.approved_body, back2.attempts],
+    ["pending_approval", null, null, 0],
+  );
 });
-
 // ---------------------------------------------------------------------------------------------------------------------
 // A newer message
 
@@ -555,85 +552,103 @@ test("a person has one email per step, also when two runs write at once", async 
 // ---------------------------------------------------------------------------------------------------------------------
 // Emails nobody read
 
-test("what an agent approved goes back to a person when the agent or the country now asks for one", async () => {
-  const review = mergeSettings(settings(), {
-    agents: { outreach: { autonomy: "review" }, inbox: { autonomy: "review" } },
+/** Settings that ask for what no setting can give. */
+const auto = () =>
+  mergeSettings(settings(), {
+    agents: { outreach: { autonomy: "auto" }, inbox: { autonomy: "auto" } },
   });
-  const own = await draft(await person());
-  const answer = await answerTo(await person());
-  const read = [];
-  for (const by of ["person", "bulk"] as const) {
-    const e = await draft(await person(), { status: "pending_approval" });
-    await emails.approveEmail(e.id, null, by);
-    read.push(e);
-  }
-  const t = fake();
-  const r = await send(t, review);
-  assert.deepEqual([r.sent, r.cancelled], [2, 2]);
-  for (const e of read) assert.equal((await email(e)).status, "sent");
-  for (const e of [own, answer]) {
-    const back = await email(e);
-    assert.deepEqual(
-      [back.status, back.approved_by, back.approved_body],
-      ["pending_approval", null, null],
-    );
-    assert.match(back.guard!.warnings[0], /no longer sends on its own/);
-  }
-  assert.equal((await events("email.returned")).length, 2);
 
-  // France asks for a person's approval, whatever the agent may do. Approving it with others unread is not that.
-  const french = [];
-  for (const by of ["auto", "bulk", "person"] as const) {
-    const e = await draft(await person({ country: "FR" }), { status: "pending_approval" });
-    await emails.approveEmail(e.id, null, by);
-    french.push(e);
-  }
-  await send(t);
-  const [auto, bulk, read_] = await Promise.all(french.map(email));
-  assert.equal(read_.status, "sent");
-  for (const back of [auto, bulk]) {
-    assert.equal(back.status, "pending_approval");
-    assert.match(back.guard!.warnings[0], /country asks for a person/);
+test("an email approved by an agent, in bulk or by nobody named is handed back, whatever the settings", async () => {
+  // The database refuses such a row. Without its rule the code has to hold on its own.
+  await q(`alter table growth.emails drop constraint emails_person_approval`);
+  try {
+    const read = [await draft(await person()), await answerTo(await person())];
+    const unread = [];
+    for (const by of ["auto", "bulk", null]) {
+      for (const e of [
+        await draft(await person()),
+        await draft(await person({ country: "FR" })),
+        await answerTo(await person()),
+      ]) {
+        await q(`update growth.emails set approved_by = $2 where id = $1`, [e.id, by]);
+        assert.equal(await emails.claimForSending(e.id), false, "nor can it be claimed");
+        unread.push(e);
+      }
+    }
+    const t = fake();
+    const r = await send(t, auto());
+    assert.deepEqual([r.sent, r.cancelled, t.calls.length], [2, 9, 2]);
+    for (const e of read) assert.equal((await email(e)).status, "sent");
+    for (const e of unread) {
+      const back = await email(e);
+      assert.deepEqual(
+        [back.status, back.approved_by, back.approved_body],
+        ["pending_approval", null, null],
+      );
+      assert.match(back.guard!.warnings[0], /^Nobody has read and approved this email/);
+    }
+    assert.equal((await events("email.returned")).length, 9);
+  } finally {
+    await clearMailTables();
+    await q(`alter table growth.emails add constraint emails_person_approval
+      check (status <> 'approved' or coalesce(approved_by, '') = 'person')`);
   }
 });
 
-test("a text that nobody read waits for a person once only the recipient's record speaks for its claim", async () => {
-  const claim = "Linwerk is SOC 2 certified";
-  const with_ = mergeSettings(settings(), {
-    facts: { approvedClaims: [...settings().facts.approvedClaims, claim] },
-  });
-  const said = `${BODY} You are SOC 2 certified; so is the bench.`;
-  const written = async (by: "auto" | "bulk" | "person", body_text: string) => {
-    const p = await person();
-    await q(`update growth.companies set summary = 'SOC 2 certified since May.' where id = $1`, [
-      p.company.id,
-    ]);
-    const e = await draft(p, { status: "pending_approval", body_text });
-    await emails.approveEmail(e.id, null, by);
-    return e;
-  };
-  const allowed = await written("auto", said);
-  await send(fake(), with_);
-  assert.equal((await email(allowed)).status, "sent", "while the claim is on the fact sheet");
+test("a first email or a follow-up without research is handed back, and an answer without any leaves", async () => {
+  const bare = await draft(await person(), { research_brief_id: null });
+  assert.equal((await email(bare)).approved_by, "person");
+  assert.equal(await emails.claimForSending(bare.id), false, "the claim refuses it by itself");
 
-  const [auto, bulk, read, plain] = [
-    await written("auto", said),
-    await written("bulk", said),
-    await written("person", said),
-    await written("auto", BODY),
-  ];
+  const p = await inSequence();
+  await q(`update growth.emails set research_brief_id = null, send_after = now() where id = $1`, [
+    p.next.id,
+  ]);
+  await q(`update growth.contacts set next_step_at = now() where id = $1`, [p.contact.id]);
+  await q(`update growth.emails set sent_at = now() - interval '5 days' where id = $1`, [
+    p.first.id,
+  ]);
+  const answer = await answerTo(await person());
+  assert.equal(answer.research_brief_id, null);
+
   const t = fake();
-  await send(t);
-  assert.equal(t.calls.length, 2);
-  for (const e of [read, plain]) assert.equal((await email(e)).status, "sent");
-  for (const e of [auto, bulk]) {
+  await send(t, auto());
+  assert.equal(t.calls.length, 1);
+  assert.equal((await email(answer)).status, "sent");
+  for (const e of [bare, p.next]) {
     const back = await email(e);
     assert.deepEqual([back.status, back.approved_by], ["pending_approval", null]);
-    assert.equal(back.guard!.needsReview, true);
-    assert.match(back.guard!.warnings[0], /a certificate, a partnership or an award/);
-    assert.match(back.guard!.warnings.join(), /You are SOC 2 certified; so is the bench/);
+    assert.match(back.guard!.warnings[0], /^No research was done for this message/);
   }
-  assert.equal((await events("email.returned")).length, 2);
+});
+
+test("a send that is undone returns an email to a person unless it may leave", async () => {
+  const until = new Date();
+  const undo = async (e: Email) => {
+    await q(`update growth.emails set status = 'sending' where id = $1`, [e.id]);
+    await emails.unclaim(e.id, until);
+    const { status, approved_by, approved_body } = await email(e);
+    return [status, approved_by, approved_body];
+  };
+  const waits = ["pending_approval", null, null];
+  assert.deepEqual(await undo(await draft(await person())), ["approved", "person", BODY]);
+  assert.deepEqual(await undo(await draft(await person(), { research_brief_id: null })), waits);
+  const answer = await answerTo(await person());
+  assert.deepEqual((await undo(answer)).slice(0, 2), ["approved", "person"]);
+  await q(`update growth.emails set status = 'sending', approved_by = 'auto' where id = $1`, [
+    answer.id,
+  ]);
+  assert.deepEqual(await undo(await email(answer)), waits);
+});
+
+test("a text a person has read leaves, although only the recipient's record speaks for its claim", async () => {
+  const p = await person();
+  await q(`update growth.companies set summary = 'SOC 2 certified since May.' where id = $1`, [
+    p.company.id,
+  ]);
+  const e = await draft(p, { body_text: `${BODY} You are SOC 2 certified; so is the bench.` });
+  await send(fake());
+  assert.equal((await email(e)).status, "sent");
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -925,14 +940,14 @@ test("the feed names no address of a prospect, and says that the system did what
 const guard: GuardVerdict = { ok: true, blocks: [], warnings: [] };
 
 test("both ways to approve keep the text that was approved, and drafts keep the agent's subject", async () => {
-  const auto = await draft(await person());
-  assert.deepEqual([auto.original_subject, auto.approved_body], ["Your open roles", BODY]);
+  const own = await draft(await person());
+  assert.deepEqual([own.original_subject, own.approved_body], ["Your open roles", BODY]);
   const e = await draft(await person(), { status: "pending_approval" });
   assert.equal(e.approved_body, null);
   assert.equal(await emails.approveEmail(e.id, null), true);
   const approved = await email(e);
   assert.deepEqual([approved.approved_by, approved.approved_body], ["person", BODY]);
-  assert.equal(await emails.approveEmail(e.id, null, "bulk"), false, "decided already");
+  assert.equal(await emails.approveEmail(e.id, null), false, "decided already");
 });
 
 test("a person's text is approved only in place of the text they saw", async () => {
@@ -954,13 +969,13 @@ test("a person's text is approved only in place of the text they saw", async () 
   assert.equal(await emails.approveWithText(e.id, again, next), false, "decided already");
 });
 
-test("an email approved in bulk carries the AI line, and a failed one can be set aside once", async () => {
+test("an email once approved in bulk keeps its AI line, and a failed one can be set aside once", async () => {
   const s = settings();
   assert.ok(disclosure(s, "bulk"));
   assert.equal(disclosure(s, "bulk"), disclosure(s, "auto"));
   assert.equal(disclosure(s, "person"), null);
   const e = await draft(await person(), { status: "pending_approval" });
-  await emails.approveEmail(e.id, null, "bulk");
+  await emails.approveEmail(e.id, null);
   assert.equal(await emails.settleFailed(e.id), false);
   await send(failing(554, "DATA", "554 5.6.0 refused"));
   assert.equal(await emails.settleFailed(e.id), true);

@@ -15,11 +15,11 @@ test("migrations create the schema once and are safe to run concurrently", async
   const tables = await q<{ n: number }>(
     "select count(*)::int as n from information_schema.tables where table_schema = 'growth'",
   );
-  assert.equal(tables[0].n, 18);
+  assert.equal(tables[0].n, 19);
   const applied = await q<{ id: number }>("select id from growth.migrations order by id");
   assert.deepEqual(
     applied.map((r) => r.id),
-    [1, 2, 3],
+    [1, 2, 3, 4],
   );
 });
 
@@ -224,4 +224,69 @@ test("runs record their steps, totals and spend", async () => {
   );
   assert.equal(steps[1].ok, false);
   assert.ok((await runs.spendToday()) >= 0.1234);
+});
+
+test("what a person asked for is given out once when it is over, with what came of it", async () => {
+  const runs = await import("@/lib/server/growth/store/runs");
+  const { q } = await import("@/lib/server/growth/db");
+  const { briefFor, storeEmail } = await import("./stored-email");
+  const crm = await import("@/lib/server/growth/store/crm");
+  const end = async (
+    agent: "outreach" | "inbox",
+    kind: string,
+    payload: object,
+    status: string,
+  ) => {
+    const [{ id }] = await q<{ id: number }>(
+      `insert into growth.jobs (agent, kind, payload, status, finished_at)
+       values ($1, $2, $3, $4, case when $4 in ('done', 'failed', 'cancelled') then now() end) returning id`,
+      [agent, kind, payload, status],
+    );
+    return id;
+  };
+  const wrote = await end("outreach", "draft", { contactId: 1 }, "done");
+  const failed = await end("outreach", "brief", { companyId: 1 }, "failed");
+  const answer = await end("inbox", "answer", { email_id: 1 }, "cancelled");
+  // Not a request, not over, or over for too long.
+  await end("outreach", "draft", {}, "done");
+  await end("inbox", "triage", { email_id: 1 }, "done");
+  await end("outreach", "draft", { contactId: 2 }, "queued");
+  const old = await end("outreach", "draft", { contactId: 3 }, "done");
+  await q("update growth.jobs set finished_at = now() - interval '8 days' where id = $1", [old]);
+
+  const { company } = await crm.upsertCompany({ name: "Asked", domain: "asked.example" });
+  const { contact } = await crm.upsertContact({
+    company_id: company.id,
+    email: "info@asked.example",
+  });
+  const [run] = await q<{ id: number }>(
+    "insert into growth.runs (agent, kind, job_id) values ('outreach', 'draft', $1) returning id",
+    [wrote],
+  );
+  const brief = await briefFor({ contact_id: contact.id, company_id: company.id });
+  await q("update growth.research_briefs set run_id = $1", [run.id]);
+  await storeEmail({
+    contact_id: contact.id,
+    company_id: company.id,
+    run_id: run.id,
+    step: 0,
+    subject: "Hello",
+    body_text: "Hello",
+    to_addr: "info@asked.example",
+    research_brief_id: brief.id,
+    guard: { ok: true, blocks: [], warnings: [] },
+  });
+
+  // Two ticks at once share them out; neither gets one twice.
+  const both = await Promise.all([runs.takeEndedRequests(), runs.takeEndedRequests()]);
+  const taken = both.flat().sort((a, b) => a.id - b.id);
+  assert.deepEqual(
+    taken.map((j) => [j.id, j.emails, j.handoffs, j.briefs]),
+    [
+      [wrote, 1, 0, 1],
+      [failed, 0, 0, 0],
+      [answer, 0, 0, 0],
+    ],
+  );
+  assert.deepEqual(await runs.takeEndedRequests(), []);
 });

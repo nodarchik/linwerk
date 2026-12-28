@@ -102,7 +102,7 @@ export function needsFrom(
     {
       key: "unread",
       count: p.unread ? 1 : 0,
-      label: "Cold email is on hold",
+      label: "First emails and follow-ups are on hold",
       hint: clip(p.unread ?? "", 240),
       href: links.settingsSection("health"),
       problem: true,
@@ -138,8 +138,8 @@ export function needsFrom(
     {
       key: "emails",
       count: p.emails,
-      label: "Emails to approve",
-      hint: "Nothing goes out until you do",
+      label: "Messages to read",
+      hint: "Each comes with its research. Nothing goes out until you decide",
       href: links.outreach,
     },
     {
@@ -178,7 +178,7 @@ export function needsFrom(
       key: "blocked",
       count: p.blocked,
       label: "Emails blocked by a rule",
-      hint: "Each one holds up that person's sequence",
+      hint: "Each one holds up the follow-ups to that person",
       href: links.outreachView("blocked"),
       problem: true,
     },

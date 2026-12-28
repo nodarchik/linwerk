@@ -14,7 +14,7 @@ import type {
   EmailStatus,
   GuardVerdict,
   Handoff,
-  Signal,
+  ResearchBrief,
 } from "@/lib/growth/types";
 import { one, q, tx } from "../db";
 import { checkRecipient, judgeStoredCopy } from "../guards";
@@ -33,6 +33,7 @@ import { hasSecret } from "../mail/unsubscribe";
 import { lastTick } from "../orchestrator/api";
 import { stoppedBy } from "../orchestrator/runner";
 import { logFailure, redact } from "../redact";
+import { briefForEmail } from "../store/briefs";
 import { isSuppressed, normalizeEmail, suppress } from "../store/crm";
 import {
   approvedAhead,
@@ -227,34 +228,6 @@ export const recipientOf = ({ email, contact }: EmailItem): string | null =>
 export const wasEdited = (e: Pick<Email, "original_body" | "body_text">) =>
   e.original_body !== null && !e.body_text.includes(e.original_body);
 
-/** Its longer words and its numbers. */
-const words = (text: string) =>
-  new Set(
-    (text.toLowerCase().match(/[\p{L}\d]+/gu) ?? []).filter((w) => w.length > 3 || /\d/.test(w)),
-  );
-
-/**
- * The event on the company's record that a text speaks of. The agent does not note which one it used, so this takes
- * the one that shares the most words with the text. `found` is false when none clearly does: then it is the newest.
- */
-export function signalFor(
-  text: string,
-  signals: Signal[],
-): { signal: Signal; found: boolean } | null {
-  if (!signals.length) return null;
-  const used = words(text);
-  const scored = [...signals]
-    .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""))
-    .map((signal) => ({
-      signal,
-      shared: [...words(signal.detail)].filter((w) => used.has(w)).length,
-    }));
-  const best = scored.reduce((a, b) => (b.shared > a.shared ? b : a));
-  return best.shared >= 3
-    ? { signal: best.signal, found: true }
-    : { signal: scored[0].signal, found: false };
-}
-
 /** What is added to a text when it is sent. The link is shown without its token: a click on it would unsubscribe. */
 export function frame(item: EmailItem, settings: Settings) {
   const base = settings.sending.publicBaseUrl.replace(/\/+$/, "");
@@ -288,7 +261,13 @@ export interface Draft extends EmailItem {
   footer: string;
   /** What the agent told the person who approves. Drafts written before the agent kept a reason have none. */
   why: string | null;
-  signal: ReturnType<typeof signalFor>;
+  /** The research it was written with. For an answer without any of its own, the newest on the company. */
+  brief: ResearchBrief | null;
+  /** The research was done for this message, or noted on it when it was written. */
+  briefIsOwn: boolean;
+  /** What the person who asked for it wanted to say; "" when they said nothing, null when nobody asked. */
+  requested: string | null;
+  briefAgeDays: number | null;
   /** The message this answers, for an answer. */
   answers: Email | null;
   /** What was written before, oldest first, without `answers`. */
@@ -324,14 +303,17 @@ export async function describeDrafts(items: EmailItem[], settings: Settings): Pr
   ]);
   return Promise.all(
     items.map(async (item): Promise<Draft> => {
-      const { email, company } = item;
+      const { email } = item;
       const thread = exchanged.filter((e) => e.contact_id === email.contact_id);
       const first = thread.find((e) => e.direction === "out" && e.status === "sent");
       const fixed = isFollowUp(email) && first !== undefined;
       const answers =
         (email.in_reply_to && thread.find((e) => e.message_id === email.in_reply_to)) || null;
       const why = reasons.find((r) => r.ref_id === email.id)?.why?.trim() || null;
-      const { stops, fixes, warnings, addresses } = await standing(item, settings);
+      const [{ stops, fixes, warnings, addresses }, brief] = await Promise.all([
+        standing(item, settings),
+        briefForEmail(email),
+      ]);
       return {
         ...item,
         key: textKey(email),
@@ -339,10 +321,11 @@ export async function describeDrafts(items: EmailItem[], settings: Settings): Pr
         subjectFixed: fixed,
         ...frame(item, settings),
         why,
-        signal:
-          company && email.kind !== "reply"
-            ? signalFor(`${email.body_text}\n${why ?? ""}`, company.signals)
-            : null,
+        brief,
+        briefIsOwn: brief !== null && email.research_brief_id !== null,
+        // What was asked for with research on the company was another message than an answer to them.
+        requested: email.kind === "reply" ? null : (brief?.owner_note ?? null),
+        briefAgeDays: brief && Math.floor((Date.now() - brief.created_at.getTime()) / DAY),
         answers,
         earlier: thread.filter((e) => e !== answers),
         stops,
@@ -394,7 +377,7 @@ interface Standing {
  * Whether this email may be sent as things stand now, to this person and in these words. They may have answered or
  * opted out since it was written, and a claim in it may have been withdrawn. The sender looks at the same things.
  */
-async function standing(
+export async function standing(
   { email, contact, company }: EmailItem,
   settings: Settings,
 ): Promise<Standing> {
@@ -446,7 +429,7 @@ async function standing(
   if (!isReply && email.step !== null && email.step !== contact.sequence_step) {
     stops.push(
       email.step < contact.sequence_step
-        ? "This step of the sequence has already been sent"
+        ? "This email has already been sent"
         : "The email before this one has not been sent",
     );
   }
@@ -483,17 +466,17 @@ const DECIDED: Partial<Record<EmailStatus, string>> = {
   blocked: "This draft is blocked by a rule. It is under Blocked.",
 };
 
-async function mustBe(id: number, statuses: EmailStatus[]): Promise<EmailItem> {
+export async function mustBe(id: number, statuses: EmailStatus[]): Promise<EmailItem> {
   const email = await getEmail(id);
   if (!email || email.direction !== "out") throw new Refusal("This email no longer exists.");
   if (!statuses.includes(email.status)) throw decided(email);
   return (await withPeople([email]))[0];
 }
 
-const decided = (email: Email | null) =>
+export const decided = (email: Email | null) =>
   new Refusal((email && DECIDED[email.status]) ?? "This email has been decided already.");
 
-const CHANGED =
+export const CHANGED =
   "The text or the address has changed since this page was loaded. Read it again, then decide.";
 
 /**
@@ -618,7 +601,7 @@ const OPEN_AGAIN = "The task about their message is open again in the Inbox.";
  * Opens the task again that approving an answer had closed: they wrote to us and now get no answer, so a person has to
  * see them. The approval may be a while ago: the sender blocks or fails an answer too, and it is turned down after that.
  */
-const reopenTask = async ({ id, kind }: Email): Promise<boolean> =>
+export const reopenTask = async ({ id, kind }: Email): Promise<boolean> =>
   kind === "reply" && (await reopenAnswerTasks([id])) > 0;
 
 /** Approves a draft as it stands. `seen` is the textKey of what the person read. */

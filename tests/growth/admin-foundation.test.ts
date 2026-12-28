@@ -410,7 +410,7 @@ const LOGGED: Record<string, string> = {
   "approved content": "approveContent",
   "asked for a report": "ask writeToday",
   "changed an email":
-    "cancelScheduled rejectDraft rejectSelected reopenFailed setAnswerAddress setAside",
+    "askAgain cancelScheduled rejectDraft rejectSelected reopenFailed setAnswerAddress setAside",
   "changed content":
     "archiveContent changeTime discardIdea markPosted promoteIdea rejectContent restoreContent saveArticle savePost saveResults unpublishArticle",
   "changed the pipeline":
@@ -430,10 +430,11 @@ const LOGGED: Record<string, string> = {
   "erased a contact": "eraseContact",
   "erased a person's data": "eraseMessages",
   "handled a reply": "comeBack interested notInterested",
-  "handled a to-do": "dismissHandoff finishHandoff markNoteSent raiseComeBack reopenHandoff",
+  "handled a to-do":
+    "askNoteAgain dismissHandoff editNote finishHandoff markNoteSent raiseComeBack rejectNote reopenHandoff",
   "left a text as it is": "acceptClaims dismissWithdrawn",
   "marked a message": "markMessage",
-  "started an agent": "researchAgain runNow",
+  "started an agent": "prepareMessage researchAgain researchCompany runNow",
   "used the kill switch": "killSwitch",
   "wrote a playbook": "savePlaybook",
 };

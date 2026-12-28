@@ -1,9 +1,11 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { mailFailure } from "@/lib/admin/failure";
 import { plural, shortDate } from "@/lib/admin/format";
 import type { View } from "@/lib/admin/view";
 import { namedIn, needsPerson, onlyOptsOut, type RawMail } from "@/lib/growth/inbound";
+import { connectionNoteProblems } from "@/lib/growth/quality";
 import type {
   CompanyStage,
   Contact,
@@ -12,11 +14,14 @@ import type {
   EmailStatus,
   Handoff,
   ReplyClass,
+  ResearchBrief,
 } from "@/lib/growth/types";
 import { one, q, tx } from "../db";
+import { checkEmailCopy, researchContext } from "../guards";
 import { withoutDisclosure } from "../mail/compose";
 import { mailboxTrouble } from "../mail/sender";
 import { stopAddress, stopCompany, stopContact } from "../mail/unsubscribe";
+import { getBrief, latestBrief } from "../store/briefs";
 import {
   advanceCompanyStage,
   domainCovered,
@@ -302,6 +307,25 @@ export interface Todo {
   /** The answer drafted or sent, as it stands in Outreach. */
   answer: Message | null;
   thread: Message[];
+  /** For a LinkedIn note the research it was written with, for a reply the newest on the company. Null without any. */
+  brief: ResearchBrief | null;
+  /** For a LinkedIn note: the print of what is on the screen, which a decision about it has to name. */
+  noteKey: string | null;
+}
+
+/** A short print of a LinkedIn note and of the research it rests on, like textKey for an email. */
+export const noteKey = (h: Pick<Handoff, "draft" | "research_brief_id">) =>
+  createHash("sha256")
+    .update(`${h.research_brief_id ?? ""}\n${h.draft ?? ""}`)
+    .digest("hex")
+    .slice(0, 12);
+
+/** The research that belongs next to a to-do. */
+async function briefBeside(h: Handoff): Promise<ResearchBrief | null> {
+  if (h.kind === "linkedin_touch")
+    return h.research_brief_id === null ? null : getBrief(h.research_brief_id);
+  if ((h.kind !== "meeting" && h.kind !== "reply_needed") || h.company_id === null) return null;
+  return latestBrief(h.company_id, h.contact_id);
 }
 
 const HANDOFF_ROW = `select h.*, k.full_name as contact_name, k.email as contact_email, k.title as contact_title,
@@ -343,7 +367,7 @@ export async function listTodos(
   ]);
   const contactIds = [...new Set(rows.flatMap((h) => (h.contact_id ? [h.contact_id] : [])))];
   const companyIds = [...new Set(rows.flatMap((h) => (h.company_id ? [h.company_id] : [])))];
-  const [emails, stopped, problems, answers, answered] = await Promise.all([
+  const [emails, stopped, problems, answers, answered, briefs] = await Promise.all([
     emailsOf(contactIds),
     askedToStop(contactIds),
     noteProblems(rows),
@@ -355,9 +379,10 @@ export async function listTodos(
           [companyIds],
         )
       : [],
+    Promise.all(rows.map(briefBeside)),
   ]);
 
-  const items = rows.map((row): Todo => {
+  const items = rows.map((row, i): Todo => {
     const { contact_status, on_record, stopped_at, stopped_reason, ...handoff } = row;
     const theirs = emails.filter((e) => e.contact_id === handoff.contact_id);
     const reply = theirs.find((e) => e.id === handoff.email_id && e.direction === "in");
@@ -388,6 +413,8 @@ export async function listTodos(
       newer: newer ? toMessage(newer) : null,
       answer: answer ? toMessage(answer) : null,
       thread: theirs.filter(inThread).map(toMessage),
+      brief: briefs[i],
+      noteKey: handoff.kind === "linkedin_touch" ? noteKey(handoff) : null,
     };
   });
   return { items, total };
@@ -777,7 +804,7 @@ export function finishHandoff(id: number, outcome: Outcome, note = ""): Promise<
 }
 
 /**
- * "Not a fit" is a decision about the company: its sequences end and it is set aside, like with the same button on its
+ * "Not a fit" is a decision about the company: the follow-ups to everyone there end and it is set aside, like with the same button on its
  * page. It is our reading and no opt-out, so nobody goes on the do-not-contact list, and a won company stays won.
  */
 async function setAside(db: PoolClient, handoff: Handoff): Promise<string> {
@@ -812,7 +839,7 @@ async function setAside(db: PoolClient, handoff: Handoff): Promise<string> {
       { stage: "disqualified", from: company.stage, reason },
     );
   }
-  return ` ${company.name} is set aside and its sequences are ended${
+  return ` ${company.name} is set aside and the follow-ups to everyone there are ended${
     cancelled ? `. ${plural(cancelled, "unsent email", "unsent emails")} cancelled` : ""
   }${datesCleared(dates)}.`;
 }
@@ -825,6 +852,11 @@ export async function reopenHandoff(id: number): Promise<string> {
   );
   if (!handoff) throw new Refusal("This to-do no longer exists.");
   if (handoff.status === "open") throw new Refusal("This is in To do already.");
+  if (handoff.kind === "linkedin_touch" && handoff.reject_reason !== null) {
+    throw new Refusal(
+      "This note was rejected, so it stays closed. You can ask for another one on the company's page.",
+    );
+  }
   const problem = (await noteProblems([handoff])).get(id);
   if (problem) throw new Refusal(`This note stays closed: ${problem}.`);
   const followUp = handoff.kind === "meeting" || handoff.kind === "reply_needed";
@@ -864,24 +896,104 @@ export function dismissHandoff(id: number): Promise<string> {
   });
 }
 
+const NOTE_CHANGED = "This note has changed since the page was loaded. Read it again, then decide.";
+const NOTE_WITHOUT_RESEARCH = "No research was done for this note. Ask again, or dismiss it.";
+
+/** An open LinkedIn note as the person saw it: `seen` is its noteKey. Throws a Refusal for any other. */
+export async function openNote(id: number, seen: string): Promise<Handoff> {
+  const note = await one<Handoff>(`select * from growth.handoffs where id = $1`, [id]);
+  if (note && note.kind !== "linkedin_touch") throw new Refusal("This is not a LinkedIn note.");
+  if (note?.status !== "open") throw await tx((db) => alreadyClosed(db, id));
+  if (noteKey(note) !== seen) throw new Refusal(NOTE_CHANGED);
+  return note;
+}
+
+/** SQL: the open note $1 with the words $2 and the research $3, so that a change in the meantime is never overwritten. */
+const SAME_NOTE = `id = $1 and status = 'open' and kind = 'linkedin_touch'
+  and draft is not distinct from $2 and research_brief_id is not distinct from $3`;
+
+/** Saves a person's words in a LinkedIn note. They pass the same checks as the agent's. Nothing is sent by it. */
+export async function editNote(id: number, seen: string, text: string): Promise<string> {
+  const note = await openNote(id, seen);
+  if (note.research_brief_id === null) throw new Refusal(NOTE_WITHOUT_RESEARCH);
+  const [settings, contact, company, brief] = await Promise.all([
+    getSettings(),
+    note.contact_id ? getContact(note.contact_id) : null,
+    note.company_id ? getCompany(note.company_id) : null,
+    getBrief(note.research_brief_id),
+  ]);
+  if (!contact || !company) throw new Refusal("The person is no longer on record. Dismiss it.");
+  const words = text.trim();
+  // The rules for a reply are the part of the email checks that suits a note, as when the agent saves one.
+  const problems = [
+    ...connectionNoteProblems(words, settings.facts, researchContext(company, brief), company.name),
+    ...checkEmailCopy(
+      { subject: "LinkedIn note", body: words, step: null },
+      { contact, company, brief },
+      settings,
+    ).blocks,
+  ];
+  if (problems.length)
+    throw new Refusal(`Not saved. Change this first: ${problems.join("; ")}`, "text");
+  await tx(async (db) => {
+    const { rows } = await db.query(
+      `update growth.handoffs set draft = $4 where ${SAME_NOTE} returning id`,
+      [id, note.draft, note.research_brief_id, words],
+    );
+    if (!rows.length) throw new Refusal(NOTE_CHANGED);
+    await record(db, "linkedin.edited", `Edited: ${note.title}`, "handoff", id, {});
+  });
+  return "Note saved";
+}
+
+/** Turns a LinkedIn note down, with the reason the agents learn from. The timetable does not write another one. */
+export async function rejectNote(id: number, seen: string, reason: string): Promise<string> {
+  const note = await openNote(id, seen);
+  await tx(async (db) => {
+    const { rows } = await db.query(
+      `update growth.handoffs set status = 'dismissed', closed_at = now(), reject_reason = $4
+       where ${SAME_NOTE} returning id`,
+      [id, note.draft, note.research_brief_id, reason.trim().slice(0, 1000)],
+    );
+    if (!rows.length) throw new Refusal(NOTE_CHANGED);
+    // The reason stays on the note alone, where an erasure finds it.
+    await record(db, "linkedin.rejected", `Rejected: ${note.title}`, "handoff", id, {});
+  });
+  return "Note rejected";
+}
+
 /**
  * A person has sent the LinkedIn note by hand. The handoff closed as done is what counts as the touch
  * (linkedinTouchesAtCompany, and the retention rule's "last written to"); the person and company are dated too.
+ *
+ * A note without research may not be sent any more. With `alreadySent` a person says that such a note had gone out
+ * before: that is only recorded, so nothing is checked.
  */
-export async function markNoteSent(id: number): Promise<string> {
+export async function markNoteSent(
+  id: number,
+  { alreadySent = false }: { alreadySent?: boolean } = {},
+): Promise<string> {
   const handoff = await one<Handoff>(`select * from growth.handoffs where id = $1`, [id]);
   if (handoff && handoff.kind !== "linkedin_touch") {
     throw new Refusal("This is not a LinkedIn note.");
   }
-  const problem = handoff && (await noteProblems([handoff])).get(id);
-  if (problem) {
-    throw new Refusal(`This note must not be sent: ${problem}. Dismiss it instead.`);
+  if (alreadySent) {
+    if (handoff?.status === "open" && handoff.research_brief_id !== null)
+      throw new Refusal("Research was done for this note. Use Mark as sent.");
+  } else {
+    const problem = handoff && (await noteProblems([handoff])).get(id);
+    if (problem) {
+      throw new Refusal(`This note must not be sent: ${problem}. Dismiss it instead.`);
+    }
+    if (handoff?.status === "open" && handoff.research_brief_id === null)
+      throw new Refusal(NOTE_WITHOUT_RESEARCH);
   }
   return tx(async (db) => {
     const { rows } = await db.query<Handoff>(
       `update growth.handoffs set status = 'done', closed_at = now()
-       where id = $1 and status = 'open' and kind = 'linkedin_touch' returning *`,
-      [id],
+       where id = $1 and status = 'open' and kind = 'linkedin_touch' and (research_brief_id is null) = $2
+       returning *`,
+      [id, alreadySent],
     );
     const note = rows[0];
     if (!note) throw await alreadyClosed(db, id);
@@ -909,7 +1021,7 @@ export async function markNoteSent(id: number): Promise<string> {
       id,
       { outcome: "sent" },
     );
-    return "Marked as sent";
+    return alreadySent ? "Recorded as sent" : "Marked as sent";
   });
 }
 

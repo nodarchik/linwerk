@@ -28,9 +28,10 @@ import {
   stopOutreach,
   stopPerson,
 } from "@/lib/server/growth/admin/pipeline";
+import { prepareMessage } from "@/lib/server/growth/admin/prepare";
 import { companyInput } from "@/lib/server/growth/agents/scout";
 
-/* None of these sends or publishes, and only the last starts an agent, so all but that one work with the kill switch
+/* None of these sends or publishes, and only the last two start an agent, so all but those work with the kill switch
    on: stopping someone from being contacted must always be possible. */
 
 const why = choice(STOP_REASONS);
@@ -181,6 +182,15 @@ export const researchAgainAction = adminAction("started an agent", {
     const { jobId, message } = await researchAgain(id);
     // The work takes minutes: it goes on after the answer, within the maxDuration of the company's page. When the
     // scout is busy or the budget is used up the job stays in the queue for the scheduler.
+    after(() => runNow(jobId));
+    return message;
+  },
+});
+
+export const prepareMessageAction = adminAction("started an agent", {
+  input: z.object({ id, contact: id, note: optionalText(1000) }),
+  run: async ({ id, contact, note }) => {
+    const { jobId, message } = await prepareMessage(id, contact, note);
     after(() => runNow(jobId));
     return message;
   },

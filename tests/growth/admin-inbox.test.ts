@@ -3,7 +3,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { parseView, type SearchParams } from "@/lib/admin/view";
 import type { CompanyStage, ContactStatus, Handoff, ReplyClass } from "@/lib/growth/types";
 import { resetDatabase } from "./helpers";
-import { storeEmail } from "./stored-email";
+import { briefFor, storeEmail } from "./stored-email";
 
 // The inbox of the admin panel: what closing a to-do does, the corrections of a wrongly read reply, and the people to
 // come back to.
@@ -96,7 +96,7 @@ async function lead(
 async function todo(
   of: Awaited<ReturnType<typeof lead>>,
   kind: Handoff["kind"] = "reply_needed",
-  o: { title?: string; draft?: string } = {},
+  o: { title?: string; draft?: string; research?: boolean } = {},
 ) {
   const { createHandoff } = await import("@/lib/server/growth/store/emails");
   return createHandoff({
@@ -107,7 +107,11 @@ async function todo(
     title: o.title ?? `${of.contact.full_name} is interested`,
     brief: "What they want.",
     draft: o.draft,
-    research_brief_id: null,
+    // A LinkedIn note is written with research, unless it dates from before there was any.
+    research_brief_id:
+      kind === "linkedin_touch" && o.research !== false
+        ? (await briefFor({ contact_id: of.contact.id, company_id: of.company.id })).id
+        : null,
   });
 }
 
@@ -230,7 +234,7 @@ test("closing as not a fit ends the outreach to the company, and is no opt-out",
   const said = await finishHandoff((await todo(who)).id, "not_a_fit");
   assert.match(
     said,
-    /set aside and its sequences are ended\. 1 unsent email cancelled\. 1 date to/,
+    /set aside and the follow-ups to everyone there are ended\. 1 unsent email cancelled\. 1 date to/,
   );
   assert.equal((await contactOf(later.id)).next_step_at, null, "nobody comes back to them");
   assert.equal(await stageOf(who.company.id), "disqualified");
@@ -373,6 +377,107 @@ test("a note must not be sent while another record of the same company is stoppe
   await clearCompanyStop(eu.id);
   await markNoteSent(h.id);
   assert.equal((await handoffOf(h.id)).status, "done");
+});
+
+const profile = { email: null, status: "new", linkedin: "https://www.linkedin.com/in/x" } as const;
+const NOTE =
+  "Hi Dana, I read about the open roles in your support team and would be glad to connect.";
+const todosNow = async () =>
+  (await (await inbox()).listTodos(view({}, { view: null, kind: null }))).items;
+
+test("a note without research is neither sent nor edited, but one that had gone out is recorded", async () => {
+  const { markNoteSent, editNote, noteKey, dismissHandoff, listDone } = await inbox();
+  const { linkedinTouchesAtCompany } = await import("@/lib/server/growth/store/emails");
+  await allowNamed();
+  const who = await lead({ ...profile, stage: "qualified" });
+  const old = await todo(who, "linkedin_touch", { draft: NOTE, research: false });
+  assert.equal((await todosNow())[0].brief, null);
+  await assert.rejects(markNoteSent(old.id), /No research was done for this note/);
+  await assert.rejects(editNote(old.id, noteKey(old), NOTE), /No research was done for this note/);
+  assert.equal((await handoffOf(old.id)).status, "open");
+
+  // It says what has happened, so it counts although no note may be sent any more.
+  await allowNamed(false);
+  assert.equal(await markNoteSent(old.id, { alreadySent: true }), "Recorded as sent");
+  assert.equal((await handoffOf(old.id)).status, "done");
+  assert.ok((await contactOf(who.contact.id)).last_contacted_at);
+  assert.equal(await linkedinTouchesAtCompany(who.company.id), 1);
+  assert.equal(await stageOf(who.company.id), "contacted");
+  const done = await listDone(view({}, { view: null, kind: null }));
+  assert.equal(done.rows[0].outcome, "Note sent");
+  await assert.rejects(markNoteSent(old.id, { alreadySent: true }), /marked done already/);
+
+  await allowNamed();
+  const researched = await todo(await lead(profile), "linkedin_touch", { draft: NOTE });
+  await assert.rejects(markNoteSent(researched.id, { alreadySent: true }), /Use Mark as sent/);
+  assert.equal((await handoffOf(researched.id)).status, "open");
+  const third = await todo(await lead(profile), "linkedin_touch", { research: false });
+  assert.equal(await dismissHandoff(third.id), "Dismissed");
+});
+
+test("an edited note passes the checks of the agent's, and only as it was on the screen", async () => {
+  const { editNote, noteKey } = await inbox();
+  await allowNamed();
+  const h = await todo(await lead(profile), "linkedin_touch", { draft: NOTE });
+  const [shown] = await todosNow();
+  assert.equal(shown.noteKey, noteKey(h));
+  assert.equal(shown.brief?.id, h.research_brief_id);
+
+  const refused: [string, RegExp][] = [
+    [`${NOTE} See https://linwerk.example`, /connection request carries none/],
+    [`${NOTE} Do you have time for a quick call?`, /as a pitch/],
+    [`${NOTE} Our 150 engineers are certified.`, /150/],
+    [`${NOTE} ${"x".repeat(300)}`, /LinkedIn cuts a note/],
+  ];
+  for (const [text, why] of refused) await assert.rejects(editNote(h.id, noteKey(h), text), why);
+  assert.equal((await handoffOf(h.id)).draft, NOTE);
+
+  const better = NOTE.replace("would be glad", "would like");
+  assert.equal(await editNote(h.id, noteKey(h), ` ${better}\n`), "Note saved");
+  assert.equal((await handoffOf(h.id)).draft, better);
+  assert.equal((await handoffOf(h.id)).status, "open");
+  await assert.rejects(editNote(h.id, noteKey(h), NOTE), /has changed since the page/);
+  const other = await todo(await lead());
+  await assert.rejects(editNote(other.id, noteKey(other), NOTE), /not a LinkedIn note/);
+});
+
+test("a rejected note keeps its reason and stays closed", async () => {
+  const { rejectNote, noteKey, reopenHandoff } = await inbox();
+  const { linkedinTouchesAtCompany } = await import("@/lib/server/growth/store/emails");
+  await allowNamed();
+  const who = await lead(profile);
+  const h = await todo(who, "linkedin_touch", { draft: NOTE });
+  await assert.rejects(rejectNote(h.id, "000000000000", "Too vague"), /has changed since/);
+  assert.equal((await handoffOf(h.id)).status, "open");
+  assert.equal(await rejectNote(h.id, noteKey(h), "Too vague"), "Note rejected");
+  const row = await handoffOf(h.id);
+  assert.deepEqual([row.status, row.reject_reason], ["dismissed", "Too vague"]);
+  assert.equal(await linkedinTouchesAtCompany(who.company.id), 0);
+  await assert.rejects(rejectNote(h.id, noteKey(h), "Again"), /dismissed already/);
+  await assert.rejects(reopenHandoff(h.id), /was rejected, so it stays closed/);
+});
+
+test("a reply to pick up comes with the newest research, without what it says about a colleague", async () => {
+  const { addBrief } = await import("@/lib/server/growth/store/briefs");
+  const { upsertContact } = await import("@/lib/server/growth/store/crm");
+  const who = await lead();
+  await todo(who);
+  const { contact } = await upsertContact({ company_id: who.company.id, full_name: "Lee Sample" });
+  const about = {
+    fact: "Lee spoke",
+    date: null,
+    quote: "Lee spoke",
+    url: "https://a.example",
+    checked: true,
+  };
+  const brief = await addBrief({
+    company_id: who.company.id,
+    contact_id: contact.id,
+    what_they_do: "Sells software",
+    person: [about],
+  });
+  const [shown] = await todosNow();
+  assert.deepEqual([shown.brief?.id, shown.brief?.person, shown.noteKey], [brief.id, null, null]);
 });
 
 test("a to-do about someone's data offers to erase it, as long as there is something to erase", async () => {

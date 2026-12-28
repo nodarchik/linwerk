@@ -22,6 +22,7 @@ import {
   type Email,
   type GrowthEvent,
   type Handoff,
+  type ResearchBrief,
   type Signal,
 } from "@/lib/growth/types";
 import {
@@ -37,6 +38,7 @@ import { companyOptOut, masked, stopCompany, stopContact } from "../mail/unsubsc
 import { requestRun, whyNot } from "../orchestrator/api";
 import { erasePerson } from "../retention";
 import { importStarterProspects } from "../seed";
+import { latestBrief } from "../store/briefs";
 import {
   clearCompanyStop,
   CompanyChanged,
@@ -63,6 +65,7 @@ import { cancelUnsentForDomain, companyEmails } from "../store/emails";
 import { byCountry, bySegment, dryRunSent, funnel, type Breakdown } from "../store/metrics";
 import { logEvent, spendToday } from "../store/runs";
 import { getSettings } from "../store/settings";
+import { wayTo, type Way } from "../targets";
 import { toActivity, type Activity } from "./activity";
 import { Refusal, refuseWhileStopped } from "./perform";
 
@@ -281,6 +284,77 @@ export interface CompanyDetail {
   objectors: Objector[];
   /** Another record of the same company, by its domain, whose stop holds here as well. Null when there is none. */
   relatedStop: Awaited<ReturnType<typeof stoppedCompanyFor>>;
+  /** The newest research done before a message. */
+  brief: ResearchBrief | null;
+  /** Whom a message could be prepared for, and how. */
+  targets: MessageTarget[];
+  /** What a person has asked for and is still to come. */
+  requests: RequestState;
+}
+
+/** One person a message could go to, as if a person had chosen the company. */
+export interface MessageTarget extends Way {
+  contactId: number;
+  name: string;
+}
+
+/** The people on record at a company, each with the way they would be written to now and what stands against it. */
+export async function messageTargets(companyId: number): Promise<MessageTarget[]> {
+  const company = await getCompany(companyId);
+  if (!company) return [];
+  const [contacts, settings] = await Promise.all([listContacts(companyId), getSettings()]);
+  return Promise.all(
+    contacts
+      .filter((k) => !k.purged_at)
+      .map(async (contact) => ({
+        contactId: contact.id,
+        name: contact.full_name ?? "General mailbox",
+        ...(await wayTo({ contact, company }, settings, { chosen: true })),
+      })),
+  );
+}
+
+/** Work a person asked for that is waiting or being done. */
+export interface RequestState {
+  /** Messages that are being prepared, one for each person. */
+  messages: { jobId: number; contactId: number; name: string; running: boolean }[];
+  /** Research on the company that writes nothing. */
+  research: { jobId: number; running: boolean } | null;
+}
+
+/** Whether a message to somebody at this company, or research on it, is waiting or being done. */
+export async function requestState(companyId: number): Promise<RequestState> {
+  const rows = await q<{
+    id: number;
+    kind: string;
+    running: boolean;
+    contact_id: number | null;
+    name: string | null;
+  }>(
+    `select j.id, j.kind, j.status = 'running' as running, k.id as contact_id, k.full_name as name
+     from growth.jobs j
+     left join growth.contacts k on j.kind = 'draft' and k.id::text = j.payload->>'contactId'
+     where j.agent = 'outreach' and j.status in ('queued', 'running')
+       and ((j.kind = 'draft' and k.company_id = $1) or (j.kind = 'brief' and j.payload->>'companyId' = $1::text))
+     order by running desc, j.id`,
+    [companyId],
+  );
+  const research = rows.find((r) => r.kind === "brief");
+  return {
+    messages: rows.flatMap((r) =>
+      r.contact_id === null
+        ? []
+        : [
+            {
+              jobId: r.id,
+              contactId: r.contact_id,
+              name: r.name ?? "General mailbox",
+              running: r.running,
+            },
+          ],
+    ),
+    research: research ? { jobId: research.id, running: research.running } : null,
+  };
 }
 
 export interface Objector {
@@ -295,47 +369,51 @@ export async function companyDetail(id: number): Promise<CompanyDetail | null> {
   if (!company) return null;
   const [contacts, emails] = await Promise.all([listContacts(id), companyEmails(id)]);
   const addresses = contacts.flatMap((k) => (k.email ? [k.email] : []));
-  const [handoffs, events, domainBlock, blocked, change, relatedStop] = await Promise.all([
-    q<Handoff>(
-      `select * from growth.handoffs
+  const [handoffs, events, domainBlock, blocked, change, relatedStop, brief, targets, requests] =
+    await Promise.all([
+      q<Handoff>(
+        `select * from growth.handoffs
        where company_id = $1 or contact_id in (select id from growth.contacts where company_id = $1)
        order by (status = 'open') desc, created_at desc, id desc limit 50`,
-      [id],
-    ),
-    q<GrowthEvent>(
-      `select * from growth.events
+        [id],
+      ),
+      q<GrowthEvent>(
+        `select * from growth.events
        where (ref_type = 'company' and ref_id = $1)
          or (ref_type = 'contact' and ref_id in (select id from growth.contacts where company_id = $1))
          or (ref_type = 'email' and ref_id in (select id from growth.emails where company_id = $1))
          or (ref_type = 'handoff' and ref_id in (select id from growth.handoffs where company_id = $1))
        order by created_at desc, id desc limit 30`,
-      [id],
-    ),
-    one<Suppression>(
-      `select * from growth.suppressions s
+        [id],
+      ),
+      one<Suppression>(
+        `select * from growth.suppressions s
        where s.kind = 'domain' and ${domainCovered("s.value", "$1::text")} order by s.id limit 1`,
-      [company.domain],
-    ),
-    q<{ email: string; reason: string }>(
-      `select distinct on (a.email) a.email, s.reason
+        [company.domain],
+      ),
+      q<{ email: string; reason: string }>(
+        `select distinct on (a.email) a.email, s.reason
        from unnest($1::text[]) a(email)
        join growth.suppressions s on (s.kind = 'email' and s.value = a.email)
          or (s.kind = 'domain' and ${domainCovered("s.value", "split_part(a.email, '@', 2)")})
        order by a.email, s.id`,
-      [addresses],
-    ),
-    one<StageChange>(
-      `select data->>'stage' as stage, type = 'company.reopened' as reopened,
+        [addresses],
+      ),
+      one<StageChange>(
+        `select data->>'stage' as stage, type = 'company.reopened' as reopened,
          coalesce(data->>'reason', '') as reason, created_at as at
        from growth.events
        where ref_type = 'company' and ref_id = $1
          and type in ('company.stage', 'company.reopened', 'company.qualified', 'company.disqualified')
          and data ? 'reason'
        order by created_at desc, id desc limit 1`,
-      [id],
-    ),
-    stoppedCompanyFor([company.domain], id),
-  ]);
+        [id],
+      ),
+      stoppedCompanyFor([company.domain], id),
+      latestBrief(id),
+      messageTargets(id),
+      requestState(id),
+    ]);
   const here = links.company(id);
   return {
     company,
@@ -352,6 +430,9 @@ export async function companyDetail(id: number): Promise<CompanyDetail | null> {
     stageChange: change,
     objectors: objectorsAmong(contacts),
     relatedStop,
+    brief,
+    targets,
+    requests,
   };
 }
 
@@ -466,10 +547,10 @@ export const relatedProblem = (stopped: StoppedCompany) =>
 function notYet(company: Company, settings: Settings): string {
   const { minFitScore } = settings.scout;
   if (company.fit_score === null) {
-    return ". It has no fit score yet, so nobody is written to until the scout has researched it";
+    return ". It has no fit score yet, so nobody is written to until the scout has researched it, unless you ask for a message";
   }
   return company.fit_score < minFitScore
-    ? `. Its fit of ${company.fit_score} is below the ${minFitScore} set in Settings, so nobody is written to until that changes`
+    ? `. Its fit of ${company.fit_score} is below the ${minFitScore} set in Settings, so nobody is written to until that changes, unless you ask for a message`
     : "";
 }
 
@@ -1153,15 +1234,17 @@ export interface ResearchRequest {
   message: string;
 }
 
-/** Asks the scout to research a company once more. It queues the run; the page starts it after the answer has gone out. */
-export async function researchAgain(id: number): Promise<ResearchRequest> {
+/**
+ * The company, when an agent may be asked to research it now. Throws a Refusal otherwise: the run would skip it, and the
+ * person would wait for nothing.
+ */
+export async function mayResearch(id: number, agent: "scout" | "outreach"): Promise<Company> {
   const company = await getCompany(id);
   if (!company) throw new Refusal("This company is not on record any more.");
   await refuseWhileStopped();
-  const why = await whyNot("scout");
+  const why = await whyNot(agent);
   if (why) throw new Refusal(`${why}.`);
   const settings = await getSettings();
-  // The run would skip these, and the person would wait for nothing.
   const listed = await coveringDomain(company.domain);
   if (listed) throw new Refusal(`${listed.value} is on the do-not-contact list.`);
   if (company.outreach_stopped_at) {
@@ -1174,17 +1257,37 @@ export async function researchAgain(id: number): Promise<ResearchRequest> {
   if (company.country && !usableChannel(company.country, settings)) {
     throw new Refusal(`${closedReason(company.country, settings)}.`);
   }
+  return company;
+}
+
+/** When work that was just queued for an agent starts, for the person who asked: `now` when nothing holds it up. */
+export async function whenItStarts(
+  agent: "scout" | "outreach" | "inbox",
+  now: string,
+): Promise<string> {
+  const it = agent === "scout" ? "the scout" : "it";
+  if ((await spendToday()) >= (await getSettings()).dailyBudgetUsd) {
+    return `Queued. Today's model budget is used up, so ${it} starts after 00:00 UTC.`;
+  }
+  // Answers run next to each other; the other two agents do one thing at a time.
+  if (agent === "inbox") return now;
+  const busy = await one(
+    `select 1 from growth.jobs where agent = $1 and status = 'running' limit 1`,
+    [agent],
+  );
+  const who = agent === "scout" ? "The scout" : "The outreach agent";
+  return busy ? `Queued. ${who} is at work on something else and starts on this after it.` : now;
+}
+
+/** Asks the scout to research a company once more. It queues the run; the page starts it after the answer has gone out. */
+export async function researchAgain(id: number): Promise<ResearchRequest> {
+  await mayResearch(id, "scout");
   await requestResearch(id);
   const job = await requestRun("scout", "enrich", { companyId: id });
-  const busy = await one(
-    `select 1 from growth.jobs where agent = 'scout' and status = 'running' limit 1`,
+  const message = await whenItStarts(
+    "scout",
+    "The scout is starting now. What it finds appears here in a few minutes.",
   );
-  const message =
-    (await spendToday()) >= settings.dailyBudgetUsd
-      ? "Queued. Today's model budget is used up, so the scout starts after 00:00 UTC."
-      : busy
-        ? "Queued. The scout is at work on something else and starts on this after it."
-        : "The scout is starting now. What it finds appears here in a few minutes.";
   return { jobId: job.id, message };
 }
 

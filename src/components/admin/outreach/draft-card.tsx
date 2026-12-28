@@ -21,7 +21,6 @@ import { AddressChoice } from "./address-choice";
 import { DraftDesk } from "./draft-desk";
 import { SelectDraft } from "./draft-selection";
 import { AddedText, EmailText, Exchanged } from "./email-text";
-import { signalDate } from "@/lib/admin/words";
 import { countryName, nameOf, stopChoice, touchLabel } from "./words";
 
 /** One draft with everything needed to decide about it. */
@@ -148,7 +147,7 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
 
 /** Why it was written, what it is built on, and what the checks said. */
 function Reasons({ draft }: { draft: Draft }) {
-  const { email, contact, signal, why, stops, fixes, news } = draft;
+  const { email, contact, why, stops, fixes, news } = draft;
   // What was found when it was written, with what has changed since: "passed" next to "may not be sent" would mislead.
   const guard = email.guard && {
     ...email.guard,
@@ -159,15 +158,6 @@ function Reasons({ draft }: { draft: Draft }) {
   return (
     <>
       {why && <Part title="Why the agent wrote it">{why}</Part>}
-      {signal && (
-        <Part title={signal.found ? "Signal in this email" : "Latest signal on record"}>
-          {signal.signal.detail}
-          <span className="mt-0.5 block text-muted-foreground">
-            {signal.signal.date && <>{signalDate(signal.signal.date)} · </>}
-            {signal.signal.url ? <ExternalLink href={signal.signal.url} /> : "no source on record"}
-          </span>
-        </Part>
-      )}
       {contact?.email_source && (
         <Part title="Where the address was found">
           <ExternalLink href={contact.email_source} />

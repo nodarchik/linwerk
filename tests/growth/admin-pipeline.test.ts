@@ -1083,3 +1083,62 @@ test("the starter list and demo data refuse to mix", async () => {
   assert.equal(await admin.clearDemo(), "Demo data cleared");
   assert.equal((await admin.findCompanies(view())).total, 0);
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Messages and research a person asks for
+
+test("a company's page has its newest research, whom a message could go to, and what was asked for", async () => {
+  const { briefFor } = await import("./stored-email");
+  const { enqueueJob } = await import("@/lib/server/growth/store/runs");
+  const c = await company("Acme", { country: "US", fit_score: 10 });
+  const other = await company("Beta", { country: "US" });
+  const mailbox = (
+    await crm.upsertContact({ company_id: c.id, email: "info@acme.com", email_kind: "role" })
+  ).contact;
+  const nobody = await person(c.id, null, "Ben Sample");
+  const elsewhere = await person(other.id, "ann@beta.com");
+  await briefFor({ company_id: c.id });
+  const newest = await briefFor({ contact_id: mailbox.id, company_id: c.id });
+
+  let detail = (await admin.companyDetail(c.id))!;
+  assert.equal(detail.brief?.id, newest.id);
+  assert.deepEqual(detail.requests, { messages: [], research: null });
+  const way = (id: number) => detail.targets.find((t) => t.contactId === id)!;
+  assert.deepEqual(
+    [way(mailbox.id).name, way(mailbox.id).channel, way(mailbox.id).step],
+    ["General mailbox", "email", 0],
+  );
+  assert.deepEqual(way(mailbox.id).stops, [], "the fit score does not hold up a person's choice");
+  assert.match(way(nobody.id).stops.join(), /no email address on record/);
+
+  const ask = (contactId: number) =>
+    enqueueJob({ agent: "outreach", kind: "draft", payload: { contactId, note: "Hello" } });
+  const mine = await ask(mailbox.id);
+  await ask(elsewhere.id);
+  const research = await enqueueJob({
+    agent: "outreach",
+    kind: "brief",
+    payload: { companyId: c.id },
+  });
+  await q(`update growth.jobs set status = 'running' where id = $1`, [research!.id]);
+  detail = (await admin.companyDetail(c.id))!;
+  assert.deepEqual(detail.requests, {
+    messages: [{ jobId: mine!.id, contactId: mailbox.id, name: "General mailbox", running: false }],
+    research: { jobId: research!.id, running: true },
+  });
+  await q(`update growth.jobs set status = 'done'`);
+  assert.deepEqual(await admin.requestState(c.id), { messages: [], research: null });
+});
+
+test("qualifying says that a message can be asked for below the fit score and without one", async () => {
+  const none = await company("Acme", { country: "US", fit_score: null });
+  assert.match(
+    await admin.moveStage(none.id, "qualify", ""),
+    /until the scout has researched it, unless you ask for a message$/,
+  );
+  const low = await company("Beta", { country: "US", fit_score: 10 });
+  assert.match(
+    await admin.moveStage(low.id, "qualify", ""),
+    /until that changes, unless you ask for a message$/,
+  );
+});

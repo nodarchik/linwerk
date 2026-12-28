@@ -1,8 +1,10 @@
 "use server";
 
+import { after } from "next/server";
 import { z } from "zod";
 import { choice, id, optionalText, text } from "@/lib/admin/fields";
 import { adminAction } from "@/lib/server/growth/admin/action";
+import { runNow } from "@/lib/server/growth/admin/agents";
 import {
   approveDraft,
   approveEdited,
@@ -14,9 +16,12 @@ import {
   setAside,
   STOPS,
 } from "@/lib/server/growth/admin/emails";
+import { AGAIN, askAgain, researchCompany } from "@/lib/server/growth/admin/prepare";
 
 // Approving puts an email in the queue and starts nothing: the sender itself holds it back while the kill switch is
 // on, and never takes one of the demo data. So these do not refuse while the system is stopped; they say so instead.
+// The last two start an agent and do refuse. The run takes minutes, so it goes on after the answer, within the
+// maxDuration of the page; when it cannot start yet, the job stays in the queue for the scheduler.
 
 /** A print of the text, the address and the research that were on the screen: see textKey. */
 const seen = z.string().regex(/^[0-9a-f]{12}$/, "Reload the page and try again");
@@ -59,4 +64,23 @@ export const reopenFailedAction = adminAction("changed an email", {
 export const setAsideAction = adminAction("changed an email", {
   input: z.object({ id }),
   run: ({ id }) => setAside(id),
+});
+
+export const askAgainAction = adminAction("changed an email", {
+  // An answer has no choice of what to do again, so its form sends none.
+  input: z.object({ id, seen, again: choice(AGAIN).default("research"), wish: optionalText(1000) }),
+  run: async (input) => {
+    const { jobId, message } = await askAgain({ kind: "email", ...input });
+    after(() => runNow(jobId));
+    return message;
+  },
+});
+
+export const researchCompanyAction = adminAction("started an agent", {
+  input: z.object({ id }),
+  run: async ({ id }) => {
+    const { jobId, message } = await researchCompany(id);
+    after(() => runNow(jobId));
+    return message;
+  },
 });

@@ -12,7 +12,7 @@ import {
 } from "@/lib/server/growth/admin/emails";
 import { q } from "@/lib/server/growth/db";
 import { ingest } from "@/lib/server/growth/mail/inbound";
-import { sendDue, type SendOptions } from "@/lib/server/growth/mail/sender";
+import { nextSendTime, sendDue, type SendOptions } from "@/lib/server/growth/mail/sender";
 import { erasePerson, purgeContacts } from "@/lib/server/growth/retention";
 import * as crm from "@/lib/server/growth/store/crm";
 import * as emails from "@/lib/server/growth/store/emails";
@@ -172,6 +172,19 @@ test("a waiting follow-up without a date shows the hold on the person and keeps 
   }
 });
 
+test("after a hold a follow-up waits for the working hours there", async () => {
+  await saveSettings({ sending: { windowStartHour: 8, windowEndHour: 16, weekdaysOnly: true } });
+  const p = await started();
+  const e = await followUp(p, { status: "pending_approval" });
+  // In America it is the middle of the night then.
+  const until = new Date(inDays(20).setUTCHours(6, 0, 0, 0));
+  await q("update growth.contacts set hold_until = $2 where id = $1", [p.contact.id, until]);
+  await approveDraft(e.id, textKey(e));
+  const { send_after } = await email(e);
+  assert.ok(send_after! > until);
+  assert.deepEqual(send_after, nextSendTime(await getSettings(), "US", until));
+});
+
 test("an approved follow-up whose own date misses the hold is neither due nor claimed", async () => {
   const p = await started();
   const e = await followUp(p);
@@ -298,6 +311,12 @@ test("an email that misses its turn does not lose a later date", async () => {
   assert.deepEqual((await email(e)).send_after, send_after);
   await emails.postponeSend(e.id, inDays(40));
   near((await email(e)).send_after, 40);
+  // A note moves a first email that waits too, although no hold stands behind that date.
+  const fresh = await person();
+  const first = await draft(fresh);
+  await emails.postponeUnsent(fresh.contact.id, inDays(10));
+  await emails.postponeSend(first.id, inDays(1));
+  near((await email(first)).send_after, 10);
 });
 
 test("what is forecast leaves out the follow-ups that are held", async () => {

@@ -497,10 +497,15 @@ export async function claimForSending(
   return row !== null;
 }
 
-/** Puts an email that is due off until a moment. A later date that was stored since it was read is kept. */
+/**
+ * Puts an email that is due off until a moment. When its own date is ahead by now, somebody has moved it since it was
+ * read, and the later of the two holds.
+ */
 export async function postponeSend(id: number, until: Date) {
   await q(
-    `update growth.emails set send_after = greatest(send_after, $2, ${HOLD}), updated_at = now() where id = $1`,
+    `update growth.emails set updated_at = now(),
+       send_after = greatest($2, ${HOLD}, case when send_after > now() then send_after end)
+     where id = $1`,
     [id, until],
   );
 }

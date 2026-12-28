@@ -1,6 +1,6 @@
 import "server-only";
 import type { Company, Contact, Email, Handoff } from "@/lib/growth/types";
-import { q, tx } from "../db";
+import { one, q, tx } from "../db";
 import { createHandoff, NOTE_MARK } from "../store/emails";
 
 /* What a to-do says when a person asked for another answer and none was written. */
@@ -13,7 +13,12 @@ const TOLD = new RegExp(
   "g",
 );
 
-const nameOf = (person: string | null) => person ?? "the general mailbox";
+/** SQL: the address of the contact `k`, where the company has more than one mailbox without a name. */
+const WHICH_MAILBOX = `case when k.full_name is null and (select count(*) from growth.contacts o
+  where o.company_id = k.company_id and o.full_name is null and o.purged_at is null) > 1 then k.email end`;
+
+const nameOf = (person: string | null, mailbox: string | null) =>
+  person ?? (mailbox ? `the general mailbox (${mailbox})` : "the general mailbox");
 
 /**
  * Says why no other answer was written: in the open to-do about their message, or in a new one when none is open. The
@@ -50,13 +55,17 @@ export async function tellNoAnswer(t: {
     return true;
   });
   if (told) return;
+  const which = await one<{ mailbox: string | null }>(
+    `select ${WHICH_MAILBOX} as mailbox from growth.contacts k where k.id = $1`,
+    [contact.id],
+  );
   await createHandoff({
     kind: "review",
     contact_id: contact.id,
     company_id: company?.id,
     email_id: email.id,
     run_id: runId,
-    title: `No new answer was written to ${nameOf(contact.full_name)} at ${company?.name ?? "a company"}`,
+    title: `No new answer was written to ${nameOf(contact.full_name, which?.mailbox ?? null)} at ${company?.name ?? "a company"}`,
     brief: text,
   });
 }
@@ -66,8 +75,10 @@ export async function tellNoAnswer(t: {
  * to-do that said nothing else becomes the one about their message, which still waits for an answer.
  */
 export async function clearNoAnswer(emailId: number): Promise<void> {
-  const tasks = await q<Handoff & { person: string | null; company: string | null }>(
-    `select h.*, k.full_name as person, c.name as company from growth.handoffs h
+  const tasks = await q<
+    Handoff & { person: string | null; mailbox: string | null; company: string | null }
+  >(
+    `select h.*, k.full_name as person, ${WHICH_MAILBOX} as mailbox, c.name as company from growth.handoffs h
      left join growth.contacts k on k.id = h.contact_id
      left join growth.companies c on c.id = h.company_id
      where h.email_id = $1 and h.status = 'open'`,
@@ -76,7 +87,7 @@ export async function clearNoAnswer(emailId: number): Promise<void> {
   for (const task of tasks) {
     const brief = task.brief.replace(TOLD, "");
     if (brief === task.brief) continue;
-    const who = `${nameOf(task.person)} at ${task.company ?? "a company"}`;
+    const who = `${nameOf(task.person, task.mailbox)} at ${task.company ?? "a company"}`;
     // Only as it was read: somebody may close it, or the details in it may be erased, at the same moment.
     await q(
       `update growth.handoffs set brief = $2, kind = coalesce($3, kind), title = coalesce($4, title)

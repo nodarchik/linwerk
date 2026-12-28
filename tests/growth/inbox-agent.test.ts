@@ -1104,7 +1104,9 @@ test("another answer is not written once a newer message is there, or when none 
   const inForce = await settings.getSettings();
   const overtaken = await turnedDown();
   await receive(overtaken.contact, overtaken.address, "And do you work in Rust?");
-  assert.equal(await answerRun(inForce, overtaken.email), null);
+  assert.deepEqual(await answerRun(inForce, overtaken.email), {
+    skip: "They had written again by then, and nobody had read that message yet. Look at it in the Inbox first.",
+  });
 
   assert.equal(await answerRun(inForce, 999_999), null, "no such message");
   assert.equal(await answerRun(inForce, (await scene("One question.")).email), null, "not read");
@@ -1187,7 +1189,10 @@ test("a request for another answer that comes to nothing leaves one to-do", asyn
     },
   ]);
   assert.match(results[0].content, /written again since/);
-  assert.match((await open(crossed))[0].brief, /that message is answered instead/);
+  assert.match(
+    (await open(crossed))[0].brief,
+    /None was written\. They had written again by then, and nobody had read that message yet\./,
+  );
 
   // An error is tried again, and the tick hands the request back when that fails too.
   const { answerRun, settings } = await modules();

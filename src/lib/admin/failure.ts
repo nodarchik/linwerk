@@ -54,8 +54,9 @@ export function modelFailure(text: string): Failure | null {
   };
 }
 
-const TELL =
-  "tell whoever looks after the system. The error itself is kept in the agent's records, under Agents.";
+/** True for a failed run and for a job that never began one, for as long as records are kept. */
+export const TELL =
+  "tell whoever looks after the system. The error itself is kept in the system's records.";
 
 /** What a person can do about each cause. `again` is how they ask once more, `Again` the same as a new sentence. */
 const REMEDIES: Record<Cause, (again: string, Again: string) => string> = {
@@ -114,22 +115,30 @@ const ENDS: [RegExp, string | null, (again: string, Again: string) => string][] 
 /**
  * Why something a person asked for came to nothing, and what they can do about it, from what the job or its run has
  * stored. A rule of the panel or the agent's own words are sentences already and are kept. With `failed` the text is an
- * error of the system, which nobody wrote for a reader: it is left out, and stays in the records.
+ * error of the system, which nobody wrote for a reader: it is left out, and stays in the records. Where nobody can ask
+ * once more, `ending` in place of `again` says what follows instead, whatever the cause.
  */
-export function plainReason(stored: string, again: string, failed = false): string {
+export function plainReason(
+  stored: string,
+  how: string | { ending: string },
+  failed = false,
+): string {
   const text = stored.trim();
+  const again = typeof how === "string" ? how : "";
+  const end = (what: string, remedy: string) =>
+    `${what} ${typeof how === "string" ? remedy : how.ending}`.trimEnd();
   const Again = `${again.charAt(0).toUpperCase()}${again.slice(1)}`;
   const sentence = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`);
   const model = MODEL_ERROR.exec(text);
   if (model) {
     const cause = causeOf(model[1], model[0]);
-    return `${CAUSES[cause]} ${REMEDIES[cause](again, Again)}`;
+    return end(CAUSES[cause], REMEDIES[cause](again, Again));
   }
-  const end = ENDS.find(([pattern]) => pattern.test(text));
-  if (end) return `${sentence(end[1] ?? text)} ${end[2](again, Again)}`;
+  const known = ENDS.find(([pattern]) => pattern.test(text));
+  if (known) return end(sentence(known[1] ?? text), known[2](again, Again));
   return failed
-    ? `Something went wrong inside the system. ${Again}. If it happens again, ${TELL}`
-    : sentence(text);
+    ? end("Something went wrong inside the system.", `${Again}. If it happens again, ${TELL}`)
+    : end(sentence(text), "");
 }
 
 /** What the system's own network error says when no mail server answered. A server's own words are shown as they are. */

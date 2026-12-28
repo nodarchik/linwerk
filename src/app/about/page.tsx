@@ -26,7 +26,7 @@ export default function AboutPage() {
         <Hero />
         <Mission />
         <Locations />
-        <Process />
+        <Process warrantyDays={30} />
         <GetStarted />
       </main>
       <Tabs tablist=".proc-tabs" />

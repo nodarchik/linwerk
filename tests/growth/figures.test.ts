@@ -345,6 +345,103 @@ test("riyals and currency codes are told from titles, roads and names by the siz
     );
 });
 
+test("a small amount is one of money where a rate or a word for a price stands beside it", () => {
+  for (const text of [
+    "Engineers cost 500 SR per day.",
+    "The audit is 500 SR a day.",
+    "The audit is 500SR per day.",
+    "The audit is 150 SR/hour.",
+    "The audit is 95 SR hourly.",
+    "The audit is 500 SR a week.",
+    "The audit is 500 SR a working day.",
+    "The audit is SR500 a day.",
+    "The audit is SR150/hour.",
+    "The audit is SR500 per week.",
+    "The audit is SR500 per person per day.",
+    "The audit is 2020 SR a month.",
+    "The audit is EUR9 an hour.",
+    "The audit is USD5/h.",
+    "The audit is EUR9.50 an hour.",
+    "The audit is EUR2020 a month.",
+    "The audit is EUR9 per user.",
+    "The daily rate is SR 500.",
+    "The daily rate starts at SR500.",
+    "The day rate would be SR 500.",
+    "The weekly rate is SR 500.",
+    "The daily rate is EUR9.",
+    "The audit costs SR 500.",
+    "The audit costs 500 SR.",
+    "The audit is 9 000 SR.",
+    "The audit is 12 500 SR.",
+    "The audit is SR 9 000.",
+    "The audit is 9,000.50 SR.",
+  ]) {
+    for (const byPerson of [false, true])
+      assert.match(
+        lint(text, { context: nothing, byPerson }).blocks.join(),
+        /is a price or an amount/,
+        text,
+      );
+    assert.notDeepEqual(connectionNoteProblems(`Hello Test, ${text}`, sheet, nothing), [], text);
+  }
+  for (const text of [
+    "I saw your SR22 a few days ago.",
+    "I saw your CAD2026 a month ago.",
+    "You released CAD2026 a day early.",
+    "You released CAD2026 a few months before the merger.",
+    "You hire 3 Sr a month.",
+    "You hire 3 Sr. engineers a month.",
+    "You list 3 Sr per project.",
+    "You hired in 2019 300 Sr. Data Scientists.",
+    "A late release costs 3 Sr. Data Scientists their weekend.",
+  ])
+    assert.deepEqual(lint(text, { context: nothing }).blocks, [], text);
+});
+
+test("a price in thousands without its currency is one whatever ordinary word goes on behind it", () => {
+  for (const rest of [
+    "one-off",
+    "one off",
+    "one-time",
+    "this year",
+    "minimum",
+    "tops",
+    "VAT included",
+    "inclusive",
+    "then",
+    "right now",
+    "we think",
+    "I think",
+    "they said",
+    "usually",
+    "the first time",
+    "regardless of size",
+    "any size",
+    "paid upfront",
+    "due in May",
+    "instead of 12k",
+    "not 12k",
+    "start to finish",
+    "since May",
+  ]) {
+    const text = `The audit is 9k ${rest}.`;
+    for (const byPerson of [false, true])
+      assert.match(
+        lint(text, { context: nothing, byPerson }).blocks.join(),
+        /is a price or an amount/,
+        text,
+      );
+    assert.notDeepEqual(connectionNoteProblems(`Hello Test, ${text}`, sheet, nothing), [], text);
+  }
+  for (const text of [
+    "Your engineers are 4k video experts.",
+    "Your engineers are 5k away.",
+    "Your engineers are 2k km from here.",
+    "Your audit is 9k lines long.",
+  ])
+    assert.deepEqual(lint(text, { context: nothing }).blocks, [], text);
+});
+
 test("what somebody of theirs says of us is no figure of theirs", () => {
   for (const text of [
     "Your partner says Linwerk is up 35%.",
@@ -387,6 +484,8 @@ test("an ordinary next sentence behind a figure of theirs is no claim of ours", 
     "Your revenue grew 35% last year. That is something a small platform team feels first.",
     "You were founded in 2019. Same for your planner, I suppose.",
     "You employ 40 engineers. Ours would join your stand-ups.",
+    "You employ 40 engineers. That is something we have seen before.",
+    "You employ 40 engineers. That makes us equally curious.",
     "You employ 40 engineers. That is a lot of code to look after.",
     "You employ 40 engineers. That usually means a queue in front of the platform team.",
     "You have 40 engineers, and that makes the release train long.",
@@ -408,7 +507,15 @@ test("words behind a figure that take it for us are refused, and the refusal say
     "You raised €20 million. So did we.",
     "You employ 40 engineers. That makes two of us.",
     "You employ 40 engineers. That is something we share.",
+    "You employ 40 engineers. That's something we share.",
     "You employ 40 engineers. That makes us the same size.",
+    "You employ 40 engineers. That makes us equally large.",
+    "You employ 40 engineers. That makes our teams equally large.",
+    "You employ 40 engineers. That makes us peers.",
+    "You employ 40 engineers. That makes us no smaller.",
+    "You employ 40 engineers. That is something we have.",
+    "You employ 40 engineers. That's something we have here.",
+    "You employ 40 engineers. That is something Linwerk has.",
     "You employ 40 engineers. So does the team here.",
     "You employ 40 engineers. Same here.",
     "You employ 40 engineers. Same for the team here.",
@@ -455,6 +562,28 @@ test("in a person's own words a figure that is plainly said of us is refused", (
     assert.deepEqual(blocks, [], text);
     assert.equal(toCheck(warnings).length, 1, text);
   }
+});
+
+test("a figure on their record stays theirs where the sentence only mentions us in passing", () => {
+  const context = { record: RESEARCH, research: "" };
+  for (const text of [
+    "You run the team we have admired, 40 engineers strong.",
+    "You run a platform that we write about, with 40 engineers.",
+    "You serve customers we do not know yet, 1,200 customers in all.",
+    "You raised the money we write about, €20 million.",
+    "You list customers we do not know yet, 1,200 customers in all.",
+    "You mention a team that we have admired, 40 engineers.",
+  ])
+    for (const byPerson of [false, true])
+      assert.deepEqual(lint(text, { context, byPerson }).blocks, [], text);
+  for (const text of [
+    "You wrote that we have 40 engineers.",
+    "You wrote last week that we have 40 engineers.",
+    "You wrote that we have, in Georgia, 40 engineers.",
+    "You report that Linwerk employs 40 engineers.",
+  ])
+    for (const byPerson of [false, true])
+      assert.notDeepEqual(lint(text, { context, byPerson }).blocks, [], text);
 });
 
 test("the warning names every figure of a sentence, and one in two wordings once", () => {

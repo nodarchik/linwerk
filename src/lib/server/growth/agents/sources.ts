@@ -295,6 +295,8 @@ interface FoundDate extends PageDate {
   to: number;
   /** Whether the year stands there, and was not taken from another date. */
   full: boolean;
+  /** Whether it says when the page was changed. Such a date only ever speaks against a later one. */
+  ofPage: boolean;
 }
 
 const either = (names: string[]) =>
@@ -356,27 +358,35 @@ const byAge = (a: PageDate, b: PageDate) => {
   return key(a) - key(b);
 };
 
-/** Dates that say nothing about when something happened: of a change to the page, or of another story. */
+/**
+ * In front of the day on which a page was changed. That day proves nothing about its news, but a page that was last
+ * changed in 2019 tells of nothing that happened later. "Stand" without a colon counts only where a line or a part of
+ * a sentence begins with it.
+ */
 const OF_THE_PAGE = new RegExp(
   `(?<!\\p{L})(?:(?:${[
     "updated|modified|reviewed|checked",
-    "aktualisiert|geändert|änderung|aktualisierung",
-    "mis à jour|mise à jour|modifiée?",
+    "last (?:edited|revised)",
+    "aktualisiert|geändert|änderung|aktualisierung|zuletzt bearbeitet",
+    "mis à jour|mise à jour|modifiée?|dernière modification",
     "bijgewerkt|gewijzigd",
-    "actualizad[oa]|actualización",
+    "actualizad[oa]|actualización|última modificación",
     "aggiornat[oa]|aggiornamento",
     "atualizad[oa]|atualização",
     "uppdaterad|ändrad|opdateret|oppdatert|päivitetty",
-    "zaktualizowan[oay]|aktualizacja",
+    "zaktualizowan[oay]|aktualizacja|data aktualizacji",
     "تحديث",
-  ].join("|")})(?!\\p{L})|stand:)[^\\d${LINE}]{0,20}$|\\brelated\\b[^${LINE}]{0,80}$`,
+  ].join("|")})(?!\\p{L})|stand:)[^\\d${LINE}]{0,20}$|(?<!\\p{L} ?)stand $`,
   "u",
 );
+/** In front of the date of another story, which does not count at all. */
+const OF_ANOTHER = new RegExp(`\\brelated\\b[^${LINE}]{0,80}$`, "u");
 /** "The firm, founded in 2018, opened an office". */
 const FOUNDED_BEFORE = /[,(] ?(?:which was |that was )?(?:founded|established|est\.?)(?: in)? $/;
 /**
- * "About the firm: founded in 2011", "it has grown since 2019". Most press releases end with such a line, or begin with
- * one. A bare year there is the age of the company and not that of the news.
+ * "About the firm: founded in 2011", "the firm has grown since 2019". Most press releases end with such a line, or begin
+ * with one. A bare year there is the age of the company and not that of the news, as long as the sentence speaks of the
+ * company: "the office has been open since 2019" says how old the story is.
  */
 const SINCE = new RegExp(
   `(?<!\\p{L})(?:${[
@@ -387,7 +397,34 @@ const SINCE = new RegExp(
   ].join("|")})(?: (?:in|en|nel|em|i))? $`,
   "u",
 );
+const FOUNDING =
+  /(?<!\p{L})(?:founded|gegründet|fondée?|opgericht|fundad[oa]|fondat[oa]|grundat|grundades|grundlagt|stiftet)(?!\p{L})/u;
+/** "The company" in the languages of the words above, as the one that does something: not "the office of the company". */
+const THE_COMPANY = new RegExp(
+  `(?<!\\p{L}|(?<!\\p{L})(?:of|at|by|for|de|chez|par|dans|van|voor|bij|en|av|af|hos|för|til) )(?:${[
+    "the (?:company|firm)|das unternehmen|die firma",
+    "l'entreprise|la société|het bedrijf|de onderneming|de firma",
+    "la (?:empresa|compañía)|a empresa|a companhia|l'azienda|la società",
+    "företaget|bolaget|virksomheden|firmaet|selskabet|selskapet|bedriften|virksomheten",
+  ].join("|")})(?!\\p{L})`,
+  "u",
+);
 const FOUNDED_BEHIND = /^ (?:gegründet|opgericht)(?!\p{L})/u;
+
+/** Whether the sentence around a place in a text speaks of the company. */
+function isOfCompany(text: string, from: number, to: number, company: Named): boolean {
+  const front = text
+    .slice(Math.max(0, from - NEAR), from)
+    .split(END)
+    .at(-1)!;
+  // What belongs to the company is not the company: "Sample Works' office", "the company's office".
+  const said = `${front}${text.slice(from, to + NEAR).split(END)[0]}`.replace(
+    /[\p{L}\p{N}]+'s?(?!\p{L})/gu,
+    " ",
+  );
+  return FOUNDING.test(said) || THE_COMPANY.test(said) || namesCompany(said, company);
+}
+
 const OTHER_STORIES =
   /\b(?:related|read (?:also|next)|see also|more (?:news|stories|from)|latest (?:news|stories)|you may also like|recommended)\b/;
 
@@ -395,12 +432,14 @@ const OTHER_STORIES =
  * The dates in a text, in their order. One without a year is given that of the nearest date with one, in front of it
  * first: "Posted in January 2026", and further down "in December", means the December before. The year in which the
  * company began is left out, unless it stands in the sentence itself, which `inSentence` tells of a place in the text.
+ * The day of a change to the page lends its year to none.
  */
 function datesIn(
   text: string,
   given: PageDate,
   otherwise: PageDate | null,
   inSentence: (at: number) => boolean,
+  company: Named,
 ): FoundDate[] {
   const hits = DATE_FORMS.flatMap((form) => [...text.matchAll(form)]).sort(
     (a, b) => a.index - b.index || b[0].length - a[0].length,
@@ -414,18 +453,24 @@ function datesIn(
     const options = readingsOf(m.groups ?? {});
     if (!options.length) continue;
     end = to;
-    if (OF_THE_PAGE.test(before)) continue;
+    if (OF_ANOTHER.test(before)) continue;
     if (FOUNDED_BEFORE.test(before) && /^ ?[,)]/.test(text.slice(to))) continue;
     const bare = options[0].year !== null && options[0].month === null;
-    if (bare && !inSentence(from) && (SINCE.test(before) || FOUNDED_BEHIND.test(text.slice(to))))
+    if (
+      bare &&
+      !inSentence(from) &&
+      (FOUNDED_BEHIND.test(text.slice(to)) ||
+        (SINCE.test(before) && isOfCompany(text, from, to, company)))
+    )
       continue;
     // Of two ways to read it, the one that speaks for the date that was given.
     const [date] = options.sort((a, b) => compared(given, b).depth - compared(given, a).depth);
-    found.push({ ...date, from, to, full: date.year !== null });
+    found.push({ ...date, from, to, full: date.year !== null, ofPage: OF_THE_PAGE.test(before) });
   }
-  const dated = found.filter((d) => d.year !== null);
+  const dated = found.filter((d) => d.year !== null && !d.ofPage);
   return found.flatMap((d) => {
     if (d.year !== null) return [d];
+    if (d.ofPage) return [];
     const near =
       dated.findLast((o) => o.to <= d.from) ?? dated.find((o) => o.from >= d.to) ?? otherwise;
     if (!near?.year) return [];
@@ -450,16 +495,18 @@ const SHORT_FORMS = [
  * but reason enough to doubt that the story is of today.
  */
 const shortDatesIn = (text: string, given: PageDate): FoundDate[] =>
-  SHORT_FORMS.flatMap((form) => [...text.matchAll(form)])
-    .filter((m) => !OF_THE_PAGE.test(text.slice(Math.max(0, m.index - 100), m.index)))
-    .flatMap((m) => {
-      const recent = 2000 + Number(m.groups!.yy);
-      const year = String(recent > given.year! ? recent - 100 : recent);
-      const [date] = readingsOf({ ...m.groups, year }).sort(
-        (a, b) => compared(given, b).depth - compared(given, a).depth,
-      );
-      return date ? [{ ...date, from: m.index, to: m.index + m[0].length, full: true }] : [];
-    });
+  SHORT_FORMS.flatMap((form) => [...text.matchAll(form)]).flatMap((m) => {
+    const before = text.slice(Math.max(0, m.index - 100), m.index);
+    if (OF_ANOTHER.test(before)) return [];
+    const recent = 2000 + Number(m.groups!.yy);
+    const year = String(recent > given.year! ? recent - 100 : recent);
+    const [date] = readingsOf({ ...m.groups, year }).sort(
+      (a, b) => compared(given, b).depth - compared(given, a).depth,
+    );
+    if (!date) return [];
+    const ofPage = OF_THE_PAGE.test(before);
+    return [{ ...date, from: m.index, to: m.index + m[0].length, full: true, ofPage }];
+  });
 
 /** The date in the address of a page: /2026/12/20/, 2026-12 or 20261220. */
 function dateInUrl(url: string): PageDate | null {
@@ -476,26 +523,39 @@ function dateInUrl(url: string): PageDate | null {
  * sentence itself counts first, then the nearest one in front of it, then one close behind it, and the top of the page
  * only when none stands near: many pages begin with the date of today. The address counts beside these. An earlier date
  * among them, or close behind the sentence, speaks against the one that was given, so that old news is not taken for new.
- * Where only the top speaks for it, the last whole date in front of the sentence does so from any distance.
+ * Where only the top speaks for it, the last whole date in front of the sentence does so from any distance. The day on
+ * which the page was changed is none of these: it speaks against a later date, and for none.
  */
-export function dateOnPage(date: string, found: Quotation, url: string): string | null {
+export function dateOnPage(
+  date: string,
+  found: Quotation,
+  url: string,
+  company: Named,
+): string | null {
   if ("problem" in found) return null;
   const [year, month, day] = date.split("-").map(Number);
   const given: PageDate = { year, month: month ?? null, day: day ?? null };
   const page = withoutCopyright(latinDigits(found.page));
   const inUrl = dateInUrl(url);
   const inSentence = (at: number) => at >= found.from && at < found.to;
-  const top = datesIn(page.slice(0, NEAR + 20), given, inUrl, inSentence).filter(
-    (d) => d.from < NEAR,
-  );
+  const happened = (d: FoundDate) => !d.ofPage;
+  const changed = (d: FoundDate) => d.ofPage;
+  const head = page.slice(0, NEAR + 20);
+  const atTop = (d: FoundDate) => d.from < NEAR;
+  const inHead = datesIn(head, given, inUrl, inSentence, company).filter(atTop);
+  const top = inHead.filter(happened);
 
   const start = Math.max(0, found.from - NEAR - 40);
-  const around = page.slice(start, found.to + NEAR);
+  // A little more than what counts, so that no date is cut in two: "12.03.2026" would be one of 2020.
+  const around = page.slice(start, found.to + NEAR + 20);
   const placed = (dates: FoundDate[]) =>
     dates
       .map((d) => ({ ...d, from: d.from + start, to: d.to + start }))
-      .filter((d) => d.to > found.from - NEAR);
-  const near = placed(datesIn(around, given, top[0] ?? inUrl, (at) => inSentence(at + start)));
+      .filter((d) => d.to > found.from - NEAR && d.from < found.to + NEAR);
+  const dates = placed(
+    datesIn(around, given, top[0] ?? inUrl, (at) => inSentence(at + start), company),
+  );
+  const near = dates.filter(happened);
   const front = near.filter((d) => d.to <= found.from);
   const others = page.slice(found.to).search(OTHER_STORIES);
   const isBehind = (d: FoundDate) =>
@@ -505,9 +565,11 @@ export function dateOnPage(date: string, found: Quotation, url: string): string 
 
   // One in front of the date that counts belongs to another story, as any date there does.
   const nearest = front.at(-1)?.to ?? 0;
-  const doubts = placed(shortDatesIn(around, given)).filter(
-    (d) => (d.to > nearest && d.from < found.to) || isBehind(d),
-  );
+  const short = placed(shortDatesIn(around, given));
+  const doubts = [
+    ...short.filter((d) => (d.to > nearest && d.from < found.to) || isBehind(d)),
+    ...[...inHead, ...shortDatesIn(head, given).filter(atTop), ...dates, ...short].filter(changed),
+  ];
 
   /** What the `witnesses` bear out, less what an earlier date among them or the others speaks against. */
   const borne = (witnesses: (PageDate | null | undefined)[], against: PageDate[] = []) => {
@@ -524,9 +586,13 @@ export function dateOnPage(date: string, found: Quotation, url: string): string 
   if (front.length) return borne([front.at(-1), inUrl], behind);
   if (behind.length) return borne([behind[0], inUrl], [...behind, ...top]);
   const before = page.slice(0, found.from);
-  const last = [...datesIn(before, given, inUrl, () => false), ...shortDatesIn(before, given)]
+  const all = [
+    ...datesIn(before, given, inUrl, () => false, company),
+    ...shortDatesIn(before, given),
+  ]
     .filter((d) => d.full && d.month !== null)
-    .sort((a, b) => a.from - b.from || a.to - b.to)
-    .at(-1);
-  return borne([top.sort(byAge)[0], inUrl], last ? [...top, last] : top);
+    .sort((a, b) => a.from - b.from || a.to - b.to);
+  const last = all.findLastIndex(happened);
+  // Behind the last of them there may still be a day on which the page was changed.
+  return borne([top.sort(byAge)[0], inUrl], [...top, ...all.slice(Math.max(0, last))]);
 }

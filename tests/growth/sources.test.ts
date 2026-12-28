@@ -34,10 +34,10 @@ async function settingsWith(namedContacts = true): Promise<Settings> {
 }
 
 let n = 0;
-async function target(over: Partial<Contact> = {}) {
+async function target(over: Partial<Contact> = {}, name = `Sample ${n + 1}`) {
   const { crm } = await load();
   const domain = `sample${++n}.example`;
-  const { company } = await crm.upsertCompany({ name: `Sample ${n}`, domain, country: "US" });
+  const { company } = await crm.upsertCompany({ name, domain, country: "US" });
   const { contact } = await crm.upsertContact({
     company_id: company.id,
     full_name: "Test Person",
@@ -577,9 +577,10 @@ const SAID = "Sample Works opened an office in Boston.";
 const OFFICE = { fact: "Opened an office in Boston", quote: "opened an office in Boston" };
 const TODAY = "2026-12-28";
 const FILLER = "Routes are planned for hauliers every day. ".repeat(20);
-/** As much of a date as the page bears out. */
+/** As much of a date as the page bears out. The pages here are about Sample Works. */
 const kept = async (text: string, date: string, over: Partial<Finding> = {}) =>
-  (await one(text, { ...OFFICE, date, ...over })).date;
+  (await one(text, { ...OFFICE, date, ...over }, { target: await target({}, "Sample Works") }))
+    .date;
 
 test("a year in which the company was founded does not speak against the date of its news", async () => {
   const day = "2026-03-12";

@@ -107,7 +107,10 @@ async function borne(page: string) {
   const { dateOnPage, findQuote } = await import("@/lib/server/growth/agents/sources");
   const found = findQuote(page, QUOTE);
   assert.ok(!("problem" in found), "the sentence is on the page");
-  return dateOnPage("2026-12-03", found, "https://news.example/2026/12/03/depot");
+  return dateOnPage("2026-12-03", found, "https://news.example/2026/12/03/depot", {
+    name: "Sample Works",
+    domain: "sampleworks.example",
+  });
 }
 
 test("a date of another story behind the sentence says nothing about this one", async () => {

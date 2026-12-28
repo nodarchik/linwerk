@@ -359,13 +359,13 @@ function readFindings(
     // One that stands elsewhere on the page belongs to something else.
     const years = yearsIn(latinDigits(quote));
     for (const year of yearsIn(fact))
-      if (!years.includes(year) && dateOnPage(year, found, page.url) !== year)
+      if (!years.includes(year) && dateOnPage(year, found, page.url, company) !== year)
         problems.push(
           `${about}: the page does not give the year ${year} for the sentence you quote. Give the sentence with its year, or leave the year out`,
         );
     if (problems.length > before) return [];
     // Nothing can be said about the date on a page that could not be read. The finding is marked as a whole.
-    const kept = date && page.text ? dateOnPage(date, found, page.url) : date;
+    const kept = date && page.text ? dateOnPage(date, found, page.url, company) : date;
     if (kept !== date)
       undated.push(
         `${about}: the page does not bear out the date ${date}, so ${kept ? `only ${kept} was kept` : "it was saved without a date"}`,

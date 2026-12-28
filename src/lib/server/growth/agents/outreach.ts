@@ -211,20 +211,20 @@ const sentence = (text: string) => {
   return /[.!?]$/.test(line) ? line : `${line}.`;
 };
 
-/** The to-do about a message that a person asked for and that was not prepared. */
-export const unanswered = ({ contact, company }: Target, reason: string) => ({
+/** The to-do about a message that a person asked for and that was not prepared. It gives them back what they wrote. */
+export const unanswered = ({ contact, company }: Target, reason: string, note?: string) => ({
   kind: "review" as const,
   contact_id: contact.id,
   company_id: company.id,
   title: `No message was prepared for ${company.name}`,
-  brief: `You asked for a message to ${nameOf(contact, company)}. ${sentence(reason)}`,
+  brief: `You asked for a message to ${nameOf(contact, company)}. ${sentence(reason)}${note ? `\n\nWhat you wanted to say: ${note}` : ""}`,
 });
 
 /** A request never ends in silence. One that failed is tried again, or handed over by the tick (settleLeftovers). */
 async function afterRequest(item: Item, result: LoopResult): Promise<void> {
   if (result.status === "error" || item.saved || (await isGone(item))) return;
   const reason = item.closed ?? result.error ?? "The run ended without a message or a reason";
-  await createHandoff({ ...unanswered(item, reason), run_id: result.runId });
+  await createHandoff({ ...unanswered(item, reason, item.request?.note), run_id: result.runId });
 }
 
 /** Takes someone the model cannot get past out of the list for some weeks. */

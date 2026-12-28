@@ -1498,6 +1498,33 @@ test("a request of an agent that is off, or that was cut off for good, leaves ex
   await oneTodo(/The function ended before the job finished/);
 });
 
+test("the to-do about a request that was skipped gives back what the person wanted to say", async () => {
+  const { api, runs } = await load();
+  await only(["outreach"]);
+  const { contact } = await prospect();
+  await storeEmail({
+    contact_id: contact.id,
+    company_id: contact.company_id,
+    step: 0,
+    subject: "Hello",
+    body_text: "Hello",
+    to_addr: contact.email!,
+    guard: { ok: true, blocks: [], warnings: [] },
+  });
+  const job = (await runs.enqueueJob({
+    agent: "outreach",
+    kind: "draft",
+    payload: { contactId: contact.id, note: "Offer the audit" },
+    trigger: "manual",
+  }))!;
+  const outcome = await api.runQueuedJob(job.id, 700_000, { client: nobody().client });
+  assert.equal(outcome!.result, "skipped");
+  const h = await oneTodo(
+    /is waiting under Outreach already\.\n\nWhat you wanted to say: Offer the audit$/,
+  );
+  assert.ok(h);
+});
+
 test("a request whose run fails is tried again in silence, and leaves one to-do once it is given up", async () => {
   const { tick, db } = await load();
   await only(["outreach"]);

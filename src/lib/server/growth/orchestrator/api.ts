@@ -3,7 +3,7 @@ import { AGENT_LABELS } from "@/lib/growth/settings";
 import type { AgentId, Job } from "@/lib/growth/types";
 import { ensureSeedPlaybooks, PARALLEL_KINDS, type JobKind } from "../agents/registry";
 import { addReport } from "../store/reports";
-import { claimRunnable, enqueueJob, waitingJob } from "../store/runs";
+import { claimRunnable, enqueueJob, enqueueMessage, waitingJob } from "../store/runs";
 import { getSettings } from "../store/settings";
 import { MANUAL_PRIORITY, rememberSegment, upcomingSegment } from "./planner";
 import { runJob, standstill, tooLongFor, type JobOutcome, type RunOptions } from "./runner";
@@ -91,6 +91,24 @@ export async function runQueuedJob(
     except: tooLongFor(budget),
   });
   return job && runJob(job, { ...o, deadline });
+}
+
+/**
+ * Queues a message to one person, which somebody asked for. Null when one to them is being prepared already. Throws
+ * NotNow when nothing may run.
+ */
+export async function requestMessage(
+  payload: { contactId: number } & Record<string, unknown>,
+): Promise<Job | null> {
+  const why = await whyNot("outreach");
+  if (why) throw new NotNow(why);
+  return enqueueMessage(payload.contactId, {
+    agent: "outreach",
+    kind: "draft" satisfies JobKind<"outreach">,
+    payload,
+    trigger: "manual",
+    priority: MANUAL_PRIORITY,
+  });
 }
 
 /** Stores a question for the chief and queues its answer, which appears in the report when the run has ended. */

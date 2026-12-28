@@ -326,7 +326,8 @@ async function withoutResult(
     const contact = await getContact(Number(job.payload.contactId) || 0);
     const company = contact && (await getCompany(contact.company_id));
     if (!contact || !company || contact.purged_at) return null;
-    return unanswered({ contact, company }, reason);
+    const { note } = job.payload;
+    return unanswered({ contact, company }, reason, typeof note === "string" ? note : undefined);
   }
   const theirs = await getEmail(Number(job.payload.email_id) || 0);
   if (!theirs || (await one(OPEN_ABOUT, [theirs.id]))) return null;

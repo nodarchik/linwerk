@@ -1602,7 +1602,7 @@ test("a skip on request leaves one to-do and nothing against the person", async 
         reply([call("skip", { contact_id: k.id, reason: "No news since 2024" })]),
         reply("Skipped."),
       ],
-      { request: { contactId: k.id } },
+      { request: { contactId: k.id, note: "Offer the audit" } },
     );
     assert.equal(out.handoffs.length, i, "one for each request");
     const h = out.handoffs.at(-1)!;
@@ -1611,7 +1611,7 @@ test("a skip on request leaves one to-do and nothing against the person", async 
       [
         "review",
         "No message was prepared for Chosen Freight",
-        "You asked for a message to Test Person. No news since 2024.",
+        "You asked for a message to Test Person. No news since 2024.\n\nWhat you wanted to say: Offer the audit",
         out.result.runId,
       ],
     );

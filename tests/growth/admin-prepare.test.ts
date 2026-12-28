@@ -145,6 +145,68 @@ test("the answer says when the work starts", async () => {
   );
 });
 
+test("a request made when the day's budget is used up waits in the queue", async () => {
+  const { runNow } = await import("@/lib/server/growth/admin/agents");
+  await db.q(
+    `insert into growth.runs (agent, kind, trigger, model, title, cost_usd) values ('scout', 'prospect', 'schedule', 'test', 'Test', 5)`,
+  );
+  await saveSettings({ dailyBudgetUsd: 1 });
+  const e = await draft(await target());
+  const requests = [
+    await again(e),
+    await ask(await target()),
+    await prepare.researchCompany((await target()).company.id),
+  ];
+  for (const { jobId, message } of requests) {
+    assert.match(message, /budget is used up, so it starts after 00:00 UTC\.$/);
+    // What the action does once its answer has gone out.
+    await runNow(jobId);
+  }
+  assert.deepEqual(
+    (await jobs()).map((j) => [j.id, j.status, j.attempts]),
+    requests.map((r) => [r.jobId, "queued", 0]),
+  );
+});
+
+test("while the timetable is at work on a person, no message to them is asked for", async () => {
+  const { createRun, enqueueJob, finishRun } = await import("@/lib/server/growth/store/runs");
+  const [t, other] = [await target(), await target()];
+  // The job of the timetable does not say whom it is for. Its run does.
+  const job = (await enqueueJob({ agent: "outreach", kind: "draft" }))!;
+  await db.q(`update growth.jobs set status = 'running' where id = $1`, [job.id]);
+  const about = (contact: Contact) =>
+    createRun({
+      jobId: job.id,
+      agent: "outreach",
+      kind: "draft",
+      trigger: "schedule",
+      model: "test",
+      title: "Test",
+      input: { contacts: [contact.id] },
+    });
+  const failed = await about(other.contact);
+  await finishRun(failed.id, { status: "error" });
+  await about(t.contact);
+  await assert.rejects(ask(t, "Offer the audit"), /is being prepared already/);
+  assert.equal(await chosenAt(t), null);
+  assert.equal((await jobs()).length, 1);
+  await ask(other);
+  assert.equal((await jobs()).length, 2, "somebody an earlier try was about is free");
+});
+
+test("the same request many times at once is one job", async () => {
+  for (let i = 0; i < 10; i++) {
+    const t = await target();
+    const got = await Promise.allSettled([1, 2, 3, 4].map((k) => ask(t, i % 2 ? "Hi" : `Hi ${k}`)));
+    assert.equal(got.filter((g) => g.status === "fulfilled").length, 1);
+    for (const g of got)
+      if (g.status === "rejected") assert.match(String(g.reason), /is being prepared already/);
+    assert.equal((await jobs()).length, i + 1);
+  }
+  const events = await db.q(`select 1 from growth.events where type = 'company.chosen'`);
+  assert.equal(events.length, 10, "and it is noted once");
+});
+
 test("a message nobody could prepare is refused, and nothing is queued or noted", async () => {
   const t = await target();
   const other = await target();

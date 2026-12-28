@@ -79,23 +79,50 @@ export interface NewJob {
   maxAttempts?: number;
 }
 
+const INSERT_JOB = `insert into growth.jobs
+    (agent, kind, payload, trigger, priority, run_after, dedupe_key, max_attempts)
+  values ($1, $2, $3::jsonb, $4, $5, coalesce($6, now()), $7, $8)
+  on conflict (dedupe_key) do nothing returning *`;
+const jobValues = (j: NewJob) => [
+  j.agent,
+  j.kind,
+  JSON.stringify(j.payload ?? {}),
+  j.trigger ?? "schedule",
+  j.priority ?? 0,
+  j.runAfter ?? null,
+  j.dedupeKey ?? null,
+  j.maxAttempts ?? 2,
+];
+
 /** Adds a job. Returns null when a job with the same dedupe key already exists. */
-export function enqueueJob(j: NewJob): Promise<Job | null> {
-  return one<Job>(
-    `insert into growth.jobs (agent, kind, payload, trigger, priority, run_after, dedupe_key, max_attempts)
-     values ($1, $2, $3::jsonb, $4, $5, coalesce($6, now()), $7, $8)
-     on conflict (dedupe_key) do nothing returning *`,
-    [
-      j.agent,
-      j.kind,
-      JSON.stringify(j.payload ?? {}),
-      j.trigger ?? "schedule",
-      j.priority ?? 0,
-      j.runAfter ?? null,
-      j.dedupeKey ?? null,
-      j.maxAttempts ?? 2,
-    ],
-  );
+export const enqueueJob = (j: NewJob): Promise<Job | null> => one<Job>(INSERT_JOB, jobValues(j));
+
+/**
+ * SQL: a row when a message to the person $1 is still to come: one that was asked for, or one that a run by the
+ * timetable is at work on, whose job does not say whom it is for.
+ */
+const BEING_PREPARED = `select 1 from growth.jobs j
+  where j.agent = 'outreach' and j.kind = 'draft' and j.status in ('queued', 'running')
+    and (j.payload->>'contactId' = ($1::int)::text or exists (
+      select 1 from growth.runs r
+      where r.job_id = j.id and r.status = 'running' and r.input->'contacts' @> to_jsonb($1::int)))
+  limit 1`;
+
+export const isBeingPrepared = async (contactId: number): Promise<boolean> =>
+  (await one(BEING_PREPARED, [contactId])) !== null;
+
+/**
+ * Adds the job for a message to one person, or returns null when one is being prepared already. Requests for the same
+ * person wait for each other here, so two clicks at once are one job.
+ */
+export function enqueueMessage(contactId: number, j: NewJob): Promise<Job | null> {
+  return tx(async (client) => {
+    await client.query(`select pg_advisory_xact_lock(hashtext('linwerk.growth.message'), $1)`, [
+      contactId,
+    ]);
+    if ((await client.query(BEING_PREPARED, [contactId])).rows.length) return null;
+    return (await client.query<Job>(INSERT_JOB, jobValues(j))).rows[0] ?? null;
+  });
 }
 
 /** Takes the next due job, so that two ticks running at once never take the same one. */

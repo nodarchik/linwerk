@@ -217,9 +217,14 @@ export async function startRun(input: {
   };
 }
 
-/** Runs a queued job after the response has gone out. A failure is part of the trace, so nothing is thrown. */
+/**
+ * Runs a queued job after the response has gone out. A failure is part of the trace, so nothing is thrown. While the
+ * day's budget is used up the job stays in the queue, for the first tick after midnight: a run would stop before its
+ * first turn and count as done, and the request would be lost.
+ */
 export async function runNow(jobId: number): Promise<void> {
   try {
+    if ((await spendToday()) >= (await getSettings()).dailyBudgetUsd) return;
     await runQueuedJob(jobId, RUN_BUDGET_MS);
   } catch (err) {
     // The job stays in the queue or is recovered by the scheduler; there is nobody left to tell here.

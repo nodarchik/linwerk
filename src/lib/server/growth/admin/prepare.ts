@@ -1,11 +1,11 @@
 import "server-only";
 import type { Job } from "@/lib/growth/types";
-import { one, q } from "../db";
-import { NotNow, requestRun, whyNot } from "../orchestrator/api";
+import { q } from "../db";
+import { NotNow, requestMessage, requestRun, whyNot } from "../orchestrator/api";
 import { logFailure } from "../redact";
 import { getCompany, getContact } from "../store/crm";
 import { findByMessageId, getEmail, rejectEmail } from "../store/emails";
-import { logEvent } from "../store/runs";
+import { isBeingPrepared, logEvent } from "../store/runs";
 import { getSettings } from "../store/settings";
 import { wayTo, type WayOptions } from "../targets";
 import { CHANGED, decided, mustBe, reopenTask, standing, textKey, type EmailItem } from "./emails";
@@ -34,15 +34,12 @@ async function mustRun(agent: "outreach" | "inbox"): Promise<void> {
   if (why) throw new Refusal(`${why}.`);
 }
 
-/** Whether a message to this person was asked for and is still to come. */
-const beingPrepared = async (contactId: number) =>
-  Boolean(
-    await one(
-      `select 1 from growth.jobs where agent = 'outreach' and kind = 'draft' and status in ('queued', 'running')
-         and payload->>'contactId' = $1 limit 1`,
-      [String(contactId)],
-    ),
-  );
+/** Queues the message. It looks once more whether one is being prepared, together with any other request for them. */
+async function queueMessage(payload: Parameters<typeof requestMessage>[0]): Promise<Job> {
+  const job = await requestMessage(payload);
+  if (!job) throw new Refusal(BEING_PREPARED);
+  return job;
+}
 
 /** Notes that a person asked for a message to this company, so that its fit score holds nothing up from then on. */
 const choose = (companyId: number) =>
@@ -70,16 +67,16 @@ export async function prepareMessage(
     throw new Refusal(`${who} be written to: ${target.stops.join("; ")}.`);
   }
   if (target.inTheWay) throw new Refusal(target.inTheWay.text);
-  if (await beingPrepared(contactId)) throw new Refusal(BEING_PREPARED);
+  if (await isBeingPrepared(contactId)) throw new Refusal(BEING_PREPARED);
 
   await choose(companyId);
+  const wish = note.trim();
+  const job = await queueMessage({ contactId, ...(wish && { note: wish }) });
   await logEvent("company.chosen", `A message to ${company.name} was asked for`, {
     refType: "company",
     refId: companyId,
     data: { contact_id: contactId },
   });
-  const wish = note.trim();
-  const job = await requestRun("outreach", "draft", { contactId, ...(wish && { note: wish }) });
   return {
     jobId: job.id,
     message: await whenItStarts(
@@ -154,7 +151,7 @@ async function mayWriteAgain(
   });
   if (stops.length) throw new Refusal(`No new message can be written: ${stops.join("; ")}.`);
   if (inTheWay) throw new Refusal(inTheWay.text);
-  if (await beingPrepared(contact.id)) throw new Refusal(BEING_PREPARED);
+  if (await isBeingPrepared(contact.id)) throw new Refusal(BEING_PREPARED);
   return { contactId: contact.id, companyId: company.id };
 }
 
@@ -182,11 +179,7 @@ async function emailAgain(
   if (!(await rejectEmail(email.id, reasonFor(wish)))) throw decided(await getEmail(email.id));
   return afterRejecting("outreach", "Use Prepare a message on the company's page.", async () => {
     await choose(companyId);
-    return requestRun(
-      "outreach",
-      "draft",
-      payloadFor(contactId, again, email.research_brief_id, wish),
-    );
+    return queueMessage(payloadFor(contactId, again, email.research_brief_id, wish));
   });
 }
 
@@ -204,11 +197,7 @@ async function noteAgain(
   await rejectNote(id, seen, reasonFor(wish));
   return afterRejecting("outreach", "Use Prepare a message on the company's page.", async () => {
     await choose(companyId);
-    return requestRun(
-      "outreach",
-      "draft",
-      payloadFor(contactId, again, note.research_brief_id, wish),
-    );
+    return queueMessage(payloadFor(contactId, again, note.research_brief_id, wish));
   });
 }
 
@@ -242,7 +231,8 @@ async function afterRejecting(
   try {
     job = await queue();
   } catch (err) {
-    if (!(err instanceof NotNow)) logFailure("[admin] a new draft could not be asked for", err);
+    if (!(err instanceof NotNow || err instanceof Refusal))
+      logFailure("[admin] a new draft could not be asked for", err);
     const reason = explain(err).replace(/\.$/, "");
     throw new Refusal(
       `The draft was rejected, but no new one could be asked for: ${reason}. ${otherwise}`,

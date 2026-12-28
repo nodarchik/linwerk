@@ -897,15 +897,15 @@ export async function postponeNewContact(id: number, days: number) {
  * approved does not count: it may never go, and at send time it would cancel a colleague's approved first email. Nor
  * does a bounce, which reached nobody. With `drafts`, people with a message waiting for approval count as well: that
  * is the number to go by when deciding whether to write one more draft. With `notes`, so do people for whom a LinkedIn
- * note was written, unless it was dismissed. Somebody with a note and an email is one person.
+ * note was written, unless it was dismissed. Somebody with a note and an email is one person. `db` is the transaction to
+ * count in.
  */
 export async function contactedAtCompany(
   companyId: number,
   exceptContactId?: number,
-  o: { drafts?: boolean; notes?: boolean } = {},
+  o: { drafts?: boolean; notes?: boolean; db?: PoolClient } = {},
 ): Promise<number> {
-  const row = await one<{ n: number }>(
-    `select count(distinct m.contact_id)::int as n from (
+  const sql = `select count(distinct m.contact_id)::int as n from (
        select e.contact_id from growth.emails e
        where e.company_id = $1 and e.direction = 'out'
          -- A failed email with a time of sending was interrupted, and may have arrived: see sender.ts.
@@ -914,10 +914,10 @@ export async function contactedAtCompany(
        union all
        select h.contact_id from growth.handoffs h
        where $4::boolean and h.company_id = $1 and h.kind = 'linkedin_touch' and h.status <> 'dismissed') m
-     where $2::int is null or m.contact_id <> $2`,
-    [companyId, exceptContactId ?? null, o.drafts ?? false, o.notes ?? false],
-  );
-  return row?.n ?? 0;
+     where $2::int is null or m.contact_id <> $2`;
+  const params = [companyId, exceptContactId ?? null, o.drafts ?? false, o.notes ?? false];
+  const rows: { n: number }[] = o.db ? (await o.db.query(sql, params)).rows : await q(sql, params);
+  return rows[0]?.n ?? 0;
 }
 
 export interface Target {

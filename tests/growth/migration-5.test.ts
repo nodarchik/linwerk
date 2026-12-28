@@ -27,17 +27,23 @@ test("migration 5 holds whoever is away or was refused, and nobody who was only 
   );
   await pool.query(
     `insert into growth.contacts (company_id, status, sequence_step, last_contacted_at, next_step_at)
-     select 1, 'in_sequence', 1, now() - interval '5 days', now() + interval '9 days' from generate_series(1, 4)`,
+     select 1, 'in_sequence', 1, now() - interval '5 days', now() + interval '9 days' from generate_series(1, 5)`,
   );
-  // 1 is away, 2 was refused, 3 was skipped, 4 was away before the last email.
+  // 1 is away, 2 was refused, 3 was skipped, 4 was away before the last email. 5 was refused before the last email, and
+  // what came in since is an automatic answer that is no absence.
   await pool.query(
     `insert into growth.emails (contact_id, company_id, direction, kind, subject, body_text, status, classification, received_at)
-     select id, 1, 'in', 'auto', 'Away', 'Away', 'received', 'out_of_office', at
-     from (values (1, now() - interval '1 day'), (4, now() - interval '30 days')) v (id, at)`,
+     select id, 1, 'in', 'auto', 'Away', 'Away', 'received', what, at
+     from (values (1, 'out_of_office', now() - interval '1 day'), (4, 'out_of_office', now() - interval '30 days'),
+                  (5, 'other', now() - interval '1 day')) v (id, what, at)`,
   );
   await pool.query(
     `insert into growth.events (type, agent, summary, ref_type, ref_id)
      values ('contact.refused', 'system', 'Came back', 'contact', 2), ('contact.skipped', 'outreach', 'Skipped', 'contact', 3)`,
+  );
+  await pool.query(
+    `insert into growth.events (type, agent, summary, ref_type, ref_id, created_at)
+     values ('contact.refused', 'system', 'Came back', 'contact', 5, now() - interval '30 days')`,
   );
 
   const { q } = await import("@/lib/server/growth/db");
@@ -46,6 +52,6 @@ test("migration 5 holds whoever is away or was refused, and nobody who was only 
   );
   assert.deepEqual(
     rows.map((r) => r.held),
-    [true, true, false, false],
+    [true, true, false, false, false],
   );
 });

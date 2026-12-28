@@ -27,6 +27,7 @@ import { stopAddress, stopCompany, stopContact } from "../mail/unsubscribe";
 import { getBrief, latestBrief } from "../store/briefs";
 import {
   advanceCompanyStage,
+  contactedAtCompany,
   domainCovered,
   emailDomain,
   getCompany,
@@ -179,8 +180,8 @@ const inSentence = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 /**
  * Why a LinkedIn note must not be sent, by the to-do it is in: named people may not be contacted at all, the person is
  * stopped, outreach to their company is, or their region or the stage of the company is closed by now. Notes wait here
- * for days, so what was right when one was written may not be. The people contacted there are not counted again: this
- * note was counted when it was written. What its words may not say is for noteFixes.
+ * for days, so what was right when one was written may not be. The people contacted there are not counted again: an
+ * open note is among them already. One that was dismissed is not, so reopenHandoff counts them. What its words may not say is for noteFixes.
  */
 async function noteProblems(handoffs: Handoff[]): Promise<Map<number, string>> {
   const notes = handoffs.filter((h) => h.kind === "linkedin_touch");
@@ -950,6 +951,22 @@ export async function reopenHandoff(id: number): Promise<string> {
   }
   const problem = (await noteProblems([handoff])).get(id);
   if (problem) throw new Refusal(`This note stays closed: ${problem}.`);
+  if (handoff.kind === "linkedin_touch" && handoff.status === "dismissed" && handoff.company_id) {
+    // While it was closed it did not count, so others may have taken its place.
+    const [others, { outreach }] = await Promise.all([
+      contactedAtCompany(handoff.company_id, handoff.contact_id ?? undefined, {
+        drafts: true,
+        notes: true,
+      }),
+      getSettings(),
+    ]);
+    const limit = outreach.maxContactsPerCompany;
+    if (others >= limit) {
+      throw new Refusal(
+        `This note stays closed: ${plural(others, "other person", "other people")} at this company ${others === 1 ? "has" : "have"} been contacted or ${others === 1 ? "has" : "have"} a message waiting (the limit is ${limit}).`,
+      );
+    }
+  }
   const followUp = handoff.kind === "meeting" || handoff.kind === "reply_needed";
   if (followUp && handoff.contact_id && (await askedToStop([handoff.contact_id])).size) {
     throw new Refusal("They are not to be contacted, so there is nothing to follow up on.");

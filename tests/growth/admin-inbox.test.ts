@@ -332,6 +332,29 @@ test("a note is not opened again while another to the same person waits, or was 
   assert.equal((await openHandoffs()).filter((h) => h.contact_id === other.contact.id).length, 1);
 });
 
+test("a dismissed note is not opened again when others have taken its place at the company", async () => {
+  const { dismissHandoff, reopenHandoff } = await inbox();
+  const crm = await import("@/lib/server/growth/store/crm");
+  await allowNamed();
+  const first = await lead(profile);
+  const colleague = async (n: number) => {
+    const { contact } = await crm.upsertContact({
+      company_id: first.company.id,
+      full_name: `Sample Colleague${n}`,
+      linkedin_url: `https://www.linkedin.com/in/sample-colleague-${n}`,
+    });
+    return { ...first, contact };
+  };
+  const note = await todo(first, "linkedin_touch", { draft: NOTE });
+  await dismissHandoff(note.id);
+  await todo(await colleague(1), "linkedin_touch", { draft: NOTE });
+  assert.match(await reopenHandoff(note.id), /Back in To do/, "one other is below the limit of 2");
+  await dismissHandoff(note.id);
+  await todo(await colleague(2), "linkedin_touch", { draft: NOTE });
+  await assert.rejects(reopenHandoff(note.id), /stays closed: 2 other people at this company/);
+  assert.equal((await handoffOf(note.id)).status, "dismissed");
+});
+
 test("a to-do is closed once, and a LinkedIn note only as sent or dismissed", async () => {
   const { finishHandoff, dismissHandoff } = await inbox();
   const who = await lead();

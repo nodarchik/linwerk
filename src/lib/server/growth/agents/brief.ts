@@ -56,10 +56,14 @@ export interface Subject {
   brief: ResearchBrief | null;
   /** Set once there is nothing more to do in this run. */
   closed: string | null;
+  /** How often save_brief has found something wrong with the research itself. */
+  refusals?: number;
 }
 
 const MAX_FINDINGS = 6;
 const MAX_PERSON_FINDINGS = 3;
+/** From this refusal on, the agent is told to save what holds. Every one costs a turn, and a run has few. */
+const REFUSALS_BEFORE_LESS = 3;
 /** Shorter than this, a quotation stands on almost any page. */
 const MIN_QUOTE_CHARS = 12;
 
@@ -116,7 +120,9 @@ const findingInput = (about: string) =>
     fact: z
       .string()
       .max(300)
-      .describe(`One thing ${about}, in one plain sentence. 300 characters at most.`),
+      .describe(
+        `One thing ${about}, in one plain sentence that says no more than the quote. Write a sum in English, with its currency: "€20 million" for "20 Mio. Euro". Where such a figure is refused although the page has it, or the page writes the number in words of another language, leave the sum out of the fact. 300 characters at most.`,
+      ),
     date: z
       .string()
       .nullable()
@@ -127,7 +133,7 @@ const findingInput = (about: string) =>
       .string()
       .max(1000)
       .describe(
-        "The sentence of the page that states it, word for word, with every figure you use.",
+        "The sentence of the page that states it, word for word and in the language of the page, with every figure and every certificate that the fact names. A fact that says certified, partner, award or client needs such a word here too. A year in the fact has to be the one that the page gives for this sentence.",
       ),
     url: z
       .string()
@@ -568,17 +574,27 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
       if (!all.length && !notFound.length)
         problems.push("There is no finding. Say in not_found what you looked for and did not find");
 
-      if (contact && subject.step > 0 && !problems.length) {
+      const list = (all: string[]) => [...new Set(all)].map((p) => `- ${p}`).join("\n");
+      if (problems.length) {
+        subject.refusals = (subject.refusals ?? 0) + 1;
+        const less =
+          subject.refusals < REFUSALS_BEFORE_LESS
+            ? ""
+            : `\nThis was refused ${subject.refusals} times, and each time costs one of the few turns of this run. Leave out the findings named above, with every figure and name that was refused, and save the rest. Research with fewer findings is good enough; a run without any saved leaves nothing.`;
+        throw new ToolError(
+          `Not saved. Put these right and call save_brief again with the whole research:\n${list(problems)}${less}`,
+        );
+      }
+      // What a follow-up lacks is a reason, and leaving something out does not give it one.
+      if (contact && subject.step > 0) {
         const why = await reasonProblem(given, { contact, company }, [
           ...findings,
           ...(person ?? []),
         ]);
-        if (why) problems.push(why);
-      }
-      if (problems.length) {
-        throw new ToolError(
-          `Not saved. Put these right and call save_brief again with the whole research:\n${[...new Set(problems)].map((p) => `- ${p}`).join("\n")}`,
-        );
+        if (why)
+          throw new ToolError(
+            `Not saved. Put this right and call save_brief again with the whole research:\n${list([why])}`,
+          );
       }
 
       const followUp = contact !== null && subject.step > 0;
@@ -603,13 +619,21 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
       });
       subject.brief = brief;
       ctx.bump("briefs_saved");
-      const unnamed = [...findings, ...(person ?? [])].filter((f) => f.unnamed);
+      const saved = [...findings, ...(person ?? [])];
+      const unread = saved.filter((f) => !f.checked);
+      const unnamed = saved.filter((f) => f.unnamed);
+      const facts = (some: Finding[]) => some.map((f) => `"${f.fact.slice(0, 80)}"`).join(", ");
       return {
         brief_id: brief.id,
         ...(undated.length ? { dates: undated } : {}),
+        ...(unread.length
+          ? {
+              could_not_be_checked: `The page came without text, so nobody has compared these with it. A message may not repeat their figures or certificates, because nothing supports them. Take those from a page with text, or do without: ${facts(unread)}`,
+            }
+          : {}),
         ...(unnamed.length
           ? {
-              may_be_another_company: `These stand on pages that do not name ${company.name}. Build on them only when you know that they are about this company. A message may not repeat their figures: ${unnamed.map((f) => `"${f.fact.slice(0, 80)}"`).join(", ")}`,
+              may_be_another_company: `These stand on pages that do not name ${company.name}. Build on them only when you know that they are about this company. A message may not repeat their figures: ${facts(unnamed)}`,
             }
           : {}),
         next: contact ? "Now write the message, or skip." : "Finish with your closing words.",

@@ -570,3 +570,43 @@ test("characters that turn the direction of a text, and those of no width, are n
   const kept = await save({ findings: [], not_found: ["a\u200db"] });
   assert.deepEqual(kept.not_found, ["a\u200db"]);
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What the agent is told of the rules
+
+test("findings that could not be checked are named in the answer, with what follows for their figures", async () => {
+  const pdf = "https://sample.example/report.pdf";
+  const { save, answer, company } = await saver({ [pdf]: "", [URL_OF_STORY]: SAID });
+  const quote = "The firm employs 40 engineers in Boston.";
+  const sure = finding({ ...OFFICE, date: null, url: URL_OF_STORY });
+  await save({
+    findings: [finding({ fact: "Employs 40 engineers", quote, date: null, url: pdf })],
+  });
+  const told = String(answer().could_not_be_checked);
+  assert.match(told, /page came without text/);
+  assert.match(told, /A message may not repeat their figures/);
+  assert.match(told, /"Employs 40 engineers"/);
+  await save({ findings: [sure] });
+  assert.ok(!("could_not_be_checked" in answer()));
+  assert.match(String(answer().may_be_another_company), new RegExp(company.name));
+});
+
+test("the tool says what a quotation must hold and how a sum is written", async () => {
+  const { tool } = await saver({});
+  const { strictSchema } = await import("@/lib/server/growth/llm/tools");
+  const text = JSON.stringify(strictSchema(tool.input));
+  assert.match(text, /with every figure and every certificate that the fact names/);
+  assert.match(text, /Write a sum in English/);
+  assert.match(text, /leave the sum out of the fact/);
+});
+
+test("from the third refusal on the agent is told to leave the finding out and save the rest", async () => {
+  const { save } = await saver({ [NEWS.url]: NEWS.text });
+  const bad = { findings: [finding(), finding({ fact: "Has 900 engineers" })] };
+  const advice = /Leave out the findings named above[^]*save the rest/;
+  for (let i = 1; i <= 2; i++)
+    await assert.rejects(save(bad), (err: Error) => !advice.test(err.message));
+  await refused(save(bad), advice);
+  await refused(save(bad), advice);
+  assert.equal((await save({ findings: [finding()] })).findings.length, 1);
+});

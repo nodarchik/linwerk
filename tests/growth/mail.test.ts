@@ -1004,7 +1004,7 @@ test("an automatic answer that is no plain absence note stops the sequence and g
   const [asked] = await emails.listHandoffs({ status: "open" });
   assert.match(asked.title, /^Read the automatic answer from Test Person/);
   assert.equal(asked.email_id, (await inbound())[0].id);
-  assert.match(asked.brief, /marking this done does not start it again/);
+  assert.match(asked.brief, /follow-ups are stopped, and marking this done does not start them/);
   await finishHandoff(asked.id, "other");
   assert.equal((await contactOf(p)).status, "replied", "as the to-do says");
 });
@@ -1789,6 +1789,7 @@ test("a colleague's no while we talk to the company is told to a person, with th
   assert.ok(!asked.brief.includes("anna@"));
   const stops = await events("company.sequences_stopped");
   assert.match(stops.at(-1)!.summary, /asked not to be contacted/);
+  assert.doesNotMatch(stops.at(-1)!.summary, /sequence/);
 });
 
 test("mail from strangers that asks for nothing is counted and not stored", async () => {

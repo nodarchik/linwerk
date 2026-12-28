@@ -203,6 +203,8 @@ test("the model is sent the edited draft before and after, the rejection's reaso
   assert.match(task, /a missing reply says nothing/, "a rehearsal is not read as silence");
 
   assert.match(requests[0].system, /Coach playbook text\./);
+  assert.match(requests[0].system, /only a few messages a day/);
+  assert.doesNotMatch(requests[0].system, /cold email|campaign|sequence/i);
   const day = String(new Date().getUTCFullYear());
   assert.ok(!requests[0].system.includes(day), "nothing dated is in the cached prompt");
 

@@ -532,7 +532,7 @@ async function pauseColleagues(
   const company = (await getCompany(at.companyId))?.name ?? "a company";
   await logEvent(
     "company.sequences_stopped",
-    `${why}, so first emails and follow-ups end for everybody on record at ${company}: ${plural(stopped.contacts.length, "sequence", "sequences")} stopped, ${plural(stopped.emails, "unsent email", "unsent emails")} withdrawn. A person decides what happens next`,
+    `${why}, so first emails and follow-ups end for everybody on record at ${company}: follow-ups stopped for ${plural(stopped.contacts.length, "person", "people")}, ${plural(stopped.emails, "unsent email", "unsent emails")} withdrawn. A person decides what happens next`,
     {
       agent: "inbox",
       refType: "company",
@@ -993,7 +993,7 @@ async function fileAuto(m: Mail, at: Match | null, meant: Match[], r: InboundRep
         : await ask(m, {
             ...target,
             title: `${AUTO_TO_READ}${who}`,
-            brief: `It is marked as automatic, but it is no plain absence note: it may be a no, an opt-out or news that someone has left. ${received(m)}. Their sequence is stopped, and marking this done does not start it again. If they want no more emails, stop writing to them; if it makes sense to ask again later, note when to come back.`,
+            brief: `It is marked as automatic, but it is no plain absence note: it may be a no, an opt-out or news that someone has left. ${received(m)}. Their follow-ups are stopped, and marking this done does not start them again. If they want no more emails, stop writing to them; if it makes sense to ask again later, note when to come back.`,
           });
     const saved = await store(m, at, { kind: "auto", classification: "other" });
     if (saved) {

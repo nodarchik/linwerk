@@ -141,8 +141,8 @@ export async function stopContact(
 }
 
 /**
- * Ends outreach to a company because someone there asked for it: no sequence goes on, no unsent email of one leaves,
- * and nobody there is offered to the outreach agent again until a person lifts the stop. An answer to a colleague who
+ * Ends outreach to a company because someone there asked for it: no follow-up is written, no unsent first email or
+ * follow-up leaves, and nobody there is offered to the outreach agent again until a person lifts the stop. An answer to a colleague who
  * wrote to us is not outreach and still goes out. `exceptContactId` is who asked, when they are on record.
  */
 export async function stopCompany(companyId: number, exceptContactId: number | null, how: string) {
@@ -160,7 +160,7 @@ export async function stopCompany(companyId: number, exceptContactId: number | n
   const company = await getCompany(companyId);
   await logEvent(
     "company.sequences_stopped",
-    `Someone at ${company?.name ?? "a company"} asked not to be contacted, so nobody else there gets a first email or a follow-up any more${ended ? `: ${plural(stopped.contacts.length, "sequence", "sequences")} stopped, ${plural(stopped.emails, "unsent email", "unsent emails")} withdrawn` : ""}`,
+    `Someone at ${company?.name ?? "a company"} asked not to be contacted, so nobody else there gets a first email or a follow-up any more${ended ? `: follow-ups stopped for ${plural(stopped.contacts.length, "person", "people")}, ${plural(stopped.emails, "unsent email", "unsent emails")} withdrawn` : ""}`,
     {
       agent: "system",
       refType: "company",

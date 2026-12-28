@@ -5,7 +5,7 @@ import { q } from "../db";
 import { UNDECIDED } from "../store/crm";
 import { firstLeft } from "../store/emails";
 
-const CAMPAIGN_PAUSED = "The campaign is paused";
+const CAMPAIGN_PAUSED = "Messages for this segment are paused";
 const TO_DECIDE =
   "A to-do in the Inbox asks what a message means for this company. Nobody there gets a first email or a follow-up until it is closed";
 

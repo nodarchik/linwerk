@@ -873,6 +873,103 @@ test("a request for a message to an erased person is withdrawn, and one for a co
   assert.deepEqual(await takeEndedRequests(), [], "nobody is told that no message was prepared");
 });
 
+const OF_TEAM = "Say that we heard she is on leave";
+/** A run of the outreach agent that wrote to one person, or was about several as runs were before. */
+async function runAbout(ids: number[], text: string, status: "ok" | "running" = "ok") {
+  const { createRun, addStep, finishRun, getRun, listSteps } =
+    await import("@/lib/server/growth/store/runs");
+  const run = await createRun({
+    agent: "outreach",
+    kind: "draft",
+    trigger: "manual",
+    model: "test",
+    title: "Prepare a message to Sample",
+    input: { contacts: ids, channel: "email", step: 0 },
+  });
+  const work = async () => {
+    await addStep(run.id, 1, { type: "model", output: { calls: [{ input: { quote: text } }] } });
+    if (status === "ok") await finishRun(run.id, { status: "ok", summary: text });
+  };
+  await work();
+  return {
+    ...run,
+    work,
+    left: async () => {
+      const now = (await getRun(run.id))!;
+      const steps = (await listSteps(run.id)).map((s) => [s.input, s.output]);
+      return JSON.stringify([now.title, now.summary, now.error, steps]);
+    },
+  };
+}
+
+test("the run that wrote to an erased person keeps nothing of what it found", async () => {
+  const { erasePerson } = await load();
+  const p = await person({ age: 3 });
+  const other = await person({ age: 3 });
+  const found = "She won the regatta of Testville in 1998";
+  const own = await runAbout([p.id], found);
+  const theirs = await runAbout([other.id], found);
+  const several = await runAbout([p.id, other.id], `${p.full_name} won. ${found}`);
+  assert.deepEqual(await erasePerson(p.id, { suppress: false }), { erased: true });
+  assert.equal(await own.left(), JSON.stringify([own.title, null, null, [[null, null]]]));
+  assert.match(await theirs.left(), /regatta/);
+  assert.match(await several.left(), /\[erased\] won\. She won the regatta/);
+  // The clean-up of the day finds nothing more to do, and leaves the others alone.
+  const before = [await own.left(), await theirs.left(), await several.left()];
+  await purge();
+  assert.deepEqual([await own.left(), await theirs.left(), await several.left()], before);
+});
+
+test("what a run stores about a person after they were erased goes with the next clean-up", async () => {
+  const { erasePerson, db } = await load();
+  const p = await person({ age: 3 });
+  const text = `${p.full_name} won the regatta`;
+  const cut = await runAbout([p.id], text);
+  const byEmail = await runAbout([], text);
+  const answer = await received(p, "inbound", 1);
+  await db.q(
+    "update growth.runs set input = jsonb_build_object('email_id', $2::int) where id = $1",
+    [byEmail.id, answer.id],
+  );
+  const going = await runAbout([p.id], text, "running");
+  await erasePerson(p.id, { suppress: false });
+  assert.doesNotMatch(await cut.left(), /regatta/);
+  for (const run of [cut, byEmail, going]) await run.work();
+  await purge();
+  for (const run of [cut, byEmail]) assert.doesNotMatch(await run.left(), /regatta/);
+  assert.match(await going.left(), /regatta/, "one that is still at work is left alone");
+  await db.q("update growth.runs set status = 'stopped' where id = $1", [going.id]);
+  await purge();
+  assert.doesNotMatch(await going.left(), /regatta/);
+});
+
+test("what a person wrote when they asked for another message goes with the person", async () => {
+  const { erasePerson, emails, db } = await load();
+  const p = await person({ age: 3 });
+  const rejected = await email(p);
+  await emails.rejectEmail(rejected.id, `Asked for again: ${OF_TEAM}`);
+  const cancelled = await email(p, { status: "cancelled" });
+  await db.q("update growth.emails set reject_reason = $2 where id = $1", [cancelled.id, OF_TEAM]);
+  const waiting = await email(p);
+  await erasePerson(p.id, { suppress: false });
+  const reasons = async () =>
+    (await db.q<Email>("select * from growth.emails order by id")).map((e) => [
+      e.id,
+      e.status,
+      e.reject_reason,
+    ]);
+  const after = [
+    [rejected.id, "rejected", null],
+    [cancelled.id, "cancelled", null],
+    [waiting.id, "cancelled", "The details of this person were erased"],
+  ];
+  assert.deepEqual(await reasons(), after);
+  // Stored in the moment of the erasure.
+  await db.q("update growth.emails set reject_reason = $2 where id = $1", [rejected.id, OF_TEAM]);
+  await purge();
+  assert.deepEqual(await reasons(), after);
+});
+
 test("the daily erasure clears the same traces as a request", async () => {
   const { db } = await load();
   const p = await person({ age: 500, status: "finished" });

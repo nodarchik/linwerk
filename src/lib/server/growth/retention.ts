@@ -5,7 +5,15 @@ import type { Settings } from "@/lib/growth/settings";
 import type { Email } from "@/lib/growth/types";
 import { kvGet, kvSet, LONG_TIMEOUT_MS, one, q, tx } from "./db";
 import { hasDemoData } from "./demo";
-import { ADDRESS, EMPTY_EMAIL, ERASED, erasePeople, idInPayload, type Person } from "./erase";
+import {
+  ADDRESS,
+  EMPTY_EMAIL,
+  ERASED,
+  erasePeople,
+  idInPayload,
+  personOfRun,
+  type Person,
+} from "./erase";
 import { companyOptOut } from "./mail/unsubscribe";
 import { getContact, isSuppressed } from "./store/crm";
 import { acquireLease, logEvent, releaseLease } from "./store/runs";
@@ -257,6 +265,10 @@ const objected = (address: string) => `exists (
 const ofErased = (table: string) =>
   `exists (select 1 from growth.contacts k where k.id = ${table}.contact_id and k.purged_at is not null)`;
 
+/** SQL: whether the run `r` was about one person who has been erased. */
+const RUN_OF_ERASED = `exists (
+  select 1 from growth.contacts k where k.purged_at is not null and k.id = ${personOfRun("r")})`;
+
 /** SQL: whether somebody still has to decide about a message that rests on this research, or it is about to leave. */
 const BRIEF_IN_USE = `(exists (
   select 1 from growth.emails e where e.research_brief_id = research_briefs.id
@@ -383,8 +395,26 @@ async function clearRecords(limits: CutOffs, until: number): Promise<boolean> {
          `status <> 'sending' and ${ofErased("emails")}
             and (body_text <> '' or subject <> '' or guard is not null
               or coalesce(original_subject, original_body, approved_body) is not null
+              or (status = 'rejected' and reject_reason is not null)
               or case direction when 'out' then to_addr else from_addr end is not null)`,
        )}`,
+      [],
+    ],
+    [
+      // And for the trace of that work: what the model read and wrote about them until the run ended.
+      `update growth.steps set input = null, output = null
+       where id in ${pick(
+         "steps",
+         `(input is not null or output is not null) and run_id in (
+            select r.id from growth.runs r where r.status <> 'running' and ${RUN_OF_ERASED})`,
+       )}`,
+      [],
+    ],
+    [
+      `update growth.runs set title = null, summary = null, error = null
+       where id in (select r.id from growth.runs r
+         where r.status <> 'running' and (r.summary is not null or r.error is not null) and ${RUN_OF_ERASED}
+         order by r.id limit ${ROWS_AT_ONCE})`,
       [],
     ],
     [

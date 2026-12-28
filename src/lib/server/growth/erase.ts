@@ -538,17 +538,29 @@ const jsonParam = (value: Json) =>
   value === null || value === undefined ? null : JSON.stringify(value);
 
 /**
- * The trace of the agents' work. A run that was only about one of these people (the reading of their reply) loses its
- * whole text, and so does a step made for one of them: what is in there is their words, or words about them. In the
- * other steps only the names go.
+ * SQL: the id of the one person that a run `table` was about, or null. The reading of a reply has it in its input, or the
+ * id of the email; the writing of a message has it as the only entry of "contacts". Several there are nobody's run.
+ */
+export const personOfRun = (table: string) => {
+  const input = `${table}.input`;
+  const id = "'^[0-9]{1,9}$'";
+  return `case when ${input}->>'contact_id' ~ ${id} then (${input}->>'contact_id')::int
+    when ${input}->>'email_id' ~ ${id}
+      then (select e.contact_id from growth.emails e where e.id = (${input}->>'email_id')::int)
+    when ${input}->'contacts'->1 is null and ${input}->'contacts'->>0 ~ ${id}
+      then (${input}->'contacts'->>0)::int end`;
+};
+
+/**
+ * The trace of the agents' work. A run that was only about one of these people (the reading of their reply, the research
+ * and the writing of a message to them) loses its whole text, and so does a step made for one of them: what is in there
+ * is their words, or words about them. In the other steps only the names go.
  */
 async function cleanTraces(db: PoolClient, group: Group) {
   // By the emails too: a reply was read under the id of the email. That is why the emails keep their contact.
   const { rows: runs } = await db.query<{ id: number; own: number | null; about: number[] }>(
     `select r.id,
-       case when r.input->>'contact_id' = any($2) then (r.input->>'contact_id')::int
-         else (select e.contact_id from growth.emails e
-               where e.id::text = r.input->>'email_id' and e.contact_id = any($1)) end as own,
+       (select k from unnest($1::int[]) k where k = ${personOfRun("r")}) as own,
        array(select c::int from jsonb_array_elements_text(
          case when jsonb_typeof(r.input->'contacts') = 'array' then r.input->'contacts' else '[]' end) c
          where c = any($2)) as about
@@ -638,7 +650,8 @@ export const ADDRESS = `[^[:space:]<>"*]+@[^[:space:]<>"]+`;
  * kept, whether it was sent, received or never left.
  */
 export const EMPTY_EMAIL = `
-  reject_reason = case when status in ${UNSENT} then 'The details of this person were erased' else reject_reason end,
+  -- What a person wrote when they turned it down or asked for another one goes with the message.
+  reject_reason = case when status in ${UNSENT} then 'The details of this person were erased' end,
   status = case when status in ${UNSENT} then 'cancelled' else status end,
   -- A mail server's refusal quotes the address.
   error = regexp_replace(error, '${ADDRESS}', '${ERASED}', 'g'),

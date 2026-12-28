@@ -762,6 +762,7 @@ const saveDraft = (item: Item): ToolDef =>
         status,
         guard,
         research_brief_id: brief.id,
+        sequenceDays: ctx.settings.outreach.sequenceDays,
       }).catch((err: unknown) => {
         // Erased while the draft was read a second time. No event says so: it would name them again.
         if (err instanceof ErasedContact) throw close(item, `${err.message}.`);

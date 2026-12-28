@@ -744,6 +744,7 @@ test("a notice about our limit, a filter or a full mailbox suppresses nobody and
       const next = await email(p.next);
       assert.equal(next.status, "approved");
       assert.ok(next.send_after!.getTime() > Date.now() + 6.9 * DAY);
+      assert.ok(contact.hold_until!.getTime() > Date.now() + 6.9 * DAY);
       assert.match((await events("contact.refused"))[0].summary, why);
       // Only a notice that names the email counts towards the pause, whatever it was refused for.
       assert.equal((await emails.bounceRate(7)).bounced, named ? 1 : 0);
@@ -953,6 +954,7 @@ test("an out-of-office note postpones the next touch, already written or not", a
   const contact = await contactOf(p);
   assert.equal(contact.status, "in_sequence");
   assert.equal(contact.next_step_at!.getTime() - before, 5 * DAY);
+  assert.ok(contact.hold_until!.getTime() > Date.now() + 4.9 * DAY, "and one written later");
   const next = await email(p.next);
   assert.equal(next.status, "approved");
   assert.ok(next.send_after!.getTime() > Date.now() + 4.9 * DAY);
@@ -985,6 +987,7 @@ test("an absence note with a date holds the sequence until the day after it", as
   );
   const resume = Date.parse(back) + DAY;
   assert.equal((await email(p.next)).send_after!.getTime(), resume);
+  assert.equal((await contactOf(p)).hold_until!.getTime(), resume);
   const next = (await contactOf(p)).next_step_at!.getTime();
   assert.ok(next >= resume && next < resume + DAY);
 });

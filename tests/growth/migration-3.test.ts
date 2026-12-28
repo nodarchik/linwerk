@@ -37,6 +37,7 @@ test("a database at version 2 gets the later ones, keeps its rows and takes the 
     { id: 2 },
     { id: 3 },
     { id: 4 },
+    { id: 5 },
   ]);
 
   const added = {

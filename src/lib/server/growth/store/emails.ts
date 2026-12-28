@@ -30,6 +30,8 @@ export interface DraftInput {
   research_brief_id: number | null;
   in_reply_to?: string | null;
   send_after?: Date | null;
+  /** The days of the emails as in the settings, by which a follow-up that is written early is held. */
+  sequenceDays?: number[];
 }
 
 /** The person already has an email of this step, waiting or sent, so a second one is not stored. */
@@ -63,8 +65,7 @@ export class ErasedContact extends Error {
  * withdrawn: two of them could both be approved, and both would go out. Throws ErasedContact when the person is no
  * longer on record: the address in `d` was read before a model wrote for a minute, and no clean-up looks at them again.
  *
- * A follow-up may be written before it is due, because a person asked for it. It is then held until that day: the days
- * between two emails, and an absence they told us of, are both kept on the person.
+ * A follow-up may be written before it is due, because a person asked for it. It is then held as earliestFollowUp says.
  */
 export async function createOutbound(d: DraftInput): Promise<Email> {
   const kind = d.kind ?? "sequence";
@@ -79,12 +80,15 @@ export async function createOutbound(d: DraftInput): Promise<Email> {
     if (d.contact_id) {
       // The person's row is the lock: of two runs that write at the same moment, the second sees the first one's email,
       // and an erasure is either over or waits until this email is there to be erased with the rest.
-      const { rows } = await client.query<{ purged_at: Date | null; next_step_at: Date | null }>(
-        `select purged_at, next_step_at from growth.contacts where id = $1 for update`,
+      const { rows } = await client.query<{ purged_at: Date | null }>(
+        `select purged_at from growth.contacts where id = $1 for update`,
         [d.contact_id],
       );
       if (!rows.length || rows[0].purged_at) throw new ErasedContact();
-      const due = kind === "sequence" && d.step ? rows[0].next_step_at : null;
+      const due =
+        kind === "sequence" && d.step
+          ? await earliestFollowUp(d.contact_id, d.step, d.sequenceDays ?? [], client)
+          : null;
       if (due && due > (notBefore ?? new Date())) notBefore = due;
     }
     if (kind === "sequence" && d.step !== null) {
@@ -121,6 +125,35 @@ export async function createOutbound(d: DraftInput): Promise<Email> {
     );
     return rows[0];
   });
+}
+
+/**
+ * Before when a follow-up may not leave, or null when it may leave now: the days between two emails are not over, or the
+ * person is held (they are away, or a server sent the last email back). The planned date alone does not count: it is
+ * also moved when the agent found nothing to write, which is no reason to hold what a person asks for.
+ */
+export async function earliestFollowUp(
+  contactId: number,
+  step: number,
+  sequenceDays: number[],
+  db?: PoolClient,
+): Promise<Date | null> {
+  const gap =
+    step > 0 && step < sequenceDays.length ? sequenceDays[step] - sequenceDays[step - 1] : null;
+  const sql = `select greatest(k.hold_until, case when l.at is not null and $2::float8 is not null
+      then least(k.next_step_at, l.at + make_interval(secs => $2 * 86400)) end) as at
+    from growth.contacts k
+    left join lateral (
+      select max(e.sent_at) as at from growth.emails e
+      where e.contact_id = k.id and e.direction = 'out' and e.kind = 'sequence' and e.sent_at is not null
+        and e.status in ('sent', 'bounced', 'failed')) l on true
+    where k.id = $1`;
+  const params = [contactId, gap];
+  const rows: { at: Date | null }[] = db
+    ? (await db.query(sql, params)).rows
+    : await q(sql, params);
+  const at = rows[0]?.at ?? null;
+  return at && at > new Date() ? at : null;
 }
 
 export function getEmail(id: number) {
@@ -549,8 +582,15 @@ export async function markBouncedAtSend(id: number, from: string, error: string)
   );
 }
 
-/** Holds back the follow-ups already written for someone who is away, approved or not. */
+/**
+ * Holds back the follow-ups to someone who is away or whose server sent the last one back: those already written,
+ * approved or not, and by hold_until those written later. The person comes first, as createOutbound locks them.
+ */
 export async function postponeUnsent(contactId: number, until: Date) {
+  await q(
+    `update growth.contacts set hold_until = greatest(hold_until, $2), updated_at = now() where id = $1`,
+    [contactId, until],
+  );
   await q(
     `update growth.emails set send_after = greatest(coalesce(send_after, now()), $2), updated_at = now()
      where contact_id = $1 and direction = 'out' and kind = 'sequence'

@@ -363,6 +363,7 @@ test("a missed out-of-office note resumes the sequence, unless they have answere
   const a = await state(known);
   assert.equal(a.contact.status, "in_sequence");
   assert.equal(daysAhead(a.contact.next_step_at), 12);
+  assert.equal(daysAhead(a.contact.hold_until), 12);
   assert.equal(a.email.kind, "auto", "it is not counted as a person's reply");
 
   const unknown = await scene("I am away.");

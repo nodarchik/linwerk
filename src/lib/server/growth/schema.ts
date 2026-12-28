@@ -416,4 +416,18 @@ alter table growth.emails add constraint emails_person_approval
   check (status <> 'approved' or coalesce(approved_by, '') = 'person');
 `,
   },
+  {
+    id: 5,
+    sql: `
+-- Until when no follow-up may go to a person whatever anybody asks for: they are away, or a server sent the last email
+-- back. next_step_at cannot say it, because it is also moved when the agent finds nothing to write.
+alter table growth.contacts add column hold_until timestamptz;
+update growth.contacts k set hold_until = k.next_step_at
+where k.status = 'in_sequence' and k.next_step_at > now() and (
+  exists (select 1 from growth.emails e where e.contact_id = k.id and e.direction = 'in'
+    and e.classification = 'out_of_office' and coalesce(e.received_at, e.created_at) >= k.last_contacted_at)
+  or exists (select 1 from growth.events v where v.type = 'contact.refused' and v.ref_type = 'contact'
+    and v.ref_id = k.id and v.created_at >= k.last_contacted_at));
+`,
+  },
 ];

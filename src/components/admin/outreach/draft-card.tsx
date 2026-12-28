@@ -197,8 +197,8 @@ function Reasons({ draft }: { draft: Draft }) {
     <>
       {draft.notBefore && (
         <Part title="Not sent before">
-          <Time at={draft.notBefore} exact />. The next email to them is not due until then, or they
-          are away.
+          <Time at={draft.notBefore} exact />. Until then the days between two emails are not over,
+          they are away, or their server had sent an email back.
         </Part>
       )}
       {why && <Part title="Why the agent wrote it">{why}</Part>}

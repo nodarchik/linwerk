@@ -191,6 +191,8 @@ export interface Contact {
   sequence_step: number;
   last_contacted_at: Date | null;
   next_step_at: Date | null;
+  /** No follow-up goes to them before this: they are away, or a server sent the last email back. */
+  hold_until: Date | null;
   notes: string | null;
   /** When the person's details were erased under the retention rule. */
   purged_at: Date | null;

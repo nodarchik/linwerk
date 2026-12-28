@@ -105,7 +105,7 @@ test("a database at version 3 gets migration 4: what nobody read, or nobody rese
   await ensureSchema();
   assert.deepEqual(
     (await q<{ id: number }>("select id from growth.migrations order by id")).map((r) => r.id),
-    [1, 2, 3, 4],
+    [1, 2, 3, 4, 5],
   );
 
   const emails = new Map(

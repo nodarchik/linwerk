@@ -119,9 +119,8 @@ export function PreparePanel({
                 t.notBefore &&
                 !t.inTheWay && (
                   <p key={t.contactId}>
-                    The next email to {inSentence(t.name)} is not due before{" "}
-                    <Time at={t.notBefore} exact />. You can have it prepared now. It is not sent
-                    before then.
+                    The next email to {inSentence(t.name)} is not sent before{" "}
+                    <Time at={t.notBefore} exact />. You can have it prepared now.
                   </p>
                 ),
             )}

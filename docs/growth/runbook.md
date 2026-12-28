@@ -169,7 +169,7 @@ await saveSettings({ killSwitch: true, agents: { scout: { enabled: false } },
 
 3. Switch off the three segments that wait, with the command in [step 8](#step-8-fill-in-settings).
 
-**Check:** `psql "$DATABASE_URL" -c "select id from growth.migrations" -c "select value from growth.settings"` shows migrations 1, 2 and 3, `"killSwitch": true`, the scout with `"enabled": false`, and two segments that are enabled.
+**Check:** `psql "$DATABASE_URL" -c "select id from growth.migrations" -c "select value from growth.settings"` shows migrations 1 to 5, `"killSwitch": true`, the scout with `"enabled": false`, and two segments that are enabled.
 
 If it fails with "permission denied", the role may not create a schema.
 

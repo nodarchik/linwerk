@@ -751,7 +751,7 @@ export async function erasePeople(db: PoolClient, people: Person[], now: Date): 
 
   await db.query(
     `update growth.contacts set full_name = null, first_name = null, title = null, email = null,
-       email_source = null, linkedin_url = null, notes = null, next_step_at = null,
+       email_source = null, linkedin_url = null, notes = null, next_step_at = null, hold_until = null,
        status = case when status in ('new', 'queued', 'in_sequence', 'replied', 'interested') then 'finished'
                      else status end,
        purged_at = $2, updated_at = now()

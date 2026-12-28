@@ -61,7 +61,7 @@ import {
   upsertCompany,
   type Suppression,
 } from "../store/crm";
-import { cancelUnsentForDomain, companyEmails } from "../store/emails";
+import { cancelUnsentForDomain, companyEmails, earliestFollowUp } from "../store/emails";
 import { byCountry, bySegment, dryRunSent, funnel, type Breakdown } from "../store/metrics";
 import { logEvent, spendToday } from "../store/runs";
 import { getSettings } from "../store/settings";
@@ -296,7 +296,7 @@ export interface CompanyDetail {
 export interface MessageTarget extends Way {
   contactId: number;
   name: string;
-  /** For a follow-up that is not due yet: the day before which it is not sent, however early it is written. */
+  /** For a follow-up: the time before which it is not sent, however early it is written (earliestFollowUp). */
   notBefore: Date | null;
 }
 
@@ -305,17 +305,19 @@ export async function messageTargets(companyId: number): Promise<MessageTarget[]
   const company = await getCompany(companyId);
   if (!company) return [];
   const [contacts, settings] = await Promise.all([listContacts(companyId), getSettings()]);
-  const now = new Date();
   return Promise.all(
     contacts
       .filter((k) => !k.purged_at)
       .map(async (contact) => {
         const way = await wayTo({ contact, company }, settings, { chosen: true });
-        const due = way.channel === "email" && way.step > 0 ? contact.next_step_at : null;
+        const days = settings.outreach.sequenceDays;
         return {
           contactId: contact.id,
           name: contact.full_name ?? "General mailbox",
-          notBefore: due && due > now ? due : null,
+          notBefore:
+            way.channel === "email" && way.step > 0
+              ? await earliestFollowUp(contact.id, way.step, days)
+              : null,
           ...way,
         };
       }),

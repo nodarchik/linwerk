@@ -261,7 +261,7 @@ export interface Draft extends EmailItem {
   footer: string;
   /** What the agent told the person who approves. Drafts written before the agent kept a reason have none. */
   why: string | null;
-  /** The time before which it is not sent, also when it is approved now: it is not due yet, or they are away. */
+  /** The time before which it is not sent, also when it is approved now: see earliestFollowUp. */
   notBefore: Date | null;
   /** The research it was written with. For an answer without any of its own, the newest on the company. */
   brief: ResearchBrief | null;

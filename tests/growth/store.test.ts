@@ -19,7 +19,7 @@ test("migrations create the schema once and are safe to run concurrently", async
   const applied = await q<{ id: number }>("select id from growth.migrations order by id");
   assert.deepEqual(
     applied.map((r) => r.id),
-    [1, 2, 3, 4],
+    [1, 2, 3, 4, 5],
   );
 });
 

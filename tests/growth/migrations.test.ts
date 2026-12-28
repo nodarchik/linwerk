@@ -36,7 +36,7 @@ test("a database that stopped at migration 1 gets the later ones and keeps its r
   const applied = await q<{ id: number }>("select id from growth.migrations order by id");
   assert.deepEqual(
     applied.map((r) => r.id),
-    [1, 2, 3, 4],
+    [1, 2, 3, 4, 5],
   );
   // Nothing says that a person approved it, so it waits for one.
   assert.deepEqual(await q("select status, approved_by, attempts from growth.emails"), [
@@ -114,7 +114,7 @@ test("two instances that start at once on a database of the first releases bring
     assert.equal(waiting, 2, "both wanted to run the steps");
 
     assert.deepEqual(await ids(client, "schema_migrations"), [1, 2, 3, 4]);
-    assert.deepEqual(await ids(client, "growth.migrations"), [1, 2, 3, 4]);
+    assert.deepEqual(await ids(client, "growth.migrations"), [1, 2, 3, 4, 5]);
     const { rows } = await client.query(
       `select name, message, next_attempt_at, delete_after = created_at + interval '2 years' as dated
        from contact_messages where email = 'old@visitor.example'`,

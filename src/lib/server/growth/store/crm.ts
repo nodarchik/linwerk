@@ -1029,7 +1029,7 @@ export async function stopColleagues(
 export async function resumeSequence(id: number, days: number) {
   await q(
     `update growth.contacts set status = 'in_sequence', next_step_at = now() + make_interval(days => $2),
-       updated_at = now() where id = $1 and status = 'replied'`,
+       hold_until = greatest(hold_until, now() + make_interval(days => $2)), updated_at = now() where id = $1 and status = 'replied'`,
     [id, days],
   );
 }

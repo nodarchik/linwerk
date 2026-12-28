@@ -1635,41 +1635,83 @@ test("a price and a head count from research do not become ours", async () => {
 });
 
 test("a follow-up that is written early is held until it is due", async () => {
-  const { q, crm } = await load();
+  const { q, store } = await load();
   const { approveDraft, describeDrafts, mustBe } = await import("@/lib/server/growth/admin/emails");
   const { messageTargets } = await import("@/lib/server/growth/admin/pipeline");
   const { saveSettings } = await import("@/lib/server/growth/store/settings");
   const settings = await settingsWith();
   await saveSettings({ sender: settings.sender, outreach: settings.outreach });
+  const DAY = 86_400_000;
+  const near = (at: Date | null | undefined, expected: number) =>
+    assert.ok(at && Math.abs(at.getTime() - expected) < 60_000, String(at));
+  const gap = 4;
   // The days between two emails, and an absence note that puts them off further while the run is at work.
   for (const away of [false, true]) {
     const c = await company();
     const k = await person(c);
     await sendFirst(c, k, settings);
-    const due = new Date(Date.now() + 3 * 86_400_000);
-    await q("update growth.contacts set next_step_at = $2 where id = $1", [k.id, due]);
+    await q("update growth.contacts set next_step_at = now() + interval '4 days' where id = $1", [
+      k.id,
+    ]);
     const [target] = await messageTargets(c.id);
-    assert.deepEqual([target.stops, target.inTheWay, target.notBefore], [[], null, due]);
+    assert.deepEqual([target.stops, target.inTheWay], [[], null]);
+    near(target.notBefore, Date.now() + gap * DAY);
     const out = await run(
       settings,
       [
         async () => {
-          if (away) await crm.postponeContact(k.id, 20);
+          if (away) await store.postponeUnsent(k.id, new Date(Date.now() + 20 * DAY));
           return reply([draft(k, { step: 1, body: OTHER_BODY })]);
         },
         reply("Done."),
       ],
       { request: { contactId: k.id } },
     );
-    const until = (await crm.getContact(k.id))!.next_step_at!;
-    assert.equal(until > due, away);
     const email = out.emails.at(-1)!;
-    assert.deepEqual([email.status, email.send_after], ["pending_approval", until]);
+    assert.equal(email.status, "pending_approval");
+    near(email.send_after, Date.now() + (away ? 20 : gap) * DAY);
     const [shown] = await describeDrafts([await mustBe(email.id, ["pending_approval"])], settings);
-    assert.deepEqual([shown.stops, shown.notBefore], [[], until]);
+    assert.deepEqual([shown.stops, shown.notBefore], [[], email.send_after]);
     await approveDraft(email.id, shown.key);
     const [approved] = await q<Email>("select * from growth.emails where id = $1", [email.id]);
-    assert.ok(approved.send_after! >= until, "the approval keeps it");
+    assert.ok(approved.send_after! >= email.send_after!, "the approval keeps it");
+  }
+});
+
+test("a follow-up asked for after a skip is not held for the days of the skip", async () => {
+  const { q, crm } = await load();
+  const { messageTargets } = await import("@/lib/server/growth/admin/pipeline");
+  const settings = await settingsWith();
+  // The agent found nothing to write, or could not get past them: that is no reason of theirs.
+  for (const days of [7, 30]) {
+    for (const sent of [20, 1]) {
+      const c = await company();
+      const k = await person(c);
+      await sendFirst(c, k, settings);
+      await q(
+        "update growth.emails set sent_at = now() - make_interval(days => $2) where contact_id = $1",
+        [k.id, sent],
+      );
+      await q(
+        "update growth.contacts set next_step_at = now() + make_interval(days => 4 - $2) where id = $1",
+        [k.id, sent],
+      );
+      await crm.postponeContact(k.id, days);
+      const [target] = await messageTargets(c.id);
+      const out = await run(
+        settings,
+        [reply([draft(k, { step: 1, body: OTHER_BODY })]), reply("Done.")],
+        { request: { contactId: k.id } },
+      );
+      const email = out.emails.at(-1)!;
+      assert.equal(email.status, "pending_approval");
+      assert.deepEqual(email.send_after, target.notBefore);
+      if (sent === 20) assert.equal(email.send_after, null, `skipped for ${days} days`);
+      else {
+        const ahead = (email.send_after!.getTime() - Date.now()) / 86_400_000;
+        assert.ok(ahead > 2.9 && ahead < 3.1, "only the days between two emails");
+      }
+    }
   }
 });
 

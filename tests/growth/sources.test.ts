@@ -329,3 +329,121 @@ test("a certificate, a partner, an award or a client in a fact needs such a word
     },
   );
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Dates and years
+
+const SAID = "Sample Works opened an office in Boston.";
+const OFFICE = { fact: "Opened an office in Boston", quote: "opened an office in Boston" };
+const TODAY = "2026-12-28";
+const FILLER = "Routes are planned for hauliers every day. ".repeat(20);
+/** As much of a date as the page bears out. */
+const kept = async (text: string, date: string, over: Partial<Finding> = {}) =>
+  (await one(text, { ...OFFICE, date, ...over })).date;
+
+test("a year in which the company was founded does not speak against the date of its news", async () => {
+  const day = "2026-03-12";
+  for (const text of [
+    `12 March 2026\n${SAID}\nAbout Sample Works\nSample Works was founded in 2011 and serves 300 customers.`,
+    `12 March 2026\n${SAID} The company was founded in 2011 and has 40 engineers.`,
+    `12 March 2026\nSample Works has grown fast since 2019. It opened an office in Boston.`,
+    `12 March 2026\nFounded in 2011, Sample Works plans routes. The firm opened an office in Boston.`,
+    `12. März 2026\n${SAID}\nDas Unternehmen wurde 2011 gegründet. Gegründet 2011 in Leeds, seit 2015 in Boston.`,
+    `12 March 2026\n${SAID}\nFondée en 2011, l'entreprise compte 40 personnes.`,
+    // On the top of a long page, too.
+    `12 March 2026\nFounded in 2011, Sample Works plans routes.\n${FILLER}\n${SAID}`,
+    // A date without a year takes it from the date of the article and not from the founding.
+    `12 March 2026\nFounded in 2011, Sample Works plans routes. On 12 March the firm opened an office in Boston.`,
+  ])
+    assert.equal(await kept(text, day), day, text);
+  // The whole sentence as the quotation, with its full stop, ends where the sentence ends.
+  assert.equal(
+    await kept(`12 March 2026\n${SAID} The company was founded in 2011.`, day, { quote: SAID }),
+    day,
+  );
+  // Any other earlier year still speaks against it.
+  for (const text of [
+    `12 March 2026\n${SAID} That was in 2019.`,
+    `12 March 2026\nIn 2019 Sample Works opened an office in Boston.`,
+    `${SAID} The company was founded in 2026.`,
+  ])
+    assert.equal(await kept(text, day), null, text);
+  // In the sentence itself it is what the finding is about.
+  const founded = "Sample Works was founded in 2011.";
+  assert.equal(await kept(founded, "2011", { fact: "Was founded", quote: founded }), "2011");
+});
+
+test("the date of today on the top of a page does not make an old story new", async () => {
+  // The last date in front of the sentence speaks against it from any distance.
+  assert.equal(
+    await kept(`28 December 2026\n${FILLER}\n12 March 2019\n${FILLER}\n${SAID}`, TODAY),
+    null,
+  );
+  // An older item in a menu does not, when the article has its own date behind it.
+  assert.equal(
+    await kept(
+      `28 December 2026\n${FILLER}\n12 March 2019 A depot\n${FILLER}\n28 December 2026\n${FILLER}\n${SAID}`,
+      TODAY,
+    ),
+    TODAY,
+  );
+  for (const old of [
+    "12.03.19",
+    "12/03/19",
+    "12-03-19",
+    "March '19",
+    "12 Mar '19",
+    "Mar 12, '19",
+  ]) {
+    assert.equal(await kept(`28 December 2026\nMenu\n${old}\n${SAID}`, TODAY), null, old);
+    assert.equal(await kept(`28 December 2026\nMenu\n${SAID}\n${old}`, TODAY), null, old);
+    assert.equal(
+      await kept(`28 December 2026\n${FILLER}\n${old}\n${FILLER}\n${SAID}`, TODAY),
+      null,
+      old,
+    );
+  }
+  assert.equal(await kept(`28 December 2026\n١٢ مارس ٢٠١٩\n${SAID}`, TODAY), null);
+  // A year of two digits proves no date, and one in front of the article's own date is another story's.
+  assert.equal(await kept(`12.03.26\n${SAID}`, "2026-03-12"), null);
+  assert.equal(await kept(`12.03.19 A depot\n28 December 2026\n${SAID}`, TODAY), TODAY);
+  assert.equal(await kept(`28 December 2026\nServer 10.12.19.4 runs.\n${SAID}`, TODAY), TODAY);
+});
+
+test("the day on which a page was changed is no date of its news, in any of the languages", async () => {
+  for (const line of [
+    "Letzte Änderung: 28. Dezember 2026",
+    "Zuletzt geändert am 28. Dezember 2026",
+    "Stand: 28. Dezember 2026",
+    "Mis à jour le 28 décembre 2026",
+    "Dernière mise à jour : 28 décembre 2026",
+    "Actualizado el 28 de diciembre de 2026",
+    "Última atualização: 28 de dezembro de 2026",
+    "Aggiornato il 28 dicembre 2026",
+    "Laatst gewijzigd op 28 december 2026",
+    "Uppdaterad 28 december 2026",
+    "Opdateret 28. december 2026",
+    "Päivitetty 28.12.2026",
+    "Zaktualizowano 28.12.2026",
+  ])
+    assert.equal(await kept(`${line}\n${SAID}`, TODAY), null, line);
+  assert.equal(await kept(`Der neue Stand 28. Dezember 2026\n${SAID}`, TODAY), TODAY);
+});
+
+test("a year in a fact is that of its sentence, and not one that stands elsewhere on the page", async () => {
+  const in2026 = { ...OFFICE, fact: "Opened an office in Boston in 2026" };
+  const why = /the page does not give the year 2026 for the sentence you quote/;
+  const fair = `${FILLER}${FILLER}\nMeet us at the fair in 2026.`;
+  await refused(one(`In 2019 ${SAID}\nMeet us at the fair in 2026.`, in2026), why);
+  await refused(
+    one(`In 2019 ${SAID}\nMeet us at the fair in 2026.`, { ...in2026, date: "2019" }),
+    why,
+  );
+  await refused(one(`${SAID}\n${fair}`, in2026), why);
+  // In the quotation, in the same sentence, as the date of the article or in its address.
+  const own = "In 2026 Sample Works opened an office in Boston.";
+  await one(own, { ...in2026, quote: own });
+  await one(own, in2026);
+  await one(`12 March 2026\n${SAID}`, in2026);
+  await one(SAID, in2026, { url: "https://news.example/2026/03/12/office" });
+});

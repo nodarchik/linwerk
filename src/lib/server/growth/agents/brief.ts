@@ -19,6 +19,7 @@ import { listContacts } from "../store/crm";
 import { ErasedContact, thread } from "../store/emails";
 import {
   figuresInEnglish,
+  latinDigits,
   lawsInEnglish,
   unsupportedStatements,
   withoutCountryOfMoney,
@@ -344,10 +345,13 @@ function readFindings(
       problems.push(
         `${about}: it says "${word}", and the quote you give for it has no such word. Say what the sentence says, or leave the finding out`,
       );
-    const years = yearsIn(`${page.text}\n${quote}\n${page.url.replace(/[/_-]/g, " ")}`);
+    // One that stands elsewhere on the page belongs to something else.
+    const years = yearsIn(latinDigits(quote));
     for (const year of yearsIn(fact))
-      if (!years.includes(year))
-        problems.push(`${about}: the year ${year} is not on the page ${page.url}`);
+      if (!years.includes(year) && dateOnPage(year, found, page.url) !== year)
+        problems.push(
+          `${about}: the page does not give the year ${year} for the sentence you quote. Give the sentence with its year, or leave the year out`,
+        );
     if (problems.length > before) return [];
     // Nothing can be said about the date on a page that could not be read. The finding is marked as a whole.
     const kept = date && page.text ? dateOnPage(date, found, page.url) : date;

@@ -331,7 +331,7 @@ test("a date and a year hold only as far as the page bears them out", async () =
   assert.equal(await of(old, "2019-05-07"), "2019-05");
   await refused(
     of(old, null, { fact: "They opened an office in December 2026" }),
-    /the year 2026 is not on the page/,
+    /the page does not give the year 2026 for the sentence/,
   );
   assert.equal(
     await of("December 2026. The firm opened an office in Leeds in May 2019.", "2026-12"),

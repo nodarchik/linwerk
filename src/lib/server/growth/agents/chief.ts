@@ -19,6 +19,7 @@ import type { LoopResult } from "../llm/loop";
 import { defineTool, ToolError, type RunCtx, type ToolDef } from "../llm/tools";
 import { readMailboxes } from "../mail/mailboxes";
 import { kvGet, kvSet } from "../db";
+import { slotsOn } from "../orchestrator/planner";
 import { clip, redact, redactValue } from "../redact";
 import { listContent } from "../store/content";
 import { companiesWithoutAddress, getCompany, listCompanies, listContacts } from "../store/crm";
@@ -994,7 +995,10 @@ async function dayFacts(settings: Settings, now: Date) {
     system_now: state(settings),
     due_today: {
       approved_emails_ready_to_go: due.emails,
-      follow_ups_to_be_drafted: due.followUps,
+      people_due_a_follow_up_if_there_is_a_new_reason: due.followUps,
+      messages_the_timetable_still_prepares_today_at_most: slotsOn(todayLocal, settings).filter(
+        (s) => s.agent === "outreach" && s.at > now,
+      ).length,
       approved_articles_and_posts_to_publish: due.content,
     },
   });

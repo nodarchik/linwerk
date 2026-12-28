@@ -247,6 +247,29 @@ test("the task carries the previous local day's numbers, the week, what waits an
   assert.equal(d.money.model_budget_usd_per_utc_day, 25);
 });
 
+test("the chief is told what the timetable still prepares today, and not that every follow-up will be written", async () => {
+  await seed();
+  const { q } = await import("@/lib/server/growth/db");
+  await q(
+    "update growth.contacts set status = 'in_sequence', sequence_step = 1, next_step_at = $1 where id = 1",
+    [NOW],
+  );
+  const { dailyReportRun } = await chief();
+  const due = async (now: Date) => {
+    const plan = await dailyReportRun(await settingsNow(), now, outbox().send);
+    return (dataOf(plan!.task) as unknown as { due_today: Record<string, number> }).due_today;
+  };
+  assert.deepEqual(await due(NOW), {
+    approved_emails_ready_to_go: 0,
+    people_due_a_follow_up_if_there_is_a_new_reason: 1,
+    messages_the_timetable_still_prepares_today_at_most: 0,
+    approved_articles_and_posts_to_publish: 0,
+  });
+  // At six in the morning two of the three times of the day are still to come.
+  const early = await due(new Date("2026-03-10T02:00:00Z"));
+  assert.equal(early.messages_the_timetable_still_prepares_today_at_most, 2);
+});
+
 test("nothing volatile is in the system prompt, and it is the same for reports and questions", async () => {
   const { dailyReportRun, askRun } = await chief();
   const { addReport } = await reports();

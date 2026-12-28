@@ -563,7 +563,10 @@ export async function dryRunSent(from: Date, to: Date): Promise<number> {
   return row?.n ?? 0;
 }
 
-/** What is due to happen before a moment: approved emails, follow-ups to be written, approved content to publish. */
+/**
+ * What is due to happen before a moment: approved emails, approved content to publish, and the people whose
+ * follow-up is due. A follow-up is written only for a new reason, so there may be fewer of them, or none.
+ */
 export async function dueBefore(
   until: Date,
 ): Promise<{ emails: number; followUps: number; content: number }> {

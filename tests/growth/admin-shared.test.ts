@@ -193,6 +193,14 @@ test("the guide in the panel is the document itself, and every link in it leads 
   );
 });
 
+test("the guide speaks of no cold email, campaign or sequence", async () => {
+  const { readGuide } = await import("@/lib/server/growth/admin/guide");
+  const guide = (await readGuide())!;
+  // A word may stand at the end of one line and the next at the start of another.
+  for (const word of [/cold\s+e-?mail/i, /campaign/i, /sequence/i])
+    assert.doesNotMatch(guide, word);
+});
+
 test("no heading of the guide shares its name with a part of the frame around it", async () => {
   const { readGuide } = await import("@/lib/server/growth/admin/guide");
   const ids = headings((await readGuide())!).map((h) => h.id);

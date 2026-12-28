@@ -45,8 +45,11 @@ import {
   findByMessageId,
   firstSent,
   getEmail,
+  HOLD,
+  holdFor,
   laterAnswer,
   mailboxUsage,
+  notBefore,
   rejectEmail,
   reopenAnswerTasks,
   settleFailed,
@@ -261,7 +264,7 @@ export interface Draft extends EmailItem {
   footer: string;
   /** What the agent told the person who approves. Drafts written before the agent kept a reason have none. */
   why: string | null;
-  /** The time before which it is not sent, also when it is approved now: see earliestFollowUp. */
+  /** The time before which it is not sent, also when it is approved now: its own date or a hold on the person. */
   notBefore: Date | null;
   /** The research it was written with. For an answer without any of its own, the newest on the company. */
   brief: ResearchBrief | null;
@@ -311,6 +314,7 @@ export async function describeDrafts(items: EmailItem[], settings: Settings): Pr
         standing(item, settings),
         briefForEmail(email),
       ]);
+      const earliest = notBefore(email, item.contact);
       return {
         ...item,
         key: textKey(email),
@@ -318,7 +322,7 @@ export async function describeDrafts(items: EmailItem[], settings: Settings): Pr
         subjectFixed: fixed,
         ...frame(item, settings),
         why,
-        notBefore: email.send_after && email.send_after > new Date() ? email.send_after : null,
+        notBefore: earliest && earliest > new Date() ? earliest : null,
         brief,
         answers,
         earlier: thread.filter((e) => e !== answers),
@@ -475,10 +479,10 @@ export const CHANGED =
 
 /**
  * When an approved email may leave: at once for an answer, in the recipient's next working hours for the rest. A
- * pause that is already on it (they are away) is kept.
+ * pause that is already on it or on the person (they are away) is kept.
  */
 function sendTime({ email, contact, company }: EmailItem, settings: Settings): Date {
-  const from = new Date(Math.max(Date.now(), email.send_after?.getTime() ?? 0));
+  const from = new Date(Math.max(Date.now(), notBefore(email, contact)?.getTime() ?? 0));
   if (email.kind === "reply") return from;
   return nextSendTime(settings, contact?.country ?? company?.country ?? null, from);
 }
@@ -510,7 +514,10 @@ async function heldForMail(settings: Settings): Promise<string | null> {
   return "Mail to us lies unread, so it waits until every mailbox has been read. The top of this page says more.";
 }
 
-async function confirmation(item: EmailItem, when: Date, settings: Settings): Promise<string> {
+async function confirmation(approved: EmailItem, settings: Settings): Promise<string> {
+  // Read again: the approval keeps a later date that was stored since the page was read, such as that of an absence.
+  const [item] = await withPeople([(await getEmail(approved.email.id)) ?? approved.email]);
+  const when = sendTime(item, settings);
   const { email, company } = item;
   const held = heldBack(settings, company?.is_demo ?? false);
   if (held) return `Approved. ${held}`;
@@ -612,7 +619,7 @@ export async function approveDraft(id: number, seen: string): Promise<string> {
     // Still waiting means that the text, the address or the research was changed, not that somebody has decided.
     throw latest?.status === "pending_approval" ? new Refusal(CHANGED) : decided(latest);
   }
-  return `${await confirmation(item, when, settings)}${task}`;
+  return `${await confirmation(item, settings)}${task}`;
 }
 
 /**
@@ -661,7 +668,7 @@ export async function approveEdited(
       throw new Refusal(CHANGED);
     throw decided(latest);
   }
-  return `${await confirmation(item, when, settings)}${task}`;
+  return `${await confirmation(item, settings)}${task}`;
 }
 
 /** Sends an answer to the other of the two addresses the person is known by. It still waits for approval after that. */
@@ -791,13 +798,21 @@ export async function reopenFailed(id: number): Promise<string> {
   const { email } = await mustBe(id, ["failed"]);
   if (!neverLeft(email))
     throw new Refusal("This email may have arrived, so it is not sent a second time.");
-  const row = await one(
+  const row = await one<Email>(
     `update growth.emails set status = 'pending_approval', approved_by = null, approved_body = null, error = null,
-       attempts = 0, from_addr = null, transport = null, message_id = null, settled_at = null, updated_at = now()
-     where id = $1 and status = 'failed' and sent_at is null returning id`,
+       attempts = 0, from_addr = null, transport = null, message_id = null, settled_at = null,
+       -- An absence note moves no email that has failed, so the hold on the person is put on it here.
+       send_after = greatest(send_after, ${HOLD}), updated_at = now()
+     where id = $1 and status = 'failed' and sent_at is null returning *`,
     [id],
   );
   if (!row) throw decided(await getEmail(id));
+  const [item] = await withPeople([row]);
+  const hold = holdFor(item.email, item.contact);
+  if (hold && hold > new Date()) {
+    const settings = await getSettings();
+    return `It waits under Needs approval again. Once you approve it there, it goes out from ${exactTime(sendTime(item, settings), settings.timezone)}.`;
+  }
   return "It waits under Needs approval again. It is sent once you approve it there.";
 }
 

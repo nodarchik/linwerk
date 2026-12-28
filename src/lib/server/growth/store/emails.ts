@@ -66,6 +66,7 @@ export class ErasedContact extends Error {
  * longer on record: the address in `d` was read before a model wrote for a minute, and no clean-up looks at them again.
  *
  * A follow-up may be written before it is due, because a person asked for it. It is then held as earliestFollowUp says.
+ * What is held here is what holdOn holds when it is sent: a first email and an answer are not.
  */
 export async function createOutbound(d: DraftInput): Promise<Email> {
   const kind = d.kind ?? "sequence";
@@ -156,6 +157,31 @@ export async function earliestFollowUp(
   return at && at > new Date() ? at : null;
 }
 
+/**
+ * SQL: until when the person an email goes to is held, or null when they are not or the email is no follow-up. It is
+ * looked at when the email is sent and not only when it is written: a note may be filed after that, or at a moment when
+ * the email could not be moved. `email` names the row.
+ */
+const holdOn = (email: string) => `(select k.hold_until from growth.contacts k
+  where k.id = ${email}.contact_id and k.hold_until > now()
+    and ${email}.kind = 'sequence' and coalesce(${email}.step, 0) > 0)`;
+
+/** The same for a statement that changes growth.emails. */
+export const HOLD = holdOn("emails");
+
+/** SQL: whether the email `e` is held for longer than until a moment. */
+const heldPast = (moment: string) => `coalesce(${holdOn("e")} > ${moment}, false)`;
+
+/** The hold on the person, when the email is one that it holds: holdOn for records that have been read. */
+export const holdFor = (email: Email, contact: Contact | null): Date | null =>
+  email.kind === "sequence" && (email.step ?? 0) > 0 ? (contact?.hold_until ?? null) : null;
+
+/** The time before which an email may not leave: its own, or the end of a hold on the person when that is later. */
+export function notBefore(email: Email, contact: Contact | null): Date | null {
+  const hold = holdFor(email, contact);
+  return hold && (!email.send_after || hold > email.send_after) ? hold : email.send_after;
+}
+
 export function getEmail(id: number) {
   return one<Email>(`select * from growth.emails where id = $1`, [id]);
 }
@@ -232,7 +258,8 @@ const changed = async (db: PoolClient | undefined, sql: string, params: unknown[
 /**
  * Approves one message for sending, because a person has read it. `seen` is what they read: when something else is
  * stored by now, or the message is not waiting for approval, nothing changes and the result is false.
- * This and approveWithText are the only two places that approve anything.
+ * This and approveWithText are the only two places that approve anything. A later date that was stored after `sendAfter`
+ * was worked out is kept by both: they may have told us in between that they are away.
  */
 export async function approveEmail(
   id: number,
@@ -243,7 +270,7 @@ export async function approveEmail(
   return changed(
     o.db,
     `update growth.emails set status = 'approved', approved_by = 'person', approved_body = body_text,
-       send_after = coalesce($2, send_after, now()), updated_at = now()
+       send_after = coalesce(greatest(send_after, $2, ${HOLD}), now()), updated_at = now()
      where id = $1 and status = 'pending_approval' and ($3::boolean or to_addr is not distinct from $4)
        and subject = $5 and body_text = $6 and research_brief_id is not distinct from $7 returning id`,
     [
@@ -272,7 +299,8 @@ export async function approveWithText(
   return changed(
     o.db,
     `update growth.emails set subject = $4, body_text = $5, approved_body = $5, guard = $6::jsonb,
-       status = 'approved', approved_by = 'person', send_after = coalesce($7, send_after, now()), updated_at = now()
+       status = 'approved', approved_by = 'person',
+       send_after = coalesce(greatest(send_after, $7, ${HOLD}), now()), updated_at = now()
      where id = $1 and direction = 'out' and status in ('pending_approval', 'blocked')
        and subject = $2 and body_text = $3 and ($8::boolean or to_addr is not distinct from $9)
        and research_brief_id is not distinct from $10 returning id`,
@@ -380,8 +408,9 @@ const FOLLOW_UP = `(coalesce(e.step, 0) > 0)`;
  * Approved messages whose time has come: answers to people who wrote to us, then follow-ups, then the rest, oldest
  * first. Were the answers not first, a queue of first emails held back by the daily cap would fill the list and hide
  * them. send_after decides only whether an email is due: it is moved each time an email misses its turn, so a queue
- * ordered by it would forget who has waited longest. Reading them does not claim them: see claimForSending. `offset`
- * reads further down the list; `answersOnly` leaves out every email of a sequence.
+ * ordered by it would forget who has waited longest. A follow-up to somebody who is held is not due, whatever its own
+ * date says. Reading them does not claim them: see claimForSending. `offset` reads further down the list; `answersOnly`
+ * leaves out every email of a sequence.
  */
 export async function dueToSend(
   limit: number,
@@ -390,7 +419,8 @@ export async function dueToSend(
   return withRecipients(
     await q<Email>(
       `select e.* from growth.emails e
-       where ${WAITING} and coalesce(e.send_after, now()) <= now() and (not $3::boolean or e.kind = 'reply')
+       where ${WAITING} and coalesce(e.send_after, now()) <= now() and not ${heldPast("now()")}
+         and (not $3::boolean or e.kind = 'reply')
        order by (e.kind = 'reply') desc, ${FOLLOW_UP} desc, e.created_at, e.id limit $1 offset $2`,
       [limit, o.offset ?? 0, o.answersOnly ?? false],
     ),
@@ -403,18 +433,19 @@ export async function waitingBy(until: Date, limit: number): Promise<Sendable[]>
     await q<Email>(
       `select e.* from growth.emails e
        where ${WAITING} and e.kind = 'sequence' and coalesce(e.send_after, now()) <= $1
+         and not ${heldPast("$1::timestamptz")}
        order by ${FOLLOW_UP} desc, e.created_at, e.id limit $2`,
       [until, limit],
     ),
   );
 }
 
-/** How many approved emails of sequences go before this one when their time comes too. */
+/** How many approved emails of sequences go before this one when their time comes too. One held for longer does not. */
 export async function approvedAhead(id: number): Promise<number> {
   const row = await one<{ n: number }>(
     `select count(*)::int as n from growth.emails e
      join growth.emails me on me.id = $1 and me.kind = 'sequence' and me.id <> e.id
-     where ${WAITING} and e.kind = 'sequence'
+     where ${WAITING} and e.kind = 'sequence' and not ${heldPast("greatest(now(), me.send_after)")}
        and (not ${FOLLOW_UP}, e.created_at, e.id) < (coalesce(me.step, 0) = 0, me.created_at, me.id)`,
     [id],
   );
@@ -449,8 +480,9 @@ const MAY_LEAVE = `(approved_by is not distinct from 'person' and (approved_body
 
 /**
  * Marks one approved message as being sent, and counts the attempt. False means another tick took it first, or that it
- * may not leave (MAY_LEAVE). The mailbox is noted now, so that a send that is cut off still counts against that
- * mailbox, and so is the Message-ID, so that an answer to it or a notice of its failure still finds the person.
+ * may not leave (MAY_LEAVE), or that the person is held by now (holdOn). The mailbox is noted now, so that a send that is
+ * cut off still counts against that mailbox, and so is the Message-ID, so that an answer to it or a notice of its
+ * failure still finds the person.
  */
 export async function claimForSending(
   id: number,
@@ -459,31 +491,38 @@ export async function claimForSending(
   const row = await one(
     `update growth.emails set status = 'sending', attempts = attempts + 1, from_addr = $2, transport = $3,
        message_id = $4, updated_at = now()
-     where id = $1 and status = 'approved' and ${MAY_LEAVE} returning id`,
+     where id = $1 and status = 'approved' and ${MAY_LEAVE} and ${HOLD} is null returning id`,
     [id, via.from ?? null, via.transport ?? null, via.messageId ?? null],
   );
   return row !== null;
 }
 
+/**
+ * Puts an email that is due off until a moment. When its own date is ahead by now, somebody has moved it since it was
+ * read, and the later of the two holds.
+ */
 export async function postponeSend(id: number, until: Date) {
-  await q(`update growth.emails set send_after = $2, updated_at = now() where id = $1`, [
-    id,
-    until,
-  ]);
+  await q(
+    `update growth.emails set updated_at = now(),
+       send_after = greatest($2, ${HOLD}, case when send_after > now() then send_after end)
+     where id = $1`,
+    [id, until],
+  );
 }
 
 /**
  * Puts a message that has not left back in the queue, or back to a person when it may not leave (MAY_LEAVE). With
- * `refund` the attempt does not count, because the message was not at fault. Never for one that may have left: see
+ * `refund` the attempt does not count, because the message was not at fault. A hold that came while it was being sent
+ * moves it now, because postponeUnsent leaves such an email alone. Never for one that may have left: see
  * settleInterrupted.
  */
 export async function unclaim(id: number, until: Date, o: { refund?: boolean } = {}) {
   await q(
     `update growth.emails set status = case when ${MAY_LEAVE} then 'approved' else 'pending_approval' end,
        approved_by = case when ${MAY_LEAVE} then approved_by end,
-       approved_body = case when ${MAY_LEAVE} then approved_body end, send_after = $2, from_addr = null, transport = null,
-       message_id = null, attempts = greatest(0, attempts - case when $3::boolean then 1 else 0 end),
-       updated_at = now()
+       approved_body = case when ${MAY_LEAVE} then approved_body end, send_after = greatest($2, ${HOLD}),
+       from_addr = null, transport = null, message_id = null,
+       attempts = greatest(0, attempts - case when $3::boolean then 1 else 0 end), updated_at = now()
      where id = $1 and status = 'sending'`,
     [id, until, o.refund ?? false],
   );
@@ -584,11 +623,13 @@ export async function markBouncedAtSend(id: number, from: string, error: string)
 
 /**
  * Holds back the follow-ups to someone who is away or whose server sent the last one back: those already written,
- * approved or not, and by hold_until those written later. The person comes first, as createOutbound locks them.
+ * approved or not, and by hold_until those written later and those that cannot be moved now, because they are being sent
+ * or have failed. The person comes first, as createOutbound locks them. Nothing is noted of somebody who was erased.
  */
 export async function postponeUnsent(contactId: number, until: Date) {
   await q(
-    `update growth.contacts set hold_until = greatest(hold_until, $2), updated_at = now() where id = $1`,
+    `update growth.contacts set hold_until = greatest(hold_until, $2), updated_at = now()
+     where id = $1 and purged_at is null`,
     [contactId, until],
   );
   await q(

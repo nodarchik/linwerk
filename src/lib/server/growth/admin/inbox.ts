@@ -181,7 +181,8 @@ const inSentence = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
  * Why a LinkedIn note must not be sent, by the to-do it is in: named people may not be contacted at all, the person is
  * stopped, outreach to their company is, or their region or the stage of the company is closed by now. Notes wait here
  * for days, so what was right when one was written may not be. The people contacted there are not counted again: an
- * open note is among them already. One that was dismissed is not, so reopenHandoff counts them. What its words may not say is for noteFixes.
+ * open note is among them already. One that was dismissed is not, so reopenHandoff counts them. What its words may not
+ * say is for noteFixes.
  */
 async function noteProblems(handoffs: Handoff[]): Promise<Map<number, string>> {
   const notes = handoffs.filter((h) => h.kind === "linkedin_touch");
@@ -936,6 +937,28 @@ async function onlyNote(db: PoolClient, { id, contact_id }: Handoff) {
   );
 }
 
+/**
+ * Refuses a note when as many other people at the company as the limit allows have been contacted or have a message
+ * waiting. Notes of one company that are opened again at the same moment wait for each other here, so the second counts
+ * the first. The lock is not the company's row: an erasure and the stop of a company lock rows in an order of their own.
+ */
+async function roomForNote(db: PoolClient, { company_id, contact_id }: Handoff, limit: number) {
+  if (company_id === null) return;
+  await db.query("select pg_advisory_xact_lock(hashtext('linwerk.growth.notes'), $1)", [
+    company_id,
+  ]);
+  const others = await contactedAtCompany(company_id, contact_id ?? undefined, {
+    drafts: true,
+    notes: true,
+    db,
+  });
+  if (others < limit) return;
+  const have = others === 1 ? "has" : "have";
+  throw new Refusal(
+    `This note stays closed: ${plural(others, "other person", "other people")} at this company ${have} been contacted or ${have} a message waiting (the limit is ${limit}).`,
+  );
+}
+
 /** Opens a to-do again that a person closed by mistake. What closing it did to the company is not undone. */
 export async function reopenHandoff(id: number): Promise<string> {
   const handoff = await one<Handoff & { reopenable: boolean }>(
@@ -951,22 +974,6 @@ export async function reopenHandoff(id: number): Promise<string> {
   }
   const problem = (await noteProblems([handoff])).get(id);
   if (problem) throw new Refusal(`This note stays closed: ${problem}.`);
-  if (handoff.kind === "linkedin_touch" && handoff.status === "dismissed" && handoff.company_id) {
-    // While it was closed it did not count, so others may have taken its place.
-    const [others, { outreach }] = await Promise.all([
-      contactedAtCompany(handoff.company_id, handoff.contact_id ?? undefined, {
-        drafts: true,
-        notes: true,
-      }),
-      getSettings(),
-    ]);
-    const limit = outreach.maxContactsPerCompany;
-    if (others >= limit) {
-      throw new Refusal(
-        `This note stays closed: ${plural(others, "other person", "other people")} at this company ${others === 1 ? "has" : "have"} been contacted or ${others === 1 ? "has" : "have"} a message waiting (the limit is ${limit}).`,
-      );
-    }
-  }
   const followUp = handoff.kind === "meeting" || handoff.kind === "reply_needed";
   if (followUp && handoff.contact_id && (await askedToStop([handoff.contact_id])).size) {
     throw new Refusal("They are not to be contacted, so there is nothing to follow up on.");
@@ -976,7 +983,11 @@ export async function reopenHandoff(id: number): Promise<string> {
       "The system closed this, not a person, because it no longer applied. It stays closed.",
     );
   }
+  const limit = (await getSettings()).outreach.maxContactsPerCompany;
   await tx(async (db) => {
+    // While it was closed it did not count, so others may have taken its place.
+    if (handoff.kind === "linkedin_touch" && handoff.status === "dismissed")
+      await roomForNote(db, handoff, limit);
     const { rows } = await db.query(
       `update growth.handoffs set status = 'open', closed_at = null
        where id = $1 and status <> 'open' returning id`,

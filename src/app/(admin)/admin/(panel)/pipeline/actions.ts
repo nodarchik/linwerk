@@ -8,6 +8,7 @@ import { links } from "@/lib/admin/links";
 import { COMPANY_STAGES } from "@/lib/growth/types";
 import { adminAction } from "@/lib/server/growth/admin/action";
 import { runNow } from "@/lib/server/growth/admin/agents";
+import { endHold } from "@/lib/server/growth/admin/holds";
 import {
   addCompany,
   addContact,
@@ -73,6 +74,11 @@ export const moveStageAction = adminAction("changed the pipeline", {
 export const stopContactAction = adminAction("changed who may be written to", {
   input: z.object({ id, why }),
   run: ({ id, why }) => stopPerson(id, why),
+});
+
+export const endHoldAction = adminAction("changed who may be written to", {
+  input: z.object({ id, seen: z.string({ error: "Reload the page and try again" }).max(40) }),
+  run: ({ id, seen }) => endHold(id, seen),
 });
 
 export const eraseContactAction = adminAction("erased a contact", {

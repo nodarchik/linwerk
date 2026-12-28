@@ -421,7 +421,7 @@ const LOGGED: Record<string, string> = {
   "changed what the agents may say":
     "about addClaim confirmClaim editClaim offer removeClaim vocabulary",
   "changed who may be written to":
-    "addSuppression blockCompany removeSuppression resumeOutreach stopContact stopOutreach stopWriting",
+    "addSuppression blockCompany endHold removeSuppression resumeOutreach stopContact stopOutreach stopWriting",
   "corrected an opt-out": "correctOptOut",
   "decided on what the agents learned":
     "acceptLesson activatePlaybook answerConclusion answerExperiment answerRetire concludeExperiment rejectLesson rejectPlaybook restoreLesson retireLesson rewordLesson",

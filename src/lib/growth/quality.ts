@@ -244,6 +244,18 @@ const CLAIMS: ClaimPattern[] = [
   ),
 ];
 
+const CERTIFICATE =
+  /\bISO[\s/-]?(?:IEC[\s-]?)?\d{4,5}\b|\bSOC[\s-]?[123]\b|\bCyber Essentials\b|\b(?:HIPAA|GDPR|PCI)\b/gi;
+
+/** The certificates and standards a text names, each as it is written, by one form for all spellings of it. */
+export const certificatesIn = (text: string): Map<string, string> =>
+  new Map(
+    [...everyReading(text).matchAll(CERTIFICATE)].map(([name]) => [
+      name.toLowerCase().replace(/iec|[^a-z0-9]/g, ""),
+      name,
+    ]),
+  );
+
 /** The kinds of claim that are a number, which may be the other party's own number. */
 const FIGURES = new Set([
   "a company figure",
@@ -449,7 +461,9 @@ const AFTER = String.raw`(?:[$€£₾](?!\s?\d)|(?:${CODES}|dollars?|euros?|pou
 /** A number with everything that gives it its meaning: the currency, the magnitude, the percent sign. */
 const NUMBER = String.raw`(?<![\p{L}\p{N}]|\p{N}[.,/])(?:(?<before>${BEFORE})\s?)?(?<digits>\d+(?:[.,]\d+)*)(?<magnitude>${MAGNITUDE})?(?:\s?(?<after>${AFTER})|\s?(?<percent>%|percent\b|per cent\b))?`;
 
-interface Figure {
+export interface Figure {
+  /** As it is written, for a message. */
+  raw: string;
   value: number;
   kind: "count" | "percent" | "money";
   /** The currency of an amount of money; null when it has none. */
@@ -457,7 +471,7 @@ interface Figure {
 }
 
 /** Whole and scaled, so that "1,200" and "1.2k" are one figure and "20" is none of "2026", "120" and "20 million". */
-function figureOf(g: Record<string, string | undefined>): Figure {
+function figureOf(g: Record<string, string | undefined>): Omit<Figure, "raw"> {
   const digits = g.digits ?? "";
   const plain = /^\d{1,3}(?:[.,]\d{3})+$/.test(digits)
     ? digits.replace(/[.,]/g, "")
@@ -482,15 +496,18 @@ const DAY_OF_MONTH = new RegExp(
  * The figures in a research record. What only looks like one is left out: digits of a link, of a name such as K8s,
  * of a ratio such as 24/7, and the day and month of a date. A year stays, since "since 2018" may be quoted.
  */
-function figuresIn(context: string): Figure[] {
+export function figuresIn(context: string): Figure[] {
   const text = context
     .replace(/https?:\/\/\S+/g, " ")
     .replace(/\b((?:19|20)\d{2})-\d{2}(?:-\d{2})?/g, "$1 ")
     .replace(DAY_OF_MONTH, " ");
   const digits = [...text.matchAll(new RegExp(NUMBER, "giu"))]
     .filter((m) => !/^(?:\p{L}|\p{N}|\/\p{N})/u.test(text.slice(m.index + m[0].length)))
-    .map((m) => figureOf(m.groups ?? {}));
-  const words = [...text.matchAll(WORD_FIGURE)].flatMap((m) => figureInWords(m.groups ?? {}) ?? []);
+    .map((m) => ({ raw: m[0].trim(), ...figureOf(m.groups ?? {}) }));
+  const words = [...text.matchAll(WORD_FIGURE)].flatMap((m) => {
+    const figure = figureInWords(m.groups ?? {});
+    return figure ? [{ raw: m[0].trim(), ...figure }] : [];
+  });
   return [...digits, ...words];
 }
 
@@ -500,7 +517,7 @@ const WORD_FIGURE = new RegExp(
 );
 
 /** The same for "forty dollars" or "twelve". Null when the words name no number. */
-function figureInWords(g: Record<string, string | undefined>): Figure | null {
+function figureInWords(g: Record<string, string | undefined>): Omit<Figure, "raw"> | null {
   const value = valueOfWords(g.words ?? "");
   if (!value) return null;
   return {
@@ -535,11 +552,54 @@ const FEW_PEOPLE = new RegExp(
 const isProposal = (text: string, at: number, hit: string) =>
   FEW_PEOPLE.test(hit) && PROPOSAL.test(text.slice(Math.max(0, at - 120), at));
 
-/** Whether what stands at `at` is said about Linwerk, so that the same figure on their record is no excuse for it. */
+/** Whether what stands at `at` comes behind a "we" or "our" with nobody else in between. */
 const OURS_HERE = new RegExp(OURS, "iy");
 function saidOfUs(text: string, at: number): boolean {
   OURS_HERE.lastIndex = at;
   return OURS_HERE.test(text);
+}
+
+/** What we do with a figure when it is ours. "We have read that" and "we have 40 engineers" part ways at the verb. */
+const WE_GIVE = String.raw`\b(?:we|linwerk)(?:['’](?:ve|ll|d))?(?:\s+(?:can|could|will|would|may|might|do|does|also|now|already|currently|gladly|happily|usually|have|has))*\s+(?:(?:have|has)(?!\s+(?:(?:just|also|only|recently)\s+)*(?:read|seen|noticed|heard|found|looked|followed|been|learned|learnt)\b)|offer|charge|ask|give|get|send|bring|lend|find|provide|supply|assign|place|promise|employ|count|deliver|sell|quote|do|make|build|write|run)s?\b`;
+/** Words that tie a figure in the same clause to us, on whichever side of it they stand. */
+const TIED_TO_US = new RegExp(
+  String.raw`\b(?:from|at|by|with|through|of|behind|via)\s+(?:us|ours|linwerk)\b|(?<!\byour\s)\bbench\b|\byours\s+(?:for|at)\b|\boutside\s+(?:${TRADE})(?:engineers|developers|specialists|experts|help)\b|${WE_GIVE}`,
+  "i",
+);
+/** Behind the figure alone. In front of it "our" is seen to by OURS, which knows "our guess is that you". */
+const OURS_AFTER = /\b(?:on|in|from|of|by|at|with|through|behind)\s+our\b/i;
+/** The figure is the subject's own: "your 40 engineers", "you employ 40 engineers". "You have" may be what we give. */
+const THEIRS_BEFORE = new RegExp(
+  String.raw`\byour\s+(?:(?:own|current|present|whole|entire|new|recent|in-house|existing|some|over|more than|about|around|nearly)\s+)*$|\byou(?:['’]ve|['’]re)?(?:\s+(?:have|had|are|were|just|recently|also|already|now|currently|say|said|that))*\s+(?:employ|raise|secure|close|receive|run|operate|own|grew|grow|hire|count|won|win|serve|open|built|build|report|announce|list|mention|write|wrote)(?:d|ed|ing|s)?\b[^.!?\n]{0,40}$`,
+  "i",
+);
+/** Where a new clause begins: a comma or a joining word, and then somebody who does something. */
+const NEW_CLAUSE = String.raw`(?:[;:]\s|\s[\u2013\u2014-]\s|(?:,\s+(?:(?:and|but|so|or|which|while|because)\s+)?|\s+(?:and|but|so|while|because)\s+)(?=(?:we|i|you|your|our|they|it|linwerk)\b))`;
+/** "For €9,000 in total, we write the report": the clause in front says on what terms we do it. */
+const TERMS = /^\s*(?:with|at|for|from)\b[^,]*$/i;
+const WE_THEN = new RegExp(
+  String.raw`^[^.!?\n,]{0,60},\s+(?:we|linwerk)\b(?!(?:['’](?:ve|d))?(?:\s+(?:can|could|would|may|might|have|just|also|only))*\s+(?:read|saw|see|seen|notice|noticed|heard|found|suspect|assume|imagine|guess|suppose|understand|think|expect|wonder)\b)`,
+  "i",
+);
+
+/**
+ * Whether a figure that is on the other side's record is said of us all the same: "a bench of 40 engineers", "40
+ * engineers at Linwerk", "yours for $9,000". Their record then excuses nothing. What counts stands in the same clause,
+ * so that "You raised $20 million in May, and we suppose hiring is next" stays a sentence about them.
+ */
+function tiedToUs(text: string, at: number, hit: string): boolean {
+  const front = /[^.!?\n]*$/.exec(text.slice(0, at).replace(/[.!?](?=\S)/g, "_"))?.[0] ?? "";
+  const back = /^[^\n]*?(?=[.!?](?:\s|$)|\n|$)/.exec(text.slice(at + hit.length))?.[0] ?? "";
+  const before = front.split(new RegExp(NEW_CLAUSE, "gi")).at(-1)!;
+  if (THEIRS_BEFORE.test(before)) return false;
+  const after = back.split(new RegExp(NEW_CLAUSE, "gi"))[0];
+  return (
+    saidOfUs(text, at) ||
+    TIED_TO_US.test(before) ||
+    TIED_TO_US.test(hit + after) ||
+    OURS_AFTER.test(after) ||
+    (TERMS.test(before) && WE_THEN.test(back))
+  );
 }
 
 interface Claim {
@@ -737,7 +797,7 @@ function findClaims(
         !AND_ANOTHER.test(text.slice(m.index + m[0].length))
       )
         continue;
-      if (isTheirs(hit, what, figures) && !saidOfUs(text, m.index)) continue;
+      if (isTheirs(hit, what, figures) && !tiedToUs(text, m.index, m[0])) continue;
       if (theirs && !denied && !name && isTheirDistinction(text, m.index, m[0], what, record)) {
         theirs.add(sentenceAt(original, origin(m.index)));
         continue;
@@ -911,9 +971,10 @@ function isTheirMoney(sentence: string, at: number, hit: string): boolean {
 /**
  * Prices and rates: an amount in a currency, or a number per hour, day or month. A price is a commitment only a
  * person makes, so each one has to stand on the fact sheet in the same words. An amount from the research record (a
- * funding round) is the other party's own and may be quoted back. In a sentence about costs it reads as a price of
- * ours, unless the sentence is plainly about them and their money. Each line is read by itself; with `wrapped`, also
- * the sentences that run on in the next one.
+ * funding round) is the other party's own and may be quoted back, unless its clause ties it to us. In a sentence about
+ * costs it reads as a price of ours, unless the sentence is plainly about them and their money. A rate by the hour, day
+ * or month on their record excuses nothing: anybody's web page may state one. Each line is read by itself; with
+ * `wrapped`, also the sentences that run on in the next one.
  */
 export function priceProblems(
   text: string,
@@ -922,10 +983,8 @@ export function priceProblems(
   wrapped = false,
 ): string[] {
   const approved = approvedText(facts);
-  const known = everyReading(context);
-  const record = norm(known);
-  const theirs = figuresIn(known).filter((f) => f.kind === "money");
-  /** Each refused amount as it is written, with the word that makes a figure of theirs read as a price. */
+  const theirs = figuresIn(everyReading(context)).filter((f) => f.kind === "money");
+  /** Each refused amount as it is written, with what makes a figure of theirs read as a price. */
   const found = new Map<string, [quote: string, why: string]>();
   const judge = (
     { text: sentence, written }: Reading,
@@ -934,11 +993,16 @@ export function priceProblems(
     onRecord: boolean,
   ) => {
     const word = COSTS.exec(sentence)?.[0];
-    if (onRecord && (!word || isTheirMoney(sentence, m.index, hit))) return;
-    found.set(hit, [
-      quoted(written(m.index, m[0].length)),
-      onRecord && word ? `; it reads as our price because of the word "${word.toLowerCase()}"` : "",
-    ]);
+    // "The $20 million round we read about" is their money, whoever else is in the clause.
+    const tied =
+      !RAISED_BEFORE.test(sentence.slice(0, m.index)) &&
+      !RAISED_AFTER.test(sentence.slice(m.index + hit.length)) &&
+      tiedToUs(sentence, m.index, m[0]);
+    if (onRecord && !tied && (!word || isTheirMoney(sentence, m.index, hit))) return;
+    const why = word
+      ? `; it reads as our price because of the word "${word.toLowerCase()}"`
+      : "; it is on their record, but reads here as an amount of ours";
+    found.set(hit, [quoted(written(m.index, m[0].length)), onRecord ? why : ""]);
   };
   const texts = wrapped ? [text, unwrapped(text)] : [text];
   for (const sentence of texts.flatMap((t) => t.split(/\n+|(?<=[.!?])\s+/)).flatMap(readings)) {
@@ -949,9 +1013,7 @@ export function priceProblems(
       const hit = norm(m[0]).trim();
       if (hasPhrase(approved, hit)) continue;
       const onRecord =
-        g.rate || !figure
-          ? hasPhrase(record, hit)
-          : theirs.some((f) => f.value === figure.value && f.currency === figure.currency);
+        !g.rate && theirs.some((f) => f.value === figure?.value && f.currency === figure.currency);
       judge(sentence, m, hit, onRecord);
     }
     for (const m of sentence.text.matchAll(PRICE_IN_WORDS)) {
@@ -1020,7 +1082,7 @@ const BROKEN_LINE = new RegExp(
  * pieces, and a line that starts with a capital behind a short one, which is more likely a line of its own. A word
  * broken behind its hyphen is put together in fold.ts.
  */
-const unwrapped = (text: string): string =>
+export const unwrapped = (text: string): string =>
   text.replace(BROKEN_LINE, (_, line: string, next: string) =>
     line.length >= 30 || !/\p{Lu}/u.test(next) ? " " : "\n",
   );

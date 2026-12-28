@@ -178,6 +178,46 @@ test("the recipient's own figures are theirs, but their record does not excuse o
   );
 });
 
+test("a figure from a page they or anybody else published is no figure of ours", () => {
+  const context =
+    "A senior engineer costs €5,000 a month. A depot fit-out came to €9,000. They employ 40 engineers. Delivery times fell by 30%. 95% of parcels arrive on time. They raised $20 million in May.";
+  for (const ours of [
+    "A senior engineer from us is yours for €5,000 a month.",
+    "A senior engineer is yours for €5,000 a month.",
+    "You can have a senior engineer for €5,000 a month.",
+    "Two engineers from us come to €9,000 in total.",
+    "The whole audit is yours for €9,000.",
+    "We offer the audit for €9,000 in total.",
+    "For €9,000 in total, we write the report.",
+    "There is a bench of 40 engineers behind this.",
+    "There is a bench of 40 engineers behind this offer, and Linwerk picks two of them for you.",
+    "40 engineers in Tbilisi stand ready for work like this at Linwerk.",
+    "40 engineers from us could join your team.",
+    "You could have 40 engineers from us.",
+    "We can give you 40 engineers.",
+    "40 engineers is what we have.",
+    "40 engineers on our side know this work.",
+    "Our 40 engineers are ready.",
+    "95% of projects done by Linwerk end on time.",
+    "Teams that bring in outside engineers ship 30% faster.",
+  ])
+    assert.notEqual(blocks({ body: body(ours), context }), "", ours);
+  for (const theirs of [
+    "You raised $20 million in May, and we suppose hiring is next.",
+    "We read about the $20 million round you raised.",
+    "We read that you raised $20 million.",
+    "We read that you employ 40 engineers.",
+    "We have read that you employ 40 engineers.",
+    "Your 40 engineers would keep the planner, with help from us.",
+    "With 40 engineers in Leeds, we imagine that hiring is slow.",
+    "With your 40 engineers in Leeds, we suppose that hiring is slow.",
+    "Your team of 40 engineers has a new depot to cover.",
+    "The depot in Leeds came to €9,000, as I read on your site.",
+    "I saw that 95% of parcels arrive on time.",
+  ])
+    assert.equal(blocks({ body: body(theirs), context }), "", theirs);
+});
+
 test("a figure is excused only by the same whole figure of the same kind", () => {
   const context =
     "Raised $20M in 2026 and 20 million users since. Grew 20% to 120 staff on 20 November 2026 and November 20, 2026. Runs 24/7 on K20 nodes, 1,200 customers.";

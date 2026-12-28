@@ -100,6 +100,24 @@ test("the recipient may be named when its name has a word in it that is not to b
   }
 });
 
+test("a finding that could not be compared with its page supports no figure", async () => {
+  const { researchContext } = await load();
+  const finding = (fact: string, checked: boolean) => ({
+    fact,
+    date: null,
+    quote: fact,
+    url: "https://news.example/report.pdf",
+    checked,
+  });
+  const text = researchContext((await target()).company, {
+    what_they_do: "Sells software.",
+    findings: [finding("Has 40 engineers", true), finding("Has 70 depots", false)],
+    person: [finding("Leads 90 people", false)],
+  });
+  assert.match(text, /40 engineers/);
+  assert.doesNotMatch(text, /70 depots|90 people/);
+});
+
 test("an answer may repeat a figure from the message it answers, and nothing else", async () => {
   const { judgeStoredCopy, emails } = await load();
   const t = await target();

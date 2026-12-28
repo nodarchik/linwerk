@@ -81,14 +81,18 @@ export function namesToGreet(
  * figure about Linwerk pass as something the research says.
  *
  * Of a brief, only what was read on a page counts: not why they fit, the angle, the reason to write or the wish of
- * whoever asked. Those are opinions, and a figure in them would pass as a fact.
+ * whoever asked. Those are opinions, and a figure in them would pass as a fact. A finding that could not be compared with
+ * its page counts as little: its quote may be made up.
  */
 export function researchContext(
   c: Pick<Company, "name" | "industry" | "summary" | "signals" | "fit_reason">,
   brief?: Pick<ResearchBrief, "what_they_do" | "findings" | "person"> | null,
 ): string {
   const read = brief
-    ? [brief.what_they_do, ...[...brief.findings, ...(brief.person ?? [])].map((f) => f.fact)]
+    ? [
+        brief.what_they_do,
+        ...[...brief.findings, ...(brief.person ?? [])].filter((f) => f.checked).map((f) => f.fact),
+      ]
     : [];
   return apart(
     ...[

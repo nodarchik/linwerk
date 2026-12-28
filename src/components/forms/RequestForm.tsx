@@ -1,18 +1,39 @@
 "use client";
 
-import { useState } from "react";
-import { FormFoot } from "@/components/forms/FormFoot";
 import { EMAIL, useFieldErrors, value } from "@/components/forms/useFieldErrors";
 import { useModal } from "@/components/Modal";
-import { SENIORITY, START } from "@/lib/contact";
 
-// The rest is optional: these four are what matching a person starts from.
+const INDUSTRIES = [
+  "Finance, banking & insurance",
+  "Healthcare & life sciences",
+  "Retail & e-commerce",
+  "Manufacturing & industrial",
+  "Logistics & supply chain",
+  "Real estate & PropTech",
+  "Education & EdTech",
+  "Legal & professional services",
+  "Travel & hospitality",
+  "Media & entertainment",
+  "Energy & utilities",
+  "Telecom",
+  "Public sector & GovTech",
+  "Other",
+];
+
+const SIZES = [
+  "1–10 employees",
+  "11–50 employees",
+  "51–200 employees",
+  "201–1,000 employees",
+  "More than 1,000 employees",
+];
+
+// Every field is required; the email must look like one.
 const RULES = {
-  name: (form: HTMLFormElement) => (value(form, "name").trim() ? "" : "Enter your name."),
-  role: (form: HTMLFormElement) =>
-    value(form, "role").trim() ? "" : "Tell us the role or stack you need.",
-  count: (form: HTMLFormElement) =>
-    /^[1-9]\d{0,2}$/.test(value(form, "count").trim()) ? "" : "Enter a number from 1 to 999.",
+  company: (form: HTMLFormElement) =>
+    value(form, "company").trim() ? "" : "Enter your company name.",
+  industry: (form: HTMLFormElement) => (value(form, "industry") ? "" : "Select your industry."),
+  size: (form: HTMLFormElement) => (value(form, "size") ? "" : "Select your company size."),
   email: (form: HTMLFormElement) => {
     const v = value(form, "email").trim();
     if (!v) return "Enter your email address.";
@@ -21,33 +42,18 @@ const RULES = {
 };
 type FieldName = keyof typeof RULES;
 
-const FAILED = {
-  busy: "You have sent several messages already. Please try again in an hour or write to info@linwerk.com.",
-  robot:
-    "We could not check that you are a person. Wait a moment and try again, or write to info@linwerk.com.",
-  other: "Your request was not sent. Please try again or write to info@linwerk.com.",
-};
-
-/**
- * Request engineers. A valid form goes to /api/request (saved for the admin panel and emailed to the team); once it
- * is accepted the form empties itself and gives way to the "Request sent" dialog.
- */
+/** Request engineers. No server yet: a valid form empties itself and gives way to the "Request sent" dialog. */
 export function RequestForm() {
   const { open, opens } = useModal();
   // each send starts a new epoch, so the emptied form shows no errors
   const { errors, field, recheck, validate } = useFieldErrors(RULES, opens);
   const box = (name: FieldName) => (errors[name] ? "rq-f is-bad" : "rq-f");
-  const [sending, setSending] = useState(false);
-  const [failed, setFailed] = useState("");
-  const [tries, setTries] = useState(0);
 
   return (
     <form
       className="rq-form"
-      action="/api/request"
-      method="post"
       noValidate
-      onSubmit={async (e) => {
+      onSubmit={(e) => {
         e.preventDefault();
         const form = e.currentTarget;
         const first = validate(form);
@@ -55,41 +61,49 @@ export function RequestForm() {
           (form.elements.namedItem(first) as HTMLElement).focus();
           return;
         }
-        if (sending) return;
-        setSending(true);
-        setFailed("");
-        try {
-          const res = await fetch("/api/request", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(Object.fromEntries(new FormData(form))),
-          });
-          if (!res.ok) throw new Error(String(res.status));
-          form.reset();
-          setTries((n) => n + 1);
-          open();
-        } catch (err) {
-          const status = err instanceof Error ? err.message : "";
-          setFailed(
-            status === "429" ? FAILED.busy : status === "403" ? FAILED.robot : FAILED.other,
-          );
-          setTries((n) => n + 1);
-        } finally {
-          setSending(false);
-        }
+        form.reset();
+        open();
       }}
     >
-      <label className={box("name")}>
-        Name
+      <label className={box("company")}>
+        Company
         <input
-          autoComplete="name"
-          placeholder="Enter your name"
+          autoComplete="organization"
+          placeholder="Enter your company name"
           required
-          {...field("name")}
-          onInput={recheck("name")}
+          {...field("company")}
+          onInput={recheck("company")}
         />
-        <span className="rq-msg" id="m-name">
-          {errors.name}
+        <span className="rq-msg" id="m-company">
+          {errors.company}
+        </span>
+      </label>{" "}
+      <label className={box("industry")}>
+        Industry
+        <select required defaultValue="" {...field("industry")} onChange={recheck("industry")}>
+          <option value="" disabled>
+            Select your industry
+          </option>
+          {INDUSTRIES.map((name) => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+        <span className="rq-msg" id="m-industry">
+          {errors.industry}
+        </span>
+      </label>{" "}
+      <label className={box("size")}>
+        Company size
+        <select required defaultValue="" {...field("size")} onChange={recheck("size")}>
+          <option value="" disabled>
+            Select your company size
+          </option>
+          {SIZES.map((name) => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+        <span className="rq-msg" id="m-size">
+          {errors.size}
         </span>
       </label>{" "}
       <label className={box("email")}>
@@ -106,71 +120,8 @@ export function RequestForm() {
           {errors.email}
         </span>
       </label>{" "}
-      <label className={box("role")}>
-        Role or stack
-        <input
-          placeholder="For example: senior backend engineer, Go"
-          maxLength={300}
-          required
-          {...field("role")}
-          onInput={recheck("role")}
-        />
-        <span className="rq-msg" id="m-role">
-          {errors.role}
-        </span>
-      </label>{" "}
-      <label className={box("count")}>
-        How many engineers
-        <input
-          type="number"
-          min={1}
-          max={999}
-          defaultValue={1}
-          required
-          {...field("count")}
-          onInput={recheck("count")}
-        />
-        <span className="rq-msg" id="m-count">
-          {errors.count}
-        </span>
-      </label>{" "}
-      <label className="rq-f">
-        Seniority (optional)
-        <select name="seniority" defaultValue="">
-          <option value="">Not sure yet</option>
-          {SENIORITY.map((v) => (
-            <option key={v}>{v}</option>
-          ))}
-        </select>
-      </label>{" "}
-      <label className="rq-f">
-        Start (optional)
-        <select name="start" defaultValue="">
-          <option value="">Not sure yet</option>
-          {START.map((v) => (
-            <option key={v}>{v}</option>
-          ))}
-        </select>
-      </label>{" "}
-      <label className="rq-f">
-        Company (optional)
-        <input name="company" autoComplete="organization" placeholder="Enter your company name" />
-      </label>{" "}
-      <label className="rq-f">
-        Anything else (optional)
-        <textarea
-          name="note"
-          rows={3}
-          maxLength={5_000}
-          placeholder="The product, the team, the time zone you work in"
-        />
-      </label>{" "}
-      <FormFoot tries={tries} />
-      <p className="rq-fail" role="alert">
-        {failed}
-      </p>
-      <button type="submit" className="btn btn-primary" disabled={sending}>
-        {sending ? "Sending…" : "Request engineers"}
+      <button type="submit" className="btn btn-primary">
+        Submit
       </button>
     </form>
   );

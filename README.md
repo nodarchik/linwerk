@@ -8,7 +8,7 @@ npm install
 npm run dev
 ```
 
-Other scripts: `npm run build`, `npm run start`, `npm run lint`, `npm run format`, `npm run types`, `npm test`.
+Other scripts: `npm run build`, `npm run start`, `npm run lint`, `npm run format`.
 
 ## Routes
 
@@ -20,19 +20,14 @@ Other scripts: `npm run build`, `npm run start`, `npm run lint`, `npm run format
 | `/about`          | About us, dot globe                                          |
 | `/careers`        | Open roles board (filters and search), FAQ schema            |
 | `/careers/[slug]` | A role, statically generated from `src/data/jobs.ts`         |
-| `/blog`           | All articles                                                 |
 | `/blog/[slug]`    | An article, statically generated from `src/data/articles.ts` |
-| `/request`        | Request engineers form; posts to `/api/request`              |
+| `/request`        | Request engineers form                                       |
 | `/contact`        | Contact form; posts to `/api/contact`                        |
-| `/thanks`         | After a form sent without JavaScript                         |
-| `/api/health`     | For an uptime monitor: 503 when the database is unreachable  |
-| `/api/cron`       | The daily job: waiting emails, and deletion past the date    |
-| `/admin`          | Admin panel: messages from all forms, behind a password      |
+| `/admin`          | Admin panel: the contact messages, behind a password         |
 
-`/technologies` and `/security-compliance` come from `src/data/info-pages.ts`; `/privacy`, `/terms`,
-`/terms-of-use` and `/cookies` from `src/data/legal.ts`. Every page except `/admin` is prerendered.
-
-A role appears in Google Jobs once it has `posted` in `src/data/jobs.ts` (and `countries` for a remote role).
+Every page is prerendered. The design links to `/privacy`, `/terms`, `/terms-of-use`, `/cookies`,
+`/pricing`, `/technologies` and `/security-compliance`, which do not exist yet; those links are kept, are not
+prefetched, and land on `not-found.tsx`. The request form validates in the browser and has no backend yet.
 
 ## Layout of the code
 
@@ -80,31 +75,15 @@ Pictures are pre-sized WebP and SVG files in `public/`, served as they are with 
 
 ## Deploying
 
-The project deploys to Vercel with the default Next.js settings. The pages are static; the forms and the admin
-panel run on the server. A form message is saved in Postgres first, and the emails (to the team, and a receipt to
-the sender) follow; a failed email is tried up to six times. A CV stays in the database and is opened in the panel.
-The schema is brought up to date on first use (`src/lib/server/migrations.ts`).
+The project deploys to Vercel with the default Next.js settings. The pages are static; the contact form and the
+admin panel run on the server and need these environment variables:
 
-| Variable                         | For                                                                               |
-| -------------------------------- | --------------------------------------------------------------------------------- |
-| `DATABASE_URL`                   | Postgres connection string (Neon)                                                 |
-| `RESEND_API_KEY`                 | Resend key; the sender's domain must be verified there                            |
-| `ADMIN_PASSWORD`                 | The password of `/admin`; changing it signs everyone out                          |
-| `ADMIN_TOTP_SECRET`              | Optional: base32 secret; the panel then also asks for an authenticator code       |
-| `CRON_SECRET`                    | Any long random string; turns the daily job on                                    |
-| `ALERT_WEBHOOK_URL`              | Optional: Slack-style webhook for failures; without it they are only logged       |
-| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Optional, with the next one: Cloudflare Turnstile on the forms; needs a build     |
-| `TURNSTILE_SECRET_KEY`           | Optional: set both or neither, or every form message is refused                   |
-| `RETENTION_DELETE`               | `1` lets the daily job delete messages past their date; until then it counts      |
-| `APPLICATION_RETENTION_DAYS`     | Days to keep an application whose sender did not agree to 12 months               |
-| `CONTACT_TO`                     | Optional: comma-separated recipients instead of those in `src/lib/server/mail.ts` |
-| `CONTACT_FROM`                   | Optional: sender instead of `Linwerk website <website@linwerk.com>`               |
-| `TRUST_PROXY`                    | `1` only behind another proxy that sets `x-forwarded-for`; not needed on Vercel   |
+| Variable         | For                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------ |
+| `DATABASE_URL`   | Postgres connection string (Neon); the `contact_messages` table is made on first use |
+| `RESEND_API_KEY` | Resend key for the notification email; without it messages are saved but not emailed |
+| `ADMIN_PASSWORD` | The password of `/admin`; without it nobody can sign in                              |
+| `CONTACT_TO`     | Optional: comma-separated recipients instead of the two in `src/lib/server/mail.ts`  |
+| `CONTACT_FROM`   | Optional: sender instead of `Linwerk website <website@linwerk.com>`                  |
 
-What to do when something breaks: `docs/runbook.md`.
-
-## Tests
-
-`npm test` runs the production build in a browser against a local Postgres, with stand-ins for Resend and Turnstile.
-Point `TEST_DATABASE_URL` at an empty database (default `postgres://postgres:postgres@127.0.0.1:5432/linwerk_test`),
-never at a real one. CI does the same for every pull request.
+The sender's domain must be verified in Resend. A message whose email did not go out is marked in the panel.

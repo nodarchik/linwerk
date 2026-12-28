@@ -20,7 +20,7 @@ export function Hero() {
         </nav>
         <h1 id="hero-title">Engineers who own the outcome</h1>
         <p className="sub">
-          Senior engineers, designers and delivery leads, based in Tbilisi and working worldwide.
+          Founded in 2021. 150+ specialists, building software for clients in 20+ countries.
         </p>
         <div className="ctas">
           <Link className="btn btn-primary" href="/request">

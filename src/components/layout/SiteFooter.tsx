@@ -61,6 +61,16 @@ export function SiteFooter() {
               <li>
                 <a href="mailto:info@linwerk.com">Email</a>
               </li>
+              <li>
+                <a href="https://x.com/" rel="noopener">
+                  X (Twitter)
+                </a>
+              </li>
+              <li>
+                <a href="https://www.linkedin.com/" rel="noopener">
+                  LinkedIn
+                </a>
+              </li>
             </ul>
           </div>
         </div>

@@ -38,6 +38,7 @@ import {
   settings,
   startMailTests,
 } from "./mail-fixtures";
+import { storeEmail } from "./stored-email";
 
 /**
  * A hold on a person (they are away, or a server sent the last email back) is obeyed at the moment of sending, whatever
@@ -454,6 +455,73 @@ test("the daily clean-up empties a hold that is over or that nobody needs", asyn
   }
   await purgeContacts(await getSettings(), inDays(21));
   for (const p of kept) assert.equal((await contactOf(p)).hold_until, null);
+});
+
+test("the clean-up keeps the hold of somebody who is finished only by a rehearsal", async () => {
+  const p = await started();
+  const dry = settings({ mode: "dry_run" });
+  for (let step = 1; step < dry.outreach.sequenceDays.length; step++) {
+    await followUp(p, { step });
+    assert.equal((await sendDue(dry, { mailboxes: [A] })).sent, 1);
+    await backdate(2);
+  }
+  assert.equal((await contactOf(p)).status, "finished");
+  await away(p, 60);
+  const { hold_until } = await contactOf(p);
+  assert.ok(hold_until! > inDays(59));
+  await purgeContacts(await getSettings());
+  assert.deepEqual((await contactOf(p)).hold_until, hold_until);
+
+  // Live again: the rehearsal is undone, and the next follow-up is due at once.
+  await tick();
+  const k = await contactOf(p);
+  assert.deepEqual([k.status, k.sequence_step, k.hold_until], ["in_sequence", 1, hold_until]);
+  // As createOutbound stores it, with no date set by the test.
+  const e = await storeEmail({
+    contact_id: p.contact.id,
+    company_id: p.company.id,
+    step: 1,
+    subject: "Your open roles",
+    body_text: FOLLOW_UP,
+    to_addr: p.contact.email!,
+    status: "pending_approval",
+    guard: { ok: true, blocks: [], warnings: [] },
+  });
+  assert.deepEqual(e.send_after, hold_until);
+  const shown = await card(e);
+  assert.deepEqual(shown.notBefore, hold_until);
+  assert.match(await approveDraft(e.id, shown.key), /^Approved\. It goes out from \d/);
+  assert.deepEqual(await tick(), []);
+  // Once nothing can be undone, the date of somebody who is finished goes.
+  await q("update growth.contacts set status = 'finished'");
+  await purgeContacts(await getSettings());
+  assert.equal((await contactOf(p)).hold_until, null);
+});
+
+test("the clean-up does not wipe the hold of a note that is filed at the same moment", async () => {
+  const p = await started();
+  await q("update growth.contacts set hold_until = now() - interval '1 hour'");
+  const until = inDays(30);
+  const db = await getPool().connect();
+  let work: Promise<unknown>;
+  try {
+    await db.query("begin");
+    // What a note does first (postponeUnsent), while the old hold is over and not cleaned up yet.
+    await db.query(
+      "update growth.contacts set hold_until = greatest(hold_until, $2), updated_at = now() where id = $1",
+      [p.contact.id, until],
+    );
+    work = purgeContacts(await getSettings());
+    await waiting();
+    await db.query("commit");
+  } finally {
+    db.release();
+  }
+  await work;
+  assert.deepEqual((await contactOf(p)).hold_until, until);
+  const e = await followUp(p, { status: "pending_approval" });
+  assert.match(await approveDraft(e.id, (await card(e)).key), /^Approved\. It goes out from \d/);
+  assert.deepEqual(await tick(), []);
 });
 
 test("somebody who opts out while they are away is not kept with the date", async () => {

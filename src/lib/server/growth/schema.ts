@@ -378,13 +378,35 @@ alter table growth.jobs add column settled_at timestamptz;
 
 -- Nothing leaves that nobody read. Every approved first email and follow-up goes back, whoever is noted on it: none of
 -- them was researched, and before release 6716935 a bulk click was stored as 'person' too. An answer goes back unless a
--- person approved it: answers were never part of a bulk approval.
-update growth.emails set status = 'pending_approval', approved_by = null, approved_body = null, send_after = null,
-  guard = jsonb_set(coalesce(guard, '{"ok":true,"blocks":[],"warnings":[]}'), '{warnings}',
-    coalesce(guard->'warnings', '[]') || '["It had been approved without research, or without a person reading it, so it waits for you again"]'),
-  updated_at = now()
-where direction = 'out' and status = 'approved'
-  and (kind = 'sequence' or approved_by is distinct from 'person');
+-- person approved it: answers were never part of a bulk approval. The task about the message such an answer replies to
+-- comes back with it. The inbox agent had closed it without an event, so rejecting the answer could not open it again,
+-- and whoever wrote to us would be forgotten. A task that a person closed has an event and stays closed.
+with returned as (
+  update growth.emails set status = 'pending_approval', approved_by = null, approved_body = null, send_after = null,
+    guard = jsonb_set(coalesce(guard, '{"ok":true,"blocks":[],"warnings":[]}'), '{warnings}',
+      coalesce(guard->'warnings', '[]') || '["It had been approved without research, or without a person reading it, so it waits for you again"]'),
+    updated_at = now()
+  where direction = 'out' and status = 'approved'
+    and (kind = 'sequence' or approved_by is distinct from 'person')
+  returning kind, in_reply_to, body_text
+), waiting as (
+  select h.id, h.status, r.body_text from returned r
+  join growth.emails m on m.message_id = r.in_reply_to and m.direction = 'in'
+  join growth.handoffs h on h.email_id = m.id and h.kind in ('reply_needed', 'meeting')
+  where r.kind = 'reply' and (
+    (h.status = 'done' and not exists (select 1 from growth.events v
+      where v.ref_type = 'handoff' and v.ref_id = h.id and v.type = 'handoff.closed'))
+    or (h.status = 'open' and strpos(h.brief, 'An answer goes out on its own; what is left for you is below.') > 0))
+), changed as (
+  -- With the answer in its draft, approving the answer closes the task as usual.
+  update growth.handoffs h set status = 'open', closed_at = null, draft = w.body_text,
+    brief = replace(h.brief, 'An answer goes out on its own; what is left for you is below.',
+      'An answer waits for your approval under Outreach; what it leaves open is below.')
+  from waiting w where h.id = w.id returning h.id, h.title, w.status as was
+)
+insert into growth.events (type, agent, summary, ref_type, ref_id)
+select 'handoff.reopened', 'system', left('Open again, because the answer waits for you: ' || title, 500), 'handoff', id
+from changed where was = 'done';
 
 update growth.settings set updated_at = now(),
   value = value #- '{agents,outreach,autonomy}' #- '{agents,inbox,autonomy}' #- '{outreach,draftsPerRun}'

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import type { Email } from "@/lib/growth/types";
+import type { Email, Handoff } from "@/lib/growth/types";
 import { resetDatabase } from "./helpers";
 
 // A file of its own: ensureSchema remembers that it ran, so the older database has to exist before its first call.
@@ -62,6 +62,45 @@ test("a database at version 3 gets migration 4: what nobody read, or nobody rese
   await add("answer by person", { kind: "reply", by: "person" });
   await add("on its way", { kind: "sequence", step: step++, by: "auto", status: "sending" });
 
+  // Messages whose answer the inbox agent approved by itself, and one that a person answered.
+  const answered = async (
+    title: string,
+    o: { by: string; status?: string; brief?: string; closedByPerson?: boolean; kind?: string },
+  ) => {
+    const id = `<${title}@old-co.example>`;
+    const { rows } = await pool.query(
+      `insert into growth.emails (contact_id, company_id, direction, kind, subject, body_text, status, message_id)
+       values (1, 1, 'in', 'inbound', $1, 'A question', 'received', $2) returning id`,
+      [`message ${title}`, id],
+    );
+    await pool.query(
+      `insert into growth.emails (contact_id, company_id, direction, kind, subject, body_text, status, approved_by,
+         in_reply_to) values (1, 1, 'out', 'reply', $1, $2, 'approved', $3, $4)`,
+      [`to ${title}`, `Answer to ${title}`, o.by, id],
+    );
+    const status = o.status ?? "done";
+    const task = await pool.query(
+      `insert into growth.handoffs (kind, contact_id, company_id, email_id, title, brief, status, closed_at)
+       values ($1, 1, 1, $2, $3, $4, $5, case when $5 = 'open' then null else now() end) returning id`,
+      [o.kind ?? "reply_needed", rows[0].id, title, o.brief ?? "They ask.", status],
+    );
+    if (o.closedByPerson)
+      await pool.query(
+        `insert into growth.events (type, summary, ref_type, ref_id) values ('handoff.closed', 'x', 'handoff', $1)`,
+        [task.rows[0].id],
+      );
+  };
+  await answered("closed by the agent", { by: "auto" });
+  await answered("a call", { by: "auto", kind: "meeting" });
+  await answered("closed by a person", { by: "auto", closedByPerson: true });
+  await answered("dismissed", { by: "auto", status: "dismissed" });
+  await answered("a complaint", { by: "auto", kind: "review" });
+  await answered("answered by a person", { by: "person" });
+  const partly =
+    "They ask.\n\nAn answer goes out on its own; what is left for you is below.\n\nLeft";
+  await answered("partly answered", { by: "auto", status: "open", brief: partly });
+  await answered("another matter", { by: "auto", status: "open" });
+
   const { ensureSchema, q } = await import("@/lib/server/growth/db");
   await ensureSchema();
   assert.deepEqual(
@@ -91,6 +130,38 @@ test("a database at version 3 gets migration 4: what nobody read, or nobody rese
     assert.equal(e.guard!.ok, true, subject);
     assert.equal(e.body_text, "Hello", subject);
   }
+
+  // Whoever got no answer after all is in the Inbox again, with the answer that waits.
+  const tasks = await q<Handoff>("select * from growth.handoffs order by id");
+  assert.deepEqual(
+    tasks.map((h) => [h.title, h.status, h.closed_at === null, h.draft]),
+    [
+      ["closed by the agent", "open", true, "Answer to closed by the agent"],
+      ["a call", "open", true, "Answer to a call"],
+      ["closed by a person", "done", false, null],
+      ["dismissed", "dismissed", false, null],
+      ["a complaint", "done", false, null],
+      ["answered by a person", "done", false, null],
+      ["partly answered", "open", true, "Answer to partly answered"],
+      ["another matter", "open", true, null],
+    ],
+  );
+  assert.equal(
+    tasks[6].brief,
+    "They ask.\n\nAn answer waits for your approval under Outreach; what it leaves open is below.\n\nLeft",
+  );
+  assert.deepEqual(
+    await q("select ref_id, summary from growth.events where type = 'handoff.reopened' order by 1"),
+    tasks.slice(0, 2).map((h) => ({
+      ref_id: h.id,
+      summary: `Open again, because the answer waits for you: ${h.title}`,
+    })),
+  );
+  const { rejectDraft } = await import("@/lib/server/growth/admin/emails");
+  await rejectDraft(emails.get("to closed by the agent")!.id, "Not like this");
+  const [{ status }] = await q("select status from growth.handoffs where id = $1", [tasks[0].id]);
+  assert.equal(status, "open", "rejecting the answer leaves the person in the Inbox");
+
   const answer = emails.get("answer by person")!;
   assert.deepEqual(
     [answer.status, answer.approved_by, answer.approved_body, answer.guard],

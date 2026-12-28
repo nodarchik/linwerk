@@ -6,6 +6,15 @@ import { address, db } from "./helpers";
 export async function expectSound(page: Page) {
   // The title travels after the page itself, and is replaced when an action refreshes the page.
   await expect(page).toHaveTitle(/\S/);
+  // A dialog fades in, and half way there its text has too little contrast. What turns for ever, such as the sign of
+  // something at work, is not waited for.
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every(
+        (a) => a.playState !== "running" || a.effect?.getComputedTiming().endTime === Infinity,
+      ),
+  );
   const { violations } = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze();

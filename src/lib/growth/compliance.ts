@@ -123,8 +123,8 @@ export const stageProblem = (stage: Company["stage"]): string | null =>
 
 /**
  * Decides whether one recipient may be emailed. Rules that cannot be argued with (suppression, the country's law,
- * a personal address) are blocks; the verdict also says when a person must approve the message whatever the
- * agent's autonomy.
+ * a personal address) are blocks. A person approves every email; the verdict also says when the country's rule asks
+ * them for special care.
  */
 export function judgeRecipient(f: RecipientFacts, settings: Settings): GuardVerdict {
   const blocks: string[] = [];

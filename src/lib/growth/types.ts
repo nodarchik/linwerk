@@ -206,7 +206,10 @@ export interface GuardVerdict {
   warnings: string[];
   /** The rule that decided whether this recipient may be emailed at all. */
   policy?: string;
-  /** True when the message may never be sent without a person's approval, whatever the agent's autonomy. */
+  /**
+   * True when the text or the rule for the recipient's country asks for special care. An article or a post then waits
+   * for a person, whatever the agent's autonomy. Every email waits for one anyway, so there it only marks the care.
+   */
   needsReview?: boolean;
 }
 

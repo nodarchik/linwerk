@@ -166,10 +166,7 @@ export async function planFor(
     case "outreach/brief": {
       const company = await companyToResearch(idIn(job, "companyId"), settings);
       if (typeof company === "string") return { skip: company };
-      return or(
-        await outreach.briefRun(settings, company),
-        "The company may not be researched, or no longer exists",
-      );
+      return outreach.briefRun(settings, company);
     }
     case "inbox/triage":
       return or(

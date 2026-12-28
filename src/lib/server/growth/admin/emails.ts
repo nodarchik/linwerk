@@ -261,6 +261,8 @@ export interface Draft extends EmailItem {
   footer: string;
   /** What the agent told the person who approves. Drafts written before the agent kept a reason have none. */
   why: string | null;
+  /** The time before which it is not sent, also when it is approved now: it is not due yet, or they are away. */
+  notBefore: Date | null;
   /** The research it was written with. For an answer without any of its own, the newest on the company. */
   brief: ResearchBrief | null;
   /** The message this answers, for an answer. */
@@ -316,6 +318,7 @@ export async function describeDrafts(items: EmailItem[], settings: Settings): Pr
         subjectFixed: fixed,
         ...frame(item, settings),
         why,
+        notBefore: email.send_after && email.send_after > new Date() ? email.send_after : null,
         brief,
         answers,
         earlier: thread.filter((e) => e !== answers),

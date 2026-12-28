@@ -296,6 +296,8 @@ export interface CompanyDetail {
 export interface MessageTarget extends Way {
   contactId: number;
   name: string;
+  /** For a follow-up that is not due yet: the day before which it is not sent, however early it is written. */
+  notBefore: Date | null;
 }
 
 /** The people on record at a company, each with the way they would be written to now and what stands against it. */
@@ -303,14 +305,20 @@ export async function messageTargets(companyId: number): Promise<MessageTarget[]
   const company = await getCompany(companyId);
   if (!company) return [];
   const [contacts, settings] = await Promise.all([listContacts(companyId), getSettings()]);
+  const now = new Date();
   return Promise.all(
     contacts
       .filter((k) => !k.purged_at)
-      .map(async (contact) => ({
-        contactId: contact.id,
-        name: contact.full_name ?? "General mailbox",
-        ...(await wayTo({ contact, company }, settings, { chosen: true })),
-      })),
+      .map(async (contact) => {
+        const way = await wayTo({ contact, company }, settings, { chosen: true });
+        const due = way.channel === "email" && way.step > 0 ? contact.next_step_at : null;
+        return {
+          contactId: contact.id,
+          name: contact.full_name ?? "General mailbox",
+          notBefore: due && due > now ? due : null,
+          ...way,
+        };
+      }),
   );
 }
 

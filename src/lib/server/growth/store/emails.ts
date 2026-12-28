@@ -54,6 +54,9 @@ export class ErasedContact extends Error {
  * Throws DuplicateEmail for a second email of the same step to the same person, unless the earlier one was rejected or
  * withdrawn: two of them could both be approved, and both would go out. Throws ErasedContact when the person is no
  * longer on record: the address in `d` was read before a model wrote for a minute, and no clean-up looks at them again.
+ *
+ * A follow-up may be written before it is due, because a person asked for it. It is then held until that day: the days
+ * between two emails, and an absence they told us of, are both kept on the person.
  */
 export async function createOutbound(d: DraftInput): Promise<Email> {
   const kind = d.kind ?? "sequence";
@@ -64,14 +67,17 @@ export async function createOutbound(d: DraftInput): Promise<Email> {
     );
   }
   return tx(async (client) => {
+    let notBefore = d.send_after ?? null;
     if (d.contact_id) {
       // The person's row is the lock: of two runs that write at the same moment, the second sees the first one's email,
       // and an erasure is either over or waits until this email is there to be erased with the rest.
-      const { rows } = await client.query<{ purged_at: Date | null }>(
-        `select purged_at from growth.contacts where id = $1 for update`,
+      const { rows } = await client.query<{ purged_at: Date | null; next_step_at: Date | null }>(
+        `select purged_at, next_step_at from growth.contacts where id = $1 for update`,
         [d.contact_id],
       );
       if (!rows.length || rows[0].purged_at) throw new ErasedContact();
+      const due = kind === "sequence" && d.step ? rows[0].next_step_at : null;
+      if (due && due > (notBefore ?? new Date())) notBefore = due;
     }
     if (kind === "sequence" && d.step !== null) {
       const { rowCount } = await client.query(
@@ -101,7 +107,7 @@ export async function createOutbound(d: DraftInput): Promise<Email> {
         d.status,
         JSON.stringify(d.guard),
         d.in_reply_to ?? null,
-        d.send_after ?? null,
+        notBefore,
         d.research_brief_id,
       ],
     );

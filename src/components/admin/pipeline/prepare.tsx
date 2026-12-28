@@ -5,6 +5,7 @@ import { Brief } from "@/components/admin/outreach/brief";
 import { ResearchCompany } from "@/components/admin/outreach/research-company";
 import { Panel } from "@/components/admin/panel";
 import { TextLink } from "@/components/admin/text-link";
+import { Time } from "@/components/admin/time";
 import { links } from "@/lib/admin/links";
 import { viewHref } from "@/lib/admin/view";
 import { stageProblem } from "@/lib/growth/compliance";
@@ -113,6 +114,17 @@ export function PreparePanel({
               defaultValue={choices[0]!.value}
               required
             />
+            {allowed.map(
+              (t) =>
+                t.notBefore &&
+                !t.inTheWay && (
+                  <p key={t.contactId}>
+                    The next email to {inSentence(t.name)} is not due before{" "}
+                    <Time at={t.notBefore} exact />. You can have it prepared now. It is not sent
+                    before then.
+                  </p>
+                ),
+            )}
             <TextField
               name="note"
               label="What do you want to say? (optional)"

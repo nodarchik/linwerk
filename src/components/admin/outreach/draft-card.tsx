@@ -5,7 +5,7 @@ import { Panel } from "@/components/admin/panel";
 import { StatusBadge, ToneBadge } from "@/components/admin/status-badge";
 import { ExternalLink, TextLink } from "@/components/admin/text-link";
 import { Time } from "@/components/admin/time";
-import { plural } from "@/lib/admin/format";
+import { exactTime, plural } from "@/lib/admin/format";
 import { links } from "@/lib/admin/links";
 import type { Settings } from "@/lib/growth/settings";
 import {
@@ -170,7 +170,7 @@ function approval(draft: Draft, address: string, country: string | null, setting
   const when =
     draft.email.kind === "reply"
       ? "An answer goes out at once, at any hour."
-      : `It goes out between ${hour(from)} and ${hour(to)} their time${country ? ` (${country})` : ""}${weekdaysOnly ? ", on a working day" : ""}, within the daily limits.`;
+      : `${draft.notBefore ? `It is not sent before ${exactTime(draft.notBefore, settings.timezone)}. After that it` : "It"} goes out between ${hour(from)} and ${hour(to)} their time${country ? ` (${country})` : ""}${weekdaysOnly ? ", on a working day" : ""}, within the daily limits.`;
   return `To ${address}. ${heldBack(settings, draft.company?.is_demo ?? false) ?? when}`;
 }
 
@@ -195,6 +195,12 @@ function Reasons({ draft }: { draft: Draft }) {
   };
   return (
     <>
+      {draft.notBefore && (
+        <Part title="Not sent before">
+          <Time at={draft.notBefore} exact />. The next email to them is not due until then, or they
+          are away.
+        </Part>
+      )}
       {why && <Part title="Why the agent wrote it">{why}</Part>}
       {contact?.email_source && (
         <Part title="Where the address was found">

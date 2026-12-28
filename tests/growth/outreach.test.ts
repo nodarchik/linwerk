@@ -1446,6 +1446,83 @@ test("a follow-up that repeats us stores nothing and counts as a skip", async ()
   assert.equal(await outreachRun(settings), null, "set aside");
 });
 
+test("a price and a head count of an unrelated page do not become ours", async () => {
+  const k = await person(await company());
+  const url = "https://somebody-else.example/offer";
+  const quotes = ["A senior engineer costs €5,000 a month.", "We have 40 engineers."];
+  const body = BODY.replace(
+    "Each one starts with a trial period, and there is no recruitment fee.",
+    "A senior engineer from us is yours for €5,000 a month. There is a bench of 40 engineers behind this.",
+  );
+  const problems = (r: ModelRequest) => {
+    const said = resultsIn(r).at(-1)!.content;
+    assert.match(said, /€5,000 a month" is a price/);
+    assert.match(said, /40 engineers" is a company figure/);
+    return reply([draft(k, { body })]);
+  };
+  const out = await run(
+    await settingsWith(),
+    [
+      reply([
+        ...page(url, quotes.join(" ")),
+        call(
+          "save_brief",
+          briefInput({
+            contact_id: k.id,
+            person_findings: [],
+            findings: quotes.map((quote) => ({ fact: quote, date: null, quote, url })),
+          }),
+        ),
+      ]),
+      reply([draft(k, { body })]),
+      problems,
+      problems,
+      reply("Done."),
+    ],
+    { bare: true },
+  );
+  assert.equal(out.emails[0].status, "blocked");
+});
+
+test("a follow-up that is written early is held until it is due", async () => {
+  const { q, crm } = await load();
+  const { approveDraft, describeDrafts, mustBe } = await import("@/lib/server/growth/admin/emails");
+  const { messageTargets } = await import("@/lib/server/growth/admin/pipeline");
+  const { saveSettings } = await import("@/lib/server/growth/store/settings");
+  const settings = await settingsWith();
+  await saveSettings({ sender: settings.sender, outreach: settings.outreach });
+  // The days between two emails, and an absence note that puts them off further while the run is at work.
+  for (const away of [false, true]) {
+    const c = await company();
+    const k = await person(c);
+    await sendFirst(c, k, settings);
+    const due = new Date(Date.now() + 3 * 86_400_000);
+    await q("update growth.contacts set next_step_at = $2 where id = $1", [k.id, due]);
+    const [target] = await messageTargets(c.id);
+    assert.deepEqual([target.stops, target.inTheWay, target.notBefore], [[], null, due]);
+    const out = await run(
+      settings,
+      [
+        async () => {
+          if (away) await crm.postponeContact(k.id, 20);
+          return reply([draft(k, { step: 1, body: OTHER_BODY })]);
+        },
+        reply("Done."),
+      ],
+      { request: { contactId: k.id } },
+    );
+    const until = (await crm.getContact(k.id))!.next_step_at!;
+    assert.equal(until > due, away);
+    const email = out.emails.at(-1)!;
+    assert.deepEqual([email.status, email.send_after], ["pending_approval", until]);
+    const [shown] = await describeDrafts([await mustBe(email.id, ["pending_approval"])], settings);
+    assert.deepEqual([shown.stops, shown.notBefore], [[], until]);
+    await approveDraft(email.id, shown.key);
+    const [approved] = await q<Email>("select * from growth.emails where id = $1", [email.id]);
+    assert.ok(approved.send_after! >= until, "the approval keeps it");
+  }
+});
+
 test("a third draft that is refused for something else is still kept for a person", async () => {
   const settings = await settingsWith();
   const c = await company();

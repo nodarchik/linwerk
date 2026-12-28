@@ -120,8 +120,8 @@ export const BODY =
   "Hi Test, a short note. Your careers page lists three open roles in the support team. Would it help if part of the routine questions were answered before they reach anyone?";
 
 /** An email that a person has approved, with research on the company, unless `over` says otherwise. */
-export function draft(p: { contact: Contact }, over: Partial<ToStore> = {}) {
-  return storeEmail({
+export async function draft(p: { contact: Contact }, over: Partial<ToStore> = {}) {
+  const stored = await storeEmail({
     contact_id: p.contact.id,
     company_id: p.contact.company_id,
     step: 0,
@@ -132,6 +132,13 @@ export function draft(p: { contact: Contact }, over: Partial<ToStore> = {}) {
     guard: { ok: true, blocks: [], warnings: [] },
     ...over,
   });
+  if (!stored.step || over.send_after) return stored;
+  // A follow-up whose day has come: these tests do not wait for the days between two emails.
+  await q(
+    `update growth.emails set send_after = case when status = 'approved' then now() end where id = $1`,
+    [stored.id],
+  );
+  return email(stored);
 }
 
 export const email = async (e: Email) => (await emails.getEmail(e.id))!;

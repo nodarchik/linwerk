@@ -1,0 +1,369 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, test } from "node:test";
+import type { Company, Contact, Email } from "@/lib/growth/types";
+import { getPool } from "@/lib/server/db";
+import {
+  approveDraft,
+  approveEdited,
+  describeDrafts,
+  mustBe,
+  reopenFailed,
+  textKey,
+} from "@/lib/server/growth/admin/emails";
+import { q } from "@/lib/server/growth/db";
+import { ingest } from "@/lib/server/growth/mail/inbound";
+import { sendDue, type SendOptions } from "@/lib/server/growth/mail/sender";
+import * as crm from "@/lib/server/growth/store/crm";
+import * as emails from "@/lib/server/growth/store/emails";
+import { getSettings, saveSettings } from "@/lib/server/growth/store/settings";
+import {
+  A,
+  backdate,
+  clearMailTables,
+  contactOf,
+  DAY,
+  draft,
+  email,
+  endMailTests,
+  fake,
+  incoming,
+  person,
+  report,
+  settings,
+  startMailTests,
+} from "./mail-fixtures";
+
+/**
+ * A hold on a person (they are away, or a server sent the last email back) is obeyed at the moment of sending, whatever
+ * date the follow-up itself carries.
+ */
+
+before(startMailTests);
+beforeEach(async () => {
+  await clearMailTables();
+  // The panel reads the stored settings, the sender the ones it is given.
+  const { sender, outreach, sending } = settings();
+  await saveSettings({ sender, outreach: { ...outreach, llmReview: false }, sending });
+});
+after(endMailTests);
+
+type Person = { company: Company; contact: Contact };
+
+const FOLLOW_UP =
+  "Hi Test, one more thought on the support team. A short trial on last month's questions would show how many of them need nobody at all. Would that be useful to see?";
+const inDays = (days: number) => new Date(Date.now() + days * DAY);
+const near = (at: Date | null | undefined, days: number, what = "") =>
+  assert.ok(
+    at && Math.abs(at.getTime() - inDays(days).getTime()) < 60_000,
+    `${what} ${String(at)} is not in ${days} days`,
+  );
+
+/** A person whose first email left ten days ago, so that the follow-up is due. */
+async function started(): Promise<Person> {
+  const p = await person();
+  await draft(p);
+  await tick();
+  await q("update growth.contacts set next_step_at = now() where id = $1", [p.contact.id]);
+  await q("update growth.emails set sent_at = sent_at - interval '10 days' where contact_id = $1", [
+    p.contact.id,
+  ]);
+  return p;
+}
+
+const followUp = (p: Person, over: Parameters<typeof draft>[1] = {}) =>
+  draft(p, { step: 1, body_text: FOLLOW_UP, ...over });
+
+/** Their server says that they are away for so many days. */
+const away = (p: Person, days: number) =>
+  ingest(
+    incoming(p.contact.email!, {
+      subject: "Out of office",
+      text: `I am on leave until ${inDays(days).toISOString().slice(0, 10)}.`,
+    }),
+    report(),
+  );
+
+/** One turn of the sender. Returns the addresses that were written to. */
+async function tick(o: SendOptions = {}): Promise<string[]> {
+  const { calls, transport } = fake();
+  await sendDue(settings(), { transport, mailboxes: [A], ...o });
+  return calls.map((c) => c.mail.to);
+}
+
+const card = async (e: Email) =>
+  (await describeDrafts([await mustBe(e.id, ["pending_approval"])], await getSettings()))[0];
+
+/** Waits until a statement is held up by a lock. */
+async function waiting(n = 1) {
+  for (let i = 0; i < 300; i++) {
+    const [row] = await q<{ n: number }>(
+      `select count(*)::int as n from pg_stat_activity
+       where datname = current_database() and wait_event_type = 'Lock'`,
+    );
+    if (row.n >= n) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error("nobody waits for the row");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// At the moment of sending
+
+test("a follow-up that failed before an absence note waits for the hold after Try again", async () => {
+  const p = await started();
+  const e = await followUp(p);
+  await emails.markFailed(e.id, "refused by the mail server");
+  await away(p, 20);
+  const { hold_until } = await contactOf(p);
+  assert.ok(hold_until! > inDays(19));
+
+  const said = await reopenFailed(e.id);
+  assert.match(
+    said,
+    /^It waits under Needs approval again\. Once you approve it there, it goes out from \d+ \w+ \d{4}, \d\d:\d\d\.$/,
+  );
+  assert.deepEqual((await email(e)).send_after, hold_until, "it comes back with the date");
+  const shown = await card(e);
+  assert.deepEqual([shown.stops, shown.notBefore], [[], hold_until]);
+  assert.match(await approveDraft(e.id, shown.key), /^Approved\. It goes out from \d/);
+  assert.ok((await email(e)).send_after! >= hold_until!);
+  assert.deepEqual(await tick(), []);
+  assert.equal((await email(e)).status, "approved");
+});
+
+test("a failed email of somebody who is not held comes back as before", async () => {
+  const p = await started();
+  const e = await followUp(p);
+  await emails.markFailed(e.id, "refused by the mail server");
+  assert.equal(
+    await reopenFailed(e.id),
+    "It waits under Needs approval again. It is sent once you approve it there.",
+  );
+  const shown = await card(e);
+  assert.equal(shown.notBefore, null);
+  assert.equal(await approveDraft(e.id, shown.key), "Approved. It goes out within minutes.");
+  assert.deepEqual(await tick(), [p.contact.email]);
+});
+
+test("a waiting follow-up without a date shows the hold on the person and keeps it", async () => {
+  for (const edited of [false, true]) {
+    const p = await started();
+    const e = await followUp(p, { status: "pending_approval" });
+    assert.equal(e.send_after, null);
+    // As migration 5 leaves it: the date is on the person only.
+    const until = inDays(20);
+    await q("update growth.contacts set hold_until = $2 where id = $1", [p.contact.id, until]);
+    const shown = await card(e);
+    assert.deepEqual([shown.stops, shown.notBefore], [[], until]);
+    const said = edited
+      ? await approveEdited(e.id, shown.key, {
+          subject: e.subject,
+          body: FOLLOW_UP.replace("useful", "helpful"),
+        })
+      : await approveDraft(e.id, shown.key);
+    assert.match(said, /^Approved\. It goes out from \d/);
+    assert.ok((await email(e)).send_after! >= until);
+    assert.deepEqual(await tick(), []);
+    // The hold is over, and nothing else is in the way.
+    await q("update growth.contacts set hold_until = now() where id = $1", [p.contact.id]);
+    await q("update growth.emails set send_after = now() where id = $1", [e.id]);
+    assert.deepEqual(await tick(), [p.contact.email]);
+  }
+});
+
+test("an approved follow-up whose own date misses the hold is neither due nor claimed", async () => {
+  const p = await started();
+  const e = await followUp(p);
+  await q("update growth.contacts set hold_until = $2 where id = $1", [p.contact.id, inDays(20)]);
+  assert.deepEqual(await emails.dueToSend(10), []);
+  assert.equal(await emails.claimForSending(e.id), false);
+  await q("update growth.contacts set hold_until = now() - interval '1 minute'");
+  assert.equal((await emails.dueToSend(10)).length, 1, "a hold that is over holds nothing");
+  assert.equal(await emails.claimForSending(e.id), true);
+});
+
+test("a hold is for follow-ups: a first email and an answer carry no date and leave", async () => {
+  const p = await started();
+  const fresh = await person();
+  await q("update growth.contacts set hold_until = $1", [inDays(20)]);
+  const answer = await draft(p, { kind: "reply", step: null, status: "pending_approval" });
+  const first = await draft(fresh, { status: "pending_approval" });
+  assert.deepEqual([answer.send_after, first.send_after], [null, null]);
+  for (const e of [answer, first]) {
+    const shown = await card(e);
+    assert.equal(shown.notBefore, null);
+    assert.equal(await approveDraft(e.id, shown.key), "Approved. It goes out within minutes.");
+  }
+  assert.deepEqual(await tick(), [p.contact.email, fresh.contact.email]);
+});
+
+test("a note filed while a tick sends to somebody else still holds the follow-up", async () => {
+  const people = [await started(), await started()];
+  const written = [await followUp(people[0]), await followUp(people[1])];
+  const sent: string[] = [];
+  let held = -1;
+  await tick({
+    transport: async (_box, mail) => {
+      sent.push(mail.to);
+      if (sent.length === 1) {
+        held = people.findIndex((p) => p.contact.email !== mail.to);
+        await away(people[held], 20);
+      }
+      return { messageId: `<c${sent.length}@outreach.example>`, response: "250 ok" };
+    },
+  });
+  assert.equal(sent.length, 1);
+  const e = await email(written[held]);
+  assert.equal(e.status, "approved");
+  assert.ok(e.send_after! > inDays(19), "its date is the one of the note");
+});
+
+test("a note filed between the read and the update of an approval keeps its date", async () => {
+  for (const edited of [false, true]) {
+    const p = await started();
+    const e = await followUp(p, { status: "pending_approval" });
+    const until = inDays(20);
+    const db = await getPool().connect();
+    let approval: Promise<string>;
+    try {
+      await db.query("begin");
+      await db.query("update growth.contacts set hold_until = $2 where id = $1", [
+        p.contact.id,
+        until,
+      ]);
+      await db.query("update growth.emails set send_after = $2 where id = $1", [e.id, until]);
+      approval = edited
+        ? approveEdited(e.id, textKey(e), {
+            subject: e.subject,
+            body: FOLLOW_UP.replace("useful", "helpful"),
+          })
+        : approveDraft(e.id, textKey(e));
+      await waiting();
+      await db.query("commit");
+    } finally {
+      db.release();
+    }
+    assert.match(await approval, /^Approved\. It goes out from \d/, "it says the date in force");
+    const now = await email(e);
+    assert.deepEqual([now.status, now.send_after], ["approved", until]);
+    assert.deepEqual(await tick(), []);
+  }
+});
+
+test("a note that arrives while the email is being sent holds it when the send comes to nothing", async () => {
+  const p = await started();
+  const e = await followUp(p);
+  await tick({
+    transport: async () => {
+      assert.equal((await email(e)).status, "sending");
+      await away(p, 20);
+      throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNECTION" });
+    },
+  });
+  const back = await email(e);
+  assert.equal(back.status, "approved");
+  assert.deepEqual(back.send_after, (await contactOf(p)).hold_until);
+  await q("delete from growth.kv where key like '%:trouble'"); // the mailbox works again
+  assert.deepEqual(await tick({ now: inDays(1) }), []);
+});
+
+test("a note that arrives right after the claim stops the send", async () => {
+  const p = await started();
+  const e = await followUp(p);
+  let noted = false;
+  const sent = await tick({
+    // Asked for the last time when the email is claimed already.
+    current: async () => {
+      if (!noted && (await email(e)).status === "sending") {
+        noted = true;
+        await away(p, 20);
+      }
+      return settings();
+    },
+  });
+  assert.equal(noted, true);
+  assert.deepEqual(sent, []);
+  const back = await email(e);
+  assert.deepEqual([back.status, back.attempts], ["approved", 0]);
+  assert.deepEqual(back.send_after, (await contactOf(p)).hold_until);
+});
+
+test("an email that misses its turn does not lose a later date", async () => {
+  const p = await started();
+  const e = await followUp(p);
+  await away(p, 20);
+  const { send_after } = await email(e);
+  await emails.postponeSend(e.id, inDays(1));
+  assert.deepEqual((await email(e)).send_after, send_after);
+  await emails.postponeSend(e.id, inDays(40));
+  near((await email(e)).send_after, 40);
+});
+
+test("what is forecast leaves out the follow-ups that are held", async () => {
+  const [held, free, last] = [await started(), await started(), await person()];
+  const first = await followUp(held);
+  const second = await followUp(free);
+  const third = await draft(last);
+  const due = async (days: number) =>
+    (await emails.waitingBy(inDays(days), 10)).map((i) => i.email.id);
+  assert.deepEqual(await due(1), [first.id, second.id, third.id]);
+  assert.equal(await emails.approvedAhead(third.id), 2);
+  await q("update growth.contacts set hold_until = $2 where id = $1", [held.contact.id, inDays(5)]);
+  assert.deepEqual(await due(1), [second.id, third.id]);
+  assert.equal(await emails.approvedAhead(third.id), 1);
+  // By then the hold is over, so it takes its turn before the others again.
+  assert.deepEqual(await due(6), [first.id, second.id, third.id]);
+  await q("update growth.emails set send_after = $2 where id = $1", [third.id, inDays(6)]);
+  assert.equal(await emails.approvedAhead(third.id), 2);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// How long somebody is held
+
+test("a second note with an earlier date does not shorten the hold", async () => {
+  const p = await started();
+  await away(p, 30);
+  const { hold_until } = await contactOf(p);
+  await away(p, 3);
+  assert.deepEqual((await contactOf(p)).hold_until, hold_until);
+  // Nor does a note that the agent read as an answer first.
+  await q("update growth.contacts set status = 'replied' where id = $1", [p.contact.id]);
+  await crm.resumeSequence(p.contact.id, 2);
+  const resumed = await contactOf(p);
+  assert.deepEqual([resumed.status, resumed.hold_until], ["in_sequence", hold_until]);
+  await q("update growth.contacts set status = 'replied' where id = $1", [p.contact.id]);
+  await crm.resumeSequence(p.contact.id, 60);
+  near((await contactOf(p)).hold_until, 60);
+});
+
+test("a follow-up written early is held for the days since the last email that may have arrived", async () => {
+  const p = await started();
+  const earliest = () => emails.earliestFollowUp(p.contact.id, 1, [0, 4, 10]);
+  await q("update growth.contacts set next_step_at = $1", [inDays(40)]);
+  assert.equal(await earliest(), null, "ten days are more than the four between two emails");
+  await backdate(-9);
+  for (const status of ["sent", "bounced", "failed"]) {
+    await q("update growth.emails set status = $1", [status]);
+    near(await earliest(), 3, status);
+  }
+  await q("update growth.contacts set next_step_at = $1", [inDays(2)]);
+  near(await earliest(), 2, "planned earlier than that");
+  for (const status of ["cancelled", "rejected"]) {
+    await q("update growth.emails set status = $1", [status]);
+    assert.equal(await earliest(), null, status);
+  }
+  await q("update growth.emails set status = 'sent', kind = 'reply'");
+  assert.equal(await earliest(), null, "an answer is no email of the sequence");
+});
+
+test("a later date that the caller asks for is kept", async () => {
+  const p = await started();
+  await q("update growth.contacts set hold_until = $1", [inDays(5)]);
+  const store = async (send_after: Date) => {
+    const e = await followUp(p, { status: "pending_approval", send_after });
+    await emails.rejectEmail(e.id, "");
+    return e.send_after;
+  };
+  near(await store(inDays(9)), 9);
+  near(await store(inDays(2)), 5);
+});

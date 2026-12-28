@@ -31,6 +31,7 @@ import {
   firstMailboxes,
   firstSent,
   getEmail,
+  holdFor,
   interruptedSends,
   laterAnswer,
   mailboxStart,
@@ -38,6 +39,7 @@ import {
   markBouncedAtSend,
   markCancelled,
   markFailed,
+  notBefore,
   postponeSend,
   reopenAnswerTasks,
   resetRehearsal,
@@ -725,7 +727,8 @@ async function shares(
   const waiting = new Map(boxes.map((b) => [b.address, new Map<number, number>()]));
   const own = await firstMailboxes(items.map((i) => i.contact.id));
   for (const item of [...items].sort((a, b) => a.email.id - b.email.id)) {
-    const from = item.email.send_after && item.email.send_after > now ? item.email.send_after : now;
+    const earliest = notBefore(item.email, item.contact);
+    const from = earliest && earliest > now ? earliest : now;
     // One that cannot go today, such as over a weekend there, leaves its place to the others.
     if (nextSendTime(settings, countryOf(item), from).getTime() >= soon) continue;
     if (await planHold(item, paused)) continue;
@@ -1326,6 +1329,9 @@ async function lastLook(
   if (stops.length) return stops.join("; ");
   // Its approval was taken back, or its research is gone. The next look hands it back to a person.
   if (needsPerson(e)) return "again";
+  // They told us just now that they are away.
+  const hold = holdFor(e, k);
+  if (hold && hold > new Date()) return "again";
   if (e.kind === "reply" && (await laterAnswer(e))) return "again";
   return null;
 }

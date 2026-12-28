@@ -1,5 +1,5 @@
 import { UserRound } from "lucide-react";
-import { stopContactAction } from "@/app/(admin)/admin/(panel)/pipeline/actions";
+import { endHoldAction, stopContactAction } from "@/app/(admin)/admin/(panel)/pipeline/actions";
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { EmptyState } from "@/components/admin/empty-state";
 import { Panel } from "@/components/admin/panel";
@@ -8,6 +8,7 @@ import { ExternalLink } from "@/components/admin/text-link";
 import { Time } from "@/components/admin/time";
 import type { Settings } from "@/lib/growth/settings";
 import type { Company, Contact } from "@/lib/growth/types";
+import { holdAhead } from "@/lib/server/growth/admin/holds";
 import { mayStillObject } from "@/lib/server/growth/admin/pipeline";
 import { approachFor } from "@/lib/server/growth/agents/shared";
 import { ContactForm } from "./contact-form";
@@ -88,6 +89,7 @@ function ContactRow({
     (k.status === "do_not_contact" || k.status === "unsubscribed") && (!k.email || listed);
   // Our decision gives way to theirs, which then holds for good and for their company as well.
   const upgrade = stopped && mayStillObject(k.status, listed);
+  const hold = holdAhead(k);
   // Another country than the company's can only make the rule stricter.
   const abroad =
     k.country && k.country !== company.country
@@ -128,6 +130,12 @@ function ContactRow({
             </>
           )}
         </p>
+        {hold && (
+          <p className="mt-1 text-xs text-warning">
+            No follow-up goes to them before <Time at={hold} exact />. They are away, or an email to
+            them came back.
+          </p>
+        )}
         {abroad && (
           <p className="mt-1 text-xs text-warning">
             Lives in {countryName(k.country)}. {abroad.note}
@@ -135,6 +143,25 @@ function ContactRow({
         )}
       </div>
       <div className="flex shrink-0 flex-wrap items-start gap-2 self-start">
+        {hold && (
+          <ConfirmAction
+            action={endHoldAction}
+            hidden={{ id: k.id, seen: hold.toISOString() }}
+            aria-label={`They are back: ${who}`}
+            trigger="They are back"
+            confirm={{
+              title: `Is ${who} back?`,
+              description: (
+                <>
+                  The wait until <Time at={hold} exact /> ends. A follow-up may then be sent once
+                  the days between two emails are over. One that you have approved already goes out
+                  without asking you again.
+                </>
+              ),
+              label: "They are back",
+            }}
+          />
+        )}
         {!stopped && (
           <ConfirmAction
             action={stopContactAction}

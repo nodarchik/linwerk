@@ -10,6 +10,8 @@ import {
   reopenFailed,
   textKey,
 } from "@/lib/server/growth/admin/emails";
+import { endHold, holdAhead } from "@/lib/server/growth/admin/holds";
+import { messageTargets } from "@/lib/server/growth/admin/pipeline";
 import { q } from "@/lib/server/growth/db";
 import { ingest } from "@/lib/server/growth/mail/inbound";
 import { nextSendTime, sendDue, type SendOptions } from "@/lib/server/growth/mail/sender";
@@ -458,4 +460,179 @@ test("somebody who opts out while they are away is not kept with the date", asyn
   assert.equal((await contactOf(p)).status, "unsubscribed");
   await purgeContacts(await getSettings());
   assert.equal((await contactOf(p)).hold_until, null);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// They are back
+
+/** The button as the page shows it now. */
+const theyAreBack = async (p: Person) => {
+  const { hold_until } = await contactOf(p);
+  return endHold(p.contact.id, hold_until!.toISOString());
+};
+const eventsOf = (p: Person) =>
+  q<{ agent: string | null; summary: string; data: object }>(
+    "select agent, summary, data from growth.events where type = 'contact.back' and ref_type = 'contact' and ref_id = $1",
+    [p.contact.id],
+  );
+
+test("They are back ends the wait, and the approved follow-up leaves", async () => {
+  const p = await started();
+  const e = await followUp(p);
+  await away(p, 100);
+  assert.deepEqual(await tick(), []);
+  assert.equal(
+    await theyAreBack(p),
+    "The wait for Test Person is over. The follow-up you approved may go out now.",
+  );
+  assert.equal((await contactOf(p)).hold_until, null);
+  near((await email(e)).send_after, 0);
+  assert.deepEqual(await eventsOf(p), [
+    {
+      agent: null,
+      summary: `Follow-ups to ***@${p.company.domain} are no longer held back: a person in the panel said that they are back`,
+      data: { moved: 1 },
+    },
+  ]);
+  assert.deepEqual(await tick(), [p.contact.email]);
+});
+
+test("They are back keeps the days between two emails", async () => {
+  const p = await started();
+  // Two days since the last email, and the settings ask for more.
+  await backdate(-8);
+  const [first, second] = (await getSettings()).outreach.sequenceDays;
+  const left = second - first - 2;
+  assert.ok(left > 0);
+  const approved = await followUp(p);
+  const last = await draft(p, { step: 2, body_text: FOLLOW_UP, status: "pending_approval" });
+  const blocked = await draft(p, { step: 3, body_text: FOLLOW_UP, status: "blocked" });
+  await away(p, 100);
+  assert.match(
+    await theyAreBack(p),
+    /^The wait for Test Person is over\. The follow-up you approved goes out from \d+ \w+ \d{4}, \d\d:\d\d\. /,
+  );
+  near((await email(approved)).send_after, left, "approved");
+  const due = await emails.earliestFollowUp(
+    p.contact.id,
+    2,
+    (await getSettings()).outreach.sequenceDays,
+  );
+  assert.deepEqual((await email(last)).send_after, due, "waiting");
+  assert.ok(!(await email(blocked)).send_after || (await email(blocked)).send_after! < inDays(99));
+  assert.deepEqual(await tick(), []);
+});
+
+test("They are back says when a follow-up still needs a decision, or is not written yet", async () => {
+  const p = await started();
+  const e = await followUp(p, { status: "pending_approval" });
+  await away(p, 100);
+  assert.equal(
+    await theyAreBack(p),
+    "The wait for Test Person is over. A follow-up to them waits for your decision.",
+  );
+  assert.equal((await email(e)).send_after, null);
+  assert.equal((await card(e)).notBefore, null);
+
+  const early = await started();
+  await q("update growth.emails set sent_at = now() - interval '1 day' where contact_id = $1", [
+    early.contact.id,
+  ]);
+  await followUp(early, { status: "pending_approval" });
+  await away(early, 100);
+  assert.match(
+    await theyAreBack(early),
+    /A follow-up to them waits for your decision and is not sent before \d+ \w+ \d{4}, \d\d:\d\d\.$/,
+  );
+
+  const unwritten = await started();
+  await away(unwritten, 100);
+  const { next_step_at } = await contactOf(unwritten);
+  assert.match(
+    await theyAreBack(unwritten),
+    /^The wait for Test Person is over\. The next follow-up is planned for \d+ \w+ \d{4}, \d\d:\d\d\. To write sooner, use Prepare a message\.$/,
+  );
+  assert.deepEqual((await contactOf(unwritten)).next_step_at, next_step_at);
+  const [target] = await messageTargets(unwritten.company.id);
+  assert.deepEqual([target.step, target.notBefore], [1, null], "one that is asked for may leave");
+});
+
+test("They are back moves no other email, and none that was decided", async () => {
+  const p = await started();
+  const answer = await draft(p, { kind: "reply", step: null, status: "pending_approval" });
+  const rejected = await followUp(p, { status: "pending_approval" });
+  await emails.rejectEmail(rejected.id, "Too long");
+  const e = await followUp(p);
+  const until = inDays(30);
+  await away(p, 20);
+  await q("update growth.emails set send_after = $2 where id = any($1)", [
+    [answer.id, rejected.id],
+    until,
+  ]);
+  const other = await started();
+  const theirs = await followUp(other);
+  await away(other, 20);
+  await theyAreBack(p);
+  assert.deepEqual((await email(answer)).send_after, until);
+  assert.deepEqual((await email(rejected)).send_after, until);
+  near((await email(e)).send_after, 0);
+  assert.ok((await email(theirs)).send_after! > inDays(18));
+  assert.ok((await contactOf(other)).hold_until);
+});
+
+test("They are back is refused for a wait that has changed or is over", async () => {
+  const p = await started();
+  const e = await followUp(p);
+  await away(p, 20);
+  const seen = (await contactOf(p)).hold_until!.toISOString();
+  await away(p, 50);
+  const { hold_until } = await contactOf(p);
+  const { send_after } = await email(e);
+  await assert.rejects(
+    endHold(p.contact.id, seen),
+    /The date until which they are held back has changed since this page was loaded\. Look again\./,
+  );
+  assert.deepEqual((await contactOf(p)).hold_until, hold_until);
+  assert.deepEqual((await email(e)).send_after, send_after);
+  await theyAreBack(p);
+  const over = /Follow-ups to them are not held back any more\. Look again\./;
+  await assert.rejects(endHold(p.contact.id, hold_until!.toISOString()), over);
+
+  const past = inDays(-1);
+  await q("update growth.contacts set hold_until = $2 where id = $1", [p.contact.id, past]);
+  await assert.rejects(endHold(p.contact.id, past.toISOString()), over);
+  assert.equal((await eventsOf(p)).length, 1, "a refusal leaves no event");
+  await assert.rejects(endHold(999_999, seen), /This person is not on record any more\./);
+  await erasePerson(p.contact.id, { suppress: false });
+  await assert.rejects(endHold(p.contact.id, seen), /This person is not on record any more\./);
+});
+
+test("two presses at once end the wait once", async () => {
+  const p = await started();
+  await away(p, 20);
+  const results = await Promise.allSettled([theyAreBack(p), theyAreBack(p)]);
+  assert.deepEqual(results.map((r) => r.status).sort(), ["fulfilled", "rejected"]);
+  assert.equal((await eventsOf(p)).length, 1);
+});
+
+test("the page shows a wait only while it is ahead and follow-ups may go to them", async () => {
+  const p = await started();
+  await away(p, 20);
+  const k = await contactOf(p);
+  assert.deepEqual(holdAhead(k), k.hold_until);
+  assert.equal(holdAhead({ ...k, hold_until: null }), null);
+  assert.equal(holdAhead({ ...k, hold_until: inDays(-1) }), null);
+  assert.deepEqual(holdAhead({ ...k, status: "replied" }), k.hold_until);
+  for (const status of ["unsubscribed", "do_not_contact", "not_interested", "bounced", "finished"])
+    assert.equal(holdAhead({ ...k, status: status as Contact["status"] }), null, status);
+});
+
+test("only a follow-up is offered with a date, not a first email", async () => {
+  const [p, fresh] = [await started(), await person()];
+  const until = inDays(20);
+  await q("update growth.contacts set hold_until = $1", [until]);
+  const [again] = await messageTargets(p.company.id);
+  const [first] = await messageTargets(fresh.company.id);
+  assert.deepEqual([again.step, again.notBefore], [1, until]);
+  assert.deepEqual([first.step, first.notBefore], [0, null]);
 });

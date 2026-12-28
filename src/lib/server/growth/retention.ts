@@ -2,7 +2,7 @@ import "server-only";
 import type { PoolClient } from "pg";
 import { isRoleAddress } from "@/lib/growth/compliance-rules";
 import type { Settings } from "@/lib/growth/settings";
-import type { Email } from "@/lib/growth/types";
+import type { ContactStatus, Email } from "@/lib/growth/types";
 import { kvGet, kvSet, LONG_TIMEOUT_MS, one, q, tx } from "./db";
 import { hasDemoData } from "./demo";
 import {
@@ -278,13 +278,22 @@ const BRIEF_IN_USE = `(exists (
 /** What stands in place of an old report. Its page would take an empty text for a question without an answer. */
 const REPORT_GONE = "The text of this report was deleted because of its age.";
 
+/** What somebody is when no follow-up goes to them again. */
+export const NO_MORE_FOLLOW_UPS: ContactStatus[] = [
+  "unsubscribed",
+  "do_not_contact",
+  "not_interested",
+  "bounced",
+  "finished",
+];
+
 /**
  * SQL: people whose date of an absence serves nothing any more: it has passed ($1 is now), they were erased while a note
  * of theirs was filed, or no follow-up goes to them again. Somebody who has replied keeps it: the reply can turn out to
  * be an absence note, and then their follow-ups go on.
  */
 const HOLD_IS_OVER = `hold_until is not null and (hold_until <= $1 or purged_at is not null
-  or status in ('unsubscribed', 'do_not_contact', 'not_interested', 'bounced', 'finished'))`;
+  or status in (${NO_MORE_FOLLOW_UPS.map((s) => `'${s}'`).join()}))`;
 
 /**
  * Deletes the agents' work records that are older than settings.retention.traceDays, and says whether it got through

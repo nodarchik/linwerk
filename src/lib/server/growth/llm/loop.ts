@@ -52,8 +52,11 @@ export interface LoopOptions {
   /** What to do this time, with today's facts. */
   task: string;
   tools: ToolDef[];
-  /** Web research on Anthropic's side: at most this many searches and page fetches per model turn. */
-  web?: { searches?: number; fetches?: number; maxSearchesPerRun?: number };
+  /**
+   * Web research on Anthropic's side: at most this many searches and page fetches per model turn, and none on the
+   * `blocked` sites.
+   */
+  web?: { searches?: number; fetches?: number; maxSearchesPerRun?: number; blocked?: string[] };
   maxTurns?: number;
   maxTokens?: number;
   effort?: Effort;
@@ -225,8 +228,8 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
   const byName = new Map(o.tools.map((t) => [t.name, t]));
   const tools = [
     ...o.tools.map(toolParam),
-    ...(o.web?.searches ? [webSearchTool(o.web.searches)] : []),
-    ...(o.web?.fetches ? [webFetchTool(o.web.fetches)] : []),
+    ...(o.web?.searches ? [webSearchTool(o.web.searches, o.web.blocked)] : []),
+    ...(o.web?.fetches ? [webFetchTool(o.web.fetches, o.web.blocked)] : []),
   ];
 
   const messages: Msg[] = [{ role: "user", content: o.task }];

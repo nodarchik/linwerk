@@ -383,6 +383,17 @@ test("private social sites are no source for a finding", async () => {
     const { save } = await saver({ pages: { [url]: NEWS.text } });
     await refused(save({ findings: [finding({ url })] }), /where people are private/);
   }
+  // Such a page is no source and no opened page, also when another address led to it.
+  const text = "Test Person likes hiking.";
+  const only = { "https://www.facebook.com/test.person": text, "https://go.example/tp": text };
+  const nothing = { findings: [], not_found: ["Any news"], source_titles: [] };
+  const alone = await saver({ pages: only });
+  await refused(alone.save(nothing), /only one where people are private/);
+  const beside = await saver({ pages: { ...only, [NEWS.url]: NEWS.text } });
+  assert.deepEqual(
+    (await beside.save(nothing)).sources.map((s) => s.url),
+    [NEWS.url],
+  );
   const url = "https://netflix.com.example/x.com";
   const { save } = await saver({ pages: { [url]: NEWS.text } });
   await save({ findings: [finding({ url })] });
@@ -412,6 +423,44 @@ test("a person is looked up only when named people may be written to and one is 
     await assert.rejects(save({ person_findings }), /person_findings/, "and takes none");
     assert.equal((await save()).person, null);
   }
+});
+
+test("nobody on record is named in the research while people may not be looked up", async () => {
+  const { crm } = await load();
+  const sentence = "Tést  Person joined the company as CTO in March.";
+  const pages = { [NEWS.url]: `${NEWS.text} ${sentence}` };
+  const about = (over: Partial<Finding>) => ({ findings: [finding({ date: null, ...over })] });
+  const named = about({ fact: "Test Person joined as CTO", quote: sentence });
+  const quoting = about({ fact: "A CTO joined in March", quote: sentence });
+
+  const who = await target();
+  const alone = { company: who.company, contact: null };
+  for (const o of [{ named: false, target: who }, { target: alone }]) {
+    const { save } = await saver({ ...o, pages });
+    await refused(save(named), /names a person\. Say what happened at the company/);
+    await refused(save(quoting), /its quote names a person/);
+    await refused(
+      save({ what_they_do: "The firm of TEST PERSON." }),
+      /what_they_do names a person/,
+    );
+    await save({ what_they_do: "Sells test personalisation." });
+  }
+
+  // With named people on, a fact about them has its own field, and a quote may name them.
+  const { save } = await saver({ target: who, pages });
+  await refused(save(named), /goes into person_findings/);
+  await save(quoting);
+  assert.equal((await save({ person_findings: named.findings })).person!.length, 1);
+
+  // The company bears the name of its founder.
+  const { company } = await crm.upsertCompany({
+    name: "Test Person Ltd",
+    domain: `founder${++n}.example`,
+    country: "GB",
+  });
+  await crm.upsertContact({ company_id: company.id, full_name: "Test Person", email: null });
+  const own = await saver({ target: { company, contact: null }, pages });
+  await own.save(named);
 });
 
 test("nothing is saved for another person, or for one who was erased meanwhile", async () => {

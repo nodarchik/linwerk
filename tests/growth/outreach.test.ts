@@ -1332,7 +1332,20 @@ test("nothing is written before the research of the same run is saved, and the d
   assert.equal(out.emails[0].research_brief_id, last.id);
   assert.match(out.plan.system, /## Research first/);
   assert.match(out.plan.task, /may be old/);
-  assert.deepEqual(out.plan.web, { searches: 4, fetches: 4, maxSearchesPerRun: 10 });
+  assert.deepEqual(out.plan.web, {
+    searches: 4,
+    fetches: 4,
+    maxSearchesPerRun: 10,
+    blocked: [
+      "facebook.com",
+      "instagram.com",
+      "threads.net",
+      "tiktok.com",
+      "x.com",
+      "twitter.com",
+      "reddit.com",
+    ],
+  });
   assert.equal(out.plan.maxTurns, 14);
   assert.deepEqual(out.plan.input!.contacts, [k.id], "the erasure finds the run by it");
 });

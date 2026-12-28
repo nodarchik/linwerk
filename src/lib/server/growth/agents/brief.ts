@@ -14,6 +14,7 @@ import type {
 import { isSharedMailbox } from "../guards";
 import { defineTool, ToolError, type RunCtx, type ToolDef } from "../llm/tools";
 import { addBrief, briefsByIds } from "../store/briefs";
+import { listContacts } from "../store/crm";
 import { ErasedContact, thread } from "../store/emails";
 import {
   dateOnPage,
@@ -21,6 +22,7 @@ import {
   findQuote,
   isOnSite,
   namesCompany,
+  namesPerson,
   pageKey,
   quoted,
   yearsIn,
@@ -46,9 +48,6 @@ export interface Subject {
   closed: string | null;
 }
 
-/** What a run may look up: a few pages about one company. */
-export const RESEARCH_WEB = { searches: 4, fetches: 4, maxSearchesPerRun: 10 };
-
 const MAX_FINDINGS = 6;
 const MAX_PERSON_FINDINGS = 3;
 /** Shorter than this, a quotation stands on almost any page. */
@@ -64,6 +63,14 @@ const PRIVATE_SITES = [
   "twitter.com",
   "reddit.com",
 ];
+
+/** What a run may look up: a few pages about one company, and none where people are private. */
+export const RESEARCH_WEB = {
+  searches: 4,
+  fetches: 4,
+  maxSearchesPerRun: 10,
+  blocked: PRIVATE_SITES,
+};
 
 const hostOf = (url: string) =>
   URL.canParse(url) ? new URL(url).hostname.replace(/\.$/, "").replace(/^www\./, "") : url;
@@ -176,10 +183,18 @@ interface Page {
   text: string;
 }
 
-/** The pages opened in this run, by the one form of their address. */
+/**
+ * The pages opened in this run, by the one form of their address. The fetch tool refuses private sites. Should one get
+ * through all the same, also by way of another address, it is no page that research can rest on.
+ */
 function pagesOpened(web: RunCtx["web"]): Map<string, Page> {
   const pages = new Map<string, Page>();
-  for (const [url, text] of web.fetched) {
+  const opened = [...web.fetched];
+  const hidden = new Set(
+    opened.flatMap(([url, text]) => (text && isPrivateSite(url) ? [text] : [])),
+  );
+  for (const [url, text] of opened) {
+    if (isPrivateSite(url) || hidden.has(text)) continue;
     const key = pageKey(url);
     if (/^https?:\/\//i.test(url) && (text || !pages.has(key))) pages.set(key, { url, text });
   }
@@ -272,10 +287,12 @@ function readFindings(
     if (!fact.trim()) problems.push("A finding has no text");
     if (date !== null && !DATE.test(date))
       problems.push(`${about}: the date "${date}" is not written as YYYY, YYYY-MM or YYYY-MM-DD`);
-    if (isPrivateSite(url))
+    if (isPrivateSite(url)) {
       problems.push(
         `${about} rests on ${hostOf(url)}, where people are private. Use a page of the company or of the press, or leave it out`,
       );
+      return [];
+    }
     const page = pages.get(pageKey(url));
     if (!page) {
       problems.push(
@@ -315,6 +332,44 @@ function readFindings(
       },
     ];
   });
+}
+
+/**
+ * What is wrong with research that names somebody on record at the company. While nobody may be looked up there, no name
+ * belongs in it. Otherwise the facts about the person of the run have a field of their own, and those about colleagues
+ * have none; a quote may name them, since the press often names a founder. Only names on record are known here, so the
+ * rules in the prompt are needed as well.
+ */
+async function nameProblems(
+  given: BriefInput,
+  { company, contact }: Subject,
+  settings: Settings,
+): Promise<string[]> {
+  const people = (await listContacts(company.id)).filter(
+    // A company may bear the name of its founder.
+    (k) => k.full_name && !namesPerson(company.name, k.full_name),
+  );
+  const namesOneOf = (text: string) => people.some((k) => namesPerson(text, k.full_name!));
+  const about = (f: FindingInput) => `"${f.fact.trim().slice(0, 80)}"`;
+  if (mayLookUp(contact, settings)) {
+    return given.findings
+      .filter((f) => namesOneOf(f.fact))
+      .map(
+        (f) =>
+          `${about(f)} names a person. What concerns the work of the person this message is for goes into person_findings. Leave out everybody else there`,
+      );
+  }
+  return [
+    ...given.findings.flatMap((f) => [
+      ...(namesOneOf(f.fact)
+        ? [`${about(f)} names a person. Say what happened at the company, without names`]
+        : []),
+      ...(namesOneOf(f.quote)
+        ? [`${about(f)}: its quote names a person. Take another sentence, or leave the finding out`]
+        : []),
+    ]),
+    ...(namesOneOf(given.what_they_do) ? ["what_they_do names a person. Leave the name out"] : []),
+  ];
 }
 
 /** An email of ours that reached them, or may have. */
@@ -397,7 +452,7 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
       const pages = pagesOpened(ctx.web);
       if (!pages.size) {
         throw new ToolError(
-          "Not saved: no page has been opened in this run. Open the company's website with web_fetch first, and save what you read there.",
+          "Not saved: no page has been opened in this run, or only one where people are private. Open the company's website with web_fetch first, and save what you read there.",
         );
       }
 
@@ -432,6 +487,7 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
           "what_they_do and the findings are about them, so they do not name Linwerk. What Linwerk could do goes into why_fit",
         );
       }
+      problems.push(...(await nameProblems(given, subject, ctx.settings)));
       const notFound = given.not_found.map((s) => s.trim()).filter(Boolean);
       if (!all.length && !notFound.length)
         problems.push("There is no finding. Say in not_found what you looked for and did not find");

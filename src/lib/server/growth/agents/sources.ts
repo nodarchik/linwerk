@@ -106,6 +106,19 @@ export function namesCompany(page: string, { name, domain }: { name: string; dom
   return forms.some((form) => new RegExp(form, "u").test(text));
 }
 
+/**
+ * Whether a text names a person: their first and last name as on record, in whole words. A name of one word is not
+ * looked for, because it may be a word like any other.
+ */
+export function namesPerson(text: string, fullName: string): boolean {
+  const words = plain(fullName).match(/[\p{L}\p{N}]+/gu) ?? [];
+  if (words.length < 2) return false;
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}])${words.join("[^\\p{L}\\p{N}]{1,3}")}(?![\\p{L}\\p{N}])`,
+    "u",
+  ).test(plain(text));
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Where a quotation stands on a page, and what the page says around it
 

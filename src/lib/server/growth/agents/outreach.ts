@@ -961,7 +961,7 @@ const researchBlock = (named: boolean) => `## Research first
 - what_they_do and the findings are about them. What Linwerk could do for them goes into why_fit and angle.
 ${
   named
-    ? "- When the message goes to a named person, you may look them up, but only on public professional pages (the company's site, a conference, an article they wrote, a professional profile) and only for what concerns their work. Never open private social pages, and never note anything about their family, health, politics or home."
+    ? "- When the message goes to a named person, you may look them up, but only on public professional pages (the company's site, a conference, an article they wrote, a professional profile) and only for what concerns their work. Never open private social pages, and never note anything about their family, health, politics or home. What you find about them goes into person_findings. The findings are about the company and name nobody from it."
     : "- Research the company and not the people there. Leave out any name you come across."
 }`;
 

@@ -170,6 +170,16 @@ test("a request has the form the API expects of this model", async () => {
   assert.deepEqual(second.body.tools, first.body.tools, "the cached part stays the same");
 });
 
+test("the sites a run must not open are named to both web tools", async () => {
+  api.answers({ content: [text("Done.")] });
+  await run({ web: { searches: 1, fetches: 1, blocked: ["private.example"] } });
+  const { tools } = api.requests[0].body as unknown as { tools: { blocked_domains?: string[] }[] };
+  assert.deepEqual(
+    tools.map((t) => t.blocked_domains),
+    [undefined, ["private.example"], ["private.example"]],
+  );
+});
+
 test("structured output is asked for in output_config", async () => {
   const { anthropicModel, textOf } = await load();
   api.answers({ content: [text('{"ok":true}')] });

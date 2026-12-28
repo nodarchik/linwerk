@@ -101,15 +101,18 @@ export function toolParam(t: ToolDef): ToolParam {
   };
 }
 
-export const webSearchTool = (maxUses: number): ToolParam => ({
+/** `blocked` are sites, with everything below them, that the tool leaves out. */
+export const webSearchTool = (maxUses: number, blocked?: string[]): ToolParam => ({
   type: "web_search_20260318",
   name: "web_search",
   max_uses: maxUses,
+  ...(blocked ? { blocked_domains: blocked } : {}),
 });
 
-export const webFetchTool = (maxUses: number): ToolParam => ({
+export const webFetchTool = (maxUses: number, blocked?: string[]): ToolParam => ({
   type: "web_fetch_20260318",
   name: "web_fetch",
   max_uses: maxUses,
   max_content_tokens: 12_000,
+  ...(blocked ? { blocked_domains: blocked } : {}),
 });

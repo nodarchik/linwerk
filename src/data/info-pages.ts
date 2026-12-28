@@ -1,4 +1,4 @@
-/* The pricing, security and technologies pages: a hero, sections of cards, a banner and an optional FAQ. */
+/* The security and technologies pages: a hero, sections of cards, a banner and an optional FAQ. */
 import type { FaqItem } from "@/data/faqs";
 
 export interface InfoCard {
@@ -19,103 +19,6 @@ export interface InfoPageData {
 }
 
 export const INFO_PAGES = {
-  pricing: {
-    title: "Pricing",
-    description:
-      "Three ways to pay for Linwerk: a monthly rate per engineer, a fixed price, or time and materials. No recruitment fee, and a trial period.",
-    heading: "Pay for the work, not for the hiring",
-    sub: "Three pricing models, no recruitment fee, and a trial period for every engineer.",
-    sections: [
-      {
-        id: "models",
-        title: "Three ways to price the work",
-        cards: [
-          {
-            title: "Monthly rate",
-            note: "Engineers on your team",
-            text: "One monthly rate per engineer, set by seniority and stack.",
-            list: [
-              "No recruitment fee",
-              "Trial period",
-              "Start with one engineer",
-              "Add or remove people as you grow",
-            ],
-          },
-          {
-            title: "Fixed price",
-            note: "A product, built and shipped",
-            text: "One price for an agreed scope, with a committed delivery date.",
-            list: [
-              "Scope signed before work starts",
-              "One named delivery lead",
-              "Changes agreed in writing",
-              "90-day warranty after launch",
-            ],
-          },
-          {
-            title: "Time and materials",
-            note: "Scope that will change",
-            text: "You pay for the hours worked, reported every sprint.",
-            list: [
-              "Two-week sprints",
-              "A working demo each sprint",
-              "Reprioritise at any time",
-              "A report of time spent",
-            ],
-          },
-        ],
-      },
-      {
-        id: "included",
-        title: "Included in every engagement",
-        cards: [
-          {
-            title: "You own everything",
-            text: "Code, IP, documentation and infrastructure accounts are yours once the work is paid for, and in writing.",
-            list: [],
-          },
-          {
-            title: "Free to change",
-            text: "Pause or stop with the notice in your contract, and keep everything delivered and paid for. You can switch between models without renegotiating from scratch.",
-            list: [],
-          },
-          {
-            title: "A quote in two business days",
-            text: "Tell us what you need and you get matched engineers with their rates, or a project plan with its price.",
-            list: [],
-          },
-        ],
-      },
-    ],
-    banner: {
-      title: "Need a number?",
-      text: "Rates depend on seniority, stack and team size. Tell us what you need and we will quote within two business days.",
-      href: "/request",
-      label: "Request engineers",
-    },
-    faq: [
-      {
-        question: "Is there a recruitment fee?",
-        answer: ["No. You pay for the engineers’ work, not for finding them."],
-      },
-      {
-        question: "How does the trial period work?",
-        answer: [
-          "Each engineer starts with a trial period. The exact terms are set out in your contract.",
-        ],
-      },
-      {
-        question: "What’s the smallest engagement you take on?",
-        answer: ["One engineer, or a three-month project."],
-      },
-      {
-        question: "Can we change the pricing model later?",
-        answer: [
-          "Yes. Most long-term clients combine models, and you can switch between them without renegotiating from scratch.",
-        ],
-      },
-    ],
-  },
   "security-compliance": {
     title: "Security and compliance",
     description:

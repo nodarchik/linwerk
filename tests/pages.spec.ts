@@ -12,7 +12,6 @@ const PAGES = [
   "/blog/agency-launch",
   "/request",
   "/contact",
-  "/pricing",
   "/technologies",
   "/security-compliance",
   "/privacy",
@@ -74,4 +73,9 @@ test("security headers", async ({ request }) => {
   const admin = (await request.get("/admin")).headers()["content-security-policy"];
   expect(admin).toContain("'nonce-");
   expect(admin).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+});
+
+test("the old pricing address still leads somewhere", async ({ request }) => {
+  const res = await request.get("/pricing", { maxRedirects: 0 });
+  expect([res.status(), res.headers().location]).toEqual([307, "/services"]);
 });

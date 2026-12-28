@@ -53,9 +53,6 @@ export function SiteFooter() {
               <li>
                 <Link href="/contact?type=project">Discuss a project</Link>
               </li>
-              <li>
-                <Link href="/pricing">Pricing</Link>
-              </li>
             </ul>
           </nav>
           <div className="footer-col">

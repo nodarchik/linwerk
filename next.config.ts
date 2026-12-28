@@ -39,6 +39,8 @@ const nextConfig: NextConfig = {
   // The site and the admin panel are two root layouts, so a URL that matches no route has no layout to render a 404
   // in: src/app/global-not-found.tsx is that page.
   experimental: { globalNotFound: true },
+  // The pricing page is gone; temporary, so it could come back.
+  redirects: async () => [{ source: "/pricing", destination: "/services", permanent: false }],
   // Known while building on Vercel: there the proxy's x-forwarded-for can be trusted (src/lib/server/rate-limit.ts).
   env: { ON_VERCEL: process.env.VERCEL ?? "" },
   headers: async () => [

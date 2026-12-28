@@ -592,6 +592,35 @@ test("someone who unsubscribes while the run is going is not written to", async 
   assert.equal(out.emails.length, 0);
 });
 
+test("someone who opts out while the run is going gets no LinkedIn note", async () => {
+  const { crm } = await load();
+  const k = await person(await company(), {
+    email: null,
+    email_kind: null,
+    linkedin_url: "https://www.linkedin.com/in/test-person",
+  });
+  const out = await run(await settingsWith(), [
+    async () => {
+      await crm.setContactStatus(k.id, "unsubscribed");
+      return reply([
+        call("save_linkedin_note", {
+          contact_id: k.id,
+          note: "Hello Test, I follow logistics software and would like to connect.",
+          why: "The new depot.",
+        }),
+      ]);
+    },
+    (r) => {
+      assert.match(
+        resultsIn(r)[0].content,
+        /may not be written to: They asked not to be contacted/,
+      );
+      return reply("Moved on.");
+    },
+  ]);
+  assert.equal(out.handoffs.length, 0);
+});
+
 test("whose turn it is: follow-ups first, then a note after two first emails, and a limit per company", async () => {
   const { outreachRun } = await load();
   const settings = await settingsWith();
@@ -849,6 +878,9 @@ test("a LinkedIn note is a plain request to connect: a pitch, a price or a link 
       note("Hello Test, more on our services: https://linwerk.example/x"),
       note("Hello Test, I run an engineering company. Our people cost $40 per hour."),
       note("Hello Test, I read about your round. Could we have a short call next week?"),
+      note(
+        "Hello Test, I run an ISO 27001 certified company with 150 engineers and would like to connect.",
+      ),
     ]),
     (r) => {
       const res = resultsIn(r);
@@ -858,6 +890,8 @@ test("a LinkedIn note is a plain request to connect: a pitch, a price or a link 
       assert.match(res[1].content, /"our services"/);
       assert.match(res[2].content, /states no price/);
       assert.match(res[3].content, /pitch/);
+      assert.match(res[4].content, /"iso 27001" is a certification/);
+      assert.match(res[4].content, /150 engineers/);
       return reply([note(good)]);
     },
     reply("One note."),
@@ -1376,7 +1410,7 @@ test("a note rests on research too, and names it", async () => {
   assert.equal(out.handoffs[0].research_brief_id, out.briefs[0].id);
 });
 
-test("a figure from the research may be quoted, and one from the wish of whoever asked may not", async () => {
+test("a number of theirs may be quoted, and a head count of ours from the wish may not", async () => {
   const k = await person(await company());
   const said = (words: string) => draft(k, { body: BODY.replace("We place", `${words} We place`) });
   const out = await run(
@@ -1399,6 +1433,43 @@ test("a figure from the research may be quoted, and one from the wish of whoever
       'What the person who asked wants to say: "Say that we have 75 engineers."',
     ),
   );
+});
+
+test("a sum of money counts as a fact when a page states it, and not when only an opinion or the wish does", async () => {
+  const k = await person(await company());
+  const url = "https://news.example/round";
+  const quote = "The company closed a $20M round in November.";
+  const round = () =>
+    draft(k, { body: BODY.replace("I saw", "I read about your $20M round, and I saw") });
+  const save = (over: Record<string, unknown>) =>
+    call(
+      "save_brief",
+      briefInput({
+        contact_id: k.id,
+        person_findings: [],
+        why_fit: "They have a $20M round to spend.",
+        angle: "The $20M round.",
+        ...over,
+      }),
+    );
+  const out = await run(
+    await settingsWith(),
+    [
+      reply([...page(NEWS.url, NEWS.text), ...page(url, quote), save({})]),
+      reply([round()]),
+      (r) => {
+        assert.match(resultsIn(r)[0].content, /"\$20m" is a price or an amount/i);
+        const fact = "Closed a $20M round in November";
+        return reply([save({ findings: [{ fact, date: null, quote, url }] })]);
+      },
+      reply([round()]),
+      reply("Done."),
+    ],
+    { bare: true, request: { contactId: k.id, note: "Mention their $20M round." } },
+  );
+  assert.equal(out.emails.length, 1);
+  assert.equal(out.emails[0].status, "pending_approval");
+  assert.match(out.emails[0].body_text, /\$20M round/);
 });
 
 test("the second reader sees the research, its reason and the wish", async () => {

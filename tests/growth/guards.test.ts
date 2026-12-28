@@ -118,6 +118,22 @@ test("a finding that could not be compared with its page supports no figure", as
   assert.doesNotMatch(text, /70 depots|90 people/);
 });
 
+test("what was only thought about a company supports no figure", async () => {
+  const { researchContext } = await load();
+  const brief = {
+    what_they_do: "Has 40 engineers.",
+    findings: [],
+    person: null,
+    why_fit: "Has 51 depots.",
+    angle: "Has 52 depots.",
+    reason_to_write: "Has 53 depots.",
+    owner_note: "Has 54 depots.",
+  };
+  const text = researchContext((await target()).company, brief);
+  assert.match(text, /40 engineers/);
+  assert.doesNotMatch(text, /5\d depots/);
+});
+
 test("an answer may repeat a figure from the message it answers, and nothing else", async () => {
   const { judgeStoredCopy, emails } = await load();
   const t = await target();

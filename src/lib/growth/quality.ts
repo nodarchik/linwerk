@@ -1011,13 +1011,17 @@ const SO_ARE_WE =
  */
 const AS_WE_DO =
   /\b(?:and|as) (?:so )?(?:do|did|does|are|is|have|has) (?:we|linwerk)\b|\blike (?:us|linwerk)\b(?! to\b)|\bthe same (?:number|figure|amount|size)\b(?! of\b| as (?:(?:in|since) (?:19|20)\d{2}|last (?:year|month|quarter)|a year ago|before)\b)/i;
+/** What turns "ours would" or "that makes us" into a comparison with their figure. */
+const COMPARED = String.raw`(?:\d|\b(?:share|in common|too|also|as well|both|match|say|same|equals?|even|alike|as (?:many|large|big))\b)`;
 /**
  * The sentence behind a figure of theirs takes it for us: "So did we.", "That makes two of us.", "Ours is the same." The
  * list for certificates (SO_ARE_WE) refuses more. Behind a figure "That makes hiring the next question" and "Ours would
  * join your stand-ups" are ordinary ways to go on.
  */
-const TAKEN_FOR_US =
-  /^\W*(?:so (?:are|is|do|does|did|have|has) (?:we|linwerk|ours?)\b|same (?:here\b|(?:with|for)\b(?! your?\b))|(?:us|we|me) too\b|likewise\b|ours\b(?! (?:would|could|can|will|may|might) (?!be\b|have\b|count\b|match\b))|that makes two\b|that (?:makes|is something)\b(?=.*\b(?:we|us|ours?|linwerk)\b)(?=.*\b(?:share|in common|too|also|as well|both|match|say|same|equals?|even|alike)\b))/i;
+const TAKEN_FOR_US = new RegExp(
+  String.raw`^\W*(?:so (?:are|is|do|does|did|have|has) (?:we|linwerk|ours?)\b|same (?:here\b|(?:with|for)\b(?! your?\b))|(?:us|we|me) too\b|likewise\b|ours\b(?! (?:would|could|can|will|may|might)\b(?!.*${COMPARED}))|that makes two\b|that (?:makes|is something)\b(?:.*\bours\b|(?=.*\b(?:we|us|our|linwerk)\b).*${COMPARED}))`,
+  "i",
+);
 /** "So does the team here." As a question it goes on about them: "So do you plan to hire more?" */
 const SO_IS_ANOTHER = /^\W*so (?:are|is|do|does|did|have|has)\b/i;
 const OUR_TOWN = /\btbilisi\b/i;

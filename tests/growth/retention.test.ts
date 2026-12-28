@@ -2284,7 +2284,7 @@ test("the notice says what is looked at before a message, and what becomes of th
   const at = (heading: string) =>
     body.findIndex((part) => typeof part === "object" && "h" in part && part.h === heading);
   const looked = body.indexOf(
-    "Before we write to you we may look at your company’s website and recent public news, and, where we write to you by name, at public professional pages about your work. We keep a short note of what we found and where.",
+    "Before we decide whether to write to you, we may look at your company’s website, recent public news and public registers, and, where we would write to you by name, at public pages about your work, such as your company’s team page, a conference programme or an article. We keep a short note of what we found and where, also when we then do not write.",
   );
   assert.ok(at("What we hold") < looked && looked < at("Where we found your details"));
   assert.match(
@@ -2313,6 +2313,7 @@ test("the notice names the exceptions, the address finder, colleagues and the li
     /A colleague of yours may have given us your name/,
     /shared address of a company, such as info@, is not erased unless we recorded it with a person’s name/,
     /any backups of our database, or the copies of messages and reports in our own mailboxes/,
+    /until when you are away or when you asked us to come back to you/,
     /your address does not work: we stop writing to it, and it can go on the same list\. One of us can take it off/,
     /If we decide ourselves not to write to you any more: your address/,
   ]) {

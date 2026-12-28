@@ -172,7 +172,7 @@ test("emails that are refused every time are given up in the end, one a day", as
   const [first, second] = [await draft(await person()), await draft(await person())];
   await tries(0, 48);
   assert.deepEqual(await statuses(), { approved: 2 }, "it may be the mailbox");
-  await emails.rejectEmail(first.id, "not this one");
+  await emails.rejectEmail(first.id, "not this one", ["approved"]);
   await tries(48, 72);
   assert.equal((await email(second)).status, "failed");
 

@@ -1375,10 +1375,13 @@ test("nothing is written before the research of the same run is saved, and the d
       "facebook.com",
       "instagram.com",
       "threads.net",
+      "threads.com",
       "tiktok.com",
       "x.com",
       "twitter.com",
       "reddit.com",
+      "linkedin.com",
+      "lnkd.in",
     ],
   });
   assert.equal(out.plan.maxTurns, 14);

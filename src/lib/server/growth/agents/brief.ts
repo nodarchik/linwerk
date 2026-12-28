@@ -12,7 +12,7 @@ import type {
   ResearchBrief,
 } from "@/lib/growth/types";
 import { isSharedMailbox } from "../guards";
-import { defineTool, ToolError, type RunCtx, type ToolDef } from "../llm/tools";
+import { defineTool, LINKEDIN_SITES, ToolError, type RunCtx, type ToolDef } from "../llm/tools";
 import { addBrief, briefsByIds } from "../store/briefs";
 import { listContacts } from "../store/crm";
 import { ErasedContact, thread } from "../store/emails";
@@ -58,26 +58,31 @@ const PRIVATE_SITES = [
   "facebook.com",
   "instagram.com",
   "threads.net",
+  "threads.com",
   "tiktok.com",
   "x.com",
   "twitter.com",
   "reddit.com",
 ];
 
-/** What a run may look up: a few pages about one company, and none where people are private. */
+/** What this research neither searches nor opens. */
+const CLOSED_SITES = [...PRIVATE_SITES, ...LINKEDIN_SITES];
+
+/** What a run may look up: a few pages about one company, and none on a closed site. */
 export const RESEARCH_WEB = {
   searches: 4,
   fetches: 4,
   maxSearchesPerRun: 10,
-  blocked: PRIVATE_SITES,
+  blocked: CLOSED_SITES,
 };
 
 const hostOf = (url: string) =>
   URL.canParse(url) ? new URL(url).hostname.replace(/\.$/, "").replace(/^www\./, "") : url;
-const isPrivateSite = (url: string) => {
+const isOneOf = (sites: string[], url: string) => {
   const host = hostOf(url);
-  return PRIVATE_SITES.some((site) => host === site || host.endsWith(`.${site}`));
+  return sites.some((site) => host === site || host.endsWith(`.${site}`));
 };
+const isClosed = (url: string) => isOneOf(CLOSED_SITES, url);
 
 /** Whether a person may be looked up: only somebody who may be written to by name, and never who reads a shared mailbox. */
 export const mayLookUp = (contact: Contact | null, settings: Settings): contact is Contact =>
@@ -152,7 +157,7 @@ const forPerson = {
     .array(findingInput("about this person's work"))
     .max(MAX_PERSON_FINDINGS)
     .describe(
-      `What a public professional page says about the person's work. ${MAX_PERSON_FINDINGS} at most, and none is fine.`,
+      `What a page that is open to you says about the person's work: the company's team page, a conference or speaker page, an article by or about them. ${MAX_PERSON_FINDINGS} at most, and none is fine.`,
     ),
 };
 
@@ -184,17 +189,15 @@ interface Page {
 }
 
 /**
- * The pages opened in this run, by the one form of their address. The fetch tool refuses private sites. Should one get
+ * The pages opened in this run, by the one form of their address. The fetch tool refuses closed sites. Should one get
  * through all the same, also by way of another address, it is no page that research can rest on.
  */
 function pagesOpened(web: RunCtx["web"]): Map<string, Page> {
   const pages = new Map<string, Page>();
   const opened = [...web.fetched];
-  const hidden = new Set(
-    opened.flatMap(([url, text]) => (text && isPrivateSite(url) ? [text] : [])),
-  );
+  const hidden = new Set(opened.flatMap(([url, text]) => (text && isClosed(url) ? [text] : [])));
   for (const [url, text] of opened) {
-    if (isPrivateSite(url) || hidden.has(text)) continue;
+    if (isClosed(url) || hidden.has(text)) continue;
     const key = pageKey(url);
     if (/^https?:\/\//i.test(url) && (text || !pages.has(key))) pages.set(key, { url, text });
   }
@@ -287,9 +290,9 @@ function readFindings(
     if (!fact.trim()) problems.push("A finding has no text");
     if (date !== null && !DATE.test(date))
       problems.push(`${about}: the date "${date}" is not written as YYYY, YYYY-MM or YYYY-MM-DD`);
-    if (isPrivateSite(url)) {
+    if (isClosed(url)) {
       problems.push(
-        `${about} rests on ${hostOf(url)}, where people are private. Use a page of the company or of the press, or leave it out`,
+        `${about} rests on ${hostOf(url)}, ${isOneOf(PRIVATE_SITES, url) ? "where people are private" : "which is closed to this research"}. Use a page of the company or of the press, or leave it out`,
       );
       return [];
     }
@@ -456,7 +459,7 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
       const pages = pagesOpened(ctx.web);
       if (!pages.size) {
         throw new ToolError(
-          "Not saved: no page has been opened in this run, or only one where people are private. Open the company's website with web_fetch first, and save what you read there.",
+          "Not saved: no page has been opened in this run, or only one where people are private or on LinkedIn, which is closed. Open the company's website with web_fetch first, and save what you read there.",
         );
       }
 

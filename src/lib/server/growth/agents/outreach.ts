@@ -955,7 +955,7 @@ const skip = (item: Item): ToolDef =>
 
 /** How a company is researched, for a run that writes to it and for one that only looks. */
 const researchBlock = (named: boolean) => `## Research first
-- Open the company's own website, then look for what happened there in the last months. Prefer their own pages, registers and named news over directories. You have a few searches and page fetches, so choose them well.
+- Open the company's own website, then look for what happened there in the last months. Prefer their own pages, registers and named news over directories. LinkedIn and the social sites where people are private are closed to you, so do not try to open them. You have a few searches and page fetches, so choose them well.
 - Save what you found with save_brief: each fact with the sentence that states it, word for word, and the page it stands on. Only a page you opened with web_fetch in this run counts; a search result does not.
 - Make sure that a page is about this company. Another one may have a similar name, so look for its web address, its place or its product.
 - Give each finding its date where the page has one. Judge its age against today's date.
@@ -964,7 +964,7 @@ const researchBlock = (named: boolean) => `## Research first
 - what_they_do and the findings are about them. What Linwerk could do for them goes into why_fit and angle.
 ${
   named
-    ? "- When the message goes to a named person, you may look them up, but only on public professional pages (the company's site, a conference, an article they wrote, a professional profile) and only for what concerns their work. Never open private social pages, and never note anything about their family, health, politics or home. What you find about them goes into person_findings. The findings are about the company and name nobody from it."
+    ? "- When the message goes to a named person, you may look them up, but only on pages that show them at work (the company's team page, a conference or speaker page, an article by or about them) and only for what concerns their work. Never note anything about their family, health, politics or home. What you find about them goes into person_findings. The findings are about the company and name nobody from it."
     : "- Research the company and not the people there. Leave out any name you come across."
 }`;
 

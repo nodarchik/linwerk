@@ -176,7 +176,8 @@ test("the sites a run must not open are named to both web tools", async () => {
   const { tools } = api.requests[0].body as unknown as { tools: { blocked_domains?: string[] }[] };
   assert.deepEqual(
     tools.map((t) => t.blocked_domains),
-    [undefined, ["private.example"], ["private.example"]],
+    // No agent opens LinkedIn, whatever its run leaves out.
+    [undefined, ["private.example"], ["linkedin.com", "lnkd.in", "private.example"]],
   );
 });
 

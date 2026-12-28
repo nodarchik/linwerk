@@ -559,11 +559,12 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
           ctx.web,
           problems,
           undated,
-          // What the quotation may not say does not come in with the sentence around it. While nobody may be looked up,
-          // the agent leaves people out of its quotation, and most of them are not on record.
+          // What the quotation may not say does not come in with the sentence around it. While named contacts
+          // are off, the agent leaves people out of its quotation, and most of them are not on record.
           ({ sentence, added }) =>
             !aboutUs(sentence) &&
-            (named || (!namesOneOf(sentence) && addsNoName(added, company.name))),
+            (named || !namesOneOf(sentence)) &&
+            (ctx.settings.outreach.namedContacts || addsNoName(added, company.name)),
         );
       const findings = read(given.findings);
       const person = named ? read(given.person_findings ?? []) : null;

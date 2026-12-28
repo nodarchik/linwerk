@@ -36,26 +36,28 @@ let n = 0;
 /** Saves one finding on a page with this text, as a run does that has opened it. */
 async function saved(
   text: string,
-  o: { quote?: string; fact?: string; named?: boolean; onRecord?: string; company?: string } = {},
+  o: { quote?: string; fact?: string; named?: boolean; onRecord?: string; mailbox?: boolean } = {},
 ) {
   const { saveBrief, crm, settings: store } = await load();
   const { createRun } = await import("@/lib/server/growth/store/runs");
   const s = await store.getSettings();
   const named = o.named ?? true;
+  // A general mailbox stands for nobody who may be looked up, whatever the setting is.
+  const person = named && !o.mailbox;
   const settings = { ...s, outreach: { ...s.outreach, namedContacts: named } };
   const domain = `sample${++n}.example`;
   const { company } = await crm.upsertCompany({
-    name: o.company ?? "Sample Works",
+    name: "Sample Works",
     domain,
     country: "US",
   });
   const { contact } = await crm.upsertContact({
     company_id: company.id,
-    full_name: named ? "Test Person" : null,
-    email: `${named ? "test.person" : "info"}@${domain}`,
-    email_kind: named ? "named" : "role",
+    full_name: person ? "Test Person" : null,
+    email: `${person ? "test.person" : "info"}@${domain}`,
+    email_kind: person ? "named" : "role",
   });
-  const person = o.onRecord
+  const other = o.onRecord
     ? (
         await crm.upsertContact({
           company_id: company.id,
@@ -87,7 +89,7 @@ async function saved(
     tool.input.parse(
       briefInput({
         contact_id: contact.id,
-        ...(named ? { person_findings: [] } : {}),
+        ...(person ? { person_findings: [] } : {}),
         findings: [
           {
             fact: o.fact ?? "They opened an office in Leeds",
@@ -100,7 +102,7 @@ async function saved(
     ),
     ctx,
   );
-  return { brief: subject.brief!, answer, person };
+  return { brief: subject.brief!, answer, person: other };
 }
 const one = async (...args: Parameters<typeof saved>): Promise<Finding> =>
   (await saved(...args)).brief.findings[0];
@@ -331,7 +333,7 @@ test("more characters that are not seen are taken out when research is saved", a
 
 const off = { named: false };
 
-test("while people may not be looked up, a sentence that may name somebody is not stored, and the finding is marked", async () => {
+test("while named contacts are off, a sentence that may name somebody is not stored, and the finding is marked", async () => {
   for (const text of [
     '"We grow," said chief executive Jane Keller, 52, who lives in York with her two children, as Sample Works opened an office in Leeds.',
     "Under Jane Keller Sample Works opened an office in Leeds.",
@@ -377,10 +379,13 @@ test("a sentence that adds only the company, a date or an ordinary first word is
   isMarked(await one("Sample Works opened an office in Leeds, as After said.", off), "not first");
 });
 
-test("with people who may be looked up the sentence is stored with the names in it", async () => {
+test("while named contacts are on, the sentence is stored with the names in it", async () => {
   const text = "Under Jane Keller Sample Works opened an office in Leeds.";
   isStored(await one(text), text);
   isStored(await one(text, { onRecord: "Jane Keller" }), text);
+  // For a general mailbox only the names on record stay out, as before.
+  isStored(await one(text, { mailbox: true }), text);
+  isMarked(await one(text, { mailbox: true, onRecord: "Jane Keller" }), "on record");
 });
 
 test("a finding is marked for every reason that keeps its sentence out, and never when the quotation is all of it", async () => {

@@ -51,13 +51,14 @@ import {
 } from "../store/emails";
 import { answersUnderWay, logEvent, type UnderWay } from "../store/runs";
 import { getSettings } from "../store/settings";
-import { regionStops } from "../targets";
+import { againProblem, regionStops } from "../targets";
 import { textKey } from "./emails";
 import { Refusal } from "./perform";
 import {
   clearComeBacks,
   datesCleared,
   endOutreach,
+  researchProblem,
   type Runner,
   TOLD,
   type StopReason,
@@ -384,6 +385,10 @@ export interface Todo {
   brief: ResearchBrief | null;
   /** For a LinkedIn note: the print of what is on the screen, which a decision about it has to name. */
   noteKey: string | null;
+  /** For a LinkedIn note: why no other can be written in its place, or null. */
+  againProblem: string | null;
+  /** For a to-do that ends in an answer: why their company may not be researched now, or null. */
+  researchProblem: string | null;
 }
 
 /** A short print of a LinkedIn note and of the research it rests on, like textKey for an email. */
@@ -393,11 +398,33 @@ export const noteKey = (h: Pick<Handoff, "draft" | "research_brief_id">) =>
     .digest("hex")
     .slice(0, 12);
 
+/** What stands against another note, or against research before an answer, so that neither is offered in vain. */
+async function notOffered(
+  h: Handoff,
+  settings: Settings,
+): Promise<Pick<Todo, "againProblem" | "researchProblem">> {
+  const note = h.kind === "linkedin_touch";
+  const company =
+    h.company_id !== null && (note || endsInAnswer(h)) ? await getCompany(h.company_id) : null;
+  return {
+    againProblem: note
+      ? await againProblem(
+          { contact: h.contact_id ? await getContact(h.contact_id) : null, company },
+          settings,
+          { handoffId: h.id },
+        )
+      : null,
+    researchProblem: !note && company ? await researchProblem(company, settings) : null,
+  };
+}
+
+const endsInAnswer = (h: Handoff) => h.kind === "meeting" || h.kind === "reply_needed";
+
 /** The research that belongs next to a to-do. */
 async function briefBeside(h: Handoff): Promise<ResearchBrief | null> {
   if (h.kind === "linkedin_touch")
     return h.research_brief_id === null ? null : getBrief(h.research_brief_id);
-  if ((h.kind !== "meeting" && h.kind !== "reply_needed") || h.company_id === null) return null;
+  if (!endsInAnswer(h) || h.company_id === null) return null;
   return latestBrief(h.company_id, h.contact_id);
 }
 
@@ -457,6 +484,7 @@ export async function listTodos(
     Promise.all(rows.map((h) => noteFixes(h, settings))),
     answersUnderWay(rows.flatMap((h) => (h.email_id ? [h.email_id] : []))),
   ]);
+  const missing = await Promise.all(rows.map((h) => notOffered(h, settings)));
 
   const items = rows.map((row, i): Todo => {
     const { contact_status, on_record, stopped_at, stopped_reason, ...handoff } = row;
@@ -504,6 +532,7 @@ export async function listTodos(
       thread: theirs.filter(inThread).map(toMessage),
       brief: briefs[i],
       noteKey: handoff.kind === "linkedin_touch" ? noteKey(handoff) : null,
+      ...missing[i],
     };
   });
   return { items, total };

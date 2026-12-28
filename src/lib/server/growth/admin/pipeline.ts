@@ -297,6 +297,8 @@ export interface CompanyDetail {
   targets: MessageTarget[];
   /** What a person has asked for and is still to come. */
   requests: RequestState;
+  /** Why no agent may be asked to research it, or null: see researchProblem. */
+  researchProblem: string | null;
 }
 
 /** One person a message could go to, as if a person had chosen the company. */
@@ -451,6 +453,7 @@ export async function companyDetail(id: number): Promise<CompanyDetail | null> {
     brief,
     targets,
     requests,
+    researchProblem: await researchProblem(company, await getSettings()),
   };
 }
 
@@ -1253,28 +1256,38 @@ export interface ResearchRequest {
 }
 
 /**
+ * Why a company may not be researched, as a sentence, or null. The action and every page that offers research ask here,
+ * so no button leads to a refusal. Unlike in qualifyProblem an unknown country is no reason: research may find it.
+ */
+export async function researchProblem(
+  company: Company,
+  settings: Settings,
+): Promise<string | null> {
+  const because = (why: string) => `${company.name} cannot be researched: ${why}.`;
+  if (company.is_demo) return because("it is demo data");
+  const listed = await coveringDomain(company.domain);
+  if (listed) return because(`${listed.value} is on the do-not-contact list`);
+  if (company.outreach_stopped_at) return because("outreach to it is stopped");
+  const related = await stoppedCompanyFor([company.domain], company.id);
+  if (related) return because(relatedProblem(related));
+  return company.country && !usableChannel(company.country, settings)
+    ? because(closedReason(company.country, settings))
+    : null;
+}
+
+/**
  * The company, when an agent may be asked to research it now. Throws a Refusal otherwise: the run would skip it, and the
  * person would wait for nothing.
  */
 export async function mayResearch(id: number, agent: "scout" | "outreach"): Promise<Company> {
   const company = await getCompany(id);
   if (!company) throw new Refusal("This company is not on record any more.");
+  // What stands against this company comes first: it is still there when the agents run again.
+  const problem = await researchProblem(company, await getSettings());
+  if (problem) throw new Refusal(problem);
   await refuseWhileStopped();
   const why = await whyNot(agent);
   if (why) throw new Refusal(`${why}.`);
-  const settings = await getSettings();
-  const listed = await coveringDomain(company.domain);
-  if (listed) throw new Refusal(`${listed.value} is on the do-not-contact list.`);
-  if (company.outreach_stopped_at) {
-    throw new Refusal(`Outreach to ${company.name} is stopped. Lift the stop first.`);
-  }
-  const related = await stoppedCompanyFor([company.domain], id);
-  if (related) {
-    throw new Refusal(`Nothing is researched while ${relatedProblem(related)}.`);
-  }
-  if (company.country && !usableChannel(company.country, settings)) {
-    throw new Refusal(`${closedReason(company.country, settings)}.`);
-  }
   return company;
 }
 

@@ -64,8 +64,9 @@ export default async function CompanyPage({ params }: PageProps<"/admin/pipeline
   const [settings, detail] = await Promise.all([panelSettings(), load(id)]);
   if (!detail) notFound();
   const { company, contacts, emails, handoffs, activity, domainBlock, blocked } = detail;
-  const { stageChange, objectors, relatedStop, brief, targets, requests } = detail;
-  // Why nobody there may be written to at all, which is also why there is no use in more research or contacts.
+  const { stageChange, objectors, relatedStop, brief, targets, requests, researchProblem } = detail;
+  // Why nobody there may be written to at all, which is also why there is no use in more contacts. Research has reasons
+  // of its own (researchProblem), which this page tells elsewhere.
   const problem =
     qualifyProblem(company, domainBlock?.value ?? null, settings) ??
     (relatedStop && relatedProblem(relatedStop));
@@ -181,16 +182,16 @@ export default async function CompanyPage({ params }: PageProps<"/admin/pipeline
             targets={targets}
             requests={requests}
             settings={settings}
-            open={problem === null}
+            open={problem === null && researchProblem === null}
           />
           <LatestResearchPanel
             company={company}
             contacts={contacts}
             brief={brief}
             research={requests.research}
-            open={problem === null}
+            open={researchProblem === null}
           />
-          <ResearchPanel company={company} open={problem === null} />
+          <ResearchPanel company={company} open={researchProblem === null} />
         </div>
         <div className="flex min-w-0 flex-col gap-3 lg:col-start-3 lg:row-span-2 lg:row-start-1">
           <ApproachPanel company={company} settings={settings} />

@@ -9,8 +9,17 @@ import { getCompany, getContact } from "../store/crm";
 import { findByMessageId, getEmail, rejectEmail } from "../store/emails";
 import { isBeingPrepared, logEvent } from "../store/runs";
 import { getSettings } from "../store/settings";
-import { wayTo, type WayOptions } from "../targets";
-import { CHANGED, decided, mustBe, reopenTask, standing, textKey, type EmailItem } from "./emails";
+import { againProblem, BEING_PREPARED, type WayOptions } from "../targets";
+import {
+  CHANGED,
+  decided,
+  mustBe,
+  reopenTask,
+  standing,
+  textKey,
+  OPEN_DRAFTS,
+  type EmailItem,
+} from "./emails";
 import { openNote, rejectNote } from "./inbox";
 import { explain, Refusal, refuseWhileStopped } from "./perform";
 import { mayResearch, messageTargets, requestState, whenItStarts, whyItWaits } from "./pipeline";
@@ -26,8 +35,6 @@ export interface Requested {
   jobId: number;
   message: string;
 }
-
-const BEING_PREPARED = "A message to them is being prepared already.";
 
 /** Throws when the agent cannot run now, so that nothing is changed for a request nobody would work on. */
 async function mustRun(agent: "outreach" | "inbox"): Promise<void> {
@@ -126,15 +133,12 @@ const reasonFor = (wish: string) => (wish ? `Asked for again: ${wish}` : "Asked 
 export async function askAgain({ kind, id, seen, again, wish = "" }: AskAgain): Promise<Requested> {
   const said = wish.trim();
   if (kind === "note") return noteAgain(id, seen, again, said);
-  const item = await mustBe(id, ["pending_approval", "blocked"]);
+  const item = await mustBe(id, OPEN_DRAFTS);
   if (textKey(item.email) !== seen) throw new Refusal(CHANGED);
   return item.email.kind === "reply" ? answerAgain(item, said) : emailAgain(item, again, said);
 }
 
-/**
- * Whether another message to this person could be stored, once the one given in `except` is out of the way. To ask for
- * it is to choose the company: the run takes it so, and an approval must not refuse the new message for its fit score.
- */
+/** The person and the company of a message that is to be written again. Throws when no other could be stored. */
 async function mayWriteAgain(
   contactId: number | null,
   companyId: number | null,
@@ -145,16 +149,9 @@ async function mayWriteAgain(
     companyId ? getCompany(companyId) : null,
     getSettings(),
   ]);
-  if (!contact || contact.purged_at || !company)
-    throw new Refusal("The person is no longer on record, so no new message is written.");
-  const { stops, inTheWay } = await wayTo({ contact, company }, settings, {
-    chosen: true,
-    except,
-  });
-  if (stops.length) throw new Refusal(`No new message can be written: ${stops.join("; ")}.`);
-  if (inTheWay) throw new Refusal(inTheWay.text);
-  if (await isBeingPrepared(contact.id)) throw new Refusal(BEING_PREPARED);
-  return { contactId: contact.id, companyId: company.id };
+  const problem = await againProblem({ contact, company }, settings, except);
+  if (problem) throw new Refusal(problem);
+  return { contactId: contact!.id, companyId: company!.id };
 }
 
 /** What the run is given. Without research to keep there is only new research. */
@@ -178,7 +175,8 @@ async function emailAgain(
   const { contactId, companyId } = await mayWriteAgain(email.contact_id, email.company_id, {
     emailId: email.id,
   });
-  if (!(await rejectEmail(email.id, reasonFor(wish)))) throw decided(await getEmail(email.id));
+  if (!(await rejectEmail(email.id, reasonFor(wish), OPEN_DRAFTS)))
+    throw decided(await getEmail(email.id));
   return afterRejecting("outreach", "Use Prepare a message on the company's page.", async () => {
     await choose(companyId);
     return queueMessage(payloadFor(contactId, again, email.research_brief_id, wish));
@@ -215,7 +213,8 @@ async function answerAgain(item: EmailItem, wish: string): Promise<Requested> {
   const theirs = email.in_reply_to ? await findByMessageId(email.in_reply_to) : null;
   if (theirs?.direction !== "in")
     throw new Refusal("The message this answers is not on record, so no other answer is written.");
-  if (!(await rejectEmail(email.id, reasonFor(wish)))) throw decided(await getEmail(email.id));
+  if (!(await rejectEmail(email.id, reasonFor(wish), OPEN_DRAFTS)))
+    throw decided(await getEmail(email.id));
   // An earlier approval may have closed the task: until the new answer is there, a person has to see their message.
   await reopenTask(email);
   return afterRejecting("inbox", "Their message is in the Inbox.", async () => {

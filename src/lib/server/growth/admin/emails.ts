@@ -54,8 +54,9 @@ import {
 } from "../store/emails";
 import { byVariant, type Breakdown } from "../store/metrics";
 import { getSettings } from "../store/settings";
+import { againProblem } from "../targets";
 import { Refusal } from "./perform";
-import { blockCompany, stopPerson } from "./pipeline";
+import { blockCompany, researchProblem, stopPerson } from "./pipeline";
 import { pausedItself, tickIsLate } from "./scheduler";
 
 /* The Outreach page: every email the system wants to send, what a person decides about it, and the state of sending. */
@@ -282,6 +283,10 @@ export interface Draft extends EmailItem {
   news: string[];
   /** For an answer: the other address it could go to, when they wrote from another one than the one on record. */
   instead: AnswerAddress | null;
+  /** For a first email or a follow-up: why no other can be written in its place, or null. */
+  againProblem: string | null;
+  /** For an answer: why their company may not be researched now, or null. */
+  researchProblem: string | null;
 }
 
 /** The emails that really went back and forth. */
@@ -305,18 +310,22 @@ export async function describeDrafts(items: EmailItem[], settings: Settings): Pr
   ]);
   return Promise.all(
     items.map(async (item): Promise<Draft> => {
-      const { email } = item;
+      const { email, company } = item;
+      const isReply = email.kind === "reply";
       const thread = exchanged.filter((e) => e.contact_id === email.contact_id);
       const first = thread.find((e) => e.direction === "out" && e.status === "sent");
       const fixed = isFollowUp(email) && first !== undefined;
       const answers =
         (email.in_reply_to && thread.find((e) => e.message_id === email.in_reply_to)) || null;
       const why = reasons.find((r) => r.ref_id === email.id)?.why?.trim() || null;
-      const [{ stops, fixes, warnings, addresses }, brief, newerBrief] = await Promise.all([
-        standing(item, settings),
-        briefForEmail(email),
-        newerResearch(email),
-      ]);
+      const [{ stops, fixes, warnings, addresses }, brief, newerBrief, noOther, noResearch] =
+        await Promise.all([
+          standing(item, settings),
+          briefForEmail(email),
+          newerResearch(email),
+          isReply ? null : againProblem(item, settings, { emailId: email.id }),
+          isReply && company ? researchProblem(company, settings) : null,
+        ]);
       return {
         ...item,
         key: textKey(email),
@@ -333,6 +342,8 @@ export async function describeDrafts(items: EmailItem[], settings: Settings): Pr
         fixes,
         news: warnings.filter((w) => !email.guard?.warnings.includes(w)),
         instead: addresses.find((a) => a.address !== normalizeEmail(email.to_addr ?? "")) ?? null,
+        againProblem: noOther,
+        researchProblem: noResearch,
       };
     }),
   );
@@ -474,6 +485,9 @@ const DECIDED: Partial<Record<EmailStatus, string>> = {
   cancelled: "This email has been withdrawn already. The reason is under Rejected.",
   blocked: "This draft is blocked by a rule. It is under Blocked.",
 };
+
+/** What a person can still turn down as a draft. An approval is taken back in its own way, with "Do not send". */
+export const OPEN_DRAFTS: EmailStatus[] = ["pending_approval", "blocked"];
 
 export async function mustBe(id: number, statuses: EmailStatus[]): Promise<EmailItem> {
   const email = await getEmail(id);
@@ -735,9 +749,9 @@ export async function rejectDraft(
   reason: string,
   stop: Stop = "none",
 ): Promise<string> {
-  const item = await mustBe(id, ["pending_approval", "blocked"]);
+  const item = await mustBe(id, OPEN_DRAFTS);
   mayStop(item, stop);
-  if (!(await rejectEmail(id, reason))) throw decided(await getEmail(id));
+  if (!(await rejectEmail(id, reason, OPEN_DRAFTS))) throw decided(await getEmail(id));
   const said = item.email.status === "blocked" ? "Draft discarded" : "Draft rejected";
   if (stop !== "none") return `${said}. ${await stopToo(item, stop)}`;
   return (await reopenTask(item.email)) ? `${said}. ${OPEN_AGAIN}` : said;
@@ -792,7 +806,8 @@ export async function cancelScheduled(
 ): Promise<string> {
   const item = await mustBe(id, ["approved"]);
   mayStop(item, stop);
-  if (!(await rejectEmail(id, reason || CANCELLED))) throw decided(await getEmail(id));
+  if (!(await rejectEmail(id, reason || CANCELLED, ["approved"])))
+    throw decided(await getEmail(id));
   const said = "Cancelled. It will not be sent.";
   if (stop !== "none") return `${said} ${await stopToo(item, stop)}`;
   return (await reopenTask(item.email)) ? `${said} ${OPEN_AGAIN}` : said;
@@ -842,9 +857,14 @@ export async function rejectSelected(refs: DraftRef[], reason: string): Promise<
   let reopened = 0;
   for (const { id, key } of refs.slice(0, MAX_TOGETHER)) {
     const email = await getEmail(id);
-    const open = email?.status === "pending_approval" || email?.status === "blocked";
-    if (!email || !open || email.direction !== "out" || textKey(email) !== key) continue;
-    if (!(await rejectEmail(id, reason))) continue;
+    if (
+      !email ||
+      !OPEN_DRAFTS.includes(email.status) ||
+      email.direction !== "out" ||
+      textKey(email) !== key
+    )
+      continue;
+    if (!(await rejectEmail(id, reason, OPEN_DRAFTS))) continue;
     rejected += 1;
     if (await reopenTask(email)) reopened += 1;
   }

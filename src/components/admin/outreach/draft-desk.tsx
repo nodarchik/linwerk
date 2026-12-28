@@ -30,6 +30,7 @@ export function DraftDesk({
   address,
   approve,
   again,
+  noAgain,
   reject,
   research,
   before,
@@ -56,6 +57,8 @@ export function DraftDesk({
   approve: Confirmation;
   /** The button that has another one written, or null when no other could be. */
   again: ReactNode;
+  /** Why no other one can be written, where there is more to say than the checks do. */
+  noAgain: string | null;
   reject: Confirmation;
   /** What was found out before it was written. */
   research: ReactNode;
@@ -171,6 +174,9 @@ export function DraftDesk({
                 ? `You can have it written again or ${blocked ? "discard" : "reject"} it.`
                 : `All you can do is ${blocked ? "discard" : "reject"} it.`}
             </p>
+          )}
+          {noAgain && (
+            <p className="w-full text-sm wrap-anywhere text-muted-foreground">{noAgain}</p>
           )}
           {address}
           {!stopped && outdated && (

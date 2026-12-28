@@ -323,11 +323,19 @@ export async function settleFailed(id: number): Promise<boolean> {
   return row !== null;
 }
 
-export async function rejectEmail(id: number, reason: string): Promise<boolean> {
+/**
+ * Turns an email down. `from` names the states the caller decides about, so that of two people at once the second is
+ * told: whoever rejects a draft must not undo an approval they have not seen. False when it is in none of them.
+ */
+export async function rejectEmail(
+  id: number,
+  reason: string,
+  from: EmailStatus[] = ["draft", "blocked", "pending_approval"],
+): Promise<boolean> {
   const row = await one(
     `update growth.emails set status = 'rejected', reject_reason = $2, updated_at = now()
-     where id = $1 and status in ('draft', 'blocked', 'pending_approval', 'approved') returning id`,
-    [id, reason.trim().slice(0, 1000) || null],
+     where id = $1 and status = any($3) returning id`,
+    [id, reason.trim().slice(0, 1000) || null, from],
   );
   return row !== null;
 }

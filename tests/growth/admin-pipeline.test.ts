@@ -1012,7 +1012,7 @@ test("research is asked for once more, once, and not where it leads nowhere", as
   await assert.rejects(admin.researchAgain(c.id), refusal(/outreach to Acme EU .* is stopped/));
   await crm.clearCompanyStop(eu.id);
   await admin.stopOutreach(c.id, "Pause");
-  await assert.rejects(admin.researchAgain(c.id), refusal(/Lift the stop first/));
+  await assert.rejects(admin.researchAgain(c.id), refusal(/outreach to it is stopped/));
   await settings.saveSettings({ killSwitch: true });
   await assert.rejects(admin.researchAgain(c.id), refusal(/./));
   assert.equal((await one<{ n: number }>(`select count(*)::int as n from growth.jobs`))!.n, 1);

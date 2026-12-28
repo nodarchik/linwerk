@@ -52,13 +52,14 @@ function NextAnswer({ next }: { next: NonNullable<Todo["nextAnswer"]> }) {
 }
 
 /** For someone who wrote to us: the newest research on their company, and a way to get some that is newer. */
-function LatestResearch({ todo: { handoff: h, brief } }: { todo: Todo }) {
+function LatestResearch({ todo: { handoff: h, brief, researchProblem } }: { todo: Todo }) {
   return (
     <div className="flex min-w-0 flex-col items-start gap-3">
       <Brief brief={brief} beside="answer" person={h.contact_name} level={4} />
       {h.company_id !== null && (
         <ResearchCompany
           company={{ id: h.company_id, name: h.company_name ?? "the company" }}
+          problem={researchProblem}
           label={`Research this company: ${h.title}`}
         />
       )}
@@ -126,13 +127,17 @@ function NoteDecisions({ todo, who }: { todo: Todo; who: string }) {
           }}
         />
       )}
-      <AskAgain
-        kind="note"
-        id={h.id}
-        seen={noteKey}
-        researched={brief !== null}
-        label={`Ask again: ${h.title}`}
-      />
+      {todo.againProblem ? (
+        <p className="w-full text-sm wrap-anywhere text-muted-foreground">{todo.againProblem}</p>
+      ) : (
+        <AskAgain
+          kind="note"
+          id={h.id}
+          seen={noteKey}
+          researched={brief !== null}
+          label={`Ask again: ${h.title}`}
+        />
+      )}
       {sentBefore}
       <ConfirmAction
         action={rejectNoteAction}
@@ -216,8 +221,8 @@ export function TodoCard({ todo }: { todo: Todo }) {
       {todo.noteProblem && <Notice>Do not send this note: {todo.noteProblem}. Dismiss it.</Notice>}
       {todo.noteFixes.length > 0 && (
         <Notice>
-          Do not send this note as it is. Edit it or ask again. Change this first:{" "}
-          {todo.noteFixes.join("; ")}.
+          Do not send this note as it is. Edit it{todo.againProblem ? "" : " or ask again"}. Change
+          this first: {todo.noteFixes.join("; ")}.
         </Notice>
       )}
       {!note && todo.stopped && (

@@ -8,6 +8,7 @@ import { checkRecipient, stoppedFamily } from "./guards";
 import { pausedWork } from "./mail/holds";
 import { contactedAtCompany, knownDomains, type Target } from "./store/crm";
 import { firstLeft } from "./store/emails";
+import { isBeingPrepared } from "./store/runs";
 
 /**
  * Whether a person may be written to, first or again, and how. The run that writes and the panel that offers it ask
@@ -178,4 +179,27 @@ export async function wayTo(target: Target, settings: Settings, o: WayOptions = 
     stops: [NO_ADDRESS, ...(await heldBack(company, settings))],
     inTheWay: null,
   };
+}
+
+export const BEING_PREPARED = "A message to them is being prepared already.";
+
+/**
+ * Why no message can be written in place of the one given in `except`, in a sentence, or null. To ask for it is to
+ * choose the company: the run takes it so, and an approval must not refuse the new message for its fit score. The page
+ * that offers it and the action ask here.
+ */
+export async function againProblem(
+  { contact, company }: { contact: Contact | null; company: Company | null },
+  settings: Settings,
+  except: WayOptions["except"],
+): Promise<string | null> {
+  if (!contact || contact.purged_at || !company)
+    return "The person is no longer on record, so no new message is written.";
+  const { stops, inTheWay } = await wayTo({ contact, company }, settings, {
+    chosen: true,
+    except,
+  });
+  if (stops.length) return `No new message can be written: ${stops.join("; ")}.`;
+  if (inTheWay) return inTheWay.text;
+  return (await isBeingPrepared(contact.id)) ? BEING_PREPARED : null;
 }

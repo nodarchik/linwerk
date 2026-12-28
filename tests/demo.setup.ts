@@ -1,6 +1,6 @@
 import { expect, test as setup } from "@playwright/test";
 import { expectSound } from "./panel-helpers";
-import { visitor } from "./helpers";
+import { db, visitor } from "./helpers";
 
 // The panel's tests look at filled screens. The demo data is loaded as a person would do it, with the panel's own
 // button, and stays for the rest of the run. It never reaches the public site and adds no messages of the forms.
@@ -31,4 +31,11 @@ setup("the demo data is loaded", async ({ browser }) => {
   await load.click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Load demo data" }).click();
   await expect(loaded).toBeVisible({ timeout: 150_000 });
+
+  // LinkedIn notes are only written while named people may be contacted, which the demo data is loaded without.
+  await db.query(
+    `insert into growth.settings (key, value) values ('main', '{"outreach": {"namedContacts": true}}')
+     on conflict (key) do update set value = growth.settings.value ||
+       jsonb_build_object('outreach', coalesce(growth.settings.value->'outreach', '{}') || '{"namedContacts": true}')`,
+  );
 });

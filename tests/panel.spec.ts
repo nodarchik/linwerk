@@ -1,8 +1,15 @@
-import { type APIRequestContext, type Browser, expect, type Page, test } from "@playwright/test";
+import {
+  type APIRequestContext,
+  type Browser,
+  expect,
+  type Locator,
+  type Page,
+  test,
+} from "@playwright/test";
 import { links, type SectionKey, SECTIONS } from "../src/lib/admin/links";
 import { AGENT_LABELS } from "../src/lib/growth/settings";
 import { AGENT_IDS } from "../src/lib/growth/types";
-import { expectSound } from "./panel-helpers";
+import { expectSound, prospect } from "./panel-helpers";
 import { address, contact, db, saved, visitor } from "./helpers";
 
 /* Every screen of the panel, on the demo data (demo.setup.ts), at both sizes. */
@@ -61,7 +68,8 @@ const MENU: Record<SectionKey, Pick<Screen, "parts" | "text" | "tab">> = {
     ],
   },
   outreach: {
-    parts: ["Needs approval", "Sending", "Mailboxes", "Results by variant"],
+    parts: ["Needs approval", "Research", "Sending", "Mailboxes", "Results by variant"],
+    text: "Each message is researched first and waits here for your decision.",
     tab: "Needs approval",
   },
   inbox: { parts: ["Waiting for you", "Fernbank asks to meet"], tab: "To do" },
@@ -207,7 +215,15 @@ const CASES: Case[] = [
   row(
     "pipeline",
     links.company,
-    ["Research", "Record", "Contacts", "Conversation", "Leave them alone"],
+    [
+      "Prepare a message",
+      "Latest research",
+      "On record",
+      "Record",
+      "Contacts",
+      "Conversation",
+      "Leave them alone",
+    ],
     "select id, name as heading from growth.companies order by id limit 1",
   ),
   row(
@@ -431,6 +447,350 @@ test("the focus stays in the page when the button that was confirmed is gone", a
   await expect(question).toHaveCount(0);
   await expect(remove).toHaveCount(0);
   await expect(page.getByRole("main")).toBeFocused();
+});
+
+/** Signs in and opens a page of the panel. */
+async function enter(page: Page, path: string) {
+  await page.setExtraHTTPHeaders(visitor());
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(links.login);
+  await signIn(page);
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  await page.goto(path, { waitUntil: "networkidle" });
+}
+
+/** A company of this test alone, which is gone again when the test ends. */
+const withProspect = async (
+  o: Parameters<typeof prospect>[0],
+  work: (p: Awaited<ReturnType<typeof prospect>>) => Promise<void>,
+) => {
+  const p = await prospect(o);
+  try {
+    await work(p);
+  } finally {
+    await p.remove();
+  }
+};
+
+const searched = (path: string, q: string) => `${path}?q=${encodeURIComponent(q)}`;
+
+/** The texts of the buttons in the order in which they stand. */
+const buttonsOf = async (at: Locator) =>
+  (await at.getByRole("button").allTextContents()).map((s) => s.trim());
+
+/** Research stands above the message on a phone and to the right of it on a wide screen, and never on top of it. */
+async function expectBeside(research: Locator, message: Locator) {
+  const [r, m] = [(await research.boundingBox())!, (await message.boundingBox())!];
+  if (test.info().project.name === "panel-phone") expect(r.y + r.height).toBeLessThanOrEqual(m.y);
+  else expect(m.x + m.width).toBeLessThanOrEqual(r.x);
+}
+
+test("a card shows the message with its research, and keeps the research while it is edited", async ({
+  page,
+}) => {
+  await withProspect({}, async (p) => {
+    await p.email(await p.research());
+    await enter(page, searched(links.outreach, p.name));
+    const card = page.getByRole("list", { name: "Needs approval" }).locator("> li");
+    await expect(card).toHaveCount(1);
+    const title = card.getByRole("heading", { name: "Research", exact: true });
+    const message = card.getByText("Your careers page lists open roles");
+    await expectBeside(title, message);
+    for (const part of [
+      "You asked for this",
+      "What they do",
+      "What happened lately",
+      "Why it fits",
+      "The angle",
+      "What could not be found out",
+      "Pages it opened",
+    ])
+      await expect(card.getByRole("heading", { name: part })).toBeVisible();
+    await expect(card.getByText("Mention the new office")).toBeVisible();
+    // Each fact leads to its page, and an address that is none of the web is no link.
+    await expect(card.getByText("Nov 2026").getByRole("link")).toHaveAttribute(
+      "href",
+      /^https:\/\/www\.firm-/,
+    );
+    await expect(card.locator('a[href^="javascript"]')).toHaveCount(0);
+    await expect(card.getByText("This page could not be read by the check.")).toBeVisible();
+    expect(await buttonsOf(card)).toEqual(["Approve", "Edit", "Ask again", "Reject"]);
+
+    await card.getByRole("button", { name: "Edit" }).click();
+    await expect(card.getByLabel("Email", { exact: true })).toBeFocused();
+    await expect(title).toBeVisible();
+    await expect(card.getByRole("button", { name: "Ask again" })).toHaveCount(0);
+    await expectSound(page);
+    await card.getByRole("button", { name: "Stop editing" }).click();
+    await expect(card.getByRole("button", { name: "Edit" })).toBeFocused();
+  });
+});
+
+test("a message without research cannot be approved or edited, only asked for again or rejected", async ({
+  page,
+}) => {
+  await withProspect({}, async (p) => {
+    await p.email(null);
+    await enter(page, searched(links.outreach, p.name));
+    const card = page.getByRole("list", { name: "Needs approval" }).locator("> li");
+    await expect(
+      card.getByText("No research was done for this message. It cannot be approved."),
+    ).toBeVisible();
+    expect(await buttonsOf(card)).toEqual(["Research and write it again", "Reject"]);
+    await expectSound(page);
+    // There is no research to keep, so there is nothing to choose.
+    await card.getByRole("button", { name: "Research and write it again" }).click();
+    const question = page.getByRole("alertdialog", { name: "Ask for this message again?" });
+    await expect(question.getByLabel("What should be different? (optional)")).toBeVisible();
+    await expect(question.getByRole("radio")).toHaveCount(0);
+  });
+});
+
+test("an answer without research can be approved, and offers the research", async ({ page }) => {
+  await withProspect({}, async (p) => {
+    const theirs = await p.wrote();
+    const reply = { kind: "reply", step: null, in_reply_to: p.messageId };
+    await p.email(null, reply);
+    await p.todo("reply_needed", { email_id: theirs });
+    await enter(page, searched(links.outreach, p.name));
+    const card = page.getByRole("list", { name: "Needs approval" }).locator("> li");
+    const none = "No research on this company yet. You can still answer.";
+    await expect(card.getByText(none)).toBeVisible();
+    expect(await buttonsOf(card)).toEqual([
+      "Research this company",
+      "Approve",
+      "Edit",
+      "Ask again",
+      "Reject",
+    ]);
+    await card.getByRole("button", { name: "Ask again" }).click();
+    const question = page.getByRole("alertdialog", { name: "Ask for another answer?" });
+    await expect(question.getByRole("radio")).toHaveCount(0);
+    await question.getByRole("button", { name: "Cancel" }).click();
+
+    await page.goto(searched(links.inbox, p.name), { waitUntil: "networkidle" });
+    const todo = page.getByRole("main").getByRole("listitem").filter({ hasText: p.name });
+    await expect(todo.getByText(none)).toBeVisible();
+    await expect(todo.getByRole("button", { name: /^Ask again: / })).toBeVisible();
+    await expectSound(page);
+    await todo.getByRole("button", { name: /^Research this company: / }).click();
+    await expect(page.getByRole("alertdialog", { name: `Research ${p.name} now?` })).toBeVisible();
+    await expectSound(page);
+  });
+});
+
+test("several drafts can be rejected together, and none approved", async ({ page }) => {
+  await enter(page, links.outreach);
+  const main = page.getByRole("main");
+  const cards = main.getByRole("list", { name: "Needs approval" }).locator("> li");
+  const approve = /approve/i;
+  await main.getByRole("checkbox", { name: "Select all on this page" }).click();
+  await expect(main.getByRole("button", { name: "Reject selected" })).toBeEnabled();
+  expect(await cards.count()).toBeGreaterThan(1);
+  // Every button that approves belongs to one card, and a card has one at most.
+  let own = 0;
+  for (const card of await cards.all()) {
+    const n = await card.getByRole("button", { name: approve }).count();
+    expect(n).toBeLessThanOrEqual(1);
+    own += n;
+  }
+  await expect(main.getByRole("button", { name: approve })).toHaveCount(own);
+});
+
+test("asking again offers both ways, and a refusal changes nothing", async ({ page }) => {
+  await withProspect({}, async (p) => {
+    const id = await p.email(await p.research());
+    await enter(page, searched(links.outreach, p.name));
+    const ask = page.getByRole("main").getByRole("button", { name: "Ask again", exact: true });
+    await ask.focus();
+    await page.keyboard.press("Enter");
+    const question = page.getByRole("alertdialog", { name: "Ask for this message again?" });
+    const ways = question.getByRole("radiogroup", { name: "What should be done again?" });
+    const [afresh, keep] = [
+      "Research again and write a new message",
+      "Keep this research and write the message again",
+    ].map((name) => ways.getByRole("radio", { name }));
+    await expect(afresh).toBeChecked();
+    await expectSound(page);
+    await afresh.focus();
+    // Held as long as a finger holds it: the choice follows the focus only while the key is down.
+    await page.keyboard.press("ArrowDown", { delay: 100 });
+    await expect(keep).toBeChecked();
+    const wish = question.getByLabel("What should be different? (optional)");
+    await wish.fill("Shorter, please");
+    // The kill switch is on in these tests, so no agent can write another one.
+    await question.getByRole("button", { name: "Ask again" }).click();
+    await expect(question.getByRole("alert")).toContainText("The kill switch is on");
+    await expect(wish).toHaveValue("Shorter, please");
+    await expect(keep).toBeChecked();
+    await expectSound(page);
+    await page.keyboard.press("Escape");
+    await expect(question).toHaveCount(0);
+    await expect(ask).toBeFocused();
+    const { rows } = await db.query("select status from growth.emails where id = $1", [id]);
+    expect(rows).toEqual([{ status: "pending_approval" }]);
+  });
+});
+
+test("the company page offers a message to whoever may be written to, and says what is under way", async ({
+  page,
+}) => {
+  await withProspect({}, async (p) => {
+    await p.colleague("Ana Example");
+    await enter(page, links.company(p.id));
+    const main = page.getByRole("main");
+    const who = main.getByRole("combobox", { name: "Who should it go to?" });
+    const note = main.getByLabel("What do you want to say? (optional)");
+    const send = main.getByRole("button", { name: "Prepare a message", exact: true });
+    await expect(
+      main.getByText("No message has been researched for this company yet."),
+    ).toBeVisible();
+    await expect(who).toHaveText("General mailbox, email 1 of 3");
+    await who.click();
+    await page.getByRole("option", { name: "Ana Example, email 1 of 3" }).click();
+    await expect(who).toHaveText("Ana Example, email 1 of 3");
+    await note.fill("Mention the new office");
+    await send.click();
+    await expect(main.getByRole("alert")).toContainText("The kill switch is on");
+    await expect(note).toHaveValue("Mention the new office");
+    await expect(send).toBeFocused();
+    await expectSound(page);
+
+    // Asked for: the person leaves the list.
+    await p.job("draft", { contactId: p.contactId });
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(
+      main.getByText(
+        "A message to the general mailbox is being prepared. It appears under Outreach when it is ready.",
+      ),
+    ).toBeVisible();
+    await expect(who).toHaveText("Ana Example, email 1 of 3");
+
+    // Written: the research is shown, and the link leads to the message.
+    await db.query("delete from growth.jobs where payload->>'contactId' = $1", [
+      String(p.contactId),
+    ]);
+    await p.email(await p.research());
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(
+      main.getByText("A message to the general mailbox waits for your decision."),
+    ).toBeVisible();
+    await expect(
+      main.getByText("They draw maps of harbours for shipping companies."),
+    ).toBeVisible();
+    await expectSound(page);
+    await main.getByRole("link", { name: "Read it" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Outreach" })).toBeVisible();
+    await expect(main.getByText("Your careers page lists open roles")).toBeVisible();
+
+    // Nobody may be written to: the reason stands in the place of the form.
+    await db.query(
+      "update growth.companies set outreach_stopped_at = now(), outreach_stopped_reason = 'They asked' where id = $1",
+      [p.id],
+    );
+    await page.goto(links.company(p.id), { waitUntil: "networkidle" });
+    await expect(main.getByText("Nobody here can be written to at present.")).toBeVisible();
+    await expect(send).toHaveCount(0);
+    await expectSound(page);
+  });
+});
+
+test("a company below the bar can be asked for, and the page says so", async ({ page }) => {
+  await withProspect({}, async (p) => {
+    await db.query("update growth.companies set fit_score = 12, stage = 'new' where id = $1", [
+      p.id,
+    ]);
+    await enter(page, links.company(p.id));
+    const main = page.getByRole("main");
+    await expect(
+      main.getByText(/^The fit score is below your bar of \d+\. If you ask, a message is prepared/),
+    ).toBeVisible();
+    await expect(
+      main.getByRole("button", { name: "Prepare a message", exact: true }),
+    ).toBeEnabled();
+  });
+});
+
+test("a LinkedIn note is edited, checked again and rejected with a reason", async ({ page }) => {
+  await withProspect({ person: "Ana Example", linkedin: true }, async (p) => {
+    const id = await p.todo("linkedin_touch", {
+      draft: "Hi Ana, I read about the office in Boston and would be glad to connect.",
+      research_brief_id: await p.research(),
+    });
+    const stored = async () =>
+      (
+        await db.query("select status, draft, reject_reason from growth.handoffs where id = $1", [
+          id,
+        ])
+      ).rows[0];
+    await enter(page, searched(links.inbox, p.name));
+    const todo = page.getByRole("main").getByRole("listitem").filter({ hasText: "Note to send" });
+    await expect(todo.getByRole("button", { name: "Copy note" })).toBeVisible();
+    await expectBeside(
+      todo.getByRole("heading", { name: "Research", exact: true }),
+      todo.getByText("Hi Ana, I read about"),
+    );
+    await expectSound(page);
+
+    const edit = todo.getByRole("button", { name: /^Edit note: / });
+    await edit.focus();
+    await page.keyboard.press("Enter");
+    const text = page.getByLabel("Note to send");
+    await expect(text).toBeFocused();
+    await expect(page.getByRole("button", { name: /^Mark as sent: / })).toHaveCount(0);
+    await text.fill("Hi Ana, see https://example.com/maps");
+    await page.getByRole("button", { name: "Save note" }).click();
+    await expect(page.getByText(/^Not saved\. Change this first: A link/)).toBeVisible();
+    await expect(text).toBeFocused();
+    await expect(text).toHaveValue("Hi Ana, see https://example.com/maps");
+    await expectSound(page);
+    await text.fill("Hi Ana, I would be glad to connect.");
+    await page.getByRole("button", { name: "Save note" }).click();
+    await expect(page.getByText("Note saved")).toBeVisible();
+    await expect(edit).toBeFocused();
+    await expect(todo.getByText("Hi Ana, I would be glad to connect.")).toBeVisible();
+    expect((await stored()).draft).toBe("Hi Ana, I would be glad to connect.");
+
+    await todo.getByRole("button", { name: /^Ask again: / }).click();
+    const again = page.getByRole("alertdialog", { name: "Ask for this message again?" });
+    await expect(again.getByRole("radio")).toHaveCount(2);
+    await again.getByRole("button", { name: "Cancel" }).click();
+
+    await todo.getByRole("button", { name: /^Reject: / }).click();
+    const question = page.getByRole("alertdialog", { name: "Reject the note to Ana Example?" });
+    await question.getByRole("button", { name: "Reject" }).click();
+    await expect(question, "a reason is needed").toBeVisible();
+    await question.getByLabel("Why? The agent and the coach learn from it.").fill("Too early");
+    await question.getByRole("button", { name: "Reject" }).click();
+    await expect(page.getByText("Note rejected")).toBeVisible();
+    await expect(edit).toHaveCount(0);
+    await expect(page.getByRole("main")).toBeFocused();
+    expect(await stored()).toMatchObject({ status: "dismissed", reject_reason: "Too early" });
+  });
+});
+
+test("a LinkedIn note without research cannot be copied or sent, only recorded as sent before", async ({
+  page,
+}) => {
+  await withProspect({ person: "Ana Example", linkedin: true }, async (p) => {
+    const id = await p.todo("linkedin_touch", { draft: "Hi Ana, I would be glad to connect." });
+    await enter(page, searched(links.inbox, p.name));
+    const main = page.getByRole("main");
+    await expect(
+      main.getByText("No research was done for this note. Ask again, or dismiss it."),
+    ).toBeVisible();
+    for (const name of [/Copy/, /^Edit note/, /^Mark as sent/])
+      await expect(main.getByRole("button", { name })).toHaveCount(0);
+    for (const name of [/^Ask again: /, /^Reject: /, /^Dismiss: /])
+      await expect(main.getByRole("button", { name })).toBeVisible();
+    await expectSound(page);
+    await main.getByRole("button", { name: /^I sent it before: / }).click();
+    const question = page.getByRole("alertdialog", { name: "Did you send this note already?" });
+    await question.getByRole("button", { name: "Yes, I sent it" }).click();
+    await expect(page.getByText("Recorded as sent")).toBeVisible();
+    const { rows } = await db.query("select status from growth.handoffs where id = $1", [id]);
+    expect(rows).toEqual([{ status: "done" }]);
+  });
 });
 
 test("on a phone the menu opens on its first link, and one press of Escape closes it", async ({

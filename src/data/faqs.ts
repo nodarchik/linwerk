@@ -68,14 +68,7 @@ export const SERVICES_FAQ: FaqItem[] = [
   },
   {
     question: "How do you price work?",
-    answer: [
-      "Monthly, fixed or time and materials. See ",
-      {
-        href: "/pricing",
-        label: "pricing",
-      },
-      ".",
-    ],
+    answer: ["Monthly, fixed or time and materials."],
   },
   {
     question: "Who owns the code and the intellectual property?",
@@ -104,14 +97,7 @@ export const INDUSTRIES_FAQ: FaqItem[] = [
   },
   {
     question: "Can you sign industry-specific compliance agreements?",
-    answer: [
-      "Yes: NDAs, BAAs and GDPR agreements. See ",
-      {
-        href: "/security-compliance",
-        label: "security and compliance",
-      },
-      ".",
-    ],
+    answer: ["Yes: NDAs, BAAs and GDPR agreements."],
   },
   {
     question: "Do you have engineers who’ve worked in my sector before?",
@@ -142,14 +128,7 @@ export const CAREERS_FAQ: FaqItem[] = [
   },
   {
     question: "Which technologies would I work with?",
-    answer: [
-      "See ",
-      {
-        href: "/technologies",
-        label: "our stack",
-      },
-      ".",
-    ],
+    answer: ["Ask us in the first call. We match engineers to the stack you already use."],
   },
   {
     question: "Do engineers talk to clients directly?",

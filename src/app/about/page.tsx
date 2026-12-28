@@ -9,7 +9,6 @@ import { Hero } from "@/components/sections/about/Hero";
 import { Locations } from "@/components/sections/about/Locations";
 import { Mission } from "@/components/sections/about/Mission";
 import { Numbers } from "@/components/sections/about/Numbers";
-import { Recognition } from "@/components/sections/about/Recognition";
 import { GetStarted } from "@/components/sections/shared/GetStarted";
 import { Process } from "@/components/sections/shared/Process";
 
@@ -26,8 +25,7 @@ export default function AboutPage() {
         <Numbers />
         <Mission />
         <Locations />
-        <Process />
-        <Recognition />
+        <Process warrantyDays={30} />
         <Clients />
         <GetStarted />
       </main>

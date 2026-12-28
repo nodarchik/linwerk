@@ -4,6 +4,11 @@ import type { NextConfig } from "next";
 // /blog/<slug> is answered from a prerendered shell with status 200 before notFound() runs; without it,
 // `dynamicParams = false` makes those a real 404.
 const nextConfig: NextConfig = {
+  redirects: async () => [
+    { source: "/blog", destination: "/case-studies", permanent: false },
+    { source: "/blog/agency-launch", destination: "/case-studies", permanent: false },
+    { source: "/blog/why-going-digital-is-hard", destination: "/case-studies", permanent: false },
+  ],
   // The dev server is published on another port, so the browser's host is not the one Next expects.
   ...(process.env.DOCKER === "1"
     ? {

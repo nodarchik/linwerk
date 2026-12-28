@@ -10,8 +10,8 @@ export function Numbers() {
         <ul className="stats is-8">
           <li>
             <span className="v">
-              <span className="num-c" data-to="150">
-                150
+              <span className="num-c" data-to="100">
+                100
               </span>
               +
             </span>
@@ -19,8 +19,8 @@ export function Numbers() {
           </li>
           <li>
             <span className="v">
-              <span className="num-c" data-to="300">
-                300
+              <span className="num-c" data-to="150">
+                150
               </span>
               +
             </span>

@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-export function Process() {
+export function Process({ warrantyDays = 30 }: { warrantyDays?: number }) {
   return (
     <section className="svc-sec" id="process" aria-labelledby="proc-title">
       <div className="wrap">
@@ -56,7 +56,7 @@ export function Process() {
                 04
               </span>
               <b>Support &amp; evolution</b>
-              <p>A 90-day warranty after launch, then an SLA as the product grows.</p>
+              <p>A {warrantyDays}-day warranty after launch, then an SLA as the product grows.</p>
             </li>
           </ol>
         </div>

@@ -89,7 +89,7 @@ export const LEGAL = {
       {
         h: "Projects",
       },
-      "Projects are priced as a fixed price or as time and materials, as agreed in the statement of work. Changes to the agreed scope are agreed in writing before the work starts. Delivered work carries a 90-day warranty after launch, during which we fix defects at no charge.",
+      "Projects are priced as a fixed price or as time and materials, as agreed in the statement of work. Changes to the agreed scope are agreed in writing before the work starts. Delivered work carries a 30-day warranty after launch, during which we fix defects at no charge.",
       {
         h: "Fees and payment",
       },

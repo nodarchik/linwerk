@@ -42,6 +42,9 @@ export function SiteFooter() {
                 <Link href="/about">About us</Link>
               </li>
               <li>
+                <Link href="/case-studies">Case studies</Link>
+              </li>
+              <li>
                 <Link href="/careers">Careers</Link>
               </li>
             </ul>
@@ -55,21 +58,19 @@ export function SiteFooter() {
               <li>
                 <Link href="/contact?type=project">Discuss a project</Link>
               </li>
+              <li>
+                <Link href="/contact">Contact</Link>
+              </li>
             </ul>
           </nav>
           <div className="footer-col">
             <h3 id="f-contact">Contact</h3>
             <ul aria-labelledby="f-contact">
               <li>
-                <a href="mailto:info@linwerk.com">Email</a>
+                <a href="mailto:info@linwerk.com">info@linwerk.com</a>
               </li>
               <li>
-                <a href="https://x.com/" rel="noopener">
-                  X (Twitter)
-                </a>
-              </li>
-              <li>
-                <a href="https://www.linkedin.com/" rel="noopener">
+                <a href="https://www.linkedin.com/company/145491182/" rel="noopener">
                   LinkedIn
                 </a>
               </li>

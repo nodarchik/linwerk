@@ -22,7 +22,7 @@ export function Hero() {
           Build systems that matter, with senior engineers
         </h1>
         <p className="sub" data-reveal="">
-          150+ specialists, 70% of them senior. Real products, real decisions.
+          100+ specialists, 70% of them senior. Real products, real decisions.
         </p>
         <div className="ctas">
           <a className="btn btn-primary" href="#open-roles">

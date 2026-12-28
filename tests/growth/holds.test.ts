@@ -4,6 +4,7 @@ import { STOPPED } from "@/lib/growth/compliance";
 import { DEFAULT_SETTINGS } from "@/lib/growth/settings";
 import type { Company, Contact, Email } from "@/lib/growth/types";
 import { getPool } from "@/lib/server/db";
+import { outreachRun } from "@/lib/server/growth/agents/outreach";
 import {
   approveDraft,
   approveEdited,
@@ -15,6 +16,7 @@ import {
 import { endHold, holdAhead, holdKey } from "@/lib/server/growth/admin/holds";
 import { messageTargets } from "@/lib/server/growth/admin/pipeline";
 import { q } from "@/lib/server/growth/db";
+import type { RunCtx } from "@/lib/server/growth/llm/tools";
 import { ingest } from "@/lib/server/growth/mail/inbound";
 import { nextSendTime, sendDue, type SendOptions } from "@/lib/server/growth/mail/sender";
 import { erasePerson, purgeContacts } from "@/lib/server/growth/retention";
@@ -758,6 +760,10 @@ test("They are back is refused for somebody who has answered, and the date stays
 
 const OVER = "The wait for Test Person is over.";
 const OFF = "The region US is switched off in settings";
+/** The rule of a country closed to email, whose note is a sentence of its own: the message ends with one full stop. */
+const GERMANY = "DE: no unsolicited email [^]+ the same way\\.";
+const toGermany = (p: Person) =>
+  q("update growth.companies set country = 'DE' where id = $1", [p.company.id]);
 const segmentOff: SettingsPatch = {
   segments: DEFAULT_SETTINGS.segments.map((x, i) => (i ? x : { ...x, enabled: false })),
 };
@@ -777,6 +783,12 @@ test("for an approved follow-up the message gives the one reason that still hold
   }[] = [
     { what: "nothing", says: "It may go out now." },
     { what: "region off", set: { regions: { US: false } }, says: `It will not be sent: ${OFF}.` },
+    {
+      what: "a country closed to email",
+      set: { regions: { EU: true } },
+      then: toGermany,
+      says: new RegExp(`^It will not be sent: ${GERMANY}$`),
+    },
     // The first reason in the order counts, whatever else holds it.
     {
       what: "region off and the kill switch",
@@ -872,7 +884,14 @@ test("a region that is switched off withdraws the follow-up, as the message says
 
 test("without a follow-up the message says what comes next, or what stands against it", async () => {
   const PLANNED = "The next follow-up is planned for \\d+ \\w+ \\d{4}, \\d\\d:\\d\\d";
+  const LOW =
+    "No follow-up is written to them unless you ask for it: The fit score 10 is below the bar of \\d+\\.";
   const outreach = DEFAULT_SETTINGS.agents.outreach;
+  const lowScore = (chosen: boolean) => (p: Person) =>
+    q(
+      `update growth.companies set fit_score = 10, chosen_at = ${chosen ? "now()" : "null"} where id = $1`,
+      [p.company.id],
+    );
   const cases: {
     what: string;
     set?: SettingsPatch;
@@ -884,6 +903,29 @@ test("without a follow-up the message says what comes next, or what stands again
       what: "region off",
       set: { regions: { US: false }, killSwitch: true },
       says: `No follow-up is written to them: ${OFF}\\.`,
+    },
+    {
+      what: "a country closed to email",
+      set: { regions: { EU: true } },
+      then: toGermany,
+      says: `No follow-up is written to them: ${GERMANY}`,
+    },
+    // The timetable looks at the score of a company nobody chose. Prepare a message does not.
+    {
+      what: "a low fit score",
+      then: lowScore(false),
+      says: `${LOW} To have one written, use Prepare a message\\.`,
+    },
+    {
+      what: "a low fit score and the kill switch",
+      set: { killSwitch: true },
+      then: lowScore(false),
+      says: `${LOW} Nothing is written now: The kill switch is on\\.`,
+    },
+    {
+      what: "a low fit score of a company a person chose",
+      then: lowScore(true),
+      says: `${PLANNED}\\. To write sooner, use Prepare a message\\.`,
     },
     {
       what: "do-not-contact list",
@@ -946,6 +988,84 @@ test("without a follow-up the message says what comes next, or what stands again
     } finally {
       await q("delete from growth.runs where title = 'Test'");
     }
+  }
+});
+
+test("the timetable writes nobody a follow-up whose message says that it needs asking for", async () => {
+  const p = await started();
+  await away(p, 20);
+  await q("update growth.companies set fit_score = 10, chosen_at = null");
+  assert.match(await theyAreBack(p), /unless you ask for it: The fit score 10 /);
+  await q("update growth.contacts set next_step_at = now() - interval '1 minute'");
+  assert.equal(await outreachRun(await getSettings()), null);
+  await q("update growth.companies set chosen_at = now()");
+  assert.ok(await outreachRun(await getSettings()), "with the company chosen it is their turn");
+});
+
+test("the message says when the agent has left somebody out until the record changes", async () => {
+  const p = await started();
+  const due = () => q("update growth.contacts set next_step_at = now() - interval '1 minute'");
+  for (let i = 0; i < 3; i++) {
+    await due();
+    const plan = await outreachRun(await getSettings());
+    assert.ok(plan && "tools" in plan, "it is their turn");
+    const skip = plan.tools.find((t) => "run" in t && t.name === "skip");
+    assert.ok(skip && "run" in skip);
+    const ctx = { runId: null, bump: () => {} } as unknown as RunCtx;
+    await skip.run({ contact_id: p.contact.id, reason: "Nothing new to say" }, ctx);
+  }
+  const LEFT = "The outreach agent has found nothing to write to them three times.";
+  const ONLY = "but it is written only if what is on record about the company has changed since.";
+  const says = async (rest: RegExp, set: SettingsPatch = {}) => {
+    await saveSettings({ killSwitch: false, ...set });
+    await q("update growth.contacts set hold_until = now() + interval '20 days'");
+    const said = await theyAreBack(p);
+    assert.ok(said.startsWith(`${OVER} ${LEFT} The next follow-up is `), said);
+    assert.match(said, rest);
+  };
+  const ASK = "To have one written, use Prepare a message\\.$";
+  await says(new RegExp(`planned for \\d+ \\w+ \\d{4}, \\d\\d:\\d\\d, ${ONLY} ${ASK}`));
+  await due();
+  await says(new RegExp(`is due, ${ONLY} ${ASK}`));
+  await says(new RegExp(`${ONLY} Nothing is written now: The kill switch is on\\.$`), {
+    killSwitch: true,
+  });
+  await saveSettings({ killSwitch: false });
+  // As the message says: nobody's turn on this record, and theirs again on a changed one.
+  assert.equal(await outreachRun(await getSettings()), null);
+  await q("update growth.companies set summary = 'Something new is on record.'");
+  assert.ok(await outreachRun(await getSettings()));
+});
+
+test("a follow-up that leaves while the message is worked out is not said to stay", async () => {
+  const pool = getPool();
+  const query = pool.query;
+  // Before the read of the person, and before that of the email.
+  for (const table of ["contacts", "emails"]) {
+    const p = await started();
+    const e = await followUp(p);
+    await away(p, 20);
+    const key = holdKey(await contactOf(p));
+    let sent: string[] | null = null;
+    pool.query = async function (this: typeof pool, ...args: unknown[]) {
+      const text = (args[0] as { text?: string }).text ?? "";
+      if (!sent && new RegExp(`from growth\\.${table} where id = \\$1`).test(text)) {
+        sent = [];
+        sent = await tick();
+      }
+      return Reflect.apply(query, pool, args);
+    } as typeof pool.query;
+    try {
+      assert.equal(
+        await endHold(p.contact.id, key),
+        `${OVER} The follow-up you approved is no longer held back for them. Outreach says what became of it.`,
+        table,
+      );
+    } finally {
+      pool.query = query;
+    }
+    assert.deepEqual(sent, [p.contact.email]);
+    assert.equal((await email(e)).status, "sent");
   }
 });
 

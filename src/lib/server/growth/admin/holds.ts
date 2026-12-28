@@ -3,7 +3,8 @@ import { exactTime } from "@/lib/admin/format";
 import { STOPPED } from "@/lib/growth/compliance";
 import type { Settings } from "@/lib/growth/settings";
 import type { Company, Contact, Email } from "@/lib/growth/types";
-import { tx } from "../db";
+import { kvGet, tx } from "../db";
+import { checkRecipient } from "../guards";
 import { heldByPlan } from "../mail/holds";
 import { nextSendTime, unreadMail } from "../mail/sender";
 import { masked } from "../mail/unsubscribe";
@@ -12,7 +13,7 @@ import { getCompany, getContact } from "../store/crm";
 import { earliestFollowUp, getEmail } from "../store/emails";
 import { isBeingPrepared, spendToday } from "../store/runs";
 import { getSettings } from "../store/settings";
-import { BEING_PREPARED, wayTo } from "../targets";
+import { BEING_PREPARED, stepOf, wayTo } from "../targets";
 import { heldBack, standing } from "./emails";
 import { Refusal } from "./perform";
 
@@ -101,39 +102,50 @@ export async function endHold(contactId: number, seen: string): Promise<string> 
   });
   // Only now: these look at much else, and the person's row is not kept locked for it.
   const said = waiting.length
-    ? await Promise.all(waiting.map((w) => aboutWaiting(w, settings)))
+    ? await Promise.all(waiting.map((w) => aboutWaiting(w, contactId, settings)))
     : [await aboutNext(contactId, settings)];
   return [`The wait for ${name} is over.`, ...said].filter(Boolean).join(" ");
 }
+
+/** Reasons as the end of a sentence. The note of a country's rule brings a full stop of its own. */
+const closed = (reasons: string[]) => `${reasons.join("; ").replace(/\.$/, "")}.`;
 
 /** A follow-up that was not sent yet, with the date it has now. */
 type Waiting = Pick<Email, "id" | "status"> & { date: Date | null };
 
 /** What becomes of a follow-up that is written already. */
-async function aboutWaiting({ id, status, date }: Waiting, settings: Settings): Promise<string> {
+async function aboutWaiting(
+  { id, status, date }: Waiting,
+  contactId: number,
+  settings: Settings,
+): Promise<string> {
   const at = date && exactTime(date, settings.timezone);
   if (status !== "approved")
     return `A follow-up to them waits for your decision${at ? ` and is not sent before ${at}` : ""}.`;
   // True in every state. What may still keep it from leaving comes after it, one reason at most.
-  const next = await whatKeepsIt(id, settings);
+  const next = await whatKeepsIt(id, contactId, settings);
   return `The follow-up you approved is no longer held back for them. ${
     next ?? (date! > new Date() ? `It goes out from ${at}.` : "It may go out now.")
   }`;
 }
 
 /** Why an approved follow-up does not leave although nothing holds the person, in a sentence, or null. */
-async function whatKeepsIt(id: number, settings: Settings): Promise<string | null> {
+async function whatKeepsIt(
+  id: number,
+  contactId: number,
+  settings: Settings,
+): Promise<string | null> {
+  // The person first: a send in between then shows in the status of the email, and not as a rule against it.
+  const contact = await getContact(contactId);
   const email = await getEmail(id);
-  const [contact, company] = await Promise.all([
-    email?.contact_id ? getContact(email.contact_id) : null,
-    email?.company_id ? getCompany(email.company_id) : null,
-  ]);
+  const company = email?.company_id ? await getCompany(email.company_id) : null;
   if (!email || !contact || !company) return null;
+  // A tick has taken it since the wait ended, or somebody here has decided on it.
+  if (email.status !== "approved") return "Outreach says what became of it.";
   // The sender does not look at the fit score of somebody who has had an email, so it is no reason here either.
   const chosen = { ...company, chosen_at: company.chosen_at ?? new Date() };
   const { stops, fixes } = await standing({ email, contact, company: chosen }, settings);
-  if (stops.length || fixes.length)
-    return `It will not be sent: ${[...stops, ...fixes].join("; ")}.`;
+  if (stops.length || fixes.length) return `It will not be sent: ${closed([...stops, ...fixes])}`;
   const held = heldBack(settings, company.is_demo);
   if (held) return held;
   const paused = await heldByPlan({ email, company }, settings);
@@ -144,6 +156,13 @@ async function whatKeepsIt(id: number, settings: Settings): Promise<string | nul
   return null;
 }
 
+/**
+ * Whether the outreach agent has left somebody out because it skipped them too often on the same record (skipPerson in
+ * agents/outreach.ts). A changed record makes it their turn again, but the mark stays, so it does not say which it is.
+ */
+const wasLeftOut = async (contactId: number) =>
+  (await kvGet(`outreach:aside:${contactId}`)) !== null;
+
 /** What comes next for somebody to whom no follow-up is written yet, in the order in which it would stop one. */
 async function aboutNext(contactId: number, settings: Settings): Promise<string | null> {
   const contact = await getContact(contactId);
@@ -151,7 +170,7 @@ async function aboutNext(contactId: number, settings: Settings): Promise<string 
   // Somebody who is not between two emails has no next one planned.
   if (!company || contact.status !== "in_sequence") return null;
   const { stops, inTheWay } = await wayTo({ contact, company }, settings, { chosen: true });
-  if (stops.length) return `No follow-up is written to them: ${stops.join("; ")}.`;
+  if (stops.length) return `No follow-up is written to them: ${closed(stops)}`;
   if (inTheWay?.status === "sending") return "Their follow-up is being sent at this moment.";
   if (inTheWay) return inTheWay.text;
 
@@ -159,10 +178,22 @@ async function aboutNext(contactId: number, settings: Settings): Promise<string 
   if (!planned) return null;
   const ahead = planned > new Date();
   const next = `The next follow-up is ${ahead ? `planned for ${exactTime(planned, settings.timezone)}` : "due"}`;
+  // What only the timetable minds, and a request does not: the fit score of a company nobody chose, and a person whom
+  // the agent has left out.
+  const { blocks } = await checkRecipient({ contact, company }, stepOf(contact), settings);
+  const unasked = blocks.length
+    ? `No follow-up is written to them unless you ask for it: ${closed(blocks)}`
+    : (await wasLeftOut(contactId))
+      ? `The outreach agent has found nothing to write to them three times. ${next}, but it is written only if what is on record about the company has changed since.`
+      : null;
   const why =
     (await whyNot("outreach")) ??
     ((await spendToday()) >= settings.dailyBudgetUsd ? "Today's model budget is used up" : null);
-  if (why) return `${next}, but nothing is written now: ${why}.`;
+  if (why)
+    return unasked
+      ? `${unasked} Nothing is written now: ${why}.`
+      : `${next}, but nothing is written now: ${why}.`;
   if (await isBeingPrepared(contactId)) return BEING_PREPARED;
+  if (unasked) return `${unasked} To have one written, use Prepare a message.`;
   return ahead ? `${next}. To write sooner, use Prepare a message.` : `${next}.`;
 }

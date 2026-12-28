@@ -350,6 +350,24 @@ test("a refused request leaves the draft as it was", async () => {
   assert.equal(await chosenAt(t), null);
 });
 
+test("a draft is not asked for again while another message to them is being prepared", async () => {
+  const { enqueueJob } = await import("@/lib/server/growth/store/runs");
+  const t = await target();
+  const e = await draft(t);
+  for (const status of ["queued", "running"]) {
+    await db.q(`delete from growth.jobs`);
+    const payload = { contactId: t.contact.id };
+    const job = (await enqueueJob({ agent: "outreach", kind: "draft", payload }))!;
+    await db.q(`update growth.jobs set status = $2 where id = $1`, [job.id, status]);
+    await assert.rejects(again(e), /^Error: A message to them is being prepared already\.$/);
+    assert.equal(await statusOf(e), "pending_approval", "the draft is kept");
+    assert.deepEqual(
+      (await jobs()).map((j) => j.id),
+      [job.id],
+    );
+  }
+});
+
 test("when nothing can be queued after the rejection, the message says so and what to do", async (t) => {
   t.mock.method(console, "error", () => {});
   await db.q(`create function growth.no_jobs() returns trigger language plpgsql as

@@ -1498,6 +1498,29 @@ test("a request of an agent that is off, or that was cut off for good, leaves ex
   await oneTodo(/The function ended before the job finished/);
 });
 
+test("a to-do about a request that could not be stored is stored by the next tick", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { tick, db } = await load();
+  await only([]);
+  const { contact } = await prospect();
+  await ask(contact.id);
+  await db.q(`create function growth.no_handoffs() returns trigger language plpgsql as
+    $$ begin raise exception 'no to-dos now'; end $$`);
+  await db.q(
+    `create trigger no_handoffs before insert on growth.handoffs execute function growth.no_handoffs()`,
+  );
+  try {
+    // The first tick ends the request of an agent that is off, and cannot hand it back.
+    for (let i = 0; i < 2; i++) await tick({ now: QUIET, client: nobody().client });
+    assert.deepEqual(await handoffs(), []);
+    const [job] = await jobs();
+    assert.deepEqual([job.status === "queued", job.settled_at], [false, null]);
+  } finally {
+    await db.q("drop function growth.no_handoffs() cascade");
+  }
+  await oneTodo(/switched off/);
+});
+
 test("the to-do about a request that was skipped gives back what the person wanted to say", async () => {
   const { api, runs } = await load();
   await only(["outreach"]);

@@ -1117,6 +1117,35 @@ test("another answer is not written once a newer message is there, or when none 
   assert.match((plan as { skip: string }).skip, /^This person may not be emailed: /);
 });
 
+test("another answer is not stored when somebody else has written one meanwhile", async () => {
+  const s = await turnedDown();
+  const { email, contact } = await state(s);
+  const { results } = await writeAgain(s.email, [
+    async () => {
+      await storeEmail({
+        contact_id: contact.id,
+        company_id: contact.company_id,
+        kind: "reply",
+        step: null,
+        subject: "Re: Hello",
+        body_text: SAFE,
+        to_addr: s.address,
+        in_reply_to: email.message_id,
+        guard: { ok: true, blocks: [], warnings: [] },
+      });
+      return reply(blocks(answer(SECOND)) as never);
+    },
+  ]);
+  assert.match(results[0].content, /has another answer by now/);
+  assert.deepEqual(
+    (await state(s)).drafts.map((d) => [d.status, d.body_text]),
+    [
+      ["rejected", SAFE],
+      ["pending_approval", SAFE],
+    ],
+  );
+});
+
 test("a request for another answer that comes to nothing leaves one to-do", async () => {
   const { db } = await modules();
   const close = (s: Scene) =>

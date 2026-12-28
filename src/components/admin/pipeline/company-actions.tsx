@@ -177,7 +177,7 @@ export function QualifyButton({
       }
       confirm={{
         title: `Is ${company.name} worth writing to?`,
-        description: `Qualifying makes it ready for outreach: the outreach agent may write to it from its next run. Every rule is checked again before an email is written and before it is sent.${but}`,
+        description: `Qualifying makes it ready for outreach: the agent may research it and prepare a message, by itself or when you ask. You read every message before it is sent. Every rule is checked again before an email is written and before it is sent.${but}`,
         label: "Qualify",
       }}
     >

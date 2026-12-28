@@ -66,8 +66,7 @@ export function ResearchPanel({ company, open }: { company: Company; open: boole
     >
       {nothing ? (
         <p className="text-sm text-muted-foreground">
-          Not researched yet. The scout writes a summary, the signals and a fit score on one of its
-          next runs.
+          Nothing from the scout yet. Its research adds a summary, the signals and a fit score here.
         </p>
       ) : (
         <div className="flex max-w-prose flex-col gap-4 text-sm/relaxed wrap-anywhere">

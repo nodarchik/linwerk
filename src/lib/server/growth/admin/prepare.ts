@@ -44,6 +44,10 @@ const beingPrepared = async (contactId: number) =>
     ),
   );
 
+/** Notes that a person asked for a message to this company, so that its fit score holds nothing up from then on. */
+const choose = (companyId: number) =>
+  q(`update growth.companies set chosen_at = now(), updated_at = now() where id = $1`, [companyId]);
+
 /**
  * Asks for a message to one person at a company. The company counts as chosen from then on, so its fit score holds
  * nothing up. Every other rule does, and is checked before the job is queued.
@@ -68,9 +72,7 @@ export async function prepareMessage(
   if (target.inTheWay) throw new Refusal(target.inTheWay.text);
   if (await beingPrepared(contactId)) throw new Refusal(BEING_PREPARED);
 
-  await q(`update growth.companies set chosen_at = now(), updated_at = now() where id = $1`, [
-    companyId,
-  ]);
+  await choose(companyId);
   await logEvent("company.chosen", `A message to ${company.name} was asked for`, {
     refType: "company",
     refId: companyId,
@@ -130,12 +132,15 @@ export async function askAgain({ kind, id, seen, again, wish = "" }: AskAgain): 
   return item.email.kind === "reply" ? answerAgain(item, said) : emailAgain(item, again, said);
 }
 
-/** Whether another message to this person could be stored, once the one given in `except` is out of the way. */
+/**
+ * Whether another message to this person could be stored, once the one given in `except` is out of the way. To ask for
+ * it is to choose the company: the run takes it so, and an approval must not refuse the new message for its fit score.
+ */
 async function mayWriteAgain(
   contactId: number | null,
   companyId: number | null,
   except: WayOptions["except"],
-): Promise<number> {
+): Promise<{ contactId: number; companyId: number }> {
   const [contact, company, settings] = await Promise.all([
     contactId ? getContact(contactId) : null,
     companyId ? getCompany(companyId) : null,
@@ -143,11 +148,14 @@ async function mayWriteAgain(
   ]);
   if (!contact || contact.purged_at || !company)
     throw new Refusal("The person is no longer on record, so no new message is written.");
-  const { stops, inTheWay } = await wayTo({ contact, company }, settings, { except });
+  const { stops, inTheWay } = await wayTo({ contact, company }, settings, {
+    chosen: true,
+    except,
+  });
   if (stops.length) throw new Refusal(`No new message can be written: ${stops.join("; ")}.`);
   if (inTheWay) throw new Refusal(inTheWay.text);
   if (await beingPrepared(contact.id)) throw new Refusal(BEING_PREPARED);
-  return contact.id;
+  return { contactId: contact.id, companyId: company.id };
 }
 
 /** What the run is given. Without research to keep there is only new research. */
@@ -168,11 +176,18 @@ async function emailAgain(
   wish: string,
 ): Promise<Requested> {
   await mustRun("outreach");
-  const contactId = await mayWriteAgain(email.contact_id, email.company_id, { emailId: email.id });
+  const { contactId, companyId } = await mayWriteAgain(email.contact_id, email.company_id, {
+    emailId: email.id,
+  });
   if (!(await rejectEmail(email.id, reasonFor(wish)))) throw decided(await getEmail(email.id));
-  return afterRejecting("outreach", "Use Prepare a message on the company's page.", () =>
-    requestRun("outreach", "draft", payloadFor(contactId, again, email.research_brief_id, wish)),
-  );
+  return afterRejecting("outreach", "Use Prepare a message on the company's page.", async () => {
+    await choose(companyId);
+    return requestRun(
+      "outreach",
+      "draft",
+      payloadFor(contactId, again, email.research_brief_id, wish),
+    );
+  });
 }
 
 async function noteAgain(
@@ -183,11 +198,18 @@ async function noteAgain(
 ): Promise<Requested> {
   const note = await openNote(id, seen);
   await mustRun("outreach");
-  const contactId = await mayWriteAgain(note.contact_id, note.company_id, { handoffId: id });
+  const { contactId, companyId } = await mayWriteAgain(note.contact_id, note.company_id, {
+    handoffId: id,
+  });
   await rejectNote(id, seen, reasonFor(wish));
-  return afterRejecting("outreach", "Use Prepare a message on the company's page.", () =>
-    requestRun("outreach", "draft", payloadFor(contactId, again, note.research_brief_id, wish)),
-  );
+  return afterRejecting("outreach", "Use Prepare a message on the company's page.", async () => {
+    await choose(companyId);
+    return requestRun(
+      "outreach",
+      "draft",
+      payloadFor(contactId, again, note.research_brief_id, wish),
+    );
+  });
 }
 
 /**

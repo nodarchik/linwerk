@@ -34,7 +34,7 @@ import { Refusal } from "./perform";
 /** The same limits the coach is held to, so that what a person writes fits a prompt as well as what it writes. */
 export const MAX_LESSON_CHARS = 300;
 export const MAX_PLAYBOOK_CHARS = 6000;
-/** Fewer people than this in a variant cannot show a difference at the reply rates cold email gets. */
+/** Fewer people than this in a variant cannot show a difference at the reply rates first messages get. */
 export const MIN_PEOPLE_PER_VARIANT = 50;
 const MIN_REPLIES_TO_COMPARE = 5;
 

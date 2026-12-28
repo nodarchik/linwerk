@@ -766,7 +766,10 @@ test("an email of a paused campaign or segment waits and goes out when the work 
   };
 
   await q(`update growth.campaigns set status = 'paused' where id = $1`, [campaign.id]);
-  assert.equal(await heldByPlan(await target(), settings()), "The campaign is paused");
+  assert.equal(
+    await heldByPlan(await target(), settings()),
+    "Messages for this segment are paused",
+  );
   const held = await email(e);
   assert.equal((await send(fake())).sent, 1, "the answer");
   assert.equal((await email(answer)).status, "sent");

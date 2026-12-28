@@ -56,6 +56,15 @@ test("a stopped company is offered to nobody, a mailbox saved later included, un
   const open = { first: ["hello@acme.example"], next: ["info@acme.example"], note: ["Test One"] };
   assert.deepEqual(await offered(), open);
 
+  const { createHandoff } = await import("@/lib/server/growth/store/emails");
+  const one = (await store.contactsForLinkedIn(65, 9))[0].contact;
+  const about = { contact_id: one.id, company_id: c.id, title: "Test", brief: "x" };
+  await createHandoff({ ...about, kind: "review" });
+  assert.deepEqual(await offered(), open, "a to-do about a request is no note");
+  const note = await createHandoff({ ...about, kind: "linkedin_touch", research_brief_id: null });
+  assert.deepEqual((await offered()).note, []);
+  await q("delete from growth.handoffs where id = $1", [note.id]);
+
   await store.stopCompanyOutreach(c.id, "info@ unsubscribed");
   await person(c.id, { email: "sales@acme.example" });
   assert.deepEqual(await offered(), { first: [], next: [], note: [] });

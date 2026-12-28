@@ -804,8 +804,9 @@ export function finishHandoff(id: number, outcome: Outcome, note = ""): Promise<
 }
 
 /**
- * "Not a fit" is a decision about the company: the follow-ups to everyone there end and it is set aside, like with the same button on its
- * page. It is our reading and no opt-out, so nobody goes on the do-not-contact list, and a won company stays won.
+ * "Not a fit" is a decision about the company: the follow-ups to everyone there end and it is set aside, like with the
+ * same button on its page. It is our reading and no opt-out, so nobody goes on the do-not-contact list, and a won
+ * company stays won.
  */
 async function setAside(db: PoolClient, handoff: Handoff): Promise<string> {
   const company = (

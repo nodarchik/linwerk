@@ -704,6 +704,7 @@ function feedbackRows(week: Feedback, fresh: Feedback) {
   };
   const edited = isNew("edited");
   const rejected = isNew("rejected");
+  const notesRejected = isNew("notesRejected");
   const blocked = isNew("blocked");
   const skipped = isNew("skipped");
   const lost = isNew("lost");
@@ -731,6 +732,14 @@ function feedbackRows(week: Feedback, fresh: Feedback) {
       reason: e.reason ?? "none given",
       subject: e.subject,
       body: clipText(e.body, DRAFT_CHARS),
+    })),
+    linkedin_notes_rejected: week.notesRejected.map((n) => ({
+      id: n.id,
+      new: notesRejected(n.id),
+      what: "LinkedIn note (outreach)",
+      segment: n.segment,
+      reason: n.reason,
+      body: n.body,
     })),
     emails_blocked_by_the_checks: week.blocked.map((e) => ({
       id: e.id,

@@ -7,7 +7,7 @@ import { one } from "./db";
 import { checkRecipient, stoppedFamily } from "./guards";
 import { pausedWork } from "./mail/holds";
 import { contactedAtCompany, knownDomains, type Target } from "./store/crm";
-import { linkedinTouchesAtCompany } from "./store/emails";
+import { firstLeft, linkedinTouchesAtCompany } from "./store/emails";
 
 /**
  * Whether a person may be written to, first or again, and how. The run that writes and the panel that offers it ask
@@ -117,9 +117,17 @@ async function noteInTheWay(contactId: number, except?: number) {
   );
 }
 
-/** What holds for every channel. */
-async function heldBack(company: Company, settings: Settings): Promise<string[]> {
-  const paused = (await pausedWork(settings)).company(company);
+/** What a person has paused or still has to decide, and demo data. `followUpTo` is somebody who has had an email. */
+async function heldBack(
+  company: Company,
+  settings: Settings,
+  followUpTo?: number,
+): Promise<string[]> {
+  const work = await pausedWork(settings);
+  // The first email may belong to another offer than the segment has now: the sender holds a follow-up for that one too.
+  const paused =
+    work.company(company) ??
+    (followUpTo === undefined ? null : work.campaign((await firstLeft(followUpTo))?.campaign_id));
   return [
     ...(company.is_demo ? ["This company is demo data, so nothing is written to it"] : []),
     ...(paused ? [paused] : []),
@@ -139,7 +147,7 @@ export async function wayTo(target: Target, settings: Settings, o: WayOptions = 
   if (contact.email) {
     const [verdict, held, inTheWay] = await Promise.all([
       checkRecipient({ contact, company }, step, settings),
-      heldBack(company, settings),
+      heldBack(company, settings, step > 0 ? contact.id : undefined),
       emailInTheWay(contact.id, step, o.except?.emailId),
     ]);
     return { channel: "email", step, stops: [...verdict.blocks, ...held], inTheWay };

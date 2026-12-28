@@ -968,6 +968,36 @@ test("the reason a person gives for not a fit reaches the coach, from either pag
   assert.equal(await coachRun(await settings("review"), soon()), null);
 });
 
+test("a LinkedIn note the team turned down is in the digest with the reason, without names", async () => {
+  const { coachRun, emails, q, settings } = await modules();
+  const { contact_id, company_id } = await draft(1, BEFORE);
+  const note = await emails.createHandoff({
+    kind: "linkedin_touch",
+    contact_id,
+    company_id,
+    title: "LinkedIn note",
+    brief: "Why now",
+    draft: "Hi Test, I read about Test Company 1.",
+    research_brief_id: null,
+  });
+  const dismissed = `update growth.handoffs set status = 'dismissed', closed_at = now()`;
+  await q(dismissed);
+  assert.equal(await coachRun(await settings("review"), soon()), null, "no reason was given");
+  await q(`${dismissed}, reject_reason = 'Too stiff for Test Person'`);
+  const plan = (await coachRun(await settings("review"), soon()))!;
+  const sent = section(plan.task, "Corrections by the team") as Record<string, unknown>;
+  assert.deepEqual(sent.linkedin_notes_rejected, [
+    {
+      id: note.id,
+      new: true,
+      what: "LinkedIn note (outreach)",
+      segment: "scaleup-hiring",
+      reason: "Too stiff for [the person]",
+      body: "Hi [the person], I read about [the company].",
+    },
+  ]);
+});
+
 test("the digest tells an answer from a first email, and shows what else stopped a draft", async () => {
   const { coachRun, crm, emails, q, runs, settings } = await modules();
   const reply = await draft(1, BEFORE);

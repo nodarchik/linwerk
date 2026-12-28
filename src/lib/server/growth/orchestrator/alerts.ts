@@ -132,7 +132,7 @@ Find out first why the addresses do not exist: [the bounced emails](/admin/outre
   const boxes = new Map<string, MailboxTrouble[]>();
   for (const b of trouble)
     if (worthTelling(b, now)) boxes.set(b.address, [...(boxes.get(b.address) ?? []), b]);
-  // Cold email is held for these as well, but no mailbox has failed, so nothing else would say it.
+  // First emails and follow-ups are held for these as well, but no mailbox has failed, so nothing else would say it.
   const held = settings.sending.mode === "live" ? await heldUnseen(trouble) : null;
   if (boxes.size || held) {
     const lines = [...boxes].map(([address, sides]) => {

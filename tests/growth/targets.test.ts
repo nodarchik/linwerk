@@ -225,6 +225,29 @@ test("a chosen company is not held up by its fit score, and by everything else a
   assert.match((await wayTo(held, paused, { chosen: true })).stops.join(), /switched off/);
 });
 
+test("a follow-up is held back while the campaign of the first email is paused, and a first email is not", async () => {
+  const { wayTo, crm, db } = await load();
+  const s = settings();
+  const [{ key }] = s.segments;
+  const earlier = await crm.ensureCampaign(key, "audit", "Earlier offer");
+  const t = await person(await company());
+  const e = await email(t);
+  await db.q(
+    `update growth.emails set status = 'sent', sent_at = now(), campaign_id = $2 where id = $1`,
+    [e.id, earlier.id],
+  );
+  await db.q(`update growth.contacts set status = 'in_sequence', sequence_step = 1 where id = $1`, [
+    t.contact.id,
+  ]);
+  await db.q(`update growth.campaigns set status = 'paused' where id = $1`, [earlier.id]);
+  const contact = (await crm.getContact(t.contact.id))!;
+  const paused = /Messages for this segment are paused/;
+  const way = await wayTo({ ...t, contact }, s);
+  assert.equal(way.step, 1);
+  assert.match(way.stops.join(), paused);
+  assert.doesNotMatch((await wayTo(await person(await company()), s)).stops.join(), paused);
+});
+
 test("a note obeys a no, a region that is off, the stage and the room at the company, not the law on email", async () => {
   const { noteStops, crm, db } = await load();
   const s = settings();

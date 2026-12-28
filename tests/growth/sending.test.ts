@@ -230,7 +230,7 @@ test("when one person answers, their colleagues' sequences stop and the event sa
   assert.equal(event.ref_id, writer.company.id);
   assert.match(
     event.summary,
-    /^Somebody there answered.+ at Test Company \d+: 2 sequences stopped, 2 unsent emails/,
+    /^Somebody there answered.+ at Test Company \d+: follow-ups stopped for 2 people, 2 unsent emails/,
   );
   assert.deepEqual(event.data.stopped, [
     { id: midway.contact.id, was: "in_sequence" },

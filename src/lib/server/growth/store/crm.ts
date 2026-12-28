@@ -970,7 +970,10 @@ export async function contactsForFollowUp(limit: number): Promise<Target[]> {
   );
 }
 
-/** People with no usable address but a LinkedIn profile: a person sends them a note by hand. */
+/**
+ * People with no usable address but a LinkedIn profile: a person sends them a note by hand. Whoever has had a note, also
+ * one that was turned down, gets no other by itself. A to-do of another kind, such as one about a request, does not count.
+ */
 export async function contactsForLinkedIn(minFit: number, limit: number): Promise<Target[]> {
   return withCompanies(
     await q<Contact>(
@@ -979,7 +982,8 @@ export async function contactsForLinkedIn(minFit: number, limit: number): Promis
          and c.stage in ('qualified', 'contacted') and coalesce(c.fit_score, 0) >= $1
          and c.outreach_stopped_at is null and not ${RELATIVE_STOPPED} and not ${ADDRESS_STOPPED}
          and not ${UNDECIDED}
-         and not exists (select 1 from growth.handoffs h where h.contact_id = k.id)
+         and not exists (select 1 from growth.handoffs h
+                         where h.contact_id = k.id and h.kind = 'linkedin_touch')
        order by c.fit_score desc nulls last, k.id limit $2`,
       [minFit, limit],
     ),

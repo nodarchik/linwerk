@@ -233,6 +233,8 @@ export interface Feedback {
     reason: string | null;
     segment: string | null;
   }[];
+  /** LinkedIn notes a person turned down, with the reason, without the names of whom they were for. */
+  notesRejected: { id: number; segment: string | null; body: string; reason: string }[];
   /** Drafts that the checks or the second reader stopped, with what they objected to. */
   blocked: {
     id: number;
@@ -412,10 +414,26 @@ export async function feedback(from: Date, limit = 12): Promise<Feedback> {
         [from, limit],
       ),
     ]);
-  const notFit = await notFitReasons(from, limit);
+  const [notFit, notesRejected] = await Promise.all([
+    notFitReasons(from, limit),
+    q<Feedback["notesRejected"][number] & Named>(
+      `select h.id, c.segment, coalesce(h.draft, '') as body, left(h.reject_reason, ${REASON_CHARS}) as reason, ${NAMED}
+       from growth.handoffs h left join growth.contacts k on k.id = h.contact_id
+         left join growth.companies c on c.id = h.company_id
+       where h.kind = 'linkedin_touch' and h.status = 'dismissed' and h.reject_reason <> '' and h.closed_at >= $1
+       order by h.closed_at desc, h.id desc limit $2`,
+      [from, limit],
+    ),
+  ]);
   return {
     edited,
     rejected,
+    notesRejected: notesRejected.map((n) => ({
+      id: n.id,
+      segment: n.segment,
+      body: withoutNames(n.body, n),
+      reason: withoutNames(n.reason, n),
+    })),
     blocked: blocked.map((b) => ({
       id: b.id,
       kind: b.kind,

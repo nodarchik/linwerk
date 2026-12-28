@@ -43,6 +43,7 @@ const COUNTED: Record<string, [one: string, many: string]> = {
   companies_added: ["company added", "companies added"],
   companies_updated: ["company updated", "companies updated"],
   contacts_added: ["contact added", "contacts added"],
+  briefs_saved: ["brief saved", "briefs saved"],
   drafts_written: ["draft written", "drafts written"],
   drafts_blocked: ["draft blocked", "drafts blocked"],
   linkedin_notes: ["LinkedIn note", "LinkedIn notes"],

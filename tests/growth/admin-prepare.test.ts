@@ -252,6 +252,16 @@ test("the research can be kept, and a draft without any gets new research", asyn
   ]);
 });
 
+test("asking again chooses the company, so a fit score that fell since holds nothing up", async () => {
+  const t = await target();
+  const e = await draft(t);
+  await db.q(`update growth.companies set fit_score = 10 where id = $1`, [t.company.id]);
+  await again(e);
+  assert.equal(await statusOf(e), "rejected");
+  assert.ok(await chosenAt(t), "or the approval of the new one would be refused");
+  assert.equal((await jobs()).length, 1);
+});
+
 test("a refused request leaves the draft as it was", async () => {
   const t = await target();
   const e = await draft(t);
@@ -275,6 +285,7 @@ test("a refused request leaves the draft as it was", async () => {
   await saveSettings({ killSwitch: false });
   await crm.suppress("email", t.contact.email!, "unsubscribed");
   await refused(/^Error: No new message can be written: /);
+  assert.equal(await chosenAt(t), null);
 });
 
 test("when nothing can be queued after the rejection, the message says so and what to do", async (t) => {

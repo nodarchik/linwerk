@@ -1,0 +1,413 @@
+import "server-only";
+import { z } from "zod";
+import { fold } from "@/lib/growth/fold";
+import type { Settings } from "@/lib/growth/settings";
+import type {
+  Company,
+  Contact,
+  ContentSource,
+  Email,
+  Finding,
+  ResearchBrief,
+} from "@/lib/growth/types";
+import { isSharedMailbox } from "../guards";
+import { defineTool, ToolError, type RunCtx, type ToolDef } from "../llm/tools";
+import { addBrief, briefsByIds } from "../store/briefs";
+import { ErasedContact, thread } from "../store/emails";
+import { comparable, figuresIn, pageKey, quoted } from "./sources";
+
+/**
+ * The research an agent saves before it writes to somebody. What the model says about a page proves nothing, so every
+ * finding names a page that was opened in this run and the sentence that states it there, and code compares the two.
+ */
+
+/** Whom the research is for, and what has become of it. The run that writes the message holds the same object. */
+export interface Subject {
+  company: Company;
+  /** Null for research on a company that no message is written on yet. */
+  contact: Contact | null;
+  /** The touch to write: 0 is the first message. */
+  step: number;
+  /** What the person who asked wants to say; empty when they said nothing, null when nobody asked. */
+  ownerNote: string | null;
+  /** The research saved last in this run. A message may be saved only once it is there. */
+  brief: ResearchBrief | null;
+  /** Set once there is nothing more to do in this run. */
+  closed: string | null;
+}
+
+/** What a run may look up: a few pages about one company. */
+export const RESEARCH_WEB = { searches: 4, fetches: 4, maxSearchesPerRun: 10 };
+
+const MAX_FINDINGS = 6;
+const MAX_PERSON_FINDINGS = 3;
+/** Shorter than this, a quotation stands on almost any page. */
+const MIN_QUOTE_CHARS = 12;
+
+/** Places where people are private. What stands there is no matter for a business message. */
+const PRIVATE_SITES = [
+  "facebook.com",
+  "instagram.com",
+  "threads.net",
+  "tiktok.com",
+  "x.com",
+  "twitter.com",
+  "reddit.com",
+];
+
+const hostOf = (url: string) =>
+  URL.canParse(url) ? new URL(url).hostname.replace(/\.$/, "").replace(/^www\./, "") : url;
+const isPrivateSite = (url: string) => {
+  const host = hostOf(url);
+  return PRIVATE_SITES.some((site) => host === site || host.endsWith(`.${site}`));
+};
+
+/** Whether a person may be looked up: only somebody who may be written to by name, and never who reads a shared mailbox. */
+export const mayLookUp = (contact: Contact | null, settings: Settings): contact is Contact =>
+  settings.outreach.namedContacts && Boolean(contact?.full_name) && !isSharedMailbox(contact!);
+
+const DATE = /^\d{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)?$/;
+const day = (at: Date) => at.toISOString().slice(0, 10);
+
+/**
+ * Whether the whole of a date (a day, a month or a year) lies after a day. One that is still to come does not count: it
+ * says when something is planned for, and not that it became known after our last email.
+ */
+const isAfter = (date: string | null, last: string, now = new Date()) => {
+  if (!date) return false;
+  const first = `${date}-01-01`.slice(0, 10);
+  return first > last && first <= day(now);
+};
+
+const findingInput = (about: string) =>
+  z.object({
+    fact: z
+      .string()
+      .max(300)
+      .describe(`One thing ${about}, in one plain sentence. 300 characters at most.`),
+    date: z
+      .string()
+      .nullable()
+      .describe(
+        "When it happened or was published, as YYYY-MM-DD, YYYY-MM or YYYY, as exactly as the page says. Null when the page gives no date.",
+      ),
+    quote: z
+      .string()
+      .max(1000)
+      .describe(
+        "The sentence of the page that states it, word for word, with every figure you use.",
+      ),
+    url: z
+      .string()
+      .describe("The page it stands on, which you have opened with web_fetch in this run."),
+  });
+
+const shared = {
+  what_they_do: z
+    .string()
+    .max(600)
+    .describe(
+      "What the company does and for whom, in a few plain sentences. 600 characters at most.",
+    ),
+  findings: z
+    .array(findingInput("about the company that matters for a message"))
+    .max(MAX_FINDINGS)
+    .describe(`What happened there lately, the most useful first. ${MAX_FINDINGS} at most.`),
+  why_fit: z
+    .string()
+    .max(500)
+    .describe("Why Linwerk could be useful to them now, or why not. 500 characters at most."),
+  angle: z
+    .string()
+    .max(400)
+    .describe("The one thing a message to them should be built on. 400 characters at most."),
+  not_found: z
+    .array(z.string().max(300))
+    .max(6)
+    .describe("What you looked for and could not find out, one point each. Six at most."),
+  source_titles: z
+    .array(z.object({ url: z.string(), title: z.string() }))
+    .describe("The titles of the pages you opened, for the list a person reads."),
+};
+
+const forPerson = {
+  person_findings: z
+    .array(findingInput("about this person's work"))
+    .max(MAX_PERSON_FINDINGS)
+    .describe(
+      `What a public professional page says about the person's work. ${MAX_PERSON_FINDINGS} at most, and none is fine.`,
+    ),
+};
+
+const forFollowUp = {
+  reason_to_write: z
+    .string()
+    .max(300)
+    .describe(
+      "Why it is worth writing to them again now, in one sentence. 300 characters at most. Without such a reason, call skip instead.",
+    ),
+  reason_from: z
+    .enum(["research", "thread"])
+    .describe(
+      "research: one of the findings is new since your last email. thread: they have written something that gives the reason.",
+    ),
+};
+
+type FindingInput = z.infer<ReturnType<typeof findingInput>>;
+type BriefInput = z.infer<z.ZodObject<typeof shared>> & {
+  contact_id?: number;
+  person_findings?: FindingInput[];
+  reason_to_write?: string;
+  reason_from?: "research" | "thread";
+};
+
+interface Page {
+  url: string;
+  text: string;
+}
+
+/** The pages opened in this run, by the one form of their address. */
+function pagesOpened(web: RunCtx["web"]): Map<string, Page> {
+  const pages = new Map<string, Page>();
+  for (const [url, text] of web.fetched) {
+    const key = pageKey(url);
+    if (/^https?:\/\//i.test(url) && (text || !pages.has(key))) pages.set(key, { url, text });
+  }
+  return pages;
+}
+
+/**
+ * The pages as they are listed for a person. Which ones there are comes from what was opened, and only the titles from
+ * the model. A page that was redirected is known under two addresses and listed once.
+ */
+function sourcesOf(pages: Map<string, Page>, titles: BriefInput["source_titles"]): ContentSource[] {
+  const titleOf = new Map(titles.map((t) => [pageKey(t.url), t.title.replace(/\s+/g, " ").trim()]));
+  const byText = new Map<string, ContentSource>();
+  const sources: ContentSource[] = [];
+  for (const [key, { url, text }] of pages) {
+    const title = titleOf.get(key)?.slice(0, 200);
+    const same = text ? byText.get(text) : undefined;
+    if (same) {
+      if (title && same.title === hostOf(same.url)) same.title = title;
+      continue;
+    }
+    const source = { title: title || hostOf(url), url };
+    sources.push(source);
+    if (text) byText.set(text, source);
+  }
+  return sources;
+}
+
+/** Compares findings with the pages they name. Adds what is wrong with them to `problems`. */
+function readFindings(
+  given: FindingInput[],
+  pages: Map<string, Page>,
+  web: RunCtx["web"],
+  problems: string[],
+): Finding[] {
+  const listed = new Set([...web.found].map(pageKey));
+  return given.flatMap(({ fact, date, quote, url }) => {
+    const about = `"${fact.trim().slice(0, 80)}"`;
+    const before = problems.length;
+    if (!fact.trim()) problems.push("A finding has no text");
+    if (date !== null && !DATE.test(date))
+      problems.push(`${about}: the date "${date}" is not written as YYYY, YYYY-MM or YYYY-MM-DD`);
+    if (isPrivateSite(url))
+      problems.push(
+        `${about} rests on ${hostOf(url)}, where people are private. Use a page of the company or of the press, or leave it out`,
+      );
+    const page = pages.get(pageKey(url));
+    if (!page) {
+      problems.push(
+        `${about}: ${url} was ${listed.has(pageKey(url)) ? "only listed in search results" : "not opened"} in this run. Open it with web_fetch and read it there, or leave the finding out`,
+      );
+      return [];
+    }
+    const sentence = quoted(quote);
+    if (sentence.length < MIN_QUOTE_CHARS)
+      problems.push(`${about}: the quote is too short to prove it. Give the whole sentence`);
+    else if (page.text && !comparable(page.text).includes(sentence))
+      problems.push(
+        `${about}: its quote is not on the page ${page.url}. Copy the sentence as it stands there, or leave the finding out`,
+      );
+    const inQuote = new Set(figuresIn(quote).map((f) => f.key));
+    for (const f of figuresIn(fact))
+      if (!inQuote.has(f.key))
+        problems.push(`${about}: the figure "${f.raw}" is not in the quote you give for it`);
+    if (problems.length > before) return [];
+    return [
+      { fact: fact.trim(), date, quote: quote.trim(), url: page.url, checked: page.text !== "" },
+    ];
+  });
+}
+
+/** An email of ours that reached them, or may have. */
+const hasLeft = (e: Email) =>
+  e.direction === "out" && (e.status === "sent" || (e.status === "failed" && e.sent_at !== null));
+
+/** What earlier research for this person found: a follow-up cannot rest on it again. */
+export async function toldBefore(messages: Email[]): Promise<Finding[] | null> {
+  const ids = messages.filter(hasLeft).flatMap((e) => e.research_brief_id ?? []);
+  const briefs = [...(await briefsByIds(ids)).values()];
+  return briefs.length ? briefs.flatMap((b) => [...b.findings, ...(b.person ?? [])]) : null;
+}
+
+/** Why a follow-up has no reason yet, or null. */
+async function reasonProblem(
+  input: BriefInput,
+  contact: Contact,
+  findings: Finding[],
+): Promise<string | null> {
+  if (!input.reason_to_write?.trim())
+    return "There is no reason to write again. Give it in reason_to_write, or call skip";
+  const messages = await thread(contact.id);
+  if (input.reason_from === "thread") {
+    // An absence note says nothing to us, and a message that nobody has read yet may be a no.
+    const wrote = messages.some(
+      (m) =>
+        m.direction === "in" &&
+        m.kind === "inbound" &&
+        m.classification !== null &&
+        !["out_of_office", "bounce"].includes(m.classification),
+    );
+    return wrote
+      ? null
+      : "They have not written anything that could be the reason. Find something new about them, or call skip";
+  }
+  const told = await toldBefore(messages);
+  if (told) {
+    const had = told.map((f) => quoted(f.quote)).filter(Boolean);
+    const isNew = ({ quote }: Finding) => {
+      const now = quoted(quote);
+      return !had.some((h) => h.includes(now) || now.includes(h));
+    };
+    return findings.some(isNew)
+      ? null
+      : "Everything you found was known when the last email was written. Find something that is new since then, or call skip";
+  }
+  const left = messages.filter(hasLeft).map((e) => day(e.sent_at ?? e.created_at));
+  const last = left.sort().at(-1) ?? "";
+  return findings.some((f) => isAfter(f.date, last))
+    ? null
+    : `Nothing you found is dated after our last email to them (${last}). Find something that happened since then, with its date, or call skip`;
+}
+
+/** Saves the research on one company. `subject.brief` then holds it. */
+export function saveBrief(subject: Subject, settings: Settings): ToolDef {
+  const { company, contact } = subject;
+  const input = z.strictObject({
+    ...(contact ? { contact_id: z.number() } : {}),
+    ...shared,
+    ...(mayLookUp(contact, settings) ? forPerson : {}),
+    ...(contact && subject.step > 0 ? forFollowUp : {}),
+  });
+  return defineTool({
+    name: "save_brief",
+    description: `Saves what you found out about the company, for the person who decides${contact ? " about the message" : ""}. Each finding needs the page it stands on, opened in this run, and the sentence that states it there; both are compared with the page. When something is wrong nothing is saved and you get the list of problems back: call this again with the whole corrected research.${contact ? " A message can be saved only after this." : ""}`,
+    input,
+    async run(raw, ctx) {
+      const given = raw as BriefInput;
+      if (subject.closed) throw new ToolError(subject.closed);
+      if (contact && given.contact_id !== contact.id)
+        throw new ToolError(`This run is for contact ${contact.id}, not ${given.contact_id}.`);
+      const pages = pagesOpened(ctx.web);
+      if (!pages.size) {
+        throw new ToolError(
+          "Not saved: no page has been opened in this run. Open the company's website with web_fetch first, and save what you read there.",
+        );
+      }
+
+      const problems: string[] = [];
+      const findings = readFindings(given.findings, pages, ctx.web, problems);
+      const person = mayLookUp(contact, ctx.settings)
+        ? readFindings(given.person_findings ?? [], pages, ctx.web, problems)
+        : null;
+
+      const whatTheyDo = given.what_they_do.trim();
+      if (!whatTheyDo) problems.push("what_they_do is empty");
+      const onPages = new Set(
+        [...pages.values()].flatMap((p) => figuresIn(p.text).map((f) => f.key)),
+      );
+      for (const f of figuresIn(whatTheyDo))
+        if (!onPages.has(f.key))
+          problems.push(`The figure "${f.raw}" in what_they_do is on no page you opened`);
+
+      // These texts say what may be written about them. A sentence about us must not become a fact that way.
+      const names = ["linwerk", ctx.settings.facts.company].map((s) =>
+        fold(s).trim().toLowerCase(),
+      );
+      const aboutUs = (text: string) => {
+        const said = fold(text).toLowerCase();
+        return names.some((name) => name && said.includes(name));
+      };
+      const all = [...given.findings, ...(given.person_findings ?? [])];
+      if (aboutUs(whatTheyDo) || all.some((f) => aboutUs(f.fact) || aboutUs(f.quote))) {
+        problems.push(
+          "what_they_do and the findings are about them, so they do not name Linwerk. What Linwerk could do goes into why_fit",
+        );
+      }
+      const notFound = given.not_found.map((s) => s.trim()).filter(Boolean);
+      if (!all.length && !notFound.length)
+        problems.push("There is no finding. Say in not_found what you looked for and did not find");
+
+      if (contact && subject.step > 0 && !problems.length) {
+        const why = await reasonProblem(given, contact, [...findings, ...(person ?? [])]);
+        if (why) problems.push(why);
+      }
+      if (problems.length) {
+        throw new ToolError(
+          `Not saved. Put these right and call save_brief again with the whole research:\n${[...new Set(problems)].map((p) => `- ${p}`).join("\n")}`,
+        );
+      }
+
+      const followUp = contact !== null && subject.step > 0;
+      const brief = await addBrief({
+        company_id: company.id,
+        contact_id: contact?.id,
+        run_id: ctx.runId,
+        what_they_do: whatTheyDo,
+        findings,
+        person: person?.length ? person : null,
+        why_fit: given.why_fit.trim(),
+        angle: given.angle.trim(),
+        not_found: notFound,
+        sources: sourcesOf(pages, given.source_titles),
+        reason_to_write: followUp ? given.reason_to_write!.trim() : null,
+        reason_from: followUp ? given.reason_from : null,
+        owner_note: subject.ownerNote,
+      }).catch((err: unknown) => {
+        if (!(err instanceof ErasedContact)) throw err;
+        subject.closed = `${err.message}.`;
+        throw new ToolError(subject.closed);
+      });
+      subject.brief = brief;
+      ctx.bump("briefs_saved");
+      return {
+        brief_id: brief.id,
+        next: contact ? "Now write the message, or skip." : "Finish with your closing words.",
+      };
+    },
+  });
+}
+
+/** A brief as it is given to a model: what was read, with its date and its sentence, and what was made of it. */
+export function briefView(b: ResearchBrief) {
+  const found = ({ fact, date, quote, url, checked }: Finding) => ({
+    fact,
+    date,
+    quote,
+    url,
+    ...(checked ? {} : { note: "The page could not be read by the check" }),
+  });
+  return {
+    what_they_do: b.what_they_do,
+    findings: b.findings.map(found),
+    ...(b.person?.length ? { about_the_person: b.person.map(found) } : {}),
+    why_fit: b.why_fit,
+    angle: b.angle,
+    not_found: b.not_found,
+    ...(b.reason_to_write
+      ? { reason_to_write_again: b.reason_to_write, reason_from: b.reason_from }
+      : {}),
+  };
+}

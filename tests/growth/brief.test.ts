@@ -1,0 +1,361 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, test } from "node:test";
+import type { Settings } from "@/lib/growth/settings";
+import type { Company, Contact, Finding } from "@/lib/growth/types";
+import type { Subject } from "@/lib/server/growth/agents/brief";
+import type { RunCtx } from "@/lib/server/growth/llm/tools";
+import { briefInput, NEWS } from "./fake-model";
+import { resetDatabase } from "./helpers";
+import { storeEmail } from "./stored-email";
+
+/** What save_brief accepts and refuses. The runs that use it are tested in outreach.test.ts. */
+
+const load = async () => ({
+  ...(await import("@/lib/server/growth/agents/brief")),
+  crm: await import("@/lib/server/growth/store/crm"),
+  emails: await import("@/lib/server/growth/store/emails"),
+  briefs: await import("@/lib/server/growth/store/briefs"),
+  db: await import("@/lib/server/growth/db"),
+  settings: await import("@/lib/server/growth/store/settings"),
+});
+
+before(resetDatabase);
+beforeEach(async () => {
+  const { db } = await load();
+  await db.q(
+    "truncate growth.companies, growth.emails, growth.handoffs, growth.runs restart identity cascade",
+  );
+});
+after(async () => {
+  const { getPool } = await import("@/lib/server/db");
+  await getPool().end();
+});
+
+let n = 0;
+async function target(over: Partial<Contact> = {}) {
+  const { crm } = await load();
+  const domain = `sample${++n}.example`;
+  const { company } = await crm.upsertCompany({ name: `Sample ${n}`, domain, country: "GB" });
+  const { contact } = await crm.upsertContact({
+    company_id: company.id,
+    full_name: "Test Person",
+    title: "CTO",
+    email: `test.person@${domain}`,
+    email_kind: "named",
+    ...over,
+  });
+  return { company, contact };
+}
+
+async function settingsWith(namedContacts = true): Promise<Settings> {
+  const s = await (await load()).settings.getSettings();
+  return { ...s, outreach: { ...s.outreach, namedContacts } };
+}
+
+interface Setup {
+  target?: { company: Company; contact: Contact | null };
+  step?: number;
+  named?: boolean;
+  pages?: Record<string, string>;
+  found?: string[];
+}
+
+/** A saver as a run has it, with the pages that run has opened. Null for the reason makes no difference. */
+async function saver(o: Setup = {}) {
+  const { saveBrief } = await load();
+  const { createRun } = await import("@/lib/server/growth/store/runs");
+  const settings = await settingsWith(o.named ?? true);
+  const { company, contact } = o.target ?? (await target());
+  const subject: Subject = {
+    company,
+    contact,
+    step: o.step ?? 0,
+    ownerNote: null,
+    brief: null,
+    closed: null,
+  };
+  const run = await createRun({
+    agent: "outreach",
+    kind: "draft",
+    trigger: "test",
+    model: "test",
+    title: "Test",
+  });
+  const ctx = {
+    runId: run.id,
+    settings,
+    bump: () => {},
+    web: {
+      fetched: new Map(Object.entries(o.pages ?? { [NEWS.url]: NEWS.text })),
+      found: new Set(o.found ?? []),
+    },
+  } as unknown as RunCtx;
+  const tool = saveBrief(subject, settings);
+  const shape = Object.keys((tool.input as unknown as { shape: object }).shape);
+  /** Goes through the schema first, as the loop does. */
+  const save = async (over: Record<string, unknown> = {}) => {
+    const input = briefInput({
+      ...(contact ? { contact_id: contact.id } : {}),
+      ...(shape.includes("person_findings") ? { person_findings: [] } : {}),
+      ...over,
+    });
+    await tool.run(tool.input.parse(input), ctx);
+    return subject.brief!;
+  };
+  return { save, subject, shape, company, contact: contact!, run };
+}
+
+const finding = (over: Partial<Finding> = {}) => ({ ...briefInput().findings[0], ...over });
+const refused = (saving: Promise<unknown>, why: RegExp) =>
+  assert.rejects(saving, (err: Error) => {
+    assert.match(err.message, why);
+    return true;
+  });
+
+test("research is saved with the pages that were opened, whatever the model lists", async () => {
+  const { save, company, contact, run } = await saver({
+    pages: { [NEWS.url]: NEWS.text, "https://www.sample.example/about": "We plan routes." },
+  });
+  const brief = await save({
+    source_titles: [
+      { url: `${NEWS.url}/`, title: " Company\n news " },
+      { url: "https://never-opened.example/", title: "Invented" },
+    ],
+  });
+  assert.deepEqual(brief.sources, [
+    { title: "Company news", url: NEWS.url },
+    { title: "sample.example", url: "https://www.sample.example/about" },
+  ]);
+  assert.deepEqual(
+    [brief.company_id, brief.contact_id, brief.run_id],
+    [company.id, contact.id, run.id],
+  );
+  assert.deepEqual(brief.findings, [{ ...finding(), checked: true }]);
+  assert.deepEqual([brief.person, brief.reason_to_write, brief.reason_from], [null, null, null]);
+});
+
+test("a page that was redirected is listed once", async () => {
+  const { save } = await saver({
+    pages: { [NEWS.url]: NEWS.text, "https://n.example/d": NEWS.text },
+  });
+  const brief = await save({ source_titles: [{ url: "https://n.example/d", title: "Depot" }] });
+  assert.deepEqual(brief.sources, [{ title: "Depot", url: NEWS.url }]);
+});
+
+test("there is no brief without an opened page", async () => {
+  const { save, subject } = await saver({ pages: {}, found: [NEWS.url] });
+  await refused(save(), /no page has been opened/);
+  assert.equal(subject.brief, null);
+});
+
+test("a finding stands on a page of this run, in the words that are quoted", async () => {
+  const { save } = await saver({ found: ["https://listed.example/"] });
+  const cases: [Partial<Finding>, RegExp][] = [
+    [{ url: "https://never.example/" }, /was not opened in this run/],
+    [{ url: "https://listed.example/" }, /only listed in search results/],
+    [{ quote: "The new depot in Leeds opened with 12 loading docks." }, /not on the page/],
+    [{ quote: "Leeds", fact: "A depot in Leeds" }, /too short/],
+    [{ quote: "", fact: "A depot in Leeds" }, /too short/],
+    [{ fact: "A new depot opened with 40 loading bays" }, /the figure "40" is not in the quote/],
+    [{ date: "3 December 2026" }, /is not written as YYYY/],
+    [{ date: "2026-13" }, /is not written as YYYY/],
+    [{ fact: " " }, /no text/],
+  ];
+  for (const [over, why] of cases) await refused(save({ findings: [finding(over)] }), why);
+  // Another case, line break and dash than on the page is still the same sentence.
+  await save({
+    findings: [
+      finding({ quote: "“the new depot in  Leeds\nopened on 3 December”", fact: "A depot opened" }),
+    ],
+  });
+});
+
+test("all problems are told at once, and a corrected brief is a new row", async () => {
+  const { save, subject } = await saver();
+  await refused(
+    save({
+      what_they_do: "Has 900 staff.",
+      findings: [finding({ url: "https://never.example/" })],
+    }),
+    /not opened[^]*"900" in what_they_do is on no page/,
+  );
+  await save();
+  const first = subject.brief!.id;
+  await save({ what_they_do: "Runs a depot with 12 loading bays." });
+  assert.ok(subject.brief!.id > first);
+});
+
+test("a page without text cannot be checked, and the finding says so", async () => {
+  const { save } = await saver({ pages: { [NEWS.url]: "" } });
+  const brief = await save();
+  assert.equal(brief.findings[0].checked, false);
+  await refused(
+    save({ findings: [finding({ fact: "It has 40 bays" })] }),
+    /"40" is not in the quote/,
+  );
+});
+
+test("nothing about Linwerk gets in as a fact about them", async () => {
+  const quote = "Linwerk has 150 engineers in Tbilisi.";
+  const { save } = await saver({ pages: { [NEWS.url]: `${NEWS.text} ${quote}` } });
+  await refused(
+    save({ findings: [finding({ fact: "Linwerk has 150 engineers", quote })] }),
+    /do not name Linwerk/,
+  );
+  await refused(
+    save({ findings: [finding({ fact: "150 engineers", quote })] }),
+    /do not name Linwerk/,
+  );
+  await refused(save({ what_they_do: "A client of LIN\u00adWERK." }), /do not name Linwerk/);
+  assert.ok(await save({ why_fit: "Linwerk could take over the move." }));
+});
+
+test("private social sites are no source for a finding", async () => {
+  for (const host of ["www.facebook.com", "m.facebook.com", "x.com", "old.reddit.com"]) {
+    const url = `https://${host}/sample`;
+    const { save } = await saver({ pages: { [url]: NEWS.text } });
+    await refused(save({ findings: [finding({ url })] }), /where people are private/);
+  }
+  const url = "https://netflix.com.example/x.com";
+  const { save } = await saver({ pages: { [url]: NEWS.text } });
+  await save({ findings: [finding({ url })] });
+});
+
+test("without a finding the brief says what was looked for", async () => {
+  const { save } = await saver();
+  await refused(save({ findings: [], not_found: [" "] }), /There is no finding/);
+  const brief = await save({ findings: [], not_found: ["Any news of this year"] });
+  assert.deepEqual([brief.findings, brief.not_found], [[], ["Any news of this year"]]);
+});
+
+test("a person is looked up only when named people may be written to and one is on record", async () => {
+  const person_findings = [finding({ fact: "Leads the platform team", quote: NEWS.quote })];
+  const on = await saver();
+  assert.equal((await on.save({ person_findings })).person![0].fact, "Leads the platform team");
+
+  const mailbox = await target({
+    full_name: null,
+    title: null,
+    email: `info@box${++n}.example`,
+    email_kind: "role",
+  });
+  for (const o of [{ named: false }, { target: mailbox }]) {
+    const { save, shape } = await saver(o);
+    assert.ok(!shape.includes("person_findings"), "the tool does not ask for it");
+    await assert.rejects(save({ person_findings }), /person_findings/, "and takes none");
+    assert.equal((await save()).person, null);
+  }
+});
+
+test("nothing is saved for another person, or for one who was erased meanwhile", async () => {
+  const { save, contact, subject } = await saver();
+  await refused(save({ contact_id: contact.id + 1 }), /This run is for contact/);
+  const { erasePerson } = await import("@/lib/server/growth/retention");
+  await erasePerson(contact.id, { suppress: true });
+  await refused(save(), /were erased/);
+  assert.match(subject.closed!, /were erased/);
+  assert.equal((await (await load()).db.q("select 1 from growth.research_briefs")).length, 0);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The reason for a follow-up
+
+const DAY = 86_400_000;
+const ago = (days: number) => new Date(Date.now() - days * DAY);
+const dateAgo = (days: number) => ago(days).toISOString().slice(0, 10);
+
+/** Somebody who was sent a first email some days ago, with the research given or with none. */
+async function written(
+  briefId: number | null,
+  t: { company: Company; contact: Contact },
+  days = 10,
+) {
+  const { db } = await load();
+  const email = await storeEmail({
+    contact_id: t.contact.id,
+    company_id: t.company.id,
+    step: 0,
+    subject: "Hello",
+    body_text: "Hello",
+    to_addr: t.contact.email!,
+    guard: { ok: true, blocks: [], warnings: [] },
+    research_brief_id: briefId,
+  });
+  await db.q("update growth.emails set status = 'sent', sent_at = $2 where id = $1", [
+    email.id,
+    ago(days),
+  ]);
+}
+
+const research = { reason_to_write: "A depot opened.", reason_from: "research" };
+
+test("a follow-up needs a reason, and an old finding is none", async () => {
+  const { briefs } = await load();
+  const t = await target();
+  const old = await briefs.addBrief({
+    company_id: t.company.id,
+    contact_id: t.contact.id,
+    what_they_do: "x",
+    findings: [
+      { ...finding(), quote: "The new depot in Leeds opened on 3 December", checked: true },
+    ],
+    sources: [{ title: "News", url: NEWS.url }],
+  });
+  await written(old.id, t);
+  const second = "The company hired a head of routing.";
+  const { save } = await saver({
+    target: t,
+    step: 1,
+    pages: { [NEWS.url]: `${NEWS.text} ${second}` },
+  });
+  await assert.rejects(save(), /reason_to_write/, "the tool asks for it");
+  await refused(save({ ...research, reason_to_write: " " }), /no reason to write again/);
+  await refused(save(research), /known when the last email was written/);
+  const brief = await save({
+    ...research,
+    findings: [
+      finding(),
+      finding({ fact: "They hired a head of routing", quote: second, date: null }),
+    ],
+  });
+  assert.deepEqual([brief.reason_to_write, brief.reason_from], ["A depot opened.", "research"]);
+});
+
+test("after an email without research, new means dated after it", async () => {
+  const t = await target();
+  await written(null, t, 10);
+  const { save } = await saver({ target: t, step: 1 });
+  const dated = (date: string | null) => save({ ...research, findings: [finding({ date })] });
+  const none = /dated after our last email/;
+  await refused(dated(null), none);
+  await refused(dated(dateAgo(11)), none);
+  await refused(dated(dateAgo(10)), none);
+  // The year began before the email, so the finding may be older than it.
+  await refused(dated(String(ago(10).getUTCFullYear())), none);
+  await refused(dated(dateAgo(-20)), none);
+  assert.ok(await dated(dateAgo(3)));
+});
+
+test("a reason from the thread needs a message of theirs that was read and is no absence note", async () => {
+  const { db } = await load();
+  const t = await target();
+  await written(null, t);
+  const { save } = await saver({ target: t, step: 1 });
+  const thread = { reason_to_write: "They asked about the audit.", reason_from: "thread" };
+  const none = /have not written anything/;
+  await refused(save(thread), none);
+  await db.q(
+    `insert into growth.emails (contact_id, company_id, direction, kind, subject, body_text, status, received_at)
+     values ($1, $2, 'in', 'inbound', 'Re: Hello', 'Text', 'received', now())`,
+    [t.contact.id, t.company.id],
+  );
+  const read = (as: string | null) =>
+    db.q("update growth.emails set classification = $1 where direction = 'in'", [as]);
+  await refused(save(thread), none);
+  for (const as of ["out_of_office", "bounce"]) {
+    await read(as);
+    await refused(save(thread), none);
+  }
+  await read("not_now");
+  assert.equal((await save(thread)).reason_from, "thread");
+});

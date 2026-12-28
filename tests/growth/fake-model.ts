@@ -3,7 +3,8 @@ import type { ModelClient, ModelMessage, ModelRequest } from "@/lib/server/growt
 type Block =
   | { type: "text"; text: string }
   | { type: "tool_use"; id: string; name: string; input: unknown }
-  | { type: "server_tool_use"; id: string; name: string; input: unknown };
+  | { type: "server_tool_use"; id: string; name: string; input: unknown }
+  | { type: "web_fetch_tool_result"; tool_use_id: string; content: unknown };
 
 let n = 0;
 
@@ -66,3 +67,65 @@ export function scripted(
   };
   return { client, requests, left: () => script.length };
 }
+
+/** A page opened with web_fetch, as it stands in the model's own message. Null for one without text, as a PDF is. */
+export function page(url: string, text: string | null): Block[] {
+  const id = `srvtoolu_page_${++n}`;
+  const source =
+    text === null
+      ? { type: "base64", media_type: "application/pdf", data: "" }
+      : { type: "text", media_type: "text/plain", data: text };
+  return [
+    { type: "server_tool_use", id, name: "web_fetch", input: { url } },
+    {
+      type: "web_fetch_tool_result",
+      tool_use_id: id,
+      content: {
+        type: "web_fetch_result",
+        url,
+        retrieved_at: null,
+        content: { type: "document", title: null, citations: null, source },
+      },
+    },
+  ];
+}
+
+/** The invented page that research in these tests rests on. */
+export const NEWS = {
+  url: "https://news.example/depot",
+  text: "Company news. The new depot in Leeds opened on 3 December with 12 loading bays. Read more.",
+  quote: "The new depot in Leeds opened on 3 December with 12 loading bays.",
+};
+
+/** What save_brief takes, about a page that `page(NEWS.url, NEWS.text)` opens. */
+export const briefInput = (over: Record<string, unknown> = {}) => ({
+  what_they_do: "Sells route planning software to hauliers.",
+  findings: [
+    {
+      fact: "A new depot opened in Leeds with 12 loading bays",
+      date: "2026-12-03",
+      quote: NEWS.quote,
+      url: NEWS.url,
+    },
+  ],
+  why_fit: "They grow while they change their planner.",
+  angle: "The new depot.",
+  not_found: [],
+  source_titles: [{ url: NEWS.url, title: "Company news" }],
+  ...over,
+});
+
+/** Opens a page and saves the research for one person, as every message needs it. */
+export const researchFor = (contactId: number, step = 0, over: Record<string, unknown> = {}) => [
+  ...page(NEWS.url, NEWS.text),
+  call(
+    "save_brief",
+    briefInput({
+      contact_id: contactId,
+      ...(step > 0
+        ? { reason_to_write: "A depot opened since the last email.", reason_from: "research" }
+        : {}),
+      ...over,
+    }),
+  ),
+];

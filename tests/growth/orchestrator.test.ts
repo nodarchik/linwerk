@@ -7,7 +7,7 @@ import type { RawMail } from "@/lib/growth/inbound";
 import type { ModelClient, ModelRequest } from "@/lib/server/growth/llm/model";
 import type { Mailbox } from "@/lib/server/growth/mail/mailboxes";
 import type { OutgoingMail } from "@/lib/server/growth/mail/smtp";
-import { call, reply, scripted } from "./fake-model";
+import { briefInput, call, NEWS, page, reply, researchFor, scripted } from "./fake-model";
 import { resetDatabase } from "./helpers";
 import { storeEmail } from "./stored-email";
 
@@ -125,6 +125,7 @@ Would a pair of extra hands be useful while you hire?`;
 
 const draft = (contactId: number) =>
   reply([
+    ...researchFor(contactId, 0, { person_findings: [] }),
     call("save_draft", {
       contact_id: contactId,
       step: 0,
@@ -865,7 +866,7 @@ test("every kind of job leads to a plan of its agent or a reason to skip it", as
   await skipped("chief", "ask");
 
   await crm.upsertCompany({ name: "Sample Import", domain: "import.example", country: "GB" });
-  await prospect();
+  const known = await prospect();
   const { mail } = await answeredProspect("Tell me more.");
   await ingest(mail, {
     read: 0,
@@ -884,13 +885,12 @@ test("every kind of job leads to a plan of its agent or a reason to skip it", as
   const payloads: Record<string, object> = {
     prospect: { segment: "ai-product" },
     triage: { email_id: filed.id },
+    brief: { companyId: known.company.id },
     ask: { report_id: ask.id },
   };
-  // These two have no plan yet, only a reason to skip them.
+  // What an answer needs is tested with the inbox agent.
   const planned = AGENT_IDS.flatMap((agent) =>
-    JOB_KINDS[agent]
-      .filter((kind) => !["brief", "answer"].includes(kind))
-      .map((kind) => ({ agent, kind })),
+    JOB_KINDS[agent].filter((kind) => kind !== "answer").map((kind) => ({ agent, kind })),
   );
   for (const { agent, kind } of planned) {
     const p = await plan(agent, kind, payloads[kind]);
@@ -1412,4 +1412,134 @@ test("vercel.json calls the route with GET", () => {
   assert.ok(existsSync(`src/app${path}/route.ts`), path);
   assert.equal(requestMethod, "GET");
   assert.equal(schedule, "*/5 * * * *");
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What a person asked for never ends in silence
+
+/** Queues a request for a message to one person, as the button does. */
+async function ask(contactId: number, maxAttempts = 2) {
+  const { runs } = await load();
+  return (await runs.enqueueJob({
+    agent: "outreach",
+    kind: "draft",
+    trigger: "manual",
+    payload: { contactId },
+    maxAttempts,
+  }))!;
+}
+const handoffs = async () =>
+  (await load()).db.q<Handoff>("select * from growth.handoffs order by id");
+
+/** Two quiet ticks: whatever was handed back is there after the first, and the second adds nothing. */
+async function oneTodo(why: RegExp) {
+  const { tick } = await load();
+  for (let i = 0; i < 2; i++) await tick({ now: QUIET, client: nobody().client });
+  const all = await handoffs();
+  assert.equal(all.length, 1, all.map((h) => h.brief).join(" | "));
+  assert.equal(all[0].kind, "review");
+  assert.match(all[0].brief, why);
+  return all[0];
+}
+
+test("a request that leads to a draft leaves no to-do", async () => {
+  const { tick, db } = await load();
+  await only(["outreach"]);
+  const { contact } = await prospect();
+  await ask(contact.id);
+  const model = scripted([draft(contact.id), reply("Done.")]);
+  const report = await tick({ now: QUIET, client: model.client });
+  assert.equal(report.jobs[0].result, "done", report.jobs[0].note);
+  assert.equal((await db.q("select 1 from growth.emails")).length, 1);
+  await tick({ now: QUIET, client: nobody().client });
+  assert.deepEqual(await handoffs(), []);
+});
+
+test("a request the model skips or declines, or a rule no longer allows, leaves exactly one to-do", async () => {
+  const { tick, crm, db } = await load();
+  await only(["outreach"]);
+  const skipped = await prospect();
+  await ask(skipped.contact.id);
+  const skip = call("skip", { contact_id: skipped.contact.id, reason: "No news at all" });
+  await tick({ now: QUIET, client: scripted([reply([skip]), reply("Skipped.")]).client });
+  const todo = await oneTodo(/No news at all/);
+  assert.equal(todo.contact_id, skipped.contact.id);
+
+  await db.q("delete from growth.handoffs");
+  const refused = await prospect();
+  await ask(refused.contact.id);
+  await tick({ now: QUIET, client: scripted([reply("", { stop: "refusal" })]).client });
+  await oneTodo(/declined/);
+
+  await db.q("delete from growth.handoffs");
+  const stopped = await prospect();
+  await ask(stopped.contact.id);
+  await crm.stopCompanyOutreach(stopped.company.id, "asked");
+  const report = await tick({ now: QUIET, client: nobody().client });
+  assert.equal(report.jobs[0].result, "skipped", "the model is not called");
+  await oneTodo(/has been stopped/);
+});
+
+test("a request of an agent that is off, or that was cut off for good, leaves exactly one to-do", async () => {
+  const { runs, db } = await load();
+  await only([]);
+  const off = await prospect();
+  await ask(off.contact.id);
+  await oneTodo(/switched off/);
+
+  await db.q("delete from growth.handoffs");
+  await only(["outreach"]);
+  const cut = await prospect();
+  await ask(cut.contact.id, 1);
+  await runs.claimRunnable({ maxRunning: 2, parallel: [] });
+  await db.q(
+    "update growth.jobs set locked_at = now() - interval '30 minutes' where status = 'running'",
+  );
+  await oneTodo(/The function ended before the job finished/);
+});
+
+test("a request whose run fails is tried again in silence, and leaves one to-do once it is given up", async () => {
+  const { tick, db } = await load();
+  await only(["outreach"]);
+  const { contact } = await prospect();
+  await ask(contact.id);
+  const broken: ModelClient = {
+    send: async () => {
+      throw new Error("Synthetic failure");
+    },
+  };
+  assert.equal((await tick({ now: QUIET, client: broken })).jobs[0].result, "retry");
+  await tick({ now: QUIET, client: nobody().client });
+  assert.deepEqual(await handoffs(), [], "it will be tried again");
+  await db.q("update growth.jobs set run_after = now()");
+  assert.equal((await tick({ now: QUIET, client: broken })).jobs[0].result, "failed");
+  await oneTodo(/Synthetic failure/);
+});
+
+test("research somebody asked for is saved, or a to-do says why it is not", async () => {
+  const { tick, runs, db } = await load();
+  const { company } = await prospect();
+  const research = () =>
+    runs.enqueueJob({
+      agent: "outreach",
+      kind: "brief",
+      trigger: "manual",
+      payload: { companyId: company.id },
+      maxAttempts: 1,
+    });
+  await only(["outreach"]);
+  await research();
+  const model = scripted([
+    reply([...page(NEWS.url, NEWS.text), call("save_brief", briefInput())]),
+    reply("Done."),
+  ]);
+  const report = await tick({ now: QUIET, client: model.client });
+  assert.equal(report.jobs[0].result, "done", report.jobs[0].note);
+  assert.equal((await db.q("select 1 from growth.research_briefs")).length, 1);
+  assert.deepEqual(await handoffs(), []);
+
+  await research();
+  await tick({ now: QUIET, client: scripted([reply("Nothing to say.")]).client });
+  const todo = await oneTodo(/The run ended without a result/);
+  assert.equal(todo.title, `The research on ${company.name} did not finish`);
 });

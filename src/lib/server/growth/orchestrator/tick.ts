@@ -1,6 +1,7 @@
 import "server-only";
 import type { Settings } from "@/lib/growth/settings";
 import type { AgentId } from "@/lib/growth/types";
+import { unanswered } from "../agents/outreach";
 import { ensureSeedPlaybooks, PARALLEL_KINDS } from "../agents/registry";
 import { ensureSchema, kvGet, kvSet, one, q } from "../db";
 import { pollInboxes, type InboundReport } from "../mail/inbound";
@@ -9,9 +10,17 @@ import { masked } from "../mail/unsubscribe";
 import { publishDue, type PublishReport } from "../publish";
 import { comeBacksDaily, purgeDaily, type ComeBackReport, type PurgeReport } from "../retention";
 import { getCompany, getContact } from "../store/crm";
-import { createHandoff, unreadReplies } from "../store/emails";
+import { createHandoff, getEmail, unreadReplies } from "../store/emails";
 import { abandonedQuestions, fillReport } from "../store/reports";
-import { claimRunnable, dropStaleJobs, jobCounts, recoverStuck, spendToday } from "../store/runs";
+import {
+  claimRunnable,
+  dropStaleJobs,
+  jobCounts,
+  recoverStuck,
+  spendToday,
+  takeEndedRequests,
+  type EndedRequest,
+} from "../store/runs";
 import { getSettings } from "../store/settings";
 import { raiseAlerts, silence } from "./alerts";
 import { settleReport, type ReportSettled } from "./morning";
@@ -235,8 +244,9 @@ async function runQueue(report: TickReport, o: RunOptions) {
 }
 
 /**
- * Two things must not be lost, whatever happened to the job they depended on (the agent is switched off, the budget is
- * used up, the function was cut off twice): a prospect's reply goes to a person, and an owner's question gets an end.
+ * Three things must not be lost, whatever happened to the job they depended on (the agent is switched off, the budget is
+ * used up, the function was cut off twice): a prospect's reply goes to a person, an owner's question gets an end, and
+ * whoever asked for a message, for research or for another answer hears why there is none.
  */
 async function settleLeftovers(settings: Settings): Promise<Steps["leftovers"]> {
   const replies = await unreadReplies(REPLY_WAIT_MINUTES);
@@ -254,7 +264,7 @@ async function settleLeftovers(settings: Settings): Promise<Steps["leftovers"]> 
       company_id: reply.company_id,
       email_id: reply.id,
       title: `Read the reply from ${contact?.full_name ?? "Someone"} at ${at}`,
-      brief: `${why} Their sequence is stopped; nothing has been sent.`,
+      brief: `${why} Their follow-ups are stopped; nothing has been sent.`,
     });
   }
   const questions = await abandonedQuestions(5);
@@ -269,10 +279,72 @@ async function settleLeftovers(settings: Settings): Promise<Steps["leftovers"]> 
   return {
     repliesHandedOver: replies.length,
     questionsClosed: questions.length,
-    // TODO(P2): takeEndedRequests
-    requestsHandedBack: 0,
+    requestsHandedBack: await handBackRequests(),
   };
 }
+
+/**
+ * What a person asked for never ends in silence. A run that ends without a result tells them itself; this covers the
+ * jobs that never got that far: cancelled because the agent is off, skipped, cut off, or failed on every try.
+ */
+async function handBackRequests(): Promise<number> {
+  let handedBack = 0;
+  for (const job of await takeEndedRequests()) {
+    try {
+      const task = await withoutResult(job);
+      if (!task) continue;
+      await createHandoff(task);
+      handedBack += 1;
+    } catch (err) {
+      logFailure(`[growth] tick: the end of job ${job.id} could not be handed to a person`, err);
+      // Looked at again by the next tick.
+      await q(`update growth.jobs set settled_at = null where id = $1`, [job.id]);
+    }
+  }
+  return handedBack;
+}
+
+/** The to-do about a request that left nothing behind, or null when it did, or when it is about somebody erased. */
+async function withoutResult(
+  job: EndedRequest,
+): Promise<Parameters<typeof createHandoff>[0] | null> {
+  if (job.handoffs) return null;
+  const why = (job.last_error ?? "The run ended without a result").trim();
+  const reason = /[.!?]$/.test(why) ? why : `${why}.`;
+  if (job.kind === "brief") {
+    if (job.briefs) return null;
+    const company = await getCompany(Number(job.payload.companyId) || 0);
+    return {
+      kind: "review",
+      company_id: company?.id,
+      title: `The research on ${company?.name ?? "a company"} did not finish`,
+      brief: `You asked for it. ${reason}`,
+    };
+  }
+  if (job.emails) return null;
+  if (job.kind === "draft") {
+    const contact = await getContact(Number(job.payload.contactId) || 0);
+    const company = contact && (await getCompany(contact.company_id));
+    if (!contact || !company || contact.purged_at) return null;
+    return unanswered({ contact, company }, reason);
+  }
+  const theirs = await getEmail(Number(job.payload.email_id) || 0);
+  if (!theirs || (await one(OPEN_ABOUT, [theirs.id]))) return null;
+  const contact = theirs.contact_id ? await getContact(theirs.contact_id) : null;
+  if (!contact || contact.purged_at) return null;
+  const company = await getCompany(contact.company_id);
+  const who = contact.full_name ?? "the general mailbox";
+  return {
+    kind: "review",
+    contact_id: contact.id,
+    company_id: company?.id,
+    email_id: theirs.id,
+    title: `No new answer was written to ${who} at ${company?.name ?? "a company"}`,
+    brief: `You asked for another answer. ${reason}`,
+  };
+}
+
+const OPEN_ABOUT = `select 1 from growth.handoffs where email_id = $1 and status = 'open' limit 1`;
 
 /** The report of the tick that finished last, or null before the first. */
 export const lastTick = () => kvGet<TickReport>(LAST_TICK);

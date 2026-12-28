@@ -26,6 +26,7 @@ import {
 import { logEvent } from "../store/runs";
 import { isKilled } from "../store/settings";
 import { reviewArticle } from "./review";
+import { comparable, figuresIn, pageKey, quoted, type Figure } from "./sources";
 import {
   CLOSING,
   enabledSegments,
@@ -147,52 +148,6 @@ const openIdeas = (channel: Channel) => listContent({ channel, statuses: ["idea"
 // A number written in digits must then be one of those, or part of a statement on Linwerk's fact sheet. A sentence
 // about Linwerk itself gets no benefit from a source: there, only the fact sheet counts.
 
-interface Figure {
-  raw: string;
-  index: number;
-  /** Value and unit in one form, so that "40,000" and "40k", or "42%" and "42 per cent", are the same figure. */
-  key: string;
-}
-
-const UNIT = String.raw`\s?%|\s?per\s?cent\b|\s?percentage\s+points?\b|x\b|×|k\b|m\b|bn\b|\s?thousand\b|\s?million\b|\s?billion\b`;
-const NUMBER = new RegExp(String.raw`(?<!\d|\d[.,])\d+(?:[.,]\d+)*(${UNIT})?`, "gi");
-const RANGE_TAIL = new RegExp(String.raw`^\s?(?:-|–|to)\s?\d+(?:[.,]\d+)*(${UNIT})`, "i");
-const SCALE: Record<string, number> = {
-  k: 1e3,
-  thousand: 1e3,
-  m: 1e6,
-  million: 1e6,
-  bn: 1e9,
-  billion: 1e9,
-};
-
-function figuresIn(text: string): Figure[] {
-  const out: Figure[] = [];
-  for (const m of text.matchAll(NUMBER)) {
-    const before = text.slice(Math.max(0, m.index - 4), m.index);
-    // Part of a name (B2B, Q3, K8s) or of a versioned one (HTTP/2, UTC+4): not a figure.
-    if (/\p{L}$/u.test(before) && !/(?:USD|EUR|GBP)$/.test(before)) continue;
-    if (!m[1] && /\p{L}[-/+.]$/u.test(before)) continue;
-    // In "30-40%" the unit belongs to both ends.
-    const written = m[1] ?? text.slice(m.index + m[0].length).match(RANGE_TAIL)?.[1] ?? "";
-    const unit = written.trim().toLowerCase().replace(/\s+/g, " ");
-    const digits = m[0].slice(0, m[0].length - (m[1]?.length ?? 0));
-    // A bare year is a date.
-    if (!unit && /^(?:199\d|20[0-3]\d)$/.test(digits)) continue;
-    const value =
-      Number(digits.replace(/,(?=\d{3}(?!\d))/g, "").replace(",", ".")) * (SCALE[unit] ?? 1);
-    const kind = /^(?:%|per ?cent)$/.test(unit)
-      ? "%"
-      : /^percentage/.test(unit)
-        ? "pp"
-        : /^[x×]$/.test(unit)
-          ? "x"
-          : "";
-    out.push({ raw: m[0], index: m.index, key: `${Number.isNaN(value) ? digits : value}${kind}` });
-  }
-  return out;
-}
-
 const plain = (s: string) =>
   ` ${fold(s)
     .toLowerCase()
@@ -285,32 +240,6 @@ const sourceInput = z.object({
       "Every figure in your text that comes from this page. Empty when the page only supports statements without numbers.",
     ),
 });
-
-/** One form for the ways the same page is addressed, so that a source is recognised as the page that was opened. */
-function pageKey(url: string): string {
-  const at = url.trim();
-  if (!URL.canParse(at)) return at;
-  const { hostname, pathname, search } = new URL(at);
-  return `${hostname.replace(/^www\./, "")}${pathname.replace(/\/+$/, "")}${search}`;
-}
-
-/** Text as it is compared: without case, line breaks and the different forms of quotes and dashes. */
-const comparable = (s: string) =>
-  s
-    .normalize("NFKC")
-    .replace(/[\u2018\u2019\u201a\u201b\u2032]/g, "'")
-    .replace(/[\u201c-\u201f\u2033\u00ab\u00bb]/g, '"')
-    .replace(/[\u2010-\u2015\u2212]/g, "-")
-    .replace(/\u00ad|[\u200b-\u200d\ufeff]/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
-
-/** The sentence as it was quoted, without the quotation marks or the dots a writer puts around it. */
-const quoted = (s: string) =>
-  comparable(s)
-    .replace(/^(?:["']|\.{3})+|(?:["']|\.{3})+$/g, "")
-    .trim();
 
 /**
  * Reads the declared sources: what they support, what is wrong with them, and what a reviewer should compare. What the
@@ -723,7 +652,7 @@ const PLANNING = `## Choosing what to write about
 A good idea starts from a question a buyer has while deciding: whether to hire or bring in a partner, what a contract should say, why an estimate slipped, what an AI feature costs to run. It is specific enough that you can already say what the piece will argue, and it is something people who build software for a living can answer better than a marketing department. A subject any vendor could cover in the same words earns no trust, however often it is searched for.
 
 - Look at what exists first. A second piece on the same question competes with the first one in search and tells a returning reader that there is nothing new. A neighbouring question, or a disagreement with an earlier piece, is fine.
-- Vary the pillars across the week, and favour the ones that have been quiet. The segments being prospected matter too: the person who receives a cold email this week should find something on the site that speaks to their situation.
+- Vary the pillars across the week, and favour the ones that have been quiet. The segments being prospected matter too: the person who receives a message from us this week should find something on the site that speaks to their situation.
 - Use a few searches to see what these buyers are asking and reading now, and in which words. The question a buyer types is the keyword of an article idea; an industry term that only vendors use is not.
 - Where the team rejected a piece, its reason is recorded. Treat it as advice for the next one.`;
 
@@ -743,11 +672,11 @@ You write from the position of people who do the work: calm, exact, a little dry
 - ${UNTRUSTED}`;
 
 const ARTICLE = `## What an article needs
-Linwerk's articles are read in three ways: by someone who arrived from a search, by someone who has just had a cold email or a first call and is checking who these people are, and by search and AI answer engines that quote a passage out of its context. All three are served by the same shape.
+Linwerk's articles are read in three ways: by someone who arrived from a search, by someone who has just had a message from us or a first call and is checking who these people are, and by search and AI answer engines that quote a passage out of its context. All three are served by the same shape.
 
 - The title or the first heading states the question the article answers, in the words a buyer would type.
 - Directly under it, two or three sentences answer that question in full. They should be true and useful if nothing else is read, and quoted alone they should still make sense.
-- Most headings are questions too, and the first sentence under each one answers it. Avoid headings that only make sense in sequence.
+- Most headings are questions too, and the first sentence under each one answers it. Avoid headings that only make sense after the one before.
 - Definitions are plain, one sentence each. Steps and comparisons go in lists, where each item is a complete thought. Reasoning stays in paragraphs, because a page made of bullets explains nothing.
 - The length is 900 to 1,500 words. Stop when the question is answered.
 - At most one pointer to how Linwerk works, at the end, in a sentence or two, and only when it follows from the article. The article is the argument for Linwerk; a sales passage takes away from it.
@@ -768,7 +697,7 @@ The posts appear as ${settings.marketing.linkedinVoice}. Write in that voice: wh
 async function system(settings: Settings, parts: string[]): Promise<string> {
   const segments = enabledSegments(settings);
   return [
-    `You run content on Linwerk's growth team: the blog and LinkedIn. Linwerk sells engineering capacity to CTOs, heads of engineering and founders whom many vendors approach. They look Linwerk up before they answer a cold email and again before they agree to work together. Your content is what they find. It has one purpose, to earn their trust by showing that the people at Linwerk understand the problems they have.`,
+    `You run content on Linwerk's growth team: the blog and LinkedIn. Linwerk sells engineering capacity to CTOs, heads of engineering and founders whom many vendors approach. They look Linwerk up before they answer a message from us and again before they agree to work together. Your content is what they find. It has one purpose, to earn their trust by showing that the people at Linwerk understand the problems they have.`,
     // Before the facts and the rules, so that those have the last word.
     await learnedBlock("marketing"),
     factsBlock(settings),

@@ -38,10 +38,17 @@ const backoffSeconds = (attempts: number) => 300 * 3 ** (attempts - 1);
 
 /**
  * How long a run of a kind should have. A run that is cut short keeps its saved work and counts as done, so one that
- * can only save at the end, as an article does, must not be begun with a few minutes left.
+ * can only save at the end, as an article does and a message that is researched first, must not be begun with a few
+ * minutes left.
  */
-const minutesNeeded = (kind: string) =>
-  kind === "blog" ? 8 : kind === "triage" || kind === "ask" ? 1.5 : 4;
+const MINUTES_NEEDED: Record<string, number> = {
+  blog: 8,
+  draft: 8,
+  triage: 1.5,
+  answer: 1.5,
+  ask: 1.5,
+};
+const minutesNeeded = (kind: string) => MINUTES_NEEDED[kind] ?? 4;
 
 /** The kinds of job that must not be begun with this much time left. */
 export const tooLongFor = (ms: number): string[] =>

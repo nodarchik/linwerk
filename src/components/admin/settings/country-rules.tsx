@@ -55,7 +55,7 @@ export function CountryRules({ namedContacts }: { namedContacts: boolean }) {
   return (
     <Panel
       title="Who may be emailed in which country"
-      description="The system enforces these rules in code, whatever an agent or a setting says. They are cautious defaults drawn from the sources linked here, not legal advice. Have a lawyer confirm them before a rule is changed."
+      description="A person approves every message in every country. The system enforces these rules in code, whatever an agent or a setting says. They are cautious defaults drawn from the sources linked here, not legal advice. Have a lawyer confirm them before a rule is changed."
       flush
     >
       {!namedContacts && (
@@ -91,9 +91,6 @@ export function CountryRules({ namedContacts }: { namedContacts: boolean }) {
                         ) : (
                           rule.law
                         )}
-                        {rule.policy !== "block" &&
-                          rule.review &&
-                          " · a person approves each email"}
                         {rule.corporateOnly && " · only companies, LLPs and public bodies"}
                       </p>
                     </li>

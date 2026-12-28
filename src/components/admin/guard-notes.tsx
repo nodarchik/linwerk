@@ -62,7 +62,8 @@ export function GuardNotes({
       {(guard.policy || guard.needsReview) && (
         <Notes
           icon={Eye}
-          title={guard.needsReview ? "Always needs a person" : "Recipient rule"}
+          // A person approves every email whatever the country, so a country's rule is no reason of its own.
+          title={guard.policy ? "Recipient rule" : "Always needs a person"}
           items={[
             (guard.policy && policyText(guard.policy)) ||
               "This may never go out without a person's approval",

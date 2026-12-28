@@ -4,7 +4,7 @@ import { TELL } from "@/lib/admin/failure";
 import { parseView } from "@/lib/admin/view";
 import { DEFAULT_SETTINGS } from "@/lib/growth/settings";
 import type { Company, Contact, Email, Job, ReplyClass } from "@/lib/growth/types";
-import type { ModelClient, ModelMessage, ModelRequest } from "@/lib/server/growth/llm/model";
+import type { ModelClient, ModelMessage } from "@/lib/server/growth/llm/model";
 import { call, reply, scripted } from "./fake-model";
 import { resetDatabase } from "./helpers";
 import { briefFor, storeEmail } from "./stored-email";
@@ -257,11 +257,33 @@ test("Ask again on a new answer counts while the run that wrote it is still endi
   assert.equal((await todoOn(s.theirs)).answer?.status, "pending_approval");
 });
 
+test("a request whose answer was stored before its run failed brings no second one", async () => {
+  const s = await asked();
+  const { jobId } = await again(s.answer);
+  const fails = async (): Promise<ModelMessage> => {
+    throw new Error("connect ECONNREFUSED 127.0.0.1:9");
+  };
+  assert.equal((await run(jobId, scripted([answers(), fails]).client))?.result, "retry");
+  const [fresh] = await m.db.q<Email>(
+    `select * from growth.emails where kind = 'reply' and status = 'pending_approval'`,
+  );
+  assert.equal((await card(fresh)).answerProblem, null);
+  const next = await again(fresh, "Shorter");
+  // The old job has its second try, without the wish. It leaves the answer to the new request.
+  const { client, requests } = scripted([]);
+  assert.equal((await run(jobId, client))?.result, "skipped");
+  assert.equal(requests.length, 0);
+  assert.equal(
+    (await run(next.jobId, scripted([answers(), reply("Done.")]).client))?.result,
+    "done",
+  );
+});
+
 test("a run that has written nothing yet is still to bring its answer", async () => {
   const s = await asked();
   const { jobId } = await again(s.answer);
   let said: string | null = "";
-  const during = async (_: ModelRequest) => {
+  const during = async () => {
     said = await refusal(m.prepare.askForAnother(s.theirs.id));
     return answers();
   };
@@ -359,7 +381,7 @@ test("where no other answer can be asked for, the card, the to-do and both actio
 
 test("another answer that is there already keeps a second one from being asked for", async () => {
   const s = await asked();
-  const { id: _id, ...same } = s.answer;
+  const same = s.answer;
   const other = await storeEmail({
     contact_id: same.contact_id!,
     company_id: same.company_id!,

@@ -14,7 +14,7 @@ import {
 } from "../store/crm";
 import { MAX_UNDECIDED, waitingForDecision } from "../store/emails";
 import { addFirstPlaybook, agentsWithPlaybook, renewFirstPlaybook } from "../store/learning";
-import { logEvent } from "../store/runs";
+import { hasWritten, logEvent } from "../store/runs";
 import * as chief from "./chief";
 import * as coach from "./coach";
 import { FORMER_PLAYBOOKS } from "./former-playbooks";
@@ -179,6 +179,9 @@ export async function planFor(
         "The reply has been handled already, was left to a person, or no longer exists",
       );
     case "inbox/answer":
+      // The try before this one failed after that. What became of the answer is for a person, and so is asking again.
+      if (await hasWritten(job.id))
+        return { skip: "The answer that was asked for has been written" };
       return or(
         await inbox.answerRun(settings, idIn(job, "email_id"), noteIn(job).note),
         "This reply no longer needs an answer",

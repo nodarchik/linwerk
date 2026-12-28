@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { CopyButton } from "@/components/admin/copy-button";
 import { SelectField, TextField } from "@/components/admin/form-fields";
+import { GuardNotes } from "@/components/admin/guard-notes";
 import { AskAgain } from "@/components/admin/outreach/ask-again";
 import { Brief } from "@/components/admin/outreach/brief";
 import { ResearchCompany } from "@/components/admin/outreach/research-company";
@@ -224,6 +225,9 @@ export function TodoCard({ todo }: { todo: Todo }) {
           Do not send this note as it is. Edit it{todo.againProblem ? "" : " or ask again"}. Change
           this first: {todo.noteFixes.join("; ")}.
         </Notice>
+      )}
+      {todo.noteWarnings.length > 0 && (
+        <GuardNotes guard={{ ok: true, blocks: [], warnings: todo.noteWarnings }} />
       )}
       {!note && todo.stopped && (
         <Notice>They asked not to be contacted. Write only to answer what they asked.</Notice>

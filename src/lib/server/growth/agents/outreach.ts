@@ -961,8 +961,8 @@ const skip = (item: Item): ToolDef =>
 
 /** How a company is researched, for a run that writes to it and for one that only looks. */
 const researchBlock = (named: boolean) => `## Research first
-- Open the company's own website, then look for what happened there in the last months. Prefer their own pages, registers and named news over directories. You have a few searches and page fetches, so choose them well.
-- Save what you found with save_brief: each fact with the sentence that states it, word for word, and the page it stands on. Only a page you opened with web_fetch in this run counts; a search result does not.
+- Open the company's own website, then look for what happened there in the last months. Prefer their own pages, registers and named news over directories. LinkedIn and the social sites where people are private are closed to you, so do not try to open them. You have a few searches and page fetches, so choose them well.
+- Save what you found with save_brief: each fact with the sentence that states it, word for word, and the page it stands on. Every figure and every certificate in a fact has to be in that sentence. Only a page you opened with web_fetch in this run counts; a search result does not.
 - Make sure that a page is about this company. Another one may have a similar name, so look for its web address, its place or its product.
 - Give each finding its date where the page has one. Judge its age against today's date.
 - Say what you could not find out. A gap you name is useful, a guess is not.
@@ -970,7 +970,7 @@ const researchBlock = (named: boolean) => `## Research first
 - what_they_do and the findings are about them. What Linwerk could do for them goes into why_fit and angle.
 ${
   named
-    ? "- When the message goes to a named person, you may look them up, but only on public professional pages (the company's site, a conference, an article they wrote, a professional profile) and only for what concerns their work. Never open private social pages, and never note anything about their family, health, politics or home. What you find about them goes into person_findings. The findings are about the company and name nobody from it."
+    ? "- When the message goes to a named person, you may look them up, but only on pages that show them at work (the company's team page, a conference or speaker page, an article by or about them) and only for what concerns their work. Never note anything about their family, health, politics or home. What you find about them goes into person_findings. The findings are about the company and name nobody from it."
     : "- Research the company and not the people there. Leave out any name you come across."
 }`;
 
@@ -985,7 +985,7 @@ async function system(settings: Settings): Promise<string> {
     researchBlock(named),
     `## What makes a message worth answering
 - Build it on one fact from the brief you saved, or from the record where you have checked it: true, specific, and dated where there is a date. Say it the way the brief or the record does, no more precisely, and place it in time in ordinary words. This fact is the reader's proof that the email is meant for them. One is enough; a list of facts reads as surveillance.
-- Say a figure from the brief as theirs, in so many words: "your 40 engineers", "you raised €20 million", or with the company's name. In other words it is refused, because it could be read as a figure or a price of Linwerk.
+- Say a figure from the brief as theirs, in so many words: "your 40 engineers", "you raised €20 million", "you operate in 12 countries", "your sales grew by 35%", or with the company's name. In other words it is refused, because it could be read as a figure or a price of Linwerk. A figure from a page that could not be read, or that does not name the company, is refused in any words.
 - Say why the fact suggests a need, in the terms of the reader's job. This link is where you use judgement: what does an event like this usually put on the desk of someone with this title? Offer it as something you suppose, because you are looking from outside and they know better.
 - Then say what Linwerk does about it: one offer, one or two of the approved facts, in plain words. Start from the angle and offer given for the person, and take another offer only when the brief clearly calls for it.
 - Make one small ask that can be answered in a line, such as whether this is something they are looking at. Asking for interest is easier to say yes to than a call, so propose no meeting and send no booking link; what is said above about calls is for later, once they have answered. Two asks compete, and the reader answers neither.

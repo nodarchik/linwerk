@@ -101,6 +101,12 @@ export function toolParam(t: ToolDef): ToolParam {
   };
 }
 
+/**
+ * LinkedIn and its short links. Its terms forbid automated reading, so no agent opens a page there, whatever it is told.
+ * A search may still show the address of a profile.
+ */
+export const LINKEDIN_SITES = ["linkedin.com", "lnkd.in"];
+
 /** `blocked` are sites, with everything below them, that the tool leaves out. */
 export const webSearchTool = (maxUses: number, blocked?: string[]): ToolParam => ({
   type: "web_search_20260318",

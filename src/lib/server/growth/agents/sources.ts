@@ -1,5 +1,7 @@
 import "server-only";
+import { withoutLegalForm } from "@/lib/growth/legal-forms";
 import { unwrapped } from "@/lib/growth/quality";
+import { latinDigits, SCALE_WORDS } from "./languages";
 
 /**
  * How what an agent says about a page is compared with the page: the figures in a text, one form for an address, and
@@ -60,27 +62,34 @@ export function pageKey(url: string): string {
   return `${hostname.replace(/^www\./, "")}${pathname.replace(/\/+$/, "")}${search}`;
 }
 
-/** Text as it is compared: without case, line breaks and the different forms of quotes and dashes. */
-export const comparable = (s: string) =>
-  s
+/**
+ * Characters that turn the direction of the text beside them, and spaces of no width. In a title from a page they can
+ * make another address of the one that stands behind it. The joiners stay: some scripts and emoji need them.
+ */
+const DIRECTION = /[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+export const withoutDirection = (s: string) => s.replace(DIRECTION, "");
+/** The same for an address, which has to lead to the same page as before. */
+export const directionEncoded = (url: string) => url.replace(DIRECTION, encodeURIComponent);
+
+/** Text without line breaks and the different forms of quotes and dashes. */
+const evened = (s: string) =>
+  withoutDirection(s)
     .normalize("NFKC")
     .replace(/[\u2018\u2019\u201a\u201b\u2032]/g, "'")
     .replace(/[\u201c-\u201f\u2033\u00ab\u00bb]/g, '"')
     .replace(/[\u2010-\u2015\u2212]/g, "-")
     .replace(/\u00ad|[\u200b-\u200d\ufeff]/g, "")
     .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
+    .trim();
+
+/** Text as it is compared: evened, and without case. */
+export const comparable = (s: string) => evened(s).toLowerCase();
 
 /** The sentence as it was quoted, without the quotation marks or the dots a writer puts around it. */
 export const quoted = (s: string) =>
   comparable(s)
     .replace(/^(?:["']|\.{3})+|(?:["']|\.{3})+$/g, "")
     .trim();
-
-/** What stands behind a company's name on record and is left out where people write about it. */
-const LEGAL_FORM =
-  /(?:[\s,&]+(?:co|company|inc|incorporated|corp|corporation|ltd|limited|llc|llp|lp|plc|pty|pte|gmbh|mbh|ag|se|kg|kgaa|ug|ohg|e\.?k|b\.?v|n\.?v|s\.?a|s\.?a\.?s|sarl|s\.?r\.?l|s\.?p\.?a|s\.?l|ab|asa?|a\/s|aps|oyj?)\.?)+$/;
 
 const plain = (s: string) => comparable(s).normalize("NFD").replace(/\p{M}/gu, "");
 
@@ -95,7 +104,7 @@ export function isOnSite(url: string, domain: string): boolean {
 export function namesCompany(page: string, { name, domain }: { name: string; domain: string }) {
   const text = plain(page);
   const full = plain(name);
-  const words = (full.replace(LEGAL_FORM, "") || full).match(/[\p{L}\p{N}]+/gu);
+  const words = withoutLegalForm(full).match(/[\p{L}\p{N}]+/gu);
   // "Sample Works" is also written "Sample-Works" and "SampleWorks".
   const forms = [
     ...(words
@@ -127,7 +136,7 @@ const LINE = "\ue000";
 const END = new RegExp(`[.!?]["')\\]]* |${LINE}`);
 const NOT = /\b(?:not|never|no(?!\. ?\d)|cannot|nor|neither|without)\b|n't\b/;
 /** What makes "5" in "raised 5 million" or "5.4" another figure. */
-const GOES_ON = /^(?:[.,]\d| ?%| ?(?:per ?cent|percent|thousand|million|billion)\b)/;
+const GOES_ON = new RegExp(`^(?:[.,]\\d| ?%| ?(?:per ?cent|percent)\\b|[ -]?${SCALE_WORDS})`, "u");
 
 export type Quotation =
   | {
@@ -136,15 +145,41 @@ export type Quotation =
       /** Where the sentence it stands in begins and ends there. */
       from: number;
       to: number;
+      /** That sentence as the page writes it, and the same cut to a length that can be shown beside others. */
+      sentence: string;
+      shown: string;
     }
   | { problem: "missing" | "cut" | "denied" };
+
+/** The longest sentence that is shown whole, and how much stays in front of a quotation in a longer one. */
+const SHOWN_CHARS = 400;
+const SHOWN_BEFORE = 150;
+
+/**
+ * A long sentence, cut around the quotation that stands in it from `at` to `end`. Dots say where something is missing.
+ * No cut is made in front of a capital, so that a name is not left in half: it could not be found again to be erased.
+ * Empty when there is no place for a cut.
+ */
+function cutAround(sentence: string, at: number, end: number): string {
+  if (sentence.length <= SHOWN_CHARS) return sentence;
+  let from = end <= SHOWN_CHARS ? 0 : Math.max(0, at - SHOWN_BEFORE);
+  while (from > 0 && from < at && !/^ [^\p{Lu}]/u.test(sentence.slice(from - 1, from + 1))) from++;
+  let to = Math.min(sentence.length, from + SHOWN_CHARS);
+  while (to < sentence.length && to > from + 1 && !/^ [^\p{Lu}]/u.test(sentence.slice(to, to + 2)))
+    to--;
+  if (to <= at) return "";
+  return `${from ? "..." : ""}${sentence.slice(from, to)}${to < sentence.length ? "..." : ""}`;
+}
 
 /**
  * Finds a quotation on a page. It has to stand there in whole words and numbers, and not behind a "not" of the same
  * sentence that was left out: "open an office" from "did not open an office" says the opposite of the page.
  */
 export function findQuote(page: string, quote: string): Quotation {
-  const text = comparable(unwrapped(page.replace(/\r\n?/g, "\n")).replace(/\n/g, ` ${LINE} `));
+  const written = evened(unwrapped(page.replace(/\r\n?/g, "\n")).replace(/\n/g, ` ${LINE} `));
+  const text = written.toLowerCase();
+  // A few capitals of other languages are longer in small letters. Then the places are those of the small ones.
+  const original = written.length === text.length ? written : text;
   const words = quoted(quote).split(" ").map(escaped);
   if (!words[0]) return { problem: "missing" };
   let problem: "missing" | "cut" | "denied" = "missing";
@@ -165,9 +200,24 @@ export function findQuote(page: string, quote: string): Quotation {
       problem = "denied";
       continue;
     }
-    const rest = after.split(END)[0];
+    // A quotation with its full stop is a whole sentence already. What follows is the next one.
+    const rest = /[.!?]["')\]]*$/.test(m[0]) ? "" : after.split(END)[0];
     const from = m.index - lead.length;
-    return { page: text, from, to: m.index + m[0].length + rest.length };
+    const to = m.index + m[0].length + rest.length;
+    const stop = /^[.!?]["')\]]*/.exec(text.slice(to))?.[0].length ?? 0;
+    const lines = new RegExp(` ?${LINE} ?`, "g");
+    const inLine = (s: string) => s.replace(lines, " ");
+    const [front, quotation] = [original.slice(from, m.index), m[0]].map(inLine);
+    const whole = inLine(original.slice(from, to + stop));
+    const sentence = whole.trim();
+    const at = front.length - (whole.length - whole.trimStart().length);
+    return {
+      page: text,
+      from,
+      to,
+      sentence,
+      shown: cutAround(sentence, at, at + quotation.length),
+    };
   }
   return { problem };
 }
@@ -229,6 +279,8 @@ interface PageDate {
 interface FoundDate extends PageDate {
   from: number;
   to: number;
+  /** Whether the year stands there, and was not taken from another date. */
+  full: boolean;
 }
 
 const either = (names: string[]) =>
@@ -291,18 +343,51 @@ const byAge = (a: PageDate, b: PageDate) => {
 };
 
 /** Dates that say nothing about when something happened: of a change to the page, or of another story. */
-const OF_THE_PAGE =
-  /\b(?:updated|modified|reviewed|checked|aktualisiert|bijgewerkt)\b[^\d\ue000]{0,20}$|\brelated\b[^\ue000]{0,80}$/;
+const OF_THE_PAGE = new RegExp(
+  `(?<!\\p{L})(?:(?:${[
+    "updated|modified|reviewed|checked",
+    "aktualisiert|geändert|änderung|aktualisierung",
+    "mis à jour|mise à jour|modifiée?",
+    "bijgewerkt|gewijzigd",
+    "actualizad[oa]|actualización",
+    "aggiornat[oa]|aggiornamento",
+    "atualizad[oa]|atualização",
+    "uppdaterad|ändrad|opdateret|oppdatert|päivitetty",
+    "zaktualizowan[oay]|aktualizacja",
+    "تحديث",
+  ].join("|")})(?!\\p{L})|stand:)[^\\d${LINE}]{0,20}$|\\brelated\\b[^${LINE}]{0,80}$`,
+  "u",
+);
 /** "The firm, founded in 2018, opened an office". */
 const FOUNDED_BEFORE = /[,(] ?(?:which was |that was )?(?:founded|established|est\.?)(?: in)? $/;
+/**
+ * "About the firm: founded in 2011", "it has grown since 2019". Most press releases end with such a line, or begin with
+ * one. A bare year there is the age of the company and not that of the news.
+ */
+const SINCE = new RegExp(
+  `(?<!\\p{L})(?:${[
+    "founded|established|since|began|started",
+    "gegründet|seit|fondée?|créée?|depuis",
+    "opgericht|sinds|fundad[oa]|desde|fondat[oa]|dal",
+    "grundat|grundades|sedan|grundlagt|stiftet|siden",
+  ].join("|")})(?: (?:in|en|nel|em|i))? $`,
+  "u",
+);
+const FOUNDED_BEHIND = /^ (?:gegründet|opgericht)(?!\p{L})/u;
 const OTHER_STORIES =
   /\b(?:related|read (?:also|next)|see also|more (?:news|stories|from)|latest (?:news|stories)|you may also like|recommended)\b/;
 
 /**
  * The dates in a text, in their order. One without a year is given that of the nearest date with one, in front of it
- * first: "Posted in January 2026", and further down "in December", means the December before.
+ * first: "Posted in January 2026", and further down "in December", means the December before. The year in which the
+ * company began is left out, unless it stands in the sentence itself, which `inSentence` tells of a place in the text.
  */
-function datesIn(text: string, given: PageDate, otherwise: PageDate | null): FoundDate[] {
+function datesIn(
+  text: string,
+  given: PageDate,
+  otherwise: PageDate | null,
+  inSentence: (at: number) => boolean,
+): FoundDate[] {
   const hits = DATE_FORMS.flatMap((form) => [...text.matchAll(form)]).sort(
     (a, b) => a.index - b.index || b[0].length - a[0].length,
   );
@@ -317,9 +402,12 @@ function datesIn(text: string, given: PageDate, otherwise: PageDate | null): Fou
     end = to;
     if (OF_THE_PAGE.test(before)) continue;
     if (FOUNDED_BEFORE.test(before) && /^ ?[,)]/.test(text.slice(to))) continue;
+    const bare = options[0].year !== null && options[0].month === null;
+    if (bare && !inSentence(from) && (SINCE.test(before) || FOUNDED_BEHIND.test(text.slice(to))))
+      continue;
     // Of two ways to read it, the one that speaks for the date that was given.
     const [date] = options.sort((a, b) => compared(given, b).depth - compared(given, a).depth);
-    found.push({ ...date, from, to });
+    found.push({ ...date, from, to, full: date.year !== null });
   }
   const dated = found.filter((d) => d.year !== null);
   return found.flatMap((d) => {
@@ -332,6 +420,32 @@ function datesIn(text: string, given: PageDate, otherwise: PageDate | null): Fou
     ];
   });
 }
+
+const SHORT_YEAR = "'(?<yy>\\d{2})";
+/** Dates with a year of two digits: "12.03.19", "12 mar '19", "mar 12, '19". */
+const SHORT_FORMS = [
+  `(?<one>\\d{1,2})(?<sign>[-/.])(?<two>\\d{1,2})\\k<sign>(?<yy>\\d{2})`,
+  `(?:${DAY}\\.? )?${MONTH_NAME} ?${SHORT_YEAR}`,
+  `${MONTH_NAME} ${DAY},? ${SHORT_YEAR}`,
+].map(
+  (form) => new RegExp(`(?<![\\p{L}\\d]|\\d[-/.,:])(?:${form})(?![\\p{L}\\d]|[-/.,:]\\d)`, "gu"),
+);
+
+/**
+ * The same for dates with a year of two digits. They only ever speak against a date: "12.03.19" is hardly proof of one,
+ * but reason enough to doubt that the story is of today.
+ */
+const shortDatesIn = (text: string, given: PageDate): FoundDate[] =>
+  SHORT_FORMS.flatMap((form) => [...text.matchAll(form)])
+    .filter((m) => !OF_THE_PAGE.test(text.slice(Math.max(0, m.index - 100), m.index)))
+    .flatMap((m) => {
+      const recent = 2000 + Number(m.groups!.yy);
+      const year = String(recent > given.year! ? recent - 100 : recent);
+      const [date] = readingsOf({ ...m.groups, year }).sort(
+        (a, b) => compared(given, b).depth - compared(given, a).depth,
+      );
+      return date ? [{ ...date, from: m.index, to: m.index + m[0].length, full: true }] : [];
+    });
 
 /** The date in the address of a page: /2026/12/20/, 2026-12 or 20261220. */
 function dateInUrl(url: string): PageDate | null {
@@ -348,31 +462,44 @@ function dateInUrl(url: string): PageDate | null {
  * sentence itself counts first, then the nearest one in front of it, then one close behind it, and the top of the page
  * only when none stands near: many pages begin with the date of today. The address counts beside these. An earlier date
  * among them, or close behind the sentence, speaks against the one that was given, so that old news is not taken for new.
+ * Where only the top speaks for it, the last whole date in front of the sentence does so from any distance.
  */
 export function dateOnPage(date: string, found: Quotation, url: string): string | null {
   if ("problem" in found) return null;
   const [year, month, day] = date.split("-").map(Number);
   const given: PageDate = { year, month: month ?? null, day: day ?? null };
-  const page = withoutCopyright(found.page);
+  const page = withoutCopyright(latinDigits(found.page));
   const inUrl = dateInUrl(url);
-  const top = datesIn(page.slice(0, NEAR + 20), given, inUrl).filter((d) => d.from < NEAR);
+  const inSentence = (at: number) => at >= found.from && at < found.to;
+  const top = datesIn(page.slice(0, NEAR + 20), given, inUrl, inSentence).filter(
+    (d) => d.from < NEAR,
+  );
 
   const start = Math.max(0, found.from - NEAR - 40);
-  const near = datesIn(page.slice(start, found.to + NEAR), given, top[0] ?? inUrl)
-    .map((d) => ({ ...d, from: d.from + start, to: d.to + start }))
-    .filter((d) => d.to > found.from - NEAR);
+  const around = page.slice(start, found.to + NEAR);
+  const placed = (dates: FoundDate[]) =>
+    dates
+      .map((d) => ({ ...d, from: d.from + start, to: d.to + start }))
+      .filter((d) => d.to > found.from - NEAR);
+  const near = placed(datesIn(around, given, top[0] ?? inUrl, (at) => inSentence(at + start)));
   const front = near.filter((d) => d.to <= found.from);
   const others = page.slice(found.to).search(OTHER_STORIES);
-  const behind = near.filter(
-    (d) => d.from >= found.to && (others < 0 || d.from < found.to + others),
-  );
+  const isBehind = (d: FoundDate) =>
+    d.from >= found.to && (others < 0 || d.from < found.to + others);
+  const behind = near.filter(isBehind);
   const own = near.filter((d) => d.to > found.from && d.from < found.to);
+
+  // One in front of the date that counts belongs to another story, as any date there does.
+  const nearest = front.at(-1)?.to ?? 0;
+  const doubts = placed(shortDatesIn(around, given)).filter(
+    (d) => (d.to > nearest && d.from < found.to) || isBehind(d),
+  );
 
   /** What the `witnesses` bear out, less what an earlier date among them or the others speaks against. */
   const borne = (witnesses: (PageDate | null | undefined)[], against: PageDate[] = []) => {
     const all = witnesses.filter((d) => d !== null && d !== undefined);
     let depth = Math.max(0, ...all.map((d) => compared(given, d).depth));
-    for (const d of [...all, ...against]) {
+    for (const d of [...all, ...against, ...doubts]) {
       const { depth: shared, side } = compared(given, d);
       if (side < 0) depth = Math.min(depth, shared);
     }
@@ -382,5 +509,10 @@ export function dateOnPage(date: string, found: Quotation, url: string): string 
   if (own.some((d) => compared(given, d).side <= 0)) return borne([...own, inUrl]);
   if (front.length) return borne([front.at(-1), inUrl], behind);
   if (behind.length) return borne([behind[0], inUrl], [...behind, ...top]);
-  return borne([top.sort(byAge)[0], inUrl], top);
+  const before = page.slice(0, found.from);
+  const last = [...datesIn(before, given, inUrl, () => false), ...shortDatesIn(before, given)]
+    .filter((d) => d.full && d.month !== null)
+    .sort((a, b) => a.from - b.from || a.to - b.to)
+    .at(-1);
+  return borne([top.sort(byAge)[0], inUrl], last ? [...top, last] : top);
 }

@@ -31,6 +31,7 @@ import {
   type ToolUse,
 } from "./model";
 import {
+  LINKEDIN_SITES,
   ToolError,
   toolParam,
   webFetchTool,
@@ -54,7 +55,7 @@ export interface LoopOptions {
   tools: ToolDef[];
   /**
    * Web research on Anthropic's side: at most this many searches and page fetches per model turn, and none on the
-   * `blocked` sites.
+   * `blocked` sites. Pages on LinkedIn are closed to every run, also when `blocked` does not name it.
    */
   web?: { searches?: number; fetches?: number; maxSearchesPerRun?: number; blocked?: string[] };
   maxTurns?: number;
@@ -229,7 +230,9 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
   const tools = [
     ...o.tools.map(toolParam),
     ...(o.web?.searches ? [webSearchTool(o.web.searches, o.web.blocked)] : []),
-    ...(o.web?.fetches ? [webFetchTool(o.web.fetches, o.web.blocked)] : []),
+    ...(o.web?.fetches
+      ? [webFetchTool(o.web.fetches, [...new Set([...LINKEDIN_SITES, ...(o.web.blocked ?? [])])])]
+      : []),
   ];
 
   const messages: Msg[] = [{ role: "user", content: o.task }];

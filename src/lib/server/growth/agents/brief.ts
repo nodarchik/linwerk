@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { everyReading, fold } from "@/lib/growth/fold";
+import { withoutLegalForm } from "@/lib/growth/legal-forms";
 import { certificatesIn, figuresIn as figuresWithUnits } from "@/lib/growth/quality";
 import type { Settings } from "@/lib/growth/settings";
 import type {
@@ -12,12 +13,20 @@ import type {
   ResearchBrief,
 } from "@/lib/growth/types";
 import { isSharedMailbox } from "../guards";
-import { defineTool, ToolError, type RunCtx, type ToolDef } from "../llm/tools";
+import { defineTool, LINKEDIN_SITES, ToolError, type RunCtx, type ToolDef } from "../llm/tools";
 import { addBrief, briefsByIds } from "../store/briefs";
 import { listContacts } from "../store/crm";
 import { ErasedContact, thread } from "../store/emails";
 import {
+  figuresInEnglish,
+  latinDigits,
+  lawsInEnglish,
+  unsupportedStatements,
+  withoutCountryOfMoney,
+} from "./languages";
+import {
   dateOnPage,
+  directionEncoded,
   figuresIn,
   findQuote,
   isOnSite,
@@ -25,6 +34,7 @@ import {
   namesPerson,
   pageKey,
   quoted,
+  withoutDirection,
   yearsIn,
 } from "./sources";
 
@@ -46,10 +56,14 @@ export interface Subject {
   brief: ResearchBrief | null;
   /** Set once there is nothing more to do in this run. */
   closed: string | null;
+  /** How often save_brief has found something wrong with the research itself. */
+  refusals?: number;
 }
 
 const MAX_FINDINGS = 6;
 const MAX_PERSON_FINDINGS = 3;
+/** From this refusal on, the agent is told to save what holds. Every one costs a turn, and a run has few. */
+const REFUSALS_BEFORE_LESS = 3;
 /** Shorter than this, a quotation stands on almost any page. */
 const MIN_QUOTE_CHARS = 12;
 
@@ -58,26 +72,31 @@ const PRIVATE_SITES = [
   "facebook.com",
   "instagram.com",
   "threads.net",
+  "threads.com",
   "tiktok.com",
   "x.com",
   "twitter.com",
   "reddit.com",
 ];
 
-/** What a run may look up: a few pages about one company, and none where people are private. */
+/** What this research neither searches nor opens. */
+const CLOSED_SITES = [...PRIVATE_SITES, ...LINKEDIN_SITES];
+
+/** What a run may look up: a few pages about one company, and none on a closed site. */
 export const RESEARCH_WEB = {
   searches: 4,
   fetches: 4,
   maxSearchesPerRun: 10,
-  blocked: PRIVATE_SITES,
+  blocked: CLOSED_SITES,
 };
 
 const hostOf = (url: string) =>
   URL.canParse(url) ? new URL(url).hostname.replace(/\.$/, "").replace(/^www\./, "") : url;
-const isPrivateSite = (url: string) => {
+const isOneOf = (sites: string[], url: string) => {
   const host = hostOf(url);
-  return PRIVATE_SITES.some((site) => host === site || host.endsWith(`.${site}`));
+  return sites.some((site) => host === site || host.endsWith(`.${site}`));
 };
+const isClosed = (url: string) => isOneOf(CLOSED_SITES, url);
 
 /** Whether a person may be looked up: only somebody who may be written to by name, and never who reads a shared mailbox. */
 export const mayLookUp = (contact: Contact | null, settings: Settings): contact is Contact =>
@@ -101,7 +120,9 @@ const findingInput = (about: string) =>
     fact: z
       .string()
       .max(300)
-      .describe(`One thing ${about}, in one plain sentence. 300 characters at most.`),
+      .describe(
+        `One thing ${about}, in one plain sentence that says no more than the quote. Write a sum in English, with its currency: "€20 million" for "20 Mio. Euro". Where such a figure is refused although the page has it, or the page writes the number in words of another language, leave the sum out of the fact. 300 characters at most.`,
+      ),
     date: z
       .string()
       .nullable()
@@ -112,7 +133,7 @@ const findingInput = (about: string) =>
       .string()
       .max(1000)
       .describe(
-        "The sentence of the page that states it, word for word, with every figure you use.",
+        "The sentence of the page that states it, word for word and in the language of the page, with every figure and every certificate that the fact names. A fact that says certified, partner, award or client needs such a word here too. A year in the fact has to be the one that the page gives for this sentence.",
       ),
     url: z
       .string()
@@ -152,7 +173,7 @@ const forPerson = {
     .array(findingInput("about this person's work"))
     .max(MAX_PERSON_FINDINGS)
     .describe(
-      `What a public professional page says about the person's work. ${MAX_PERSON_FINDINGS} at most, and none is fine.`,
+      `What a page that is open to you says about the person's work: the company's team page, a conference or speaker page, an article by or about them. ${MAX_PERSON_FINDINGS} at most, and none is fine.`,
     ),
 };
 
@@ -184,17 +205,15 @@ interface Page {
 }
 
 /**
- * The pages opened in this run, by the one form of their address. The fetch tool refuses private sites. Should one get
+ * The pages opened in this run, by the one form of their address. The fetch tool refuses closed sites. Should one get
  * through all the same, also by way of another address, it is no page that research can rest on.
  */
 function pagesOpened(web: RunCtx["web"]): Map<string, Page> {
   const pages = new Map<string, Page>();
   const opened = [...web.fetched];
-  const hidden = new Set(
-    opened.flatMap(([url, text]) => (text && isPrivateSite(url) ? [text] : [])),
-  );
+  const hidden = new Set(opened.flatMap(([url, text]) => (text && isClosed(url) ? [text] : [])));
   for (const [url, text] of opened) {
-    if (isPrivateSite(url) || hidden.has(text)) continue;
+    if (isClosed(url) || hidden.has(text)) continue;
     const key = pageKey(url);
     if (/^https?:\/\//i.test(url) && (text || !pages.has(key))) pages.set(key, { url, text });
   }
@@ -216,18 +235,32 @@ function sourcesOf(pages: Map<string, Page>, titles: BriefInput["source_titles"]
       if (title && same.title === hostOf(same.url)) same.title = title;
       continue;
     }
-    const source = { title: title || hostOf(url), url };
+    const source = { title: title || hostOf(url), url: directionEncoded(url) };
     sources.push(source);
     if (text) byText.set(text, source);
   }
   return sources;
 }
 
+/** The number of an ISO standard is part of its name. Names are compared by themselves. */
+function withoutCertificates(text: string): string {
+  let out = everyReading(text);
+  for (let named = certificatesIn(out); named.size; named = certificatesIn(out))
+    for (const name of named.values()) out = out.replaceAll(name, " ");
+  return out;
+}
+
 /**
  * The figures of a text that stand in none of the sources, as they are written: in digits or in words, and with the
- * same currency or percent sign. A bare year is no figure here.
+ * same currency or percent sign. A source counts as it stands and in the form that English gives its figures. A bare
+ * year is no figure here.
  */
-function missingFigures(text: string, sources: string[]): string[] {
+function missingFigures(statement: string, pages: string[]): string[] {
+  const text = withoutCountryOfMoney(withoutCertificates(statement));
+  const sources = pages.flatMap((page) => {
+    const asWritten = withoutCountryOfMoney(withoutCertificates(page));
+    return [asWritten, figuresInEnglish(asWritten)];
+  });
   const read = sources.flatMap((s) => figuresWithUnits(everyReading(s)));
   const known = new Set([
     ...sources.flatMap((s) => figuresIn(s).map((f) => f.key)),
@@ -266,6 +299,8 @@ const COPY = {
  * Compares findings with the pages they name. Adds what is wrong with them to `problems`. A date is kept as far as the
  * page bears it out; `undated` gets a line on each that is not kept whole. A finding is marked when nothing on its page
  * ties it to the company: another one may have a similar name. It is kept, since the press often uses a trade name.
+ * The sentence of the page is stored with it when it `mayKeep`: whoever reads the research then sees what a quotation
+ * has left out, as in "failed to | open an office".
  */
 function readFindings(
   given: FindingInput[],
@@ -274,6 +309,7 @@ function readFindings(
   web: RunCtx["web"],
   problems: string[],
   undated: string[],
+  mayKeep: (sentence: string) => boolean,
 ): Finding[] {
   const listed = new Set([...web.found].map(pageKey));
   // A page that sent the reader on is known under both addresses, with one text.
@@ -287,9 +323,9 @@ function readFindings(
     if (!fact.trim()) problems.push("A finding has no text");
     if (date !== null && !DATE.test(date))
       problems.push(`${about}: the date "${date}" is not written as YYYY, YYYY-MM or YYYY-MM-DD`);
-    if (isPrivateSite(url)) {
+    if (isClosed(url)) {
       problems.push(
-        `${about} rests on ${hostOf(url)}, where people are private. Use a page of the company or of the press, or leave it out`,
+        `${about} rests on ${hostOf(url)}, ${isOneOf(PRIVATE_SITES, url) ? "where people are private" : "which is closed to this research"}. Use a page of the company or of the press, or leave it out`,
       );
       return [];
     }
@@ -310,14 +346,23 @@ function readFindings(
       );
     for (const figure of missingFigures(fact, [quote]))
       problems.push(`${about}: the figure "${figure}" is not in the quote you give for it`);
-    const certified = certificatesIn(quote);
+    const certified = certificatesIn(lawsInEnglish(quote));
     for (const [key, name] of certificatesIn(fact))
       if (!certified.has(key))
         problems.push(`${about}: "${name}" is not in the quote you give for it`);
-    const years = yearsIn(`${page.text}\n${quote}\n${page.url.replace(/[/_-]/g, " ")}`);
+    // The company's own name is no statement: "Sample Partners opened a depot".
+    const said = fact.replaceAll(withoutLegalForm(company.name), " ");
+    for (const word of unsupportedStatements(said, quote, certified.size > 0))
+      problems.push(
+        `${about}: it says "${word}", and the quote you give for it has no such word. Say what the sentence says, or leave the finding out`,
+      );
+    // One that stands elsewhere on the page belongs to something else.
+    const years = yearsIn(latinDigits(quote));
     for (const year of yearsIn(fact))
-      if (!years.includes(year))
-        problems.push(`${about}: the year ${year} is not on the page ${page.url}`);
+      if (!years.includes(year) && dateOnPage(year, found, page.url) !== year)
+        problems.push(
+          `${about}: the page does not give the year ${year} for the sentence you quote. Give the sentence with its year, or leave the year out`,
+        );
     if (problems.length > before) return [];
     // Nothing can be said about the date on a page that could not be read. The finding is marked as a whole.
     const kept = date && page.text ? dateOnPage(date, found, page.url) : date;
@@ -330,12 +375,24 @@ function readFindings(
         fact: fact.trim(),
         date: kept,
         quote: quote.trim(),
-        url: page.url,
+        ...("shown" in found && found.shown && mayKeep(found.sentence)
+          ? { sentence: found.shown }
+          : {}),
+        url: directionEncoded(page.url),
         checked: page.text !== "",
         ...(isAbout(page) ? {} : { unnamed: true as const }),
       },
     ];
   });
+}
+
+/** Tells whether a text names somebody on record at the company. */
+async function namesOnRecord(company: Company): Promise<(text: string) => boolean> {
+  const people = (await listContacts(company.id)).filter(
+    // A company may bear the name of its founder.
+    (k) => k.full_name && !namesPerson(company.name, k.full_name),
+  );
+  return (text) => people.some((k) => namesPerson(text, k.full_name!));
 }
 
 /**
@@ -344,18 +401,13 @@ function readFindings(
  * have none; a quote may name them, since the press often names a founder. Only names on record are known here, so the
  * rules in the prompt are needed as well.
  */
-async function nameProblems(
+function nameProblems(
   given: BriefInput,
-  { company, contact }: Subject,
-  settings: Settings,
-): Promise<string[]> {
-  const people = (await listContacts(company.id)).filter(
-    // A company may bear the name of its founder.
-    (k) => k.full_name && !namesPerson(company.name, k.full_name),
-  );
-  const namesOneOf = (text: string) => people.some((k) => namesPerson(text, k.full_name!));
+  named: boolean,
+  namesOneOf: (text: string) => boolean,
+): string[] {
   const about = (f: FindingInput) => `"${f.fact.trim().slice(0, 80)}"`;
-  if (mayLookUp(contact, settings)) {
+  if (named) {
     return given.findings
       .filter((f) => namesOneOf(f.fact))
       .map(
@@ -435,6 +487,21 @@ async function reasonProblem(
     : `Nothing you found is dated after our last email to them (${last}). A date counts only as far as the page bears it out, and not where a nearer or an older one stands beside the quote. Find something that happened since then, with its date, or call skip`;
 }
 
+/** Everything the model wrote, without the characters that turn the direction of a text. */
+const withoutMarks = <T>(value: T): T =>
+  (typeof value === "string"
+    ? withoutDirection(value)
+    : Array.isArray(value)
+      ? value.map(withoutMarks)
+      : value !== null && typeof value === "object"
+        ? Object.fromEntries(
+            Object.entries(value).map(([k, v]) => [
+              k,
+              k === "url" ? directionEncoded(String(v)) : withoutMarks(v),
+            ]),
+          )
+        : value) as T;
+
 /** Saves the research on one company. `subject.brief` then holds it. */
 export function saveBrief(subject: Subject, settings: Settings): ToolDef {
   const { company, contact } = subject;
@@ -449,33 +516,16 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
     description: `Saves what you found out about the company, for the person who decides${contact ? " about the message" : ""}. Each finding needs the page it stands on, opened in this run, and the sentence that states it there; both are compared with the page. When something is wrong nothing is saved and you get the list of problems back: call this again with the whole corrected research.${contact ? " A message can be saved only after this." : ""}`,
     input,
     async run(raw, ctx) {
-      const given = raw as BriefInput;
+      const given = withoutMarks(raw as BriefInput);
       if (subject.closed) throw new ToolError(subject.closed);
       if (contact && given.contact_id !== contact.id)
         throw new ToolError(`This run is for contact ${contact.id}, not ${given.contact_id}.`);
       const pages = pagesOpened(ctx.web);
       if (!pages.size) {
         throw new ToolError(
-          "Not saved: no page has been opened in this run, or only one where people are private. Open the company's website with web_fetch first, and save what you read there.",
+          "Not saved: no page has been opened in this run, or only one where people are private or on LinkedIn, which is closed. Open the company's website with web_fetch first, and save what you read there.",
         );
       }
-
-      const problems: string[] = [];
-      const undated: string[] = [];
-      const findings = readFindings(given.findings, company, pages, ctx.web, problems, undated);
-      const person = mayLookUp(contact, ctx.settings)
-        ? readFindings(given.person_findings ?? [], company, pages, ctx.web, problems, undated)
-        : null;
-
-      const whatTheyDo = given.what_they_do.trim();
-      if (!whatTheyDo) problems.push("what_they_do is empty");
-      const texts = [...pages.values()].map((p) => p.text);
-      for (const figure of missingFigures(whatTheyDo, texts))
-        problems.push(`The figure "${figure}" in what_they_do is on no page you opened`);
-      const certificates = certificatesIn(texts.join("\n"));
-      for (const [key, name] of certificatesIn(whatTheyDo))
-        if (!certificates.has(key))
-          problems.push(`"${name}" in what_they_do is on no page you opened`);
 
       // These texts say what may be written about them. A sentence about us must not become a fact that way.
       const names = ["linwerk", ctx.settings.facts.company].map((s) =>
@@ -485,28 +535,66 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
         const said = fold(text).toLowerCase();
         return names.some((name) => name && said.includes(name));
       };
+      const named = mayLookUp(contact, ctx.settings);
+      const namesOneOf = await namesOnRecord(company);
+      const problems: string[] = [];
+      const undated: string[] = [];
+      const read = (list: FindingInput[]) =>
+        readFindings(
+          list,
+          company,
+          pages,
+          ctx.web,
+          problems,
+          undated,
+          // What the quotation may not say does not come in with the sentence around it.
+          (sentence) => !aboutUs(sentence) && (named || !namesOneOf(sentence)),
+        );
+      const findings = read(given.findings);
+      const person = named ? read(given.person_findings ?? []) : null;
+
+      const whatTheyDo = given.what_they_do.trim();
+      if (!whatTheyDo) problems.push("what_they_do is empty");
+      const texts = [...pages.values()].map((p) => p.text);
+      for (const figure of missingFigures(whatTheyDo, texts))
+        problems.push(`The figure "${figure}" in what_they_do is on no page you opened`);
+      const certificates = certificatesIn(lawsInEnglish(texts.join("\n")));
+      for (const [key, name] of certificatesIn(whatTheyDo))
+        if (!certificates.has(key))
+          problems.push(`"${name}" in what_they_do is on no page you opened`);
+
       const all = [...given.findings, ...(given.person_findings ?? [])];
       if (aboutUs(whatTheyDo) || all.some((f) => aboutUs(f.fact) || aboutUs(f.quote))) {
         problems.push(
           "what_they_do and the findings are about them, so they do not name Linwerk. What Linwerk could do goes into why_fit",
         );
       }
-      problems.push(...(await nameProblems(given, subject, ctx.settings)));
+      problems.push(...nameProblems(given, named, namesOneOf));
       const notFound = given.not_found.map((s) => s.trim()).filter(Boolean);
       if (!all.length && !notFound.length)
         problems.push("There is no finding. Say in not_found what you looked for and did not find");
 
-      if (contact && subject.step > 0 && !problems.length) {
+      const list = (all: string[]) => [...new Set(all)].map((p) => `- ${p}`).join("\n");
+      if (problems.length) {
+        subject.refusals = (subject.refusals ?? 0) + 1;
+        const less =
+          subject.refusals < REFUSALS_BEFORE_LESS
+            ? ""
+            : `\nThis was refused ${subject.refusals} times, and each time costs one of the few turns of this run. Leave out the findings named above, with every figure and name that was refused, and save the rest. Research with fewer findings is good enough; a run without any saved leaves nothing.`;
+        throw new ToolError(
+          `Not saved. Put these right and call save_brief again with the whole research:\n${list(problems)}${less}`,
+        );
+      }
+      // What a follow-up lacks is a reason, and leaving something out does not give it one.
+      if (contact && subject.step > 0) {
         const why = await reasonProblem(given, { contact, company }, [
           ...findings,
           ...(person ?? []),
         ]);
-        if (why) problems.push(why);
-      }
-      if (problems.length) {
-        throw new ToolError(
-          `Not saved. Put these right and call save_brief again with the whole research:\n${[...new Set(problems)].map((p) => `- ${p}`).join("\n")}`,
-        );
+        if (why)
+          throw new ToolError(
+            `Not saved. Put this right and call save_brief again with the whole research:\n${list([why])}`,
+          );
       }
 
       const followUp = contact !== null && subject.step > 0;
@@ -531,13 +619,21 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
       });
       subject.brief = brief;
       ctx.bump("briefs_saved");
-      const unnamed = [...findings, ...(person ?? [])].filter((f) => f.unnamed);
+      const saved = [...findings, ...(person ?? [])];
+      const unread = saved.filter((f) => !f.checked);
+      const unnamed = saved.filter((f) => f.unnamed);
+      const facts = (some: Finding[]) => some.map((f) => `"${f.fact.slice(0, 80)}"`).join(", ");
       return {
         brief_id: brief.id,
         ...(undated.length ? { dates: undated } : {}),
+        ...(unread.length
+          ? {
+              could_not_be_checked: `The page came without text, so nobody has compared these with it. A message may not repeat their figures or certificates, because nothing supports them. Take those from a page with text, or do without: ${facts(unread)}`,
+            }
+          : {}),
         ...(unnamed.length
           ? {
-              may_be_another_company: `These stand on pages that do not name ${company.name}. Build on them only when you know that they are about this company. A message may not repeat their figures: ${unnamed.map((f) => `"${f.fact.slice(0, 80)}"`).join(", ")}`,
+              may_be_another_company: `These stand on pages that do not name ${company.name}. Build on them only when you know that they are about this company. A message may not repeat their figures: ${facts(unnamed)}`,
             }
           : {}),
         next: contact ? "Now write the message, or skip." : "Finish with your closing words.",

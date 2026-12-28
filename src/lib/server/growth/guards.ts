@@ -110,13 +110,15 @@ export function researchContext(
 /**
  * Checks the words of an email against the copy rules and the fact sheet (lintEmail looks for claims itself, so
  * one call covers both). Use the same function for an agent's draft and for a person's edit. `step` is null for a
- * reply to a message they sent; `names` then holds whom it may greet (see namesToGreet).
+ * reply to a message they sent; `names` then holds whom it may greet (see namesToGreet). `byPerson` is for a text that a
+ * person has written or read (see EmailDraft).
  */
 export function checkEmailCopy(
   draft: { subject: string; body: string; step: number | null },
   target: { contact: Contact; company: Company; brief?: ResearchBrief | null },
   settings: Settings,
   names?: string[],
+  byPerson = false,
 ): GuardVerdict {
   // Whoever reads a shared mailbox is not the person on record, so it is never greeted by a name.
   const onRecord = isSharedMailbox(target.contact) ? null : target.contact.first_name;
@@ -133,6 +135,7 @@ export function checkEmailCopy(
       sites: [settings.sender.website, settings.sending.publicBaseUrl],
       companyName: target.company.name,
       companySite: target.company.domain,
+      byPerson,
     },
     settings.facts,
   );
@@ -143,7 +146,8 @@ export function checkEmailCopy(
  * Checks the words of an email that is already stored against the rules in force now: a claim may have been withdrawn
  * or a word forbidden since it was written or approved. `body_text` is the text without the footer, as it is held
  * until the email is sent. For a person's edit, pass the email with the edited subject and body_text. The research it
- * was written with is looked up here.
+ * was written with is looked up here. What comes here a person has written or will read, so a head count, a year or a
+ * percentage from that research is a warning, whatever the agent was refused.
  *
  * An answer may repeat a figure from the message it answers. The inbox agent lets that through with a warning
  * (judgeReply in agents/inbox.ts), so neither correcting a word next to it nor approving it may be refused here.
@@ -165,7 +169,7 @@ export async function judgeStoredCopy(
   const theirs =
     draft.step === null && email.in_reply_to ? await findByMessageId(email.in_reply_to) : null;
   const names = theirs ? namesToGreet(target.contact, theirs) : undefined;
-  const copy = checkEmailCopy(draft, target, settings, names);
+  const copy = checkEmailCopy(draft, target, settings, names, true);
   if (copy.ok || draft.step !== null) return copy;
   let echoed: string[] = [];
   if (theirs) {
@@ -176,6 +180,7 @@ export async function judgeStoredCopy(
       { ...target, company: { ...company, summary } },
       settings,
       names,
+      true,
     ).blocks;
     echoed = copy.blocks.filter((b) => isEchoable(b) && !known.includes(b));
   }

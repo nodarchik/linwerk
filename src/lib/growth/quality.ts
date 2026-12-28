@@ -601,9 +601,12 @@ const TIED_TO_US = new RegExp(
 );
 /** Behind the figure alone. In front of it "our" is seen to by OURS, which knows "our guess is that you". */
 const OURS_AFTER = /\b(?:on|in|from|of|by|at|with|through|behind)\s+our\b/i;
-/** The figure is the subject's own: "your 40 engineers", "you employ 40 engineers". "You have" may be what we give. */
+/**
+ * The figure is the subject's own: "your 40 engineers", "you employ 40 engineers". "You have" may be what we give, and
+ * "you wrote that we have 40 engineers" is about us.
+ */
 const THEIRS_BEFORE = new RegExp(
-  String.raw`\byour\s+(?:(?:own|current|present|whole|entire|new|recent|in-house|existing|some|over|more than|about|around|nearly)\s+)*$|\byou(?:['’]ve|['’]re)?(?:\s+(?:have|had|are|were|just|recently|also|already|now|currently|say|said|that))*\s+(?:employ|raise|secure|close|receive|run|operate|own|grew|grow|hire|count|won|win|serve|open|built|build|report|announce|list|mention|write|wrote)(?:d|ed|ing|s)?\b[^.!?\n]{0,40}$`,
+  String.raw`\byour\s+(?:(?:own|current|present|whole|entire|new|recent|in-house|existing|some|over|more than|about|around|nearly)\s+)*$|\byou(?:['’]ve|['’]re)?(?:\s+(?:have|had|are|were|just|recently|also|already|now|currently|say|said|that))*\s+(?:employ|raise|secure|close|receive|run|operate|own|grew|grow|hire|count|won|win|serve|open|built|build|report|announce|list|mention|write|wrote)(?:d|ed|ing|s)?\b(?:(?!${WE_GIVE})[^.!?\n]){0,40}$`,
   "i",
 );
 /** Where a new clause begins: a comma or a joining word, and then somebody who does something. */
@@ -665,6 +668,8 @@ const ADJECTIVES = String.raw`(?:(?:own|current|present|whole|entire|recent|in-h
 const patterns = (...sources: string[]) => sources.map((source) => new RegExp(source, "i"));
 
 const OPENINGS = String.raw`(?:openings|vacancies|(?:open|vacant)\s+(?:roles|positions|jobs))`;
+/** One word between "your" and the thing, and not "your Linwerk platform". */
+const KIND = String.raw`(?:(?!(?:we|ours?|us|linwerk)\b)[\w-]+\s+)?`;
 /** What a company sells or runs. A partner, a supplier or a bench is none, or "your supplier has 40 engineers" passes. */
 const PRODUCT = String.raw`(?:planner|software|platform|product|app|tool|system|service|website|marketplace|portal)`;
 /** In front of a head count: "you have", "your team of", "their name employs", "your site says". */
@@ -674,7 +679,7 @@ const COUNT_OF_THEIRS = patterns(
   String.raw`\byour\s+(?:web\s?site|site|careers\s+page|team\s+page|page|blog|report|profile|post)\s+(?:says?|said|lists?|listed|mentions?|mentioned|names|counts|shows)\s+(?:that\s+)?(?:${OPENINGS}\s+for\s+)?${COUNT}`,
   // "You operate in 12 countries", "you serve 1,200 customers in 12 countries".
   String.raw`${READER}${HAVING}*\s+(?:(?:operat(?:e|es|ed|ing)|active|present)|(?:sell|serv)(?:s|e|es|ed|ing)?(?:\s+(?!(?:we|our|us|linwerk)\b)[\w.,-]*\w){0,3}|sold)\s+in\s+${COUNT}`,
-  String.raw`\byour\s+(?:[\w-]+\s+)?${PRODUCT}${HAVING}*\s+(?:(?:serv(?:es|ed|ing)|reach(?:es|ed)|counts|used\s+by)\s+)?${COUNT}`,
+  String.raw`\byour\s+${KIND}${PRODUCT}${HAVING}*\s+(?:(?:serv(?:es|ed|ing)|reach(?:es|ed)|counts|used\s+by)\s+)?${COUNT}`,
   String.raw`${READER}${HAVING}*\s+(?:plan(?:s|ned|ning)?|want(?:s|ed)?|intend(?:s|ed|ing)?)\s+to\s+(?:hire|recruit|employ)\s+${COUNT}`,
   String.raw`${READER}${HAVING}*\s+(?:${OPENINGS}|advertis(?:e|es|ed|ing))\s+for\s+${COUNT}`,
   // "Your engineering team has grown to 40 engineers", "is 40 engineers strong".
@@ -689,7 +694,7 @@ const COUNT_THEY_HAVE = new RegExp(
 );
 /** "More than 1,200 customers use your planner." */
 const COUNT_USES_THEIRS = new RegExp(
-  String.raw`^\s+(?:(?:now|already)\s+)?(?:use|rely\s+on)\s+(?:your\s+(?:[\w-]+\s+)?${PRODUCT}|${THEIR_NAME})\b`,
+  String.raw`^\s+(?:(?:now|already)\s+)?(?:use|rely\s+on)\s+(?:your\s+${KIND}${PRODUCT}|${THEIR_NAME})\b`,
   "i",
 );
 const COUNT_AT_THEIRS = new RegExp(String.raw`^\s+(?:at|of|in)\s+${THEIR_NAME}\b`, "i");
@@ -699,12 +704,14 @@ const ON_OFFER =
 const FROM_US =
   /^(?:\s+[\w-]+){0,3}\s+(?:from|at|with|by|through|via|of|behind|on)\s+(?:us|ours?|linwerk)\b/i;
 
-const NO_MODAL = String.raw`(?:(?!(?:would|will|could|can|may|might|should|must|we|our|us|linwerk)\b)[\w-]+\s+)`;
+/** A word that neither promises nor speaks of us: "your partner says we grew by 35%" is about us. */
+const NO_MODAL_WORD = String.raw`(?!(?:would|will|could|can|may|might|should|must|we|ours?|us|linwerk)\b)[\w-]+`;
+const NO_MODAL = String.raw`(?:${NO_MODAL_WORD}\s+)`;
 /** A percentage is theirs when something of theirs has changed by it. What "falls by 30%" may be a promise. */
 const SHARE_OF_THEIRS = patterns(
   String.raw`(?:${READER}${HAVING}*\s+|${YOUR_OWN}\s+${NO_MODAL}{1,6})(?:grew|grown|fell|fallen|rose|risen|dropped|increased|decreased|climbed|had)\s+(?:(?:its|your|the)\s+)?${NO_MODAL}{0,2}(?:${ABOUT}\s+)*$`,
   // "Your sales are up 35%."
-  String.raw`(?:${READER}|${YOUR_OWN}\s+${NO_MODAL}{0,2}[\w-]+)\s+(?:is|are|was|were|went)\s+(?:up|down)\s+(?:by\s+)?(?:${ABOUT}\s+)*$`,
+  String.raw`(?:${READER}|${YOUR_OWN}\s+${NO_MODAL}{0,2}${NO_MODAL_WORD})\s+(?:is|are|was|were|went)\s+(?:up|down)\s+(?:by\s+)?(?:${ABOUT}\s+)*$`,
 );
 /** "60 percent of your orders are digital", and not "30% of your work would move to us". */
 const SHARE_OF_YOUR = new RegExp(

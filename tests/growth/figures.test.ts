@@ -345,6 +345,28 @@ test("riyals and currency codes are told from titles, roads and names by the siz
     );
 });
 
+test("what somebody of theirs says of us is no figure of theirs", () => {
+  for (const text of [
+    "Your partner says Linwerk is up 35%.",
+    "Your buyers think we are up 35%.",
+    "Your partner says Linwerk grew 35%.",
+    "Your Linwerk platform serves 1,200 customers.",
+  ])
+    for (const byPerson of [false, true])
+      assert.notDeepEqual(lint(text, { byPerson }).blocks, [], text);
+  for (const text of [
+    "Your partner says ours is up 35%.",
+    "1,200 customers use your Linwerk platform.",
+  ])
+    assert.notDeepEqual(lint(text).blocks, [], text);
+  for (const text of [
+    "Your online sales are up 35%.",
+    "You are up 35%.",
+    "Your sales team is up 35%.",
+  ])
+    assert.deepEqual(lint(text).blocks, [], text);
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The way from the check to the card
 

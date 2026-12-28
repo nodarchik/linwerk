@@ -25,7 +25,7 @@ const usable = (s: Signal) => typeof s?.detail === "string" && s.detail !== "";
 const typeLabel = (type: string) =>
   type.charAt(0).toUpperCase() + type.slice(1).replaceAll("_", " ");
 
-/** What research found about the company, with the page behind each finding. `open`: it may be researched again. */
+/** What the scout found about the company, with the page behind each finding. `open`: it may be researched again. */
 export function ResearchPanel({ company, open }: { company: Company; open: boolean }) {
   const signals = (Array.isArray(company.signals) ? company.signals : [])
     .filter(usable)
@@ -35,7 +35,7 @@ export function ResearchPanel({ company, open }: { company: Company; open: boole
   const waiting = asked !== null && (done === null || done < asked);
   return (
     <Panel
-      title="Research"
+      title="On record"
       description={
         waiting && (
           <>
@@ -63,7 +63,6 @@ export function ResearchPanel({ company, open }: { company: Company; open: boole
           />
         )
       }
-      className="lg:col-span-2"
     >
       {nothing ? (
         <p className="text-sm text-muted-foreground">

@@ -1,0 +1,194 @@
+import { TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
+import { ExternalLink, isWebAddress } from "@/components/admin/text-link";
+import { Time } from "@/components/admin/time";
+import { dayLabel } from "@/lib/admin/format";
+import type { Finding, ResearchBrief } from "@/lib/growth/types";
+import { cn } from "@/lib/utils";
+
+/** What the research stands next to. It decides the heading, what is said when there is none, and who asked for it. */
+export type BriefBeside = "message" | "answer" | "note" | "company";
+
+const NONE: Record<BriefBeside, string> = {
+  message: "No research was done for this message. It cannot be approved.",
+  note: "No research was done for this note. Ask again, or dismiss it.",
+  answer: "No research on this company yet. You can still answer.",
+  company: "No message has been researched for this company yet.",
+};
+
+/** From this age on, in days, the panel says how old the research is. */
+const OLD = 14;
+const ageInDays = (at: Date) => Math.floor((Date.now() - at.getTime()) / 86_400_000);
+
+/** "14 Dec 2026", "Dec 2026" or "2026", as exactly as the page gave it. Anything else is shown as it is. */
+function dateLabel(date: string): string {
+  const [, year, month, day = "01"] = /^(\d{4})-(\d\d)(?:-(\d\d))?$/.exec(date) ?? [];
+  if (!year || Number.isNaN(Date.parse(`${year}-${month}-${day}`))) return date;
+  const label = `${dayLabel(`${year}-${month}-${day}`)} ${year}`;
+  return date.length > 7 ? label : label.replace(/^\d+ /, "");
+}
+
+/** The site an address leads to, or null when it is no web address. */
+function siteOf(url: string): string | null {
+  return isWebAddress(url) && URL.canParse(url)
+    ? new URL(url).hostname.replace(/^www\./, "")
+    : null;
+}
+
+function Warning({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex gap-2 text-warning">
+      <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+      <span className="min-w-0">{children}</span>
+    </p>
+  );
+}
+
+/** Each thing found, with its date and the page that says it. */
+function Findings({ items }: { items: Finding[] }) {
+  return (
+    <ul className="flex flex-col gap-2.5">
+      {items.map((f, i) => (
+        <li key={i}>
+          <p>{f.fact}</p>
+          <p className="text-muted-foreground">
+            {f.date && `${dateLabel(f.date)} · `}
+            <ExternalLink href={f.url}>{siteOf(f.url) ?? f.url}</ExternalLink>
+          </p>
+          {!f.checked && (
+            <Warning>
+              This page could not be read by the check. Open it before you rely on this.
+            </Warning>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * What an agent found out before it wrote: on the card of a draft, in a to-do and on the company's page. Everything in
+ * it came from the web or from a model, so it is shown as plain text, and a link leads to the web or is no link.
+ */
+export function Brief({
+  brief,
+  beside,
+  person,
+  level = 3,
+  className,
+}: {
+  brief: ResearchBrief | null;
+  beside: BriefBeside;
+  /** The name of the person it was done for, for "About {name}". */
+  person?: string | null;
+  /** The level of its heading: one below the title it stands under. On the company's page the panel is the heading. */
+  level?: 3 | 4;
+  className?: string;
+}) {
+  const titled = beside !== "company";
+  const Title = `h${level}` as const;
+  const PartTitle = titled ? (`h${level === 3 ? 4 : 5}` as const) : Title;
+  const part = (title: string, children: ReactNode) => (
+    <section className="min-w-0">
+      <PartTitle className="text-muted-foreground">{title}</PartTitle>
+      <div className="mt-0.5 whitespace-pre-line">{children}</div>
+    </section>
+  );
+  const age = brief ? ageInDays(brief.created_at) : 0;
+  // Next to an answer or on the company's page, what was asked for was another message.
+  const asked = beside === "message" || beside === "note" ? (brief?.owner_note ?? null) : null;
+
+  return (
+    <div className={cn("flex max-w-prose min-w-0 flex-col gap-3 text-sm wrap-anywhere", className)}>
+      {(titled || brief) && (
+        <div>
+          {titled && (
+            <Title className="font-semibold">
+              {beside === "answer" ? "Latest research on this company" : "Research"}
+            </Title>
+          )}
+          {brief && (
+            <p className="text-muted-foreground">
+              Researched <Time at={brief.created_at} />
+            </p>
+          )}
+        </div>
+      )}
+      {!brief &&
+        (beside === "message" || beside === "note" ? (
+          <Warning>{NONE[beside]}</Warning>
+        ) : (
+          <p className="text-muted-foreground">{NONE[beside]}</p>
+        ))}
+      {brief && (
+        <>
+          {age > OLD && (
+            <Warning>
+              This research is {age} days old.{" "}
+              {/* Another answer brings no new research, and on the company's page there is no message to ask for again. */}
+              {beside === "message" || beside === "note"
+                ? "Ask again if something may have changed."
+                : "Have the company researched again if something may have changed."}
+            </Warning>
+          )}
+          {asked !== null &&
+            (asked.trim() ? part("You asked for this", asked) : <p>You asked for this message.</p>)}
+          {brief.what_they_do && part("What they do", brief.what_they_do)}
+          {part(
+            "What happened lately",
+            brief.findings.length ? (
+              <Findings items={brief.findings} />
+            ) : (
+              "No recent news was found."
+            ),
+          )}
+          {!!brief.person?.length &&
+            part(`About ${person || "this person"}`, <Findings items={brief.person} />)}
+          {brief.why_fit && part("Why it fits", brief.why_fit)}
+          {brief.angle && part("The angle", brief.angle)}
+          {brief.reason_to_write &&
+            part(
+              "Why write again",
+              <>
+                <p>{brief.reason_to_write}</p>
+                {brief.reason_from && (
+                  <p className="text-muted-foreground">
+                    {brief.reason_from === "thread"
+                      ? "From your conversation with them"
+                      : "From new research"}
+                  </p>
+                )}
+              </>,
+            )}
+          {brief.not_found.length > 0 &&
+            part(
+              "What could not be found out",
+              <ul className="list-disc pl-5">
+                {brief.not_found.map((text, i) => (
+                  <li key={i}>{text}</li>
+                ))}
+              </ul>,
+            )}
+          {brief.sources.length > 0 &&
+            part(
+              "Pages it opened",
+              <ul className="flex flex-col gap-1">
+                {brief.sources.map(({ title, url }, i) => {
+                  const site = siteOf(url);
+                  return (
+                    <li key={i}>
+                      <ExternalLink href={url}>{title || (site ?? url)}</ExternalLink>
+                      {/* A page's title does not say where the link leads. */}
+                      {site && title && title.replace(/^www\./, "") !== site && (
+                        <span className="text-muted-foreground"> ({site})</span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>,
+            )}
+        </>
+      )}
+    </div>
+  );
+}

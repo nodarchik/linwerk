@@ -39,6 +39,7 @@ import {
 import { cancelUnsent, classify, createHandoff, getEmail, type HandoffRow } from "../store/emails";
 import { logEvent } from "../store/runs";
 import { getSettings } from "../store/settings";
+import { textKey } from "./emails";
 import { Refusal } from "./perform";
 import {
   clearComeBacks,
@@ -306,6 +307,8 @@ export interface Todo {
   newer: Message | null;
   /** The answer drafted or sent, as it stands in Outreach. */
   answer: Message | null;
+  /** The print of that answer while another one can be asked for in its place, or null. */
+  answerKey: string | null;
   thread: Message[];
   /** For a LinkedIn note the research it was written with, for a reply the newest on the company. Null without any. */
   brief: ResearchBrief | null;
@@ -412,6 +415,10 @@ export async function listTodos(
       replyTo: (reply && answers.get(reply.id)) ?? null,
       newer: newer ? toMessage(newer) : null,
       answer: answer ? toMessage(answer) : null,
+      answerKey:
+        answer?.kind === "reply" && ["pending_approval", "blocked"].includes(answer.status)
+          ? textKey(answer)
+          : null,
       thread: theirs.filter(inThread).map(toMessage),
       brief: briefs[i],
       noteKey: handoff.kind === "linkedin_touch" ? noteKey(handoff) : null,

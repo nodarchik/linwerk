@@ -31,7 +31,7 @@ export function EmailRow({
 }: {
   item: EmailItem;
   settings: Settings;
-  /** Why it waits although it is approved: its campaign or its segment is paused. */
+  /** Why it waits although it is approved: the messages for its segment are paused. */
   held: string | null;
 }) {
   const { email, contact, company } = item;
@@ -118,7 +118,9 @@ export function EmailRow({
                 confirm={{
                   title: `Try the email to ${company?.name ?? who} again?`,
                   description:
-                    "It never left. It goes back to Needs approval, where you can approve it as it is, change it or reject it. Nothing is sent before you do.",
+                    email.kind !== "reply" && email.research_brief_id === null
+                      ? "It never left. It goes back to Needs approval. No research was done for it, so there you can have it researched and written again, or reject it. Nothing is sent before you decide."
+                      : "It never left. It goes back to Needs approval, where you can approve it as it is, change it or reject it. Nothing is sent before you do.",
                   label: "Try again",
                 }}
               />

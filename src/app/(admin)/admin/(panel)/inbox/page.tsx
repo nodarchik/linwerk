@@ -14,6 +14,8 @@ import { requireAdmin } from "@/lib/server/admin-auth";
 import { inboxCounts, unreadableMailboxes } from "@/lib/server/growth/admin/inbox";
 
 export const metadata: Metadata = { title: "Inbox" };
+/** "Ask again" and "Research this company" go on after the answer, as a run started on the Agents page does. */
+export const maxDuration = 800;
 
 const VIEWS = { replies: RepliesView, later: LaterView, done: DoneView };
 

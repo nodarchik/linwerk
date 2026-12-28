@@ -13,7 +13,7 @@ import { countryName } from "./labels";
 const HEADLINES: Record<Approach["email"], { tone: Tone; label: string }> = {
   named: { tone: "success", label: "Email to a named person" },
   role_only: { tone: "warning", label: "Email to a general mailbox only" },
-  none: { tone: "danger", label: "No cold email" },
+  none: { tone: "danger", label: "No unsolicited email" },
 };
 
 /** What the rules allow in the company's country, and why. */

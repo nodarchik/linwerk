@@ -523,7 +523,7 @@ test("to-dos: replies before LinkedIn notes, the longest waiting first, with the
   await q(`update growth.handoffs set created_at = now() - interval '3 days' where id = $1`, [
     older.id,
   ]);
-  await storeEmail({
+  const answer = await storeEmail({
     contact_id: who.contact.id,
     company_id: who.company.id,
     kind: "reply",
@@ -547,6 +547,16 @@ test("to-dos: replies before LinkedIn notes, the longest waiting first, with the
   assert.equal(items[0].thread.length, 3);
   assert.equal(items[0].thread[0].text, "First email", "without the footer");
   assert.equal(items[1].answer, null);
+  const { textKey } = await import("@/lib/server/growth/admin/emails");
+  assert.deepEqual(
+    items.map((t) => t.answerKey),
+    [textKey(answer), null, null],
+  );
+  await q(`update growth.emails set status = 'approved', approved_by = 'person' where id = $1`, [
+    answer.id,
+  ]);
+  const [approved] = (await listTodos(view({}, { view: null, kind: null }))).items;
+  assert.deepEqual([approved.answer?.id, approved.answerKey], [answer.id, null]);
 
   const found = await listTodos(view({ q: who.company.name }, { view: null, kind: null }));
   assert.deepEqual(

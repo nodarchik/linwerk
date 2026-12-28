@@ -1,6 +1,7 @@
 import { Ban, CalendarClock, CheckCheck, CircleX, Send, ShieldCheck } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Metadata } from "next";
+import { Banner } from "@/components/admin/banner";
 import { EmptyState } from "@/components/admin/empty-state";
 import { FilterBar, type FilterChoice } from "@/components/admin/filter-bar";
 import { DraftCard } from "@/components/admin/outreach/draft-card";
@@ -30,10 +31,11 @@ import {
   type OutreachView,
 } from "@/lib/server/growth/admin/emails";
 import { panelSettings } from "@/lib/server/growth/admin/shell";
+import { MAX_UNDECIDED, waitingForDecision } from "@/lib/server/growth/store/emails";
 
 export const metadata: Metadata = { title: "Outreach" };
-/** Rejecting many drafts takes them one after the other. */
-export const maxDuration = 60;
+/** Asking again and "Research this company" start a run, which goes on after the answer and takes minutes. */
+export const maxDuration = 800;
 
 const PATH = links.outreach;
 
@@ -49,9 +51,9 @@ const LABELS: Record<OutreachView, string> = {
 const EMPTY: Record<OutreachView, { icon: LucideIcon; title: string; description: string }> = {
   approval: {
     icon: CheckCheck,
-    title: "Nothing needs approval",
+    title: "Nothing to decide",
     description:
-      "The outreach agent prepares messages early on working days. The inbox agent adds an answer when a reply arrives.",
+      "The outreach agent researches and prepares a few messages on weekdays. You can also ask for one on a company's page.",
   },
   scheduled: {
     icon: CalendarClock,
@@ -79,6 +81,9 @@ const EMPTY: Record<OutreachView, { icon: LucideIcon; title: string; description
     description: "Drafts you reject and emails that were withdrawn stay here with the reason.",
   },
 };
+
+const ONLY_WHEN_ASKED =
+  "Messages are prepared only when you ask. Open a company in Pipeline and choose Prepare a message.";
 
 const TOUCH_FILTER: FilterChoice = {
   name: "touch",
@@ -122,11 +127,12 @@ export default async function OutreachPage({ searchParams }: PageProps<"/admin/o
   const cards = which === "approval" || which === "blocked";
   const view = parseView(params, { filters: EMAIL_FILTERS, perPage: cards ? 10 : 25 });
   const settings = await panelSettings();
-  const [{ rows, total }, counts, state, variants] = await Promise.all([
+  const [{ rows, total }, counts, state, variants, undecided] = await Promise.all([
     findEmails(view),
     countViews(),
     sendingState(settings),
     variantResults(),
+    which === "approval" ? waitingForDecision() : 0,
   ]);
   const [drafts, held] = await Promise.all([
     cards ? describeDrafts(rows, settings) : [],
@@ -134,6 +140,11 @@ export default async function OutreachPage({ searchParams }: PageProps<"/admin/o
   ]);
   const filters = FILTERS[which] ?? [TOUCH_FILTER];
   const narrowed = Boolean(view.q) || filters.some((f) => f.name in view.params);
+  const byItself = settings.outreach.preparedPerDay > 0;
+  const empty =
+    which === "approval" && !byItself
+      ? { ...EMPTY.approval, description: ONLY_WHEN_ASKED }
+      : EMPTY[which];
   const pager = <Pager path={PATH} view={view} total={total} />;
 
   return (
@@ -142,7 +153,7 @@ export default async function OutreachPage({ searchParams }: PageProps<"/admin/o
         title="Outreach"
         description={
           <>
-            Every email the agents want to send waits here for your decision.
+            Each message is researched first and waits here for your decision.
             <SendingLine state={state} />
           </>
         }
@@ -163,6 +174,18 @@ export default async function OutreachPage({ searchParams }: PageProps<"/admin/o
           count: counts[v],
         }))}
       />
+      {byItself && undecided >= MAX_UNDECIDED && (
+        <Banner
+          tone="info"
+          title={`${MAX_UNDECIDED} or more messages wait for you, so no new one is prepared by itself until you have decided about some.`}
+          // More than there are emails here: the others are LinkedIn notes.
+          actions={
+            undecided > counts.approval && (
+              <TextLink href={links.inbox}>LinkedIn notes are in the Inbox</TextLink>
+            )
+          }
+        />
+      )}
       <FilterBar search="Search name or subject" filters={filters} />
       {!rows.length ? (
         <Panel flush>
@@ -178,7 +201,7 @@ export default async function OutreachPage({ searchParams }: PageProps<"/admin/o
               }
             />
           ) : (
-            <EmptyState {...EMPTY[which]} />
+            <EmptyState {...empty} />
           )}
           {pager}
         </Panel>

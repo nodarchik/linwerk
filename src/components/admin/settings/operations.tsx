@@ -283,9 +283,13 @@ function WhatStarts({ plan }: { plan: GoLivePlan }) {
             : "companies' general mailboxes only, no named people"}
         </li>
         <li>
+          Every email to a potential client waits until a person has read and approved it. No
+          setting changes that.
+        </li>
+        <li>
           {auto.length
-            ? `On auto, so they act without a person: ${auto.map((a) => AGENT_LABELS[a].name).join(", ")}.`
-            : "No agent is on auto: every email waits for a person's approval."}
+            ? `On auto, so they do their own work without a person: ${auto.map((a) => AGENT_LABELS[a].name).join(", ")}. None of them writes to potential clients.`
+            : "New companies, articles and lessons wait for a person too."}
         </li>
         <li className="font-medium">
           This panel cannot check the law. Go on only if a lawyer has answered in writing whether

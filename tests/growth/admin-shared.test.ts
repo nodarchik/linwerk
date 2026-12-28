@@ -6,6 +6,7 @@ import { after, before, test } from "node:test";
 import { linkTarget } from "@/lib/admin/link-target";
 import { links } from "@/lib/admin/links";
 import { refusalWatch } from "@/lib/admin/refusal";
+import { STATUSES, statusOf, statusOptions, type StatusKind } from "@/lib/admin/status";
 import { headings, parseInline } from "@/lib/growth/markdown";
 import { resetDatabase } from "./helpers";
 
@@ -222,6 +223,27 @@ test("the last question before going live says that nobody has checked the law",
   const source = readFileSync("src/components/admin/settings/operations.tsx", "utf8");
   const dialog = source.split("function WhatStarts")[1].split("\nfunction ")[0];
   assert.match(dialog.replace(/\s+/g, " "), /only if a lawyer has answered in writing/);
+});
+
+test("the last question before going live says that every email waits for a person, whatever is on auto", () => {
+  const source = readFileSync("src/components/admin/settings/operations.tsx", "utf8");
+  const dialog = source.split("function WhatStarts")[1].split("\nfunction ")[0];
+  const always = dialog.split("{auto.length")[0].replace(/\s+/g, " ");
+  assert.match(
+    always,
+    /<li> Every email to a potential client waits until a person has read and approved it\./,
+  );
+});
+
+test("the statuses say follow-ups, and none speaks of a sequence, a campaign or cold email", () => {
+  assert.deepEqual(statusOf("contact", "in_sequence"), {
+    label: "Follow-ups running",
+    tone: "info",
+  });
+  assert.deepEqual(statusOf("contact", "finished"), { label: "Follow-ups over", tone: "neutral" });
+  for (const kind of Object.keys(STATUSES) as StatusKind[])
+    for (const { label } of statusOptions(kind))
+      assert.doesNotMatch(label, /sequence|campaign|cold/i, `${kind}: ${label}`);
 });
 
 test("the booking link's note says who is offered the link", () => {

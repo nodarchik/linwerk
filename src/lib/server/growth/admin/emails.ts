@@ -263,11 +263,6 @@ export interface Draft extends EmailItem {
   why: string | null;
   /** The research it was written with. For an answer without any of its own, the newest on the company. */
   brief: ResearchBrief | null;
-  /** The research was done for this message, or noted on it when it was written. */
-  briefIsOwn: boolean;
-  /** What the person who asked for it wanted to say; "" when they said nothing, null when nobody asked. */
-  requested: string | null;
-  briefAgeDays: number | null;
   /** The message this answers, for an answer. */
   answers: Email | null;
   /** What was written before, oldest first, without `answers`. */
@@ -322,10 +317,6 @@ export async function describeDrafts(items: EmailItem[], settings: Settings): Pr
         ...frame(item, settings),
         why,
         brief,
-        briefIsOwn: brief !== null && email.research_brief_id !== null,
-        // What was asked for with research on the company was another message than an answer to them.
-        requested: email.kind === "reply" ? null : (brief?.owner_note ?? null),
-        briefAgeDays: brief && Math.floor((Date.now() - brief.created_at.getTime()) / DAY),
         answers,
         earlier: thread.filter((e) => e !== answers),
         stops,

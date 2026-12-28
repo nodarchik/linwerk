@@ -24,7 +24,7 @@ import { SaveForm, type Risk } from "./save-form";
 const MEANING: Partial<Record<AgentId, { review: string; auto: string }>> = {
   scout: {
     review: "Every company it finds waits in Pipeline until a person qualifies it.",
-    auto: "Companies that reach the fit score are qualified at once, and outreach may write to them. The scout itself sends nothing.",
+    auto: "Companies that reach the fit score are qualified at once, and outreach may prepare messages to them. Each of those waits for you.",
   },
   marketing: {
     review: "Every article and post waits for a person.",

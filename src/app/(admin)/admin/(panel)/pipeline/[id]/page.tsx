@@ -16,6 +16,7 @@ import { ContactsPanel } from "@/components/admin/pipeline/contacts";
 import { ConversationPanel } from "@/components/admin/pipeline/conversation";
 import { HandoffsPanel } from "@/components/admin/pipeline/handoffs";
 import { countryName, segmentName } from "@/components/admin/pipeline/labels";
+import { LatestResearchPanel, PreparePanel } from "@/components/admin/pipeline/prepare";
 import { FactsPanel, ResearchPanel } from "@/components/admin/pipeline/record";
 import { CrumbLabel } from "@/components/admin/shell/crumbs";
 import { StatusBadge, ToneBadge } from "@/components/admin/status-badge";
@@ -35,7 +36,7 @@ import {
 import { panelSettings } from "@/lib/server/growth/admin/shell";
 import { detailTitle } from "@/lib/server/growth/admin/title";
 
-/** "Research again" goes on after the answer, as a run that was started on the Agents page does. */
+/** A message or research that is asked for here goes on after the answer, as a run started on the Agents page does. */
 export const maxDuration = 800;
 
 /** A row id from the address, or null. Above the column's range the query would fail instead of finding nothing. */
@@ -63,7 +64,7 @@ export default async function CompanyPage({ params }: PageProps<"/admin/pipeline
   const [settings, detail] = await Promise.all([panelSettings(), load(id)]);
   if (!detail) notFound();
   const { company, contacts, emails, handoffs, activity, domainBlock, blocked } = detail;
-  const { stageChange, objectors, relatedStop } = detail;
+  const { stageChange, objectors, relatedStop, brief, targets, requests } = detail;
   // Why nobody there may be written to at all, which is also why there is no use in more research or contacts.
   const problem =
     qualifyProblem(company, domainBlock?.value ?? null, settings) ??
@@ -173,7 +174,24 @@ export default async function CompanyPage({ params }: PageProps<"/admin/pipeline
       {/* One column on a phone, in this order. On a wide screen the rules and the record stand beside the rest; the
           second row takes up their height, so no gap opens under the research. */}
       <div className="grid items-start gap-3 lg:grid-cols-3 lg:grid-rows-[auto_1fr]">
-        <ResearchPanel company={company} open={problem === null} />
+        <div className="flex min-w-0 flex-col gap-3 lg:col-span-2">
+          <PreparePanel
+            company={company}
+            contacts={contacts}
+            targets={targets}
+            requests={requests}
+            settings={settings}
+            open={problem === null}
+          />
+          <LatestResearchPanel
+            company={company}
+            contacts={contacts}
+            brief={brief}
+            research={requests.research}
+            open={problem === null}
+          />
+          <ResearchPanel company={company} open={problem === null} />
+        </div>
         <div className="flex min-w-0 flex-col gap-3 lg:col-start-3 lg:row-span-2 lg:row-start-1">
           <ApproachPanel company={company} settings={settings} />
           <FactsPanel company={company} settings={settings} />

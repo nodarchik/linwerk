@@ -3,19 +3,25 @@ import type { ReactNode } from "react";
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { CopyButton } from "@/components/admin/copy-button";
 import { SelectField, TextField } from "@/components/admin/form-fields";
+import { AskAgain } from "@/components/admin/outreach/ask-again";
+import { Brief } from "@/components/admin/outreach/brief";
+import { ResearchCompany } from "@/components/admin/outreach/research-company";
 import { EraseButton } from "@/components/admin/pipeline/erase";
 import { StatusBadge } from "@/components/admin/status-badge";
 import { ExternalLink, Linkified, TextLink } from "@/components/admin/text-link";
 import { Time } from "@/components/admin/time";
 import { links } from "@/lib/admin/links";
+import { CONNECTION_NOTE_LIMIT } from "@/lib/growth/quality";
 import { OUTCOMES, type Todo } from "@/lib/server/growth/admin/inbox";
 import {
   dismissHandoffAction,
   finishHandoffAction,
   markNoteSentAction,
+  rejectNoteAction,
 } from "@/app/(admin)/admin/(panel)/inbox/actions";
 import { cn } from "@/lib/utils";
 import { Answer, ConversationToggle, MessageText } from "./messages";
+import { NoteDesk } from "./note-desk";
 import { PersonLine } from "./person-line";
 
 const outcomes = Object.entries(OUTCOMES).map(([value, label]) => ({ value, label }));
@@ -33,12 +39,145 @@ function Heading({ children }: { children: ReactNode }) {
   return <h4 className="text-xs font-medium text-muted-foreground">{children}</h4>;
 }
 
+/** For someone who wrote to us: the newest research on their company, and a way to get some that is newer. */
+function LatestResearch({ todo: { handoff: h, brief } }: { todo: Todo }) {
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-3">
+      <Brief brief={brief} beside="answer" person={h.contact_name} level={4} />
+      {h.company_id !== null && (
+        <ResearchCompany
+          company={{ id: h.company_id, name: h.company_name ?? "the company" }}
+          label={`Research this company: ${h.title}`}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The note as it stands. Without research it may not be sent, so it cannot be copied from here either. */
+function NoteText({ todo: { handoff: h, brief } }: { todo: Todo }) {
+  return (
+    <section className="flex flex-col items-start gap-1.5">
+      <Heading>{brief ? "Note to send" : "The note"}</Heading>
+      {h.draft ? (
+        <MessageText text={h.draft} className="border-l-2 border-foreground pl-3" />
+      ) : (
+        <p className="text-sm text-muted-foreground">No note was drafted.</p>
+      )}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {brief && h.draft && <CopyButton text={h.draft} label="Copy note" />}
+        {h.linkedin_url ? (
+          <ExternalLink href={h.linkedin_url} className="text-sm">
+            Open their LinkedIn profile
+          </ExternalLink>
+        ) : (
+          <span className="text-sm text-muted-foreground">No LinkedIn profile on record.</span>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** What a person can decide about a LinkedIn note, besides dismissing it. */
+function NoteDecisions({ todo, who }: { todo: Todo; who: string }) {
+  const { handoff: h, brief, noteKey } = todo;
+  // Only what has happened already is recorded for a note without research, so that also holds for one that must not
+  // be sent now.
+  const sentBefore = !brief && (
+    <ConfirmAction
+      action={markNoteSentAction}
+      hidden={{ id: h.id, alreadySent: "on" }}
+      trigger="I sent it before"
+      aria-label={`I sent it before: ${h.title}`}
+      confirm={{
+        title: "Did you send this note already?",
+        description: `Only say yes if it has gone out on LinkedIn. It is then recorded, so that ${who} is not written to twice and counts towards the limit for ${h.company_name ?? "the company"}.`,
+        label: "Yes, I sent it",
+      }}
+    />
+  );
+  if (todo.noteProblem || noteKey === null) return sentBefore;
+  return (
+    <>
+      {brief && (
+        <ConfirmAction
+          action={markNoteSentAction}
+          hidden={{ id: h.id }}
+          trigger="Mark as sent"
+          aria-label={`Mark as sent: ${h.title}`}
+          confirm={{
+            title: `Have you sent the note to ${who}?`,
+            description:
+              "This closes the to-do and records that they were contacted on LinkedIn. The panel sends nothing itself.",
+            label: "Mark as sent",
+          }}
+        />
+      )}
+      <AskAgain
+        kind="note"
+        id={h.id}
+        seen={noteKey}
+        researched={brief !== null}
+        label={`Ask again: ${h.title}`}
+      />
+      {sentBefore}
+      <ConfirmAction
+        action={rejectNoteAction}
+        hidden={{ id: h.id, seen: noteKey }}
+        trigger="Reject"
+        aria-label={`Reject: ${h.title}`}
+        confirm={{
+          title: `Reject the note to ${who}?`,
+          description:
+            "It is not sent. The agent does not write to them again by itself; you can ask for another note on the company's page.",
+          label: "Reject",
+        }}
+      >
+        <TextField
+          name="reason"
+          label="Why? The agent and the coach learn from it."
+          rows={3}
+          maxLength={500}
+          required
+        />
+      </ConfirmAction>
+    </>
+  );
+}
+
 /** One thing a person has to do: who, what they wrote, what the agent says about it, and how to close it. */
 export function TodoCard({ todo }: { todo: Todo }) {
   const { handoff: h, reply, answer } = todo;
   const note = h.kind === "linkedin_touch";
   const who = h.contact_name ?? h.contact_email ?? h.company_name ?? "this person";
   const waiting = answer && ["draft", "pending_approval"].includes(answer.status);
+  // Research belongs to the to-dos that end in a message. The server loads it for these alone.
+  const answering = h.kind === "meeting" || h.kind === "reply_needed";
+
+  const about = h.brief && (
+    <section className="flex min-w-0 flex-col gap-1.5">
+      <Heading>{note ? "Why this person" : "Brief"}</Heading>
+      <p className="max-w-prose text-sm/relaxed whitespace-pre-line wrap-anywhere text-muted-foreground">
+        <Linkified>{h.brief}</Linkified>
+      </p>
+    </section>
+  );
+  const thread = todo.thread.length > 1 && <ConversationToggle messages={todo.thread} who={who} />;
+  const dismiss = (
+    <ConfirmAction
+      action={dismissHandoffAction}
+      hidden={{ id: h.id }}
+      variant="ghost"
+      trigger="Dismiss"
+      aria-label={`Dismiss: ${h.title}`}
+      confirm={{
+        title: `Dismiss the to-do about ${who}?`,
+        description:
+          "It moves to Done without an outcome. Nothing is sent and nothing else changes. You can open it again there.",
+        label: "Dismiss",
+      }}
+    />
+  );
 
   return (
     <li className="flex flex-col gap-3 border-b px-4 py-4 last:border-0">
@@ -86,160 +225,148 @@ export function TodoCard({ todo }: { todo: Todo }) {
         </Notice>
       )}
 
-      {/* A note that must not be sent has nothing for the first column. */}
-      <div
-        className={cn(
-          "grid min-w-0 gap-4",
-          !todo.noteProblem && "lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]",
-        )}
-      >
-        <div className="flex min-w-0 flex-col gap-4 empty:hidden">
-          {reply && (
-            <section className="flex flex-col gap-1.5">
-              <div className="flex flex-wrap items-baseline gap-x-2">
-                <Heading>What they wrote</Heading>
-                <Time at={reply.at} className="text-xs text-muted-foreground" />
-              </div>
-              <MessageText
-                text={reply.text}
-                clamp
-                label={`What ${who} wrote`}
-                className="border-l-2 border-foreground pl-3"
-              />
-              {todo.replyTo && (
-                <p className="text-sm wrap-anywhere text-muted-foreground">
-                  They asked for answers at {todo.replyTo}.
-                </p>
-              )}
-            </section>
-          )}
-          {/* What must not be sent is not shown to be copied either. */}
-          {note && !todo.noteProblem && (
-            <section className="flex flex-col items-start gap-1.5">
-              <Heading>Note to send</Heading>
-              {h.draft ? (
-                <>
-                  <MessageText text={h.draft} className="border-l-2 border-foreground pl-3" />
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                    <CopyButton text={h.draft} label="Copy note" />
-                    {h.linkedin_url ? (
-                      <ExternalLink href={h.linkedin_url} className="text-sm">
-                        Open their LinkedIn profile
-                      </ExternalLink>
-                    ) : (
-                      <span className="text-sm text-muted-foreground">
-                        No LinkedIn profile on record.
-                      </span>
-                    )}
+      {note && !todo.noteProblem && todo.noteKey !== null ? (
+        <NoteDesk
+          id={h.id}
+          seen={todo.noteKey}
+          title={h.title}
+          note={h.draft ?? ""}
+          editable={todo.brief !== null}
+          limit={CONNECTION_NOTE_LIMIT}
+          read={<NoteText todo={todo} />}
+          aside={
+            <>
+              {about}
+              <Brief brief={todo.brief} beside="note" person={h.contact_name} level={4} />
+            </>
+          }
+          thread={thread}
+          decisions={
+            <>
+              <NoteDecisions todo={todo} who={who} />
+              {dismiss}
+            </>
+          }
+        />
+      ) : (
+        <>
+          {/* A note that must not be sent has nothing for the first column. */}
+          <div
+            className={cn(
+              "grid min-w-0 gap-4",
+              !todo.noteProblem && "lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]",
+            )}
+          >
+            <div className="flex min-w-0 flex-col gap-4 empty:hidden">
+              {reply && (
+                <section className="flex flex-col gap-1.5">
+                  <div className="flex flex-wrap items-baseline gap-x-2">
+                    <Heading>What they wrote</Heading>
+                    <Time at={reply.at} className="text-xs text-muted-foreground" />
                   </div>
-                </>
-              ) : (
-                <p className="text-sm text-muted-foreground">No note was drafted.</p>
-              )}
-            </section>
-          )}
-          {answer && <Answer message={answer} />}
-          {!answer && !note && h.draft && (
-            <section className="flex flex-col items-start gap-1.5">
-              <Heading>Suggested answer</Heading>
-              <MessageText
-                text={h.draft}
-                clamp
-                label="The suggested answer"
-                className="border-l-2 border-border pl-3 text-muted-foreground"
-              />
-              <p className="text-sm text-muted-foreground">
-                It is not queued to send. Copy it if you answer by hand.
-              </p>
-              <CopyButton text={h.draft} label="Copy answer" />
-            </section>
-          )}
-        </div>
-        {h.brief && (
-          <section className="flex min-w-0 flex-col gap-1.5">
-            <Heading>{note ? "Why this person" : "Brief"}</Heading>
-            <p className="max-w-prose text-sm/relaxed whitespace-pre-line wrap-anywhere text-muted-foreground">
-              <Linkified>{h.brief}</Linkified>
-            </p>
-          </section>
-        )}
-      </div>
-
-      {todo.thread.length > 1 && <ConversationToggle messages={todo.thread} who={who} />}
-
-      <div className="flex flex-wrap items-center gap-2">
-        {!note && (
-          <ConfirmAction
-            action={finishHandoffAction}
-            hidden={{ id: h.id }}
-            trigger="Mark done"
-            aria-label={`Mark done: ${h.title}`}
-            confirm={{
-              title: `Mark the to-do about ${who} as done?`,
-              description: (
-                <>
-                  <p>
-                    If you booked a meeting, {h.company_name ?? "the company"} moves to the Meeting
-                    stage. Not a fit sets {h.company_name ?? "the company"} aside: sequences to
-                    everyone there end, unsent emails are cancelled and dates to come back to them
-                    are cleared. The other outcomes are only recorded.
-                  </p>
-                  {waiting && (
-                    <p className="mt-2 text-warning">
-                      An answer is still waiting for approval in Outreach. Closing this neither
-                      sends nor rejects it.
+                  <MessageText
+                    text={reply.text}
+                    clamp
+                    label={`What ${who} wrote`}
+                    className="border-l-2 border-foreground pl-3"
+                  />
+                  {todo.replyTo && (
+                    <p className="text-sm wrap-anywhere text-muted-foreground">
+                      They asked for answers at {todo.replyTo}.
                     </p>
                   )}
-                </>
-              ),
-              label: "Mark done",
-            }}
-          >
-            <SelectField
-              name="outcome"
-              label="How did it end?"
-              options={outcomes}
-              placeholder="Choose an outcome"
-            />
-            <TextField name="note" label="Note (optional)" rows={2} maxLength={300} />
-          </ConfirmAction>
-        )}
-        {note && !todo.noteProblem && (
-          <ConfirmAction
-            action={markNoteSentAction}
-            hidden={{ id: h.id }}
-            trigger="Mark as sent"
-            aria-label={`Mark as sent: ${h.title}`}
-            confirm={{
-              title: `Have you sent the note to ${who}?`,
-              description:
-                "This closes the to-do and records that they were contacted on LinkedIn. The panel sends nothing itself.",
-              label: "Mark as sent",
-            }}
-          />
-        )}
-        <ConfirmAction
-          action={dismissHandoffAction}
-          hidden={{ id: h.id }}
-          variant="ghost"
-          trigger="Dismiss"
-          aria-label={`Dismiss: ${h.title}`}
-          confirm={{
-            title: `Dismiss the to-do about ${who}?`,
-            description:
-              "It moves to Done without an outcome. Nothing is sent and nothing else changes. You can open it again there.",
-            label: "Dismiss",
-          }}
-        />
-        {todo.erasable && h.contact_id !== null && (
-          <EraseButton contactId={h.contact_id} name={who} />
-        )}
-        {reply && (
-          <TextLink href={`${links.inbox}/${reply.id}`} className="ml-1 text-sm">
-            Open the reply
-          </TextLink>
-        )}
-      </div>
+                </section>
+              )}
+              {answer && (
+                <div className="flex flex-col gap-3">
+                  <Answer message={answer} />
+                  {/* No other answer is written to somebody who asked not to be contacted. */}
+                  {todo.answerKey !== null && !todo.stopped && (
+                    <div>
+                      <AskAgain
+                        kind="answer"
+                        id={answer.id}
+                        seen={todo.answerKey}
+                        label={`Ask again: ${h.title}`}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+              {!answer && !note && h.draft && (
+                <section className="flex flex-col items-start gap-1.5">
+                  <Heading>Suggested answer</Heading>
+                  <MessageText
+                    text={h.draft}
+                    clamp
+                    label="The suggested answer"
+                    className="border-l-2 border-border pl-3 text-muted-foreground"
+                  />
+                  <p className="text-sm text-muted-foreground">
+                    It is not queued to send. Copy it if you answer by hand.
+                  </p>
+                  <CopyButton text={h.draft} label="Copy answer" />
+                </section>
+              )}
+            </div>
+            <div className="flex min-w-0 flex-col gap-4 empty:hidden">
+              {about}
+              {answering && <LatestResearch todo={todo} />}
+            </div>
+          </div>
+
+          {thread}
+
+          <div className="flex flex-wrap items-center gap-2">
+            {!note && (
+              <ConfirmAction
+                action={finishHandoffAction}
+                hidden={{ id: h.id }}
+                trigger="Mark done"
+                aria-label={`Mark done: ${h.title}`}
+                confirm={{
+                  title: `Mark the to-do about ${who} as done?`,
+                  description: (
+                    <>
+                      <p>
+                        If you booked a meeting, {h.company_name ?? "the company"} moves to the
+                        Meeting stage. Not a fit sets {h.company_name ?? "the company"} aside:
+                        follow-ups to everyone there end, unsent emails are cancelled and dates to
+                        come back to them are cleared. The other outcomes are only recorded.
+                      </p>
+                      {waiting && (
+                        <p className="mt-2 text-warning">
+                          An answer is still waiting for approval in Outreach. Closing this neither
+                          sends nor rejects it.
+                        </p>
+                      )}
+                    </>
+                  ),
+                  label: "Mark done",
+                }}
+              >
+                <SelectField
+                  name="outcome"
+                  label="How did it end?"
+                  options={outcomes}
+                  placeholder="Choose an outcome"
+                />
+                <TextField name="note" label="Note (optional)" rows={2} maxLength={300} />
+              </ConfirmAction>
+            )}
+            {note && <NoteDecisions todo={todo} who={who} />}
+            {dismiss}
+            {todo.erasable && h.contact_id !== null && (
+              <EraseButton contactId={h.contact_id} name={who} />
+            )}
+            {reply && (
+              <TextLink href={`${links.inbox}/${reply.id}`} className="ml-1 text-sm">
+                Open the reply
+              </TextLink>
+            )}
+          </div>
+        </>
+      )}
     </li>
   );
 }

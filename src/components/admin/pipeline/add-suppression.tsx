@@ -29,7 +29,7 @@ export function AddForm() {
             confirm={{
               title: "Add this to the do-not-contact list?",
               description:
-                "Unsent emails to it are cancelled, people there are marked Do not contact and their sequences end.",
+                "Unsent emails to it are cancelled, people there are marked Do not contact and follow-ups to them end.",
               label: "Add to the list",
             }}
           >

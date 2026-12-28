@@ -12,7 +12,7 @@ import {
   knownDomains,
   stoppedCompanyFor,
 } from "../store/crm";
-import { waitingForDecision } from "../store/emails";
+import { MAX_UNDECIDED, waitingForDecision } from "../store/emails";
 import { addFirstPlaybook, agentsWithPlaybook } from "../store/learning";
 import * as chief from "./chief";
 import * as coach from "./coach";
@@ -43,12 +43,6 @@ export type JobKind<A extends AgentId = AgentId> = (typeof JOB_KINDS)[A][number]
 
 /** Kinds that concern one reply or one question each, so that several may run next to each other. */
 export const PARALLEL_KINDS: string[] = ["triage", "answer", "ask"];
-
-/**
- * With this many messages waiting for a decision the timetable prepares no further one. What a person asks for is not
- * held back by it.
- */
-const MAX_UNDECIDED = 10;
 
 export interface PlanOptions {
   /** The moment the morning report and the nightly review look back from, and the week the content counts in. */

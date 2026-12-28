@@ -385,6 +385,16 @@ test("a LinkedIn note is asked for again in the same way", async () => {
     research_brief_id: brief.id,
   });
   await assert.rejects(ask(t), /note to them is waiting in the Inbox already/);
+  const other = await target({
+    contact: {
+      email: null,
+      email_kind: null,
+      full_name: "Ben Example",
+      linkedin_url: "https://www.linkedin.com/in/ben-example",
+    },
+  });
+  assert.match((await ask(other)).message, /The message appears in the Inbox in a few minutes/);
+  await db.q(`delete from growth.jobs`);
   const request = { kind: "note", id: note.id, again: "draft", wish: "Warmer" } as const;
   await assert.rejects(prepare.askAgain({ ...request, seen: "000000000000" }), /has changed/);
   assert.deepEqual(await jobs(), []);

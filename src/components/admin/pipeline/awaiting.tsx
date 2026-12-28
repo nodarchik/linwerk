@@ -8,7 +8,7 @@ import type { AwaitingCompany } from "@/lib/server/growth/admin/pipeline";
 import { NotAFitButton, QualifyButton } from "./company-actions";
 import { countryName, segmentName } from "./labels";
 
-/** The companies the scout found and scored, which nobody is written to before a person says yes. */
+/** The companies the scout found and scored, which nobody is written to before a person says yes or asks for a message. */
 export function AwaitingPanel({
   rows,
   total,
@@ -25,7 +25,7 @@ export function AwaitingPanel({
     <Panel
       flush
       title="Waiting for your decision"
-      description={`${plural(total, "company", "companies")} with a fit of ${minFitScore} or more. Nobody there is written to before you qualify the company.${
+      description={`${plural(total, "company", "companies")} with a fit of ${minFitScore} or more. Nobody there is written to before you qualify the company or ask for a message.${
         total > rows.length
           ? ` The best ${count(rows.length)} are shown; more follow as you decide.`
           : ""

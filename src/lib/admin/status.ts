@@ -44,7 +44,7 @@ const email: Record<EmailStatus, Status> = {
   received: s("Received", "info"),
 };
 
-/** Who approved an email. "Together" is a person's decision too, taken without reading each one. */
+/** Who approved an email. Now only a person can; the other two stand on emails from before that rule. */
 const approval: Record<NonNullable<Email["approved_by"]>, Status> = {
   person: s("Approved by a person", "success"),
   bulk: s("Approved together with others, unread", "warning"),
@@ -54,14 +54,14 @@ const approval: Record<NonNullable<Email["approved_by"]>, Status> = {
 const contact: Record<ContactStatus, Status> = {
   new: s("New", "neutral"),
   queued: s("Queued", "neutral"),
-  in_sequence: s("In sequence", "info"),
+  in_sequence: s("Follow-ups running", "info"),
   replied: s("Replied", "info"),
   interested: s("Interested", "success"),
   not_interested: s("Not interested", "neutral"),
   unsubscribed: s("Unsubscribed", "neutral"),
   bounced: s("Bounced", "danger"),
   do_not_contact: s("Do not contact", "danger"),
-  finished: s("Sequence finished", "neutral"),
+  finished: s("Follow-ups over", "neutral"),
 };
 
 /** Whether an address can be written to. */

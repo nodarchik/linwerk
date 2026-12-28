@@ -1,0 +1,222 @@
+import { prepareMessageAction } from "@/app/(admin)/admin/(panel)/pipeline/actions";
+import { ActionForm, SubmitButton } from "@/components/admin/action-form";
+import { SelectField, TextField } from "@/components/admin/form-fields";
+import { Brief } from "@/components/admin/outreach/brief";
+import { ResearchCompany } from "@/components/admin/outreach/research-company";
+import { Panel } from "@/components/admin/panel";
+import { TextLink } from "@/components/admin/text-link";
+import { links } from "@/lib/admin/links";
+import { viewHref } from "@/lib/admin/view";
+import { stageProblem } from "@/lib/growth/compliance";
+import type { Settings } from "@/lib/growth/settings";
+import type { Company, Contact, ResearchBrief } from "@/lib/growth/types";
+import type { MessageTarget, RequestState } from "@/lib/server/growth/admin/pipeline";
+
+/** A person's name inside a sentence. The server calls a mailbox without a name "General mailbox". */
+const inSentence = (name: string) => (name === "General mailbox" ? "the general mailbox" : name);
+
+/** The view of Outreach that holds an email, where it is not the one that opens first. */
+const VIEW: Record<string, string> = {
+  approved: "scheduled",
+  sending: "scheduled",
+  sent: "sent",
+  bounced: "sent",
+  blocked: "blocked",
+  failed: "failed",
+};
+
+/** Whom a message can be prepared for, as the list shows them: "Ana Example, email 1 of 3". */
+function choicesOf(targets: MessageTarget[], contacts: Contact[], touches: number) {
+  const named = targets.map((t) => ({
+    ...t,
+    label:
+      t.channel === "linkedin"
+        ? `${t.name}, LinkedIn note`
+        : `${t.name}, email ${t.step + 1} of ${Math.max(touches, t.step + 1)}`,
+  }));
+  // Two mailboxes of one company would read the same.
+  const twice = (label: string) => named.filter((t) => t.label === label).length > 1;
+  return named.map(({ contactId, label }) => {
+    const email = twice(label) && contacts.find((k) => k.id === contactId)?.email;
+    return { value: String(contactId), label: email ? `${label} (${email})` : label };
+  });
+}
+
+/** Why nobody can be written to. What holds for everybody is said once, the rest with the person's name. */
+function reasonsOf(targets: MessageTarget[]): string[] {
+  if (!targets.length) return ["There is no contact on record"];
+  const forAll = targets[0]!.stops.filter((s) => targets.every((t) => t.stops.includes(s)));
+  const rest = targets.flatMap((t) => {
+    const own = t.stops.filter((s) => !forAll.includes(s));
+    return own.length ? [`${t.name}: ${own.join("; ")}`] : [];
+  });
+  return [...new Set([...forAll, ...rest])];
+}
+
+/** Asks the outreach agent for a message to one person here, or says why there is none to ask for. */
+export function PreparePanel({
+  company,
+  contacts,
+  targets,
+  requests,
+  settings,
+  open,
+}: {
+  company: Company;
+  contacts: Contact[];
+  targets: MessageTarget[];
+  requests: RequestState;
+  settings: Settings;
+  /** Contacts can be added here and the company can be researched again. */
+  open: boolean;
+}) {
+  const coming = new Set(requests.messages.map((m) => m.contactId));
+  const allowed = targets.filter((t) => !t.stops.length && !coming.has(t.contactId));
+  const choices = choicesOf(
+    allowed.filter((t) => !t.inTheWay),
+    contacts,
+    settings.outreach.sequenceDays.length,
+  );
+  const { fit_score: fit } = company;
+  const bar = settings.scout.minFitScore;
+  return (
+    <Panel
+      title="Prepare a message"
+      description={
+        <p className="max-w-prose wrap-anywhere">
+          The outreach agent researches {company.name} first, then prepares a message. You read both
+          before anything is sent.
+        </p>
+      }
+    >
+      <div className="flex max-w-prose flex-col gap-4 text-sm wrap-anywhere">
+        {requests.messages.map((m) => {
+          const note = targets.find((t) => t.contactId === m.contactId)?.channel === "linkedin";
+          return (
+            <p key={m.jobId}>
+              A message to {inSentence(m.name)} is being prepared. It appears{" "}
+              {note ? "in the Inbox" : "under Outreach"} when it is ready.
+            </p>
+          );
+        })}
+        {allowed.map((t) => (
+          <InTheWay key={t.contactId} target={t} company={company} />
+        ))}
+        {choices.length > 0 && (
+          <ActionForm action={prepareMessageAction} hidden={{ id: company.id }} resetOnSuccess>
+            <SelectField
+              // Whoever is being written to leaves the list, and the choice must not stay on them.
+              key={choices.map((c) => c.value).join()}
+              name="contact"
+              label="Who should it go to?"
+              options={choices}
+              defaultValue={choices[0]!.value}
+              required
+            />
+            <TextField
+              name="note"
+              label="What do you want to say? (optional)"
+              hint="The agent builds the message around it. Leave it empty to let the research decide."
+              rows={3}
+              maxLength={1000}
+            />
+            {(fit === null || fit < bar) && (
+              <p className="text-warning">
+                {fit === null
+                  ? "There is no fit score yet."
+                  : `The fit score is below your bar of ${bar}.`}{" "}
+                If you ask, a message is prepared anyway. All other rules still apply.
+              </p>
+            )}
+            <div>
+              <SubmitButton>Prepare a message</SubmitButton>
+            </div>
+          </ActionForm>
+        )}
+        {!allowed.length && !requests.messages.length && (
+          <div className="flex flex-col gap-2">
+            <p className="font-medium">Nobody here can be written to at present.</p>
+            <ul className="list-disc pl-5 text-muted-foreground">
+              {reasonsOf(targets).map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+            {/* Where the company itself is the reason, another contact would change nothing. */}
+            {open && !company.is_demo && !stageProblem(company.stage) && (
+              <p>Add a contact below, or have the company researched again.</p>
+            )}
+          </div>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+/** The message to this person that exists already, with the way to it. */
+function InTheWay({
+  target: { name, inTheWay },
+  company,
+}: {
+  target: MessageTarget;
+  company: Company;
+}) {
+  if (!inTheWay) return null;
+  const note = inTheWay.kind === "note";
+  const waits = note || inTheWay.status === "pending_approval";
+  // Searched for by the company, because a long list has more than one page.
+  const href = note
+    ? viewHref(links.inbox, {}, { kind: "linkedin_touch", q: company.name })
+    : viewHref(links.outreach, {}, { view: VIEW[inTheWay.status] ?? null, q: company.name });
+  return (
+    <div>
+      {waits ? (
+        <p>A message to {inSentence(name)} waits for your decision.</p>
+      ) : (
+        <>
+          <p className="font-medium">{name}</p>
+          <p>{inTheWay.text}</p>
+        </>
+      )}
+      <p className="mt-1">
+        <TextLink href={href}>{waits ? "Read it" : "Open it"}</TextLink>
+      </p>
+    </div>
+  );
+}
+
+/** What the outreach agent found out last, before a message or because a person asked for the research alone. */
+export function LatestResearchPanel({
+  company,
+  contacts,
+  brief,
+  research,
+  open,
+}: {
+  company: Company;
+  contacts: Contact[];
+  brief: ResearchBrief | null;
+  /** Research a person asked for that is still to come. */
+  research: RequestState["research"];
+  /** It may be researched. */
+  open: boolean;
+}) {
+  const person = brief && contacts.find((k) => k.id === brief.contact_id)?.full_name;
+  return (
+    <Panel
+      title="Latest research"
+      description={
+        research &&
+        (research.running
+          ? "The outreach agent is researching the company now."
+          : "Research was asked for and has not started yet.")
+      }
+    >
+      <Brief brief={brief} beside="company" person={person} />
+      {open && !research && (
+        <div className="mt-4">
+          <ResearchCompany company={company} />
+        </div>
+      )}
+    </Panel>
+  );
+}

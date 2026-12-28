@@ -3,7 +3,7 @@ import type { StopChoice } from "./reason-fields";
 
 export { countryName } from "@/lib/admin/words";
 
-/** Which email of the sequence this is, or that it answers someone. */
+/** Which of our emails to this person it is, or that it answers someone. */
 export function touchLabel({ kind, step }: Pick<Email, "kind" | "step">, touches: number): string {
   if (kind === "reply") return "Answer to a reply";
   if (!step) return "First email";

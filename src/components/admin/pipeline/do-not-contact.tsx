@@ -93,7 +93,7 @@ export function DoNotContact({
               title: `Remove ${s.value} from the list?`,
               description:
                 s.reason === "bounced"
-                  ? "A mail server said that this address does not work. Off the list, it counts as unchecked and is tried again with the next email to it. The sequence that ended with the bounce does not start again. If an email comes back once more, the address returns to the list and counts as another bounce."
+                  ? "A mail server said that this address does not work. Off the list, it counts as unchecked and is tried again with the next email to it. The follow-ups that ended with the bounce do not start again. If an email comes back once more, the address returns to the list and counts as another bounce."
                   : "It may be written to again. People already marked Do not contact stay marked, and cancelled emails are not restored.",
               label: "Remove entry",
             }}

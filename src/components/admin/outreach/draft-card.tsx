@@ -16,16 +16,20 @@ import {
   wasEdited,
   type Draft,
 } from "@/lib/server/growth/admin/emails";
-import { isSharedMailbox } from "@/lib/server/growth/guards";
+import { checkRecipient, isSharedMailbox } from "@/lib/server/growth/guards";
+import { stepOf } from "@/lib/server/growth/targets";
 import { AddressChoice } from "./address-choice";
+import { AskAgain } from "./ask-again";
+import { Brief } from "./brief";
 import { DraftDesk } from "./draft-desk";
 import { SelectDraft } from "./draft-selection";
 import { AddedText, EmailText, Exchanged } from "./email-text";
+import { ResearchCompany } from "./research-company";
 import { countryName, nameOf, stopChoice, touchLabel } from "./words";
 
-/** One draft with everything needed to decide about it. */
-export function DraftCard({ draft, settings }: { draft: Draft; settings: Settings }) {
-  const { email, contact, company, answers, earlier } = draft;
+/** One draft with everything needed to decide about it: the research beside the message, and what the checks said. */
+export async function DraftCard({ draft, settings }: { draft: Draft; settings: Settings }) {
+  const { email, contact, company, answers, earlier, brief } = draft;
   const shared = !contact || isSharedMailbox(contact);
   const address = recipientOf(draft) ?? "no address";
   const who = nameOf(contact);
@@ -34,6 +38,7 @@ export function DraftCard({ draft, settings }: { draft: Draft; settings: Setting
   const isReply = email.kind === "reply";
   const blocked = email.status === "blocked";
   const touches = settings.outreach.sequenceDays.length;
+  const again = await mayAskAgain(draft, settings);
 
   return (
     <Panel
@@ -73,7 +78,8 @@ export function DraftCard({ draft, settings }: { draft: Draft; settings: Setting
         subjectFixed={draft.subjectFixed}
         body={email.body_text}
         blocked={blocked}
-        stopped={draft.stops.length > 0}
+        // Nothing goes to a potential client without research, so there is nothing to approve or to edit either.
+        stopped={draft.stops.length > 0 || (!isReply && !brief)}
         outdated={!blocked && draft.fixes.length > 0}
         stop={stopChoice(contact, company)}
         address={
@@ -86,6 +92,14 @@ export function DraftCard({ draft, settings }: { draft: Draft; settings: Setting
           description: approval(draft, address, country, settings),
           label: "Approve",
         }}
+        again={
+          again &&
+          (isReply ? (
+            <AskAgain kind="answer" id={email.id} seen={draft.key} />
+          ) : (
+            <AskAgain kind="message" id={email.id} seen={draft.key} researched={brief !== null} />
+          ))
+        }
         reject={{
           title: blocked
             ? `Discard the draft for ${at}?`
@@ -95,6 +109,16 @@ export function DraftCard({ draft, settings }: { draft: Draft; settings: Setting
             : "It is not sent. The agent may write a new draft with your reason in mind. Choose below if they are not to be contacted again.",
           label: blocked ? "Discard draft" : "Reject draft",
         }}
+        research={
+          <>
+            <Brief
+              brief={brief}
+              beside={isReply ? "answer" : "message"}
+              person={contact?.full_name}
+            />
+            {isReply && company && <ResearchCompany company={company} />}
+          </>
+        }
         before={
           (answers || earlier.length > 0) && (
             <div className="flex flex-col gap-3 border-b pb-4">
@@ -119,10 +143,24 @@ export function DraftCard({ draft, settings }: { draft: Draft; settings: Setting
         }
         read={<EmailText subject={draft.subject} opening={draft.opening} body={email.body_text} />}
         added={<AddedText label="Added below when it is sent">{draft.footer}</AddedText>}
-        aside={<Reasons draft={draft} />}
+        checks={<Reasons draft={draft} />}
       />
     </Panel>
   );
+}
+
+/**
+ * Whether asking for another one can help. Not when the person may not be written to at all: the action would refuse.
+ * The fit score does not count here, because whoever asks has chosen the company.
+ */
+async function mayAskAgain(
+  { email, contact, company, stops }: Draft,
+  settings: Settings,
+): Promise<boolean> {
+  if (!stops.length) return true;
+  if (email.kind === "reply" || !contact || !company) return false;
+  const chosen = { ...company, chosen_at: company.chosen_at ?? new Date() };
+  return (await checkRecipient({ contact, company: chosen }, stepOf(contact), settings)).ok;
 }
 
 /** What approving does to this email, for the question before it. */

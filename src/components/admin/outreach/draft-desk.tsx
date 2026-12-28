@@ -29,11 +29,13 @@ export function DraftDesk({
   stop,
   address,
   approve,
+  again,
   reject,
+  research,
   before,
   read,
   added,
-  aside,
+  checks,
 }: {
   id: number;
   /** A print of the text on the screen: the action refuses when the stored one is another by then. */
@@ -43,7 +45,7 @@ export function DraftDesk({
   body: string;
   /** Refused by the checks: it can only be changed or discarded. */
   blocked: boolean;
-  /** It may not go to this person at all, whatever it says. The reasons are among the checks. */
+  /** It may not be sent, whatever it says: not to this person, or not without research. The checks say why. */
   stopped: boolean;
   /** The text passed when it was written and breaks a rule that is in force now, so it has to be changed first. */
   outdated: boolean;
@@ -52,12 +54,16 @@ export function DraftDesk({
   /** Where an answer goes. It is changed before the editing begins, because what is approved is bound to it. */
   address: ReactNode;
   approve: Confirmation;
+  /** The button that has another one written, or null when no other could be. */
+  again: ReactNode;
   reject: Confirmation;
+  /** What was found out before it was written. */
+  research: ReactNode;
   /** Above the text: the message it answers, the emails before it. */
   before: ReactNode;
   read: ReactNode;
   added: ReactNode;
-  aside: ReactNode;
+  checks: ReactNode;
 }) {
   // What was on the screen when editing began. If the stored text is replaced meanwhile, the action still compares
   // against this one and refuses, and what the person has typed stays where it is.
@@ -93,8 +99,13 @@ export function DraftDesk({
 
   return (
     <>
-      <div className="grid lg:grid-cols-[minmax(0,1fr)_21rem]">
-        <div className="flex min-w-0 flex-col gap-4 p-4">
+      {/* The research comes first, because it makes the message readable: above it on a phone, beside it on a wide
+          screen. The checks are about the message and stand below both, or below the research. */}
+      <div className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_21rem] lg:grid-rows-[auto_1fr] xl:grid-cols-[minmax(0,1fr)_26rem]">
+        <div className="flex min-w-0 flex-col items-start gap-4 border-b p-4 lg:col-start-2 lg:row-start-1">
+          {research}
+        </div>
+        <div className="flex min-w-0 flex-col gap-4 p-4 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:border-r">
           {before}
           {editing ? (
             <div ref={form}>
@@ -146,8 +157,8 @@ export function DraftDesk({
             </>
           )}
         </div>
-        <div className="flex min-w-0 flex-col gap-4 border-t p-4 lg:border-t-0 lg:border-l">
-          {aside}
+        <div className="flex min-w-0 flex-col gap-4 border-t p-4 lg:col-start-2 lg:row-start-2 lg:border-t-0">
+          {checks}
         </div>
       </div>
       {!editing && (
@@ -155,7 +166,10 @@ export function DraftDesk({
           {stopped && (
             <p className="w-full text-sm">
               <span className="font-medium text-destructive">This may not be sent. </span>
-              The checks say why. All you can do is {blocked ? "discard" : "reject"} it.
+              The checks say why.{" "}
+              {again
+                ? `You can have it written again or ${blocked ? "discard" : "reject"} it.`
+                : `All you can do is ${blocked ? "discard" : "reject"} it.`}
             </p>
           )}
           {address}
@@ -185,6 +199,7 @@ export function DraftDesk({
               {blocked || outdated ? "Fix and approve" : "Edit"}
             </Button>
           )}
+          {again}
           {refuse}
         </div>
       )}

@@ -84,7 +84,7 @@ export async function prepareMessage(
     jobId: job.id,
     message: await whenItStarts(
       "outreach",
-      `The outreach agent is researching ${company.name} now. The message appears under Outreach in a few minutes.`,
+      `The outreach agent is researching ${company.name} now. The message appears ${target.channel === "linkedin" ? "in the Inbox" : "under Outreach"} in a few minutes.`,
     ),
   };
 }

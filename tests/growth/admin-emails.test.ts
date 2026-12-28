@@ -913,36 +913,25 @@ test("a card carries the reason, the research, and the footer without a working 
     DEFAULT_SETTINGS,
   );
   assert.equal(card.why, "They opened three roles");
-  assert.deepEqual(
-    [card.brief?.id, card.briefIsOwn, card.requested, card.briefAgeDays],
-    [email.research_brief_id, true, null, 0],
-  );
+  assert.equal(card.brief?.id, email.research_brief_id);
   assert.match(card.footer, /unsubscribe\?t=…/);
   assert.match(card.footer, /I found this address/, "a recipient in Europe is told");
 });
 
-test("a card says who asked and how old the research is; an answer shows the newest on the company", async () => {
+test("a card shows the research of its own message, and an answer the newest on the company", async () => {
   const who = await prospect();
   const cards = async () =>
     panel.describeDrafts((await panel.findEmails(queue())).rows, DEFAULT_SETTINGS);
   const answer = await draft(who, { kind: "reply", step: null });
   const [bare] = await cards();
-  assert.deepEqual(
-    [bare.brief, bare.briefIsOwn, bare.requested, bare.briefAgeDays],
-    [null, false, null, null],
-  );
+  assert.equal(bare.brief, null);
   assert.deepEqual(bare.stops, [], "an answer needs none");
 
   const brief = await briefFor({ contact_id: who.contact.id, company_id: who.company.id });
-  await db.q(
-    `update growth.research_briefs set owner_note = '', created_at = now() - interval '15 days 1 hour' where id = $1`,
-    [brief.id],
-  );
   await draft(who, { research_brief_id: brief.id });
   const [reply, first] = await cards();
   assert.equal(reply.email.id, answer.id);
-  assert.deepEqual([reply.brief?.id, reply.briefIsOwn, reply.requested], [brief.id, false, null]);
-  assert.deepEqual([first.briefIsOwn, first.requested, first.briefAgeDays], [true, "", 15]);
+  assert.deepEqual([reply.brief?.id, first.brief?.id], [brief.id, brief.id]);
 });
 
 test("the state of sending names what is missing and never a password", async () => {

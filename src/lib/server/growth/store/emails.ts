@@ -1011,6 +1011,12 @@ export async function linkedinTouchesAtCompany(
   return row?.n ?? 0;
 }
 
+/**
+ * With this many messages waiting for a decision the timetable prepares no further one. What a person asks for is not
+ * held back by it.
+ */
+export const MAX_UNDECIDED = 10;
+
 /** How many messages wait for a person to decide: first emails, follow-ups and LinkedIn notes, not answers. */
 export async function waitingForDecision(): Promise<number> {
   const row = await one<{ n: number }>(

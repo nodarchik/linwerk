@@ -78,7 +78,7 @@ export function CompanyActions({
           label="Put back"
           icon={<RotateCcw aria-hidden />}
           title={`Put ${company.name} back into the pipeline?`}
-          description="It returns to the stage it had reached and no longer counts as won, lost or not a fit. Sequences that were ended do not start again."
+          description="It returns to the stage it had reached and no longer counts as won, lost or not a fit. Follow-ups that were ended do not start again."
         />
       )}
     </>
@@ -109,7 +109,7 @@ export function LeaveAlonePanel({ company, listed }: { company: Company; listed:
               confirm={{
                 title: `Stop outreach to ${company.name}?`,
                 description:
-                  "Unsent emails are cancelled, sequences end and nobody there is written to until you lift the stop on this page. If they must never hear from us again, use Never contact instead.",
+                  "Unsent emails are cancelled, follow-ups end and nobody there is written to until you lift the stop on this page. If they must never hear from us again, use Never contact instead.",
                 label: "Stop outreach",
               }}
             >
@@ -134,7 +134,7 @@ export function LeaveAlonePanel({ company, listed }: { company: Company; listed:
             }
             confirm={{
               title: `Never contact ${company.name} again?`,
-              description: `${company.domain} goes on the do-not-contact list, and the scout does not add the company again. Unsent emails are cancelled, the people there are marked Do not contact and their sequences end.`,
+              description: `${company.domain} goes on the do-not-contact list, and the scout does not add the company again. Unsent emails are cancelled, the people there are marked Do not contact and follow-ups to them end.`,
               label: "Never contact",
             }}
           >
@@ -159,9 +159,9 @@ export function QualifyButton({
   const { fit_score: fit } = company;
   const but =
     fit === null
-      ? " It has no fit score yet, so nobody is written to until the scout has researched it."
+      ? " It has no fit score yet, so nobody is written to until the scout has researched it, unless you ask for a message."
       : fit < minFitScore
-        ? ` Its fit of ${fit} is below the ${minFitScore} set in Settings, so nobody is written to until that changes.`
+        ? ` Its fit of ${fit} is below the ${minFitScore} set in Settings, so nobody is written to until that changes, unless you ask for a message.`
         : "";
   return (
     <ConfirmAction
@@ -249,7 +249,7 @@ export function ResumeButton({
               <p>Why it was stopped: {company.outreach_stopped_reason}</p>
             )}
             <p>
-              Whoever is on the do-not-contact list stays on it. Sequences that were ended do not
+              Whoever is on the do-not-contact list stays on it. Follow-ups that were ended do not
               start again.
             </p>
           </div>

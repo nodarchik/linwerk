@@ -146,7 +146,7 @@ function ContactRow({
             confirm={{
               title: `Stop contacting ${who}?`,
               description: k.email
-                ? `${k.email} goes on the do-not-contact list. Unsent emails to it are cancelled and the sequence ends.`
+                ? `${k.email} goes on the do-not-contact list. Unsent emails to it are cancelled and no follow-up is written.`
                 : "They are marked Do not contact and LinkedIn notes waiting for them are dismissed.",
               label: "Stop contacting",
             }}

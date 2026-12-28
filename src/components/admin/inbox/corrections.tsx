@@ -231,7 +231,7 @@ function MisreadOptOut({ emailId, name }: { emailId: number; name: string }) {
           confirm={{
             title: `Did ${name} not ask to be left alone?`,
             description:
-              "Read the message once more. If it can be understood as “do not write to me”, in whatever words, cancel. Otherwise their address comes off the do-not-contact list and the message goes to To do for a person to answer. Nothing is sent, and no sequence starts again.",
+              "Read the message once more. If it can be understood as “do not write to me”, in whatever words, cancel. Otherwise their address comes off the do-not-contact list and the message goes to To do for a person to answer. Nothing is sent, and no follow-ups start again.",
             label: "Take them off the list",
           }}
         >

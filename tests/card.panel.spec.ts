@@ -5,8 +5,6 @@ import { expectSound, prospect } from "./panel-helpers";
 
 /* What the owner reads in the research on a card, and texts of the panel that must be true in every state. */
 
-test.afterAll(() => db.end());
-
 /** Signs in and opens a page of the panel. */
 async function enter(page: Page, path: string) {
   await page.setExtraHTTPHeaders(visitor());
@@ -150,7 +148,7 @@ test("the company page is true when only the outreach agent has researched, and 
     await db.query("update growth.companies set outreach_stopped_at = now() where id = $1", [p.id]);
     await page.reload({ waitUntil: "networkidle" });
     await expect(main.getByText("Approve or reject it", { exact: false })).toHaveCount(0);
-    await main.getByRole("link", { name: "Read it and decide in Outreach" }).click();
+    await main.getByRole("link", { name: "Decide about it in Outreach" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Outreach" })).toBeVisible();
   });
 });

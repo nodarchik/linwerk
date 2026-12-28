@@ -105,7 +105,7 @@ function State({ email: e }: { email: Email }) {
     case "pending_approval":
       return (
         <p>
-          <TextLink href={links.outreach}>Read it and decide in Outreach</TextLink>
+          <TextLink href={links.outreach}>Decide about it in Outreach</TextLink>
         </p>
       );
     case "blocked":

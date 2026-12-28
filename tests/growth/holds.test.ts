@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
+import { STOPPED } from "@/lib/growth/compliance";
+import { DEFAULT_SETTINGS } from "@/lib/growth/settings";
 import type { Company, Contact, Email } from "@/lib/growth/types";
 import { getPool } from "@/lib/server/db";
 import {
@@ -10,7 +12,7 @@ import {
   reopenFailed,
   textKey,
 } from "@/lib/server/growth/admin/emails";
-import { endHold, holdAhead } from "@/lib/server/growth/admin/holds";
+import { endHold, holdAhead, holdKey } from "@/lib/server/growth/admin/holds";
 import { messageTargets } from "@/lib/server/growth/admin/pipeline";
 import { q } from "@/lib/server/growth/db";
 import { ingest } from "@/lib/server/growth/mail/inbound";
@@ -18,7 +20,7 @@ import { nextSendTime, sendDue, type SendOptions } from "@/lib/server/growth/mai
 import { erasePerson, purgeContacts } from "@/lib/server/growth/retention";
 import * as crm from "@/lib/server/growth/store/crm";
 import * as emails from "@/lib/server/growth/store/emails";
-import { getSettings, saveSettings } from "@/lib/server/growth/store/settings";
+import { getSettings, saveSettings, type SettingsPatch } from "@/lib/server/growth/store/settings";
 import {
   A,
   backdate,
@@ -30,6 +32,7 @@ import {
   endMailTests,
   fake,
   incoming,
+  mailboxRead,
   person,
   report,
   settings,
@@ -465,11 +468,11 @@ test("somebody who opts out while they are away is not kept with the date", asyn
 // ---------------------------------------------------------------------------------------------------------------------
 // They are back
 
+const CHANGED =
+  /^Error: Something about this person has changed since this page was loaded, so the wait was not ended\. Look again\.$/;
+
 /** The button as the page shows it now. */
-const theyAreBack = async (p: Person) => {
-  const { hold_until } = await contactOf(p);
-  return endHold(p.contact.id, hold_until!.toISOString());
-};
+const theyAreBack = async (p: Person) => endHold(p.contact.id, holdKey(await contactOf(p)));
 const eventsOf = (p: Person) =>
   q<{ agent: string | null; summary: string; data: object }>(
     "select agent, summary, data from growth.events where type = 'contact.back' and ref_type = 'contact' and ref_id = $1",
@@ -483,7 +486,7 @@ test("They are back ends the wait, and the approved follow-up leaves", async () 
   assert.deepEqual(await tick(), []);
   assert.equal(
     await theyAreBack(p),
-    "The wait for Test Person is over. The follow-up you approved may go out now.",
+    "The wait for Test Person is over. The follow-up you approved is no longer held back for them. It may go out now.",
   );
   assert.equal((await contactOf(p)).hold_until, null);
   near((await email(e)).send_after, 0);
@@ -510,7 +513,7 @@ test("They are back keeps the days between two emails", async () => {
   await away(p, 100);
   assert.match(
     await theyAreBack(p),
-    /^The wait for Test Person is over\. The follow-up you approved goes out from \d+ \w+ \d{4}, \d\d:\d\d\. /,
+    /^The wait for Test Person is over\. The follow-up you approved is no longer held back for them\. It goes out from \d+ \w+ \d{4}, \d\d:\d\d\. /,
   );
   near((await email(approved)).send_after, left, "approved");
   const due = await emails.earliestFollowUp(
@@ -584,27 +587,321 @@ test("They are back is refused for a wait that has changed or is over", async ()
   const p = await started();
   const e = await followUp(p);
   await away(p, 20);
-  const seen = (await contactOf(p)).hold_until!.toISOString();
+  const seen = holdKey(await contactOf(p));
   await away(p, 50);
   const { hold_until } = await contactOf(p);
   const { send_after } = await email(e);
-  await assert.rejects(
-    endHold(p.contact.id, seen),
-    /The date until which they are held back has changed since this page was loaded\. Look again\./,
-  );
+  await assert.rejects(endHold(p.contact.id, seen), CHANGED);
   assert.deepEqual((await contactOf(p)).hold_until, hold_until);
   assert.deepEqual((await email(e)).send_after, send_after);
+  const last = holdKey(await contactOf(p));
   await theyAreBack(p);
-  const over = /Follow-ups to them are not held back any more\. Look again\./;
-  await assert.rejects(endHold(p.contact.id, hold_until!.toISOString()), over);
+  const over = /^Error: No follow-up to them is held back now\. Look again\.$/;
+  await assert.rejects(endHold(p.contact.id, last), over);
 
   const past = inDays(-1);
   await q("update growth.contacts set hold_until = $2 where id = $1", [p.contact.id, past]);
-  await assert.rejects(endHold(p.contact.id, past.toISOString()), over);
+  await assert.rejects(theyAreBack(p), over);
   assert.equal((await eventsOf(p)).length, 1, "a refusal leaves no event");
   await assert.rejects(endHold(999_999, seen), /This person is not on record any more\./);
   await erasePerson(p.contact.id, { suppress: false });
   await assert.rejects(endHold(p.contact.id, seen), /This person is not on record any more\./);
+});
+
+test("They are back is refused after a second note with an earlier date", async () => {
+  const p = await started();
+  const e = await followUp(p);
+  await away(p, 40);
+  const seen = holdKey(await contactOf(p));
+  const { hold_until } = await contactOf(p);
+  await away(p, 25);
+  assert.deepEqual((await contactOf(p)).hold_until, hold_until, "the date shows nothing of it");
+  await assert.rejects(endHold(p.contact.id, seen), CHANGED);
+  assert.deepEqual((await contactOf(p)).hold_until, hold_until);
+  assert.deepEqual(await tick(), []);
+  assert.equal((await email(e)).status, "approved");
+  assert.deepEqual(await eventsOf(p), []);
+  // Whoever has read the page again may still end it.
+  assert.match(await theyAreBack(p), /^The wait for Test Person is over\./);
+});
+
+test("a note and They are back at the same moment lose no hold", async () => {
+  for (const days of [50, 10])
+    for (const noteFirst of [true, false])
+      for (let round = 0; round < 3; round++) {
+        const p = await started();
+        const e = await followUp(p);
+        await away(p, 20);
+        const seen = holdKey(await contactOf(p));
+        const click = () => endHold(p.contact.id, seen);
+        const note = () => emails.postponeUnsent(p.contact.id, inDays(days));
+        const db = await getPool().connect();
+        let both: Promise<PromiseSettledResult<unknown>[]>;
+        try {
+          await db.query("begin");
+          await db.query("select 1 from growth.contacts where id = $1 for update", [p.contact.id]);
+          // Both wait for the person's row, in the order in which they came.
+          const first = (noteFirst ? note : click)();
+          first.catch(() => {});
+          await waiting();
+          both = Promise.allSettled([first, (noteFirst ? click : note)()]);
+          await waiting(2);
+          await db.query("commit");
+        } finally {
+          db.release();
+        }
+        const results = await both;
+        const what = `${days} days, ${noteFirst ? "the note" : "the click"} first`;
+        const clicked = results[noteFirst ? 1 : 0];
+        assert.equal(clicked.status, noteFirst ? "rejected" : "fulfilled", what);
+        // A shorter note leaves the longer hold that the click did not end.
+        const held = noteFirst ? Math.max(days, 19) : days;
+        const { hold_until } = await contactOf(p);
+        assert.ok(hold_until && hold_until > inDays(held - 0.01), what);
+        assert.ok((await email(e)).send_after! > inDays(held - 0.01), what);
+        assert.deepEqual(await tick(), [], what);
+      }
+});
+
+test("They are back is refused for somebody who has answered, and the date stays stored", async () => {
+  const p = await started();
+  await away(p, 60);
+  const { hold_until } = await contactOf(p);
+  const seen = holdKey(await contactOf(p));
+  await ingest(incoming(p.contact.email!, { text: "I am back already. Tell me more." }), report());
+  for (const status of ["replied", "interested"] as const) {
+    if (status === "interested") await crm.setContactStatus(p.contact.id, status);
+    const k = await contactOf(p);
+    assert.deepEqual([k.status, k.hold_until, holdAhead(k)], [status, hold_until, null]);
+    for (const key of [seen, holdKey(k)])
+      await assert.rejects(
+        endHold(p.contact.id, key),
+        /^Error: No follow-up to them is held back now\. Look again\.$/,
+      );
+  }
+  // The answer turns out to be an absence note after all.
+  await q("update growth.contacts set status = 'replied' where id = $1", [p.contact.id]);
+  await crm.resumeSequence(p.contact.id, 2);
+  assert.deepEqual(holdAhead(await contactOf(p)), hold_until);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What the message after They are back says
+
+const OVER = "The wait for Test Person is over.";
+const OFF = "The region US is switched off in settings";
+const segmentOff: SettingsPatch = {
+  segments: DEFAULT_SETTINGS.segments.map((x, i) => (i ? x : { ...x, enabled: false })),
+};
+const inFirstSegment = (p: Person) =>
+  q("update growth.companies set segment = $2 where id = $1", [
+    p.company.id,
+    DEFAULT_SETTINGS.segments[0].key,
+  ]);
+
+test("for an approved follow-up the message gives the one reason that still holds it", async () => {
+  const mailboxes = JSON.stringify([A]);
+  const cases: {
+    what: string;
+    set?: SettingsPatch;
+    then?: (p: Person) => Promise<unknown>;
+    says: string | RegExp;
+  }[] = [
+    { what: "nothing", says: "It may go out now." },
+    { what: "region off", set: { regions: { US: false } }, says: `It will not be sent: ${OFF}.` },
+    // The first reason in the order counts, whatever else holds it.
+    {
+      what: "region off and the kill switch",
+      set: { regions: { US: false }, killSwitch: true },
+      says: `It will not be sent: ${OFF}.`,
+    },
+    {
+      what: "a text that the rules refuse now",
+      then: (p) =>
+        q(
+          "update growth.emails set body_text = body_text || $2, approved_body = body_text || $2 where contact_id = $1 and step = 1",
+          [p.contact.id, " We guarantee a 90% saving."],
+        ),
+      says: /^It will not be sent: \S.+\.$/,
+    },
+    {
+      what: "kill switch",
+      set: { killSwitch: true },
+      says: "The kill switch is on, so it waits until that is off.",
+    },
+    {
+      what: "off",
+      set: { sending: { mode: "off" } },
+      says: "Sending is off, so it waits until you turn it on.",
+    },
+    {
+      what: "dry run",
+      set: { sending: { mode: "dry_run" } },
+      says: "Sending is a dry run: it is marked as sent and nothing leaves.",
+    },
+    {
+      what: "segment off",
+      set: segmentOff,
+      then: inFirstSegment,
+      says: `The segment "${DEFAULT_SETTINGS.segments[0].name}" is switched off, so it waits until that is changed.`,
+    },
+    {
+      what: "unread mail",
+      then: () => {
+        process.env.OUTREACH_MAILBOXES = mailboxes;
+        return mailboxRead([A.address], null);
+      },
+      says: "Mail to us lies unread, so it waits until every mailbox has been read. The top of the Outreach page says more.",
+    },
+    {
+      what: "the days between two emails",
+      then: () =>
+        q("update growth.emails set sent_at = now() - interval '1 day' where sent_at is not null"),
+      says: /^It goes out from \d+ \w+ \d{4}, \d\d:\d\d\.$/,
+    },
+    {
+      // The sender lets a follow-up leave whatever the score is by now.
+      what: "a low fit score",
+      then: (p) => q("update growth.companies set fit_score = 1 where id = $1", [p.company.id]),
+      says: "It may go out now.",
+    },
+  ];
+  const start = await getSettings();
+  try {
+    for (const { what, set, then, says } of cases) {
+      delete process.env.OUTREACH_MAILBOXES;
+      await mailboxRead();
+      await saveSettings(() => start);
+      const p = await started();
+      await followUp(p);
+      await away(p, 20);
+      await then?.(p);
+      if (set) await saveSettings(set);
+      const said = await theyAreBack(p);
+      const always = `${OVER} The follow-up you approved is no longer held back for them. `;
+      assert.ok(said.startsWith(always), `${what}: ${said}`);
+      const rest = said.slice(always.length);
+      if (typeof says === "string") assert.equal(rest, says, what);
+      else assert.match(rest, says, what);
+    }
+  } finally {
+    delete process.env.OUTREACH_MAILBOXES;
+  }
+});
+
+test("a region that is switched off withdraws the follow-up, as the message says", async () => {
+  const p = await started();
+  const e = await followUp(p);
+  await away(p, 20);
+  await saveSettings({ regions: { US: false } });
+  assert.match(
+    await theyAreBack(p),
+    /It will not be sent: The region US is switched off in settings\.$/,
+  );
+  await sendDue(await getSettings(), { transport: fake().transport, mailboxes: [A] });
+  assert.equal((await email(e)).status, "cancelled");
+});
+
+test("without a follow-up the message says what comes next, or what stands against it", async () => {
+  const PLANNED = "The next follow-up is planned for \\d+ \\w+ \\d{4}, \\d\\d:\\d\\d";
+  const outreach = DEFAULT_SETTINGS.agents.outreach;
+  const cases: {
+    what: string;
+    set?: SettingsPatch;
+    then?: (p: Person) => Promise<unknown>;
+    says: string;
+  }[] = [
+    { what: "nothing", says: `${PLANNED}\\. To write sooner, use Prepare a message\\.` },
+    {
+      what: "region off",
+      set: { regions: { US: false }, killSwitch: true },
+      says: `No follow-up is written to them: ${OFF}\\.`,
+    },
+    {
+      what: "do-not-contact list",
+      then: (p) => crm.suppress("email", p.contact.email!, "manual"),
+      says: "No follow-up is written to them: On the suppression list \\(manual\\)\\.",
+    },
+    {
+      what: "segment off",
+      set: segmentOff,
+      then: inFirstSegment,
+      says: `No follow-up is written to them: The segment "[^"]+" is switched off\\.`,
+    },
+    {
+      what: "kill switch",
+      set: { killSwitch: true },
+      says: `${PLANNED}, but nothing is written now: The kill switch is on\\.`,
+    },
+    {
+      what: "agent off",
+      set: { agents: { outreach: { ...outreach, enabled: false } } },
+      says: `${PLANNED}, but nothing is written now: .+ is switched off\\.`,
+    },
+    {
+      what: "budget",
+      set: { dailyBudgetUsd: 1 },
+      then: () =>
+        q(
+          `insert into growth.runs (agent, kind, trigger, model, title, cost_usd) values ('scout', 'prospect', 'schedule', 'test', 'Test', 5)`,
+        ),
+      says: `${PLANNED}, but nothing is written now: Today's model budget is used up\\.`,
+    },
+    {
+      what: "a message on its way",
+      then: (p) =>
+        q(
+          "insert into growth.jobs (agent, kind, payload, trigger) values ('outreach', 'draft', $1, 'manual')",
+          [{ contactId: p.contact.id }],
+        ),
+      says: "A message to them is being prepared already\\.",
+    },
+    {
+      what: "due",
+      then: () => q("update growth.contacts set next_step_at = now() - interval '1 minute'"),
+      says: "The next follow-up is due\\.",
+    },
+  ];
+  const start = await getSettings();
+  for (const { what, set, then, says } of cases) {
+    await saveSettings(() => start);
+    const p = await started();
+    await away(p, 20);
+    await then?.(p);
+    if (set) await saveSettings(set);
+    try {
+      assert.match(
+        await theyAreBack(p),
+        new RegExp(`^The wait for Test Person is over\\. ${says}$`),
+        what,
+      );
+    } finally {
+      await q("delete from growth.runs where title = 'Test'");
+    }
+  }
+});
+
+test("a follow-up that failed or is being sent is not called a planned one", async () => {
+  const p = await started();
+  const e = await followUp(p);
+  await emails.markFailed(e.id, "refused by the mail server");
+  await away(p, 20);
+  const [target] = await messageTargets(p.company.id);
+  assert.match(target.inTheWay!.text, /^An email to them failed and never left\. Choose Try again/);
+  assert.equal(await theyAreBack(p), `${OVER} ${target.inTheWay!.text}`);
+
+  const other = await started();
+  const theirs = await followUp(other);
+  let said = "";
+  await tick({
+    transport: async () => {
+      assert.equal((await email(theirs)).status, "sending");
+      await away(other, 20);
+      said = await theyAreBack(other);
+      return { messageId: "<late@outreach.example>", response: "250 ok" };
+    },
+  });
+  assert.equal(said, `${OVER} Their follow-up is being sent at this moment.`);
 });
 
 test("two presses at once end the wait once", async () => {
@@ -622,8 +919,9 @@ test("the page shows a wait only while it is ahead and follow-ups may go to them
   assert.deepEqual(holdAhead(k), k.hold_until);
   assert.equal(holdAhead({ ...k, hold_until: null }), null);
   assert.equal(holdAhead({ ...k, hold_until: inDays(-1) }), null);
-  assert.deepEqual(holdAhead({ ...k, status: "replied" }), k.hold_until);
-  for (const status of ["unsubscribed", "do_not_contact", "not_interested", "bounced", "finished"])
+  // Put back to the start by a rehearsal that was undone: their later follow-ups are held.
+  assert.deepEqual(holdAhead({ ...k, status: "new" }), k.hold_until);
+  for (const status of Object.keys(STOPPED))
     assert.equal(holdAhead({ ...k, status: status as Contact["status"] }), null, status);
 });
 

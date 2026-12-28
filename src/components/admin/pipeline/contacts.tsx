@@ -8,7 +8,7 @@ import { ExternalLink } from "@/components/admin/text-link";
 import { Time } from "@/components/admin/time";
 import type { Settings } from "@/lib/growth/settings";
 import type { Company, Contact } from "@/lib/growth/types";
-import { holdAhead } from "@/lib/server/growth/admin/holds";
+import { holdAhead, holdKey } from "@/lib/server/growth/admin/holds";
 import { mayStillObject } from "@/lib/server/growth/admin/pipeline";
 import { approachFor } from "@/lib/server/growth/agents/shared";
 import { ContactForm } from "./contact-form";
@@ -146,7 +146,7 @@ function ContactRow({
         {hold && (
           <ConfirmAction
             action={endHoldAction}
-            hidden={{ id: k.id, seen: hold.toISOString() }}
+            hidden={{ id: k.id, seen: holdKey(k) }}
             aria-label={`They are back: ${who}`}
             trigger="They are back"
             confirm={{

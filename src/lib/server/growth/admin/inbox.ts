@@ -52,7 +52,7 @@ import {
 import { answersUnderWay, logEvent, type UnderWay } from "../store/runs";
 import { getSettings } from "../store/settings";
 import { againProblem, regionStops } from "../targets";
-import { textKey } from "./emails";
+import { answerProblem, textKey } from "./emails";
 import { Refusal } from "./perform";
 import {
   clearComeBacks,
@@ -418,6 +418,11 @@ export interface Todo {
   noteKey: string | null;
   /** For a LinkedIn note: why no other can be written in its place, or null. */
   againProblem: string | null;
+  /**
+   * Where an answer waits or was turned down: why no other can be asked for now, or null (see answerProblem in
+   * emails.ts). While `nextAnswer` is there, that says it.
+   */
+  answerProblem: string | null;
   /** For a to-do that ends in an answer: why their company may not be researched now, or null. */
   researchProblem: string | null;
 }
@@ -517,7 +522,16 @@ export async function listTodos(
   ]);
   const missing = await Promise.all(rows.map((h) => notOffered(h, settings)));
 
-  const items = rows.map((row, i): Todo => {
+  /** What stands against another answer in place of the one that is there. */
+  const noOther = async (answer: Email): Promise<string | null> => {
+    const [contact, company] = await Promise.all([
+      answer.contact_id ? getContact(answer.contact_id) : null,
+      answer.company_id ? getCompany(answer.company_id) : null,
+    ]);
+    return answerProblem({ email: answer, contact, company }, settings);
+  };
+
+  const build = async (row: (typeof rows)[number], i: number): Promise<Todo> => {
     const { contact_status, on_record, stopped_at, stopped_reason, ...handoff } = row;
     const theirs = emails.filter((e) => e.contact_id === handoff.contact_id);
     const reply = theirs.find((e) => e.id === handoff.email_id && e.direction === "in");
@@ -532,6 +546,8 @@ export async function listTodos(
         : undefined);
     const turnedDown = reply !== undefined && answer?.status === "rejected";
     const nextAnswer = (turnedDown && coming.get(reply.id)) || null;
+    const open =
+      answer?.kind === "reply" && ["pending_approval", "blocked"].includes(answer.status);
     return {
       handoff,
       contactStatus: contact_status,
@@ -551,10 +567,8 @@ export async function listTodos(
       replyTo: (reply && answers.get(reply.id)) ?? null,
       newer: newer ? toMessage(newer) : null,
       answer: answer ? toMessage(answer) : null,
-      answerKey:
-        answer?.kind === "reply" && ["pending_approval", "blocked"].includes(answer.status)
-          ? textKey(answer)
-          : null,
+      answerKey: open ? textKey(answer) : null,
+      answerProblem: open || turnedDown ? await noOther(answer) : null,
       nextAnswer,
       mayAskAnother:
         turnedDown &&
@@ -566,8 +580,8 @@ export async function listTodos(
       noteKey: handoff.kind === "linkedin_touch" ? noteKey(handoff) : null,
       ...missing[i],
     };
-  });
-  return { items, total };
+  };
+  return { items: await Promise.all(rows.map(build)), total };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

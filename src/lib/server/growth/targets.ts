@@ -181,25 +181,46 @@ export async function wayTo(target: Target, settings: Settings, o: WayOptions = 
   };
 }
 
+/** Reasons in one line. Some are whole sentences, and the line ends with a full stop of its own. */
+export const joined = (reasons: string[]) => reasons.map((r) => r.replace(/\.$/, "")).join("; ");
+
 export const BEING_PREPARED = "A message to them is being prepared already.";
 
+/** Whether another message can be written in place of one that is there, and where it would appear. */
+export interface Another {
+  /** Why none can be, in a sentence, or null. */
+  problem: string | null;
+  /** The rules among those reasons, one by one, as the checks of a draft have them. */
+  stops: string[];
+  channel: Way["channel"];
+}
+
 /**
- * Why no message can be written in place of the one given in `except`, in a sentence, or null. To ask for it is to
- * choose the company: the run takes it so, and an approval must not refuse the new message for its fit score. The page
- * that offers it and the action ask here.
+ * Looks at whether a message can be written in place of the one given in `except`. To ask for it is to choose the
+ * company: the run takes it so, and an approval must not refuse the new message for its fit score. The page that offers
+ * it and the action ask here.
  */
-export async function againProblem(
+export async function anotherMessage(
   { contact, company }: { contact: Contact | null; company: Company | null },
   settings: Settings,
   except: WayOptions["except"],
-): Promise<string | null> {
+): Promise<Another> {
   if (!contact || contact.purged_at || !company)
-    return "The person is no longer on record, so no new message is written.";
-  const { stops, inTheWay } = await wayTo({ contact, company }, settings, {
+    return {
+      problem: "The person is no longer on record, so no new message is written.",
+      stops: [],
+      channel: "email",
+    };
+  const { stops, inTheWay, channel } = await wayTo({ contact, company }, settings, {
     chosen: true,
     except,
   });
-  if (stops.length) return `No new message can be written: ${stops.join("; ")}.`;
-  if (inTheWay) return inTheWay.text;
-  return (await isBeingPrepared(contact.id)) ? BEING_PREPARED : null;
+  const problem = stops.length
+    ? `No new message can be written: ${joined(stops)}.`
+    : (inTheWay?.text ?? ((await isBeingPrepared(contact.id)) ? BEING_PREPARED : null));
+  return { problem, stops, channel };
 }
+
+/** Why no message can be written in place of the one given in `except`, in a sentence, or null. */
+export const againProblem = async (...of: Parameters<typeof anotherMessage>) =>
+  (await anotherMessage(...of)).problem;

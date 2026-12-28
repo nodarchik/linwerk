@@ -256,13 +256,13 @@ test("when a request for another answer fails, the open to-do says why and offer
   assert.equal(failed.handoff.title, "Answer them");
   assert.equal(
     failed.handoff.brief,
-    "They ask where we are.\n\nYou asked for another answer. None was written. The model service could not be reached. This usually passes. Wait a while, then use Ask again in this to-do. If it happens again, tell whoever looks after the system. The error itself is kept in the agent's records, under Agents.",
+    "They ask where we are.\n\nYou asked for another answer. None was written. The model service could not be reached. This usually passes. Wait a while, then use Ask again in this to-do. If it happens again, tell whoever looks after the system. The error itself is kept in the system's records.",
   );
   assert.equal(failed.mayAskAnother, true);
 
   // Asked for from the to-do: the old reason goes, and a second failure leaves only its own.
   const { jobId, message } = await m.prepare.askForAnother(a.theirs.id, " Shorter ");
-  assert.equal(message, "Another answer is being written.");
+  assert.equal(message, "Another answer was asked for. It appears here when it is ready.");
   const [job] = await m.db.q<{ id: number; payload: unknown; trigger: string }>(
     `select id, payload, trigger from growth.jobs where status = 'queued'`,
   );
@@ -456,7 +456,7 @@ test("a request that waits for another try is told apart from one that has not s
   assert.deepEqual(await state(), [false, true, false, true]);
 });
 
-test("the message after Ask again is one sentence when the new one has to wait", async () => {
+test("the message after Ask again says why the new one has to wait", async () => {
   const draft = async () => {
     const t = await target();
     return storeEmail({
@@ -473,7 +473,7 @@ test("the message after Ask again is one sentence when the new one has to wait",
   await m.db.q(`update growth.jobs set status = 'running'`);
   assert.equal(
     (await again(await draft())).message,
-    "Rejected, and a new one is queued: the outreach agent is at work on something else and starts on this after it.",
+    "Rejected. A new one was asked for. The outreach agent is at work on something else and starts on this after it. The new one appears under Outreach when it is ready.",
   );
   await m.db.q(
     `insert into growth.runs (agent, kind, trigger, model, title, cost_usd)
@@ -482,7 +482,7 @@ test("the message after Ask again is one sentence when the new one has to wait",
   await m.settings.saveSettings({ dailyBudgetUsd: 1 });
   assert.equal(
     (await again(await draft())).message,
-    "Rejected, and a new one is queued: today's model budget is used up, so it starts after 00:00 UTC.",
+    "Rejected. A new one was asked for. Today's model budget is used up, so it starts after 00:00 UTC. The new one appears under Outreach when it is ready.",
   );
 });
 

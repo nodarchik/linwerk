@@ -143,9 +143,16 @@ export const underWay = (j: { running: boolean; tried: boolean }): UnderWay => (
   ...(j.tried && { tried: true as const }),
 });
 
+/**
+ * A run writes one answer. Once it has stored that, its job brings no other, although it still runs until the agent has
+ * said its closing words.
+ */
 const ANSWERS = `select (j.payload->>'email_id')::int as email_id, ${UNDER_WAY} from growth.jobs j
   where j.agent = 'inbox' and j.kind = 'answer' and j.status in ('queued', 'running')
     and j.payload->>'email_id' = any($1::text[])
+    and not (j.status = 'running' and exists (
+      select 1 from growth.runs r join growth.emails e on e.run_id = r.id
+      where r.job_id = j.id and r.started_at >= j.locked_at and e.kind = 'reply'))
   order by running, j.id desc`;
 
 /** The messages among these for which another answer is still to come, each with how far it is. */

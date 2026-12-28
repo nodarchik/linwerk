@@ -20,6 +20,7 @@ const load = async () => ({
   perform: await import("@/lib/server/growth/admin/perform"),
   pipeline: await import("@/lib/server/growth/admin/pipeline"),
   prepare: await import("@/lib/server/growth/admin/prepare"),
+  runs: await import("@/lib/server/growth/store/runs"),
   settings: await import("@/lib/server/growth/store/settings"),
 });
 let m: Awaited<ReturnType<typeof load>>;
@@ -223,6 +224,38 @@ test("a draft offers to be written again only where the server would do it", asy
   assert.deepEqual([shown.stops, shown.againProblem], [[], why]);
   assert.equal(await refusal(again(whole)), why);
   assert.equal(await statusOf(whole), "pending_approval");
+});
+
+test("the reasons against another message end in one full stop, and the card knows when it has said them", async () => {
+  const t = await target();
+  const e = await draft(t);
+  assert.equal((await card(e)).againSaid, false, "there is no reason");
+  // A country rule is a sentence with a full stop of its own.
+  await m.db.q(`update growth.companies set country = 'CN' where id = $1`, [t.company.id]);
+  const closed = await card(e);
+  assert.ok(closed.stops.some((s) => s.endsWith(".")));
+  assert.match(closed.againProblem ?? "", /^No new message can be written: .*[^.]\.$/);
+  assert.doesNotMatch(closed.againProblem ?? "", /\.;/);
+  assert.equal(closed.againSaid, true);
+  assert.equal(await refusal(again(e)), closed.againProblem);
+  assert.doesNotMatch(
+    (await refusal(m.prepare.prepareMessage(t.company.id, t.contact.id))) ?? "",
+    /\.\.$/,
+  );
+
+  // Nothing on the card says that another one is being prepared.
+  const other = await target();
+  const waits = await draft(other);
+  await m.runs.enqueueMessage(other.contact.id, {
+    agent: "outreach",
+    kind: "draft",
+    payload: { contactId: other.contact.id },
+  });
+  const shown = await card(waits);
+  assert.deepEqual(
+    [shown.againProblem, shown.againSaid],
+    ["A message to them is being prepared already.", false],
+  );
 });
 
 test("a draft of demo data does not offer to be written again", async () => {

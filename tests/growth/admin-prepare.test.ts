@@ -110,7 +110,7 @@ test("asking for a message marks the company as chosen and queues one job with t
   const { jobId, message } = await ask(t, "  Mention the audit \n");
   assert.equal(
     message,
-    `The outreach agent is researching ${t.company.name} now. The message appears under Outreach in a few minutes.`,
+    `A message to ${t.company.name} was asked for. The message appears under Outreach when it is ready.`,
   );
   const [job] = await jobs();
   assert.deepEqual([job.id, job.trigger], [jobId, "manual"]);
@@ -134,14 +134,17 @@ test("the answer says when the work starts", async () => {
   await ask(first);
   assert.deepEqual(await queued(), [{ "outreach/draft": { contactId: first.contact.id } }]);
   await db.q(`update growth.jobs set status = 'running'`);
-  assert.match((await ask(await target())).message, /^Queued\. The outreach agent is at work on/);
+  assert.match(
+    (await ask(await target())).message,
+    / was asked for\. The outreach agent is at work on/,
+  );
   await saveSettings({ dailyBudgetUsd: 1 });
   await db.q(
     `insert into growth.runs (agent, kind, trigger, model, title, cost_usd) values ('scout', 'prospect', 'schedule', 'test', 'Test', 5)`,
   );
-  assert.equal(
+  assert.match(
     (await ask(await target())).message,
-    "Queued. Today's model budget is used up, so it starts after 00:00 UTC.",
+    / was asked for\. Today's model budget is used up, so it starts after 00:00 UTC\. The message appears under/,
   );
 });
 
@@ -158,7 +161,7 @@ test("a request made when the day's budget is used up waits in the queue", async
     await prepare.researchCompany((await target()).company.id),
   ];
   for (const { jobId, message } of requests) {
-    assert.match(message, /budget is used up, so it starts after 00:00 UTC\.$/);
+    assert.match(message, /budget is used up, so it starts after 00:00 UTC\. /);
     // What the action does once its answer has gone out.
     await runNow(jobId);
   }
@@ -264,7 +267,10 @@ test("a message that exists already is named, and no second one is asked for", a
 test("research on a company is queued once, and refused where it leads nowhere", async () => {
   const t = await target();
   const { jobId, message } = await prepare.researchCompany(t.company.id);
-  assert.match(message, /is researching Sample \d+ now\. What it finds/);
+  assert.match(
+    message,
+    /^Research on Sample \d+ was asked for\. What the agent finds appears here when it is ready\.$/,
+  );
   assert.equal((await prepare.researchCompany(t.company.id)).jobId, jobId);
   assert.deepEqual(await queued(), [{ "outreach/brief": { companyId: t.company.id } }]);
   await db.q(`update growth.jobs set status = 'running'`);
@@ -287,7 +293,10 @@ test("asking again rejects the draft with the wish and does not trip over that d
   const t = await target();
   const e = await draft(t);
   const { message } = await again(e, { wish: " Shorter " });
-  assert.equal(message, "Rejected. A new one is being prepared.");
+  assert.equal(
+    message,
+    "Rejected. A new one was asked for. The new one appears under Outreach when it is ready.",
+  );
   const row = (await emails.getEmail(e.id))!;
   assert.deepEqual([row.status, row.reject_reason], ["rejected", "Asked for again: Shorter"]);
   assert.deepEqual(await queued(), [
@@ -473,7 +482,10 @@ test("a LinkedIn note is asked for again in the same way", async () => {
       linkedin_url: "https://www.linkedin.com/in/ben-example",
     },
   });
-  assert.match((await ask(other)).message, /The message appears in the Inbox in a few minutes/);
+  assert.match(
+    (await ask(other)).message,
+    / was asked for\. The message appears in the Inbox when it is ready\.$/,
+  );
   await db.q(`delete from growth.jobs`);
   const request = { kind: "note", id: note.id, again: "draft", wish: "Warmer" } as const;
   await assert.rejects(prepare.askAgain({ ...request, seen: "000000000000" }), /has changed/);

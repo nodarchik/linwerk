@@ -1,7 +1,7 @@
 import "server-only";
 import type { Email, Job } from "@/lib/growth/types";
 import { one, q } from "../db";
-import { ANSWERED, hasAnswer } from "../agents/inbox";
+import { hasAnswer } from "../agents/inbox";
 import { clearNoAnswer } from "../agents/no-answer";
 import { NotNow, requestAnswer, requestMessage, requestRun, whyNot } from "../orchestrator/api";
 import { logFailure } from "../redact";
@@ -9,20 +9,21 @@ import { getCompany, getContact } from "../store/crm";
 import { findByMessageId, getEmail, rejectEmail } from "../store/emails";
 import { isBeingPrepared, logEvent } from "../store/runs";
 import { getSettings } from "../store/settings";
-import { againProblem, BEING_PREPARED, type WayOptions } from "../targets";
+import { anotherMessage, BEING_PREPARED, joined, type Way, type WayOptions } from "../targets";
 import {
+  ANSWER_COMING,
+  answerProblem,
   CHANGED,
   decided,
   mustBe,
   reopenTask,
-  standing,
   textKey,
   OPEN_DRAFTS,
   type EmailItem,
 } from "./emails";
 import { openNote, rejectNote } from "./inbox";
 import { explain, Refusal, refuseWhileStopped } from "./perform";
-import { mayResearch, messageTargets, requestState, whenItStarts, whyItWaits } from "./pipeline";
+import { mayResearch, messageTargets, requestState, whyItWaits } from "./pipeline";
 
 /* What a person asks the outreach agent for: a message to somebody they chose, one written again, or research alone.
    Each only queues a job. The action starts it once its answer has gone out, and what is written waits for a person
@@ -36,10 +37,27 @@ export interface Requested {
   message: string;
 }
 
+/** Where a message to somebody appears once it is written. */
+const PLACE: Record<Way["channel"], string> = { email: "under Outreach", linkedin: "in the Inbox" };
+
+/**
+ * What to say after a request: that it was made, and where the result will be. Nothing here says that somebody is at
+ * work on it. That can take a moment or, while every place for a run is taken, until the next tick, and the page beside
+ * it says how far it is.
+ */
+async function requested(
+  agent: "outreach" | "inbox",
+  asked: string,
+  appears: string,
+): Promise<string> {
+  const why = await whyItWaits(agent);
+  return [asked, why, appears].filter(Boolean).join(" ");
+}
+
 /** Throws when the agent cannot run now, so that nothing is changed for a request nobody would work on. */
-async function mustRun(agent: "outreach" | "inbox"): Promise<void> {
+async function mustRun(): Promise<void> {
   await refuseWhileStopped();
-  const why = await whyNot(agent);
+  const why = await whyNot("outreach");
   if (why) throw new Refusal(`${why}.`);
 }
 
@@ -65,7 +83,7 @@ export async function prepareMessage(
 ): Promise<Requested> {
   const company = await getCompany(companyId);
   if (!company) throw new Refusal("This company is not on record any more.");
-  await mustRun("outreach");
+  await mustRun();
   const targets = await messageTargets(companyId);
   const target = targets.find((t) => t.contactId === contactId);
   if (!target) throw new Refusal(`This person is not on record at ${company.name}.`);
@@ -73,7 +91,7 @@ export async function prepareMessage(
     const who = targets.some((t) => !t.stops.length)
       ? `${target.name} at ${company.name} cannot`
       : `Nobody at ${company.name} can`;
-    throw new Refusal(`${who} be written to: ${target.stops.join("; ")}.`);
+    throw new Refusal(`${who} be written to: ${joined(target.stops)}.`);
   }
   if (target.inTheWay) throw new Refusal(target.inTheWay.text);
   if (await isBeingPrepared(contactId)) throw new Refusal(BEING_PREPARED);
@@ -88,9 +106,10 @@ export async function prepareMessage(
   });
   return {
     jobId: job.id,
-    message: await whenItStarts(
+    message: await requested(
       "outreach",
-      `The outreach agent is researching ${company.name} now. The message appears ${target.channel === "linkedin" ? "in the Inbox" : "under Outreach"} in a few minutes.`,
+      `A message to ${company.name} was asked for.`,
+      `The message appears ${PLACE[target.channel]} when it is ready.`,
     ),
   };
 }
@@ -103,9 +122,10 @@ export async function researchCompany(companyId: number): Promise<Requested> {
   const job = await requestRun("outreach", "brief", { companyId });
   return {
     jobId: job.id,
-    message: await whenItStarts(
+    message: await requested(
       "outreach",
-      `The outreach agent is researching ${company.name} now. What it finds appears here in a few minutes.`,
+      `Research on ${company.name} was asked for.`,
+      "What the agent finds appears here when it is ready.",
     ),
   };
 }
@@ -143,15 +163,15 @@ async function mayWriteAgain(
   contactId: number | null,
   companyId: number | null,
   except: WayOptions["except"],
-): Promise<{ contactId: number; companyId: number }> {
+): Promise<{ contactId: number; companyId: number; place: string }> {
   const [contact, company, settings] = await Promise.all([
     contactId ? getContact(contactId) : null,
     companyId ? getCompany(companyId) : null,
     getSettings(),
   ]);
-  const problem = await againProblem({ contact, company }, settings, except);
+  const { problem, channel } = await anotherMessage({ contact, company }, settings, except);
   if (problem) throw new Refusal(problem);
-  return { contactId: contact!.id, companyId: company!.id };
+  return { contactId: contact!.id, companyId: company!.id, place: PLACE[channel] };
 }
 
 /** What the run is given. Without research to keep there is only new research. */
@@ -171,16 +191,21 @@ async function emailAgain(
   again: AskAgain["again"],
   wish: string,
 ): Promise<Requested> {
-  await mustRun("outreach");
-  const { contactId, companyId } = await mayWriteAgain(email.contact_id, email.company_id, {
+  await mustRun();
+  const { contactId, companyId, place } = await mayWriteAgain(email.contact_id, email.company_id, {
     emailId: email.id,
   });
   if (!(await rejectEmail(email.id, reasonFor(wish), OPEN_DRAFTS)))
     throw decided(await getEmail(email.id));
-  return afterRejecting("outreach", "Use Prepare a message on the company's page.", async () => {
-    await choose(companyId);
-    return queueMessage(payloadFor(contactId, again, email.research_brief_id, wish));
-  });
+  return afterRejecting(
+    "outreach",
+    place,
+    "Use Prepare a message on the company's page.",
+    async () => {
+      await choose(companyId);
+      return queueMessage(payloadFor(contactId, again, email.research_brief_id, wish));
+    },
+  );
 }
 
 async function noteAgain(
@@ -190,41 +215,47 @@ async function noteAgain(
   wish: string,
 ): Promise<Requested> {
   const note = await openNote(id, seen);
-  await mustRun("outreach");
-  const { contactId, companyId } = await mayWriteAgain(note.contact_id, note.company_id, {
+  await mustRun();
+  const { contactId, companyId, place } = await mayWriteAgain(note.contact_id, note.company_id, {
     handoffId: id,
   });
   await rejectNote(id, seen, reasonFor(wish));
-  return afterRejecting("outreach", "Use Prepare a message on the company's page.", async () => {
-    await choose(companyId);
-    return queueMessage(payloadFor(contactId, again, note.research_brief_id, wish));
-  });
+  return afterRejecting(
+    "outreach",
+    place,
+    "Use Prepare a message on the company's page.",
+    async () => {
+      await choose(companyId);
+      return queueMessage(payloadFor(contactId, again, note.research_brief_id, wish));
+    },
+  );
 }
 
-/**
- * Whoever wrote to us counts as "replied" or "interested", which rightly ends the first emails and follow-ups. So an
- * answer is judged as it is before an approval, not by wayTo.
- */
+/** Turns an answer down and asks for another one to the same message. */
 async function answerAgain(item: EmailItem, wish: string): Promise<Requested> {
   const { email } = item;
-  await mustRun("inbox");
-  const { stops } = await standing(item, await getSettings());
-  if (stops.length) throw new Refusal(`No other answer can be written: ${stops.join("; ")}.`);
-  const theirs = email.in_reply_to ? await findByMessageId(email.in_reply_to) : null;
-  if (theirs?.direction !== "in")
-    throw new Refusal("The message this answers is not on record, so no other answer is written.");
+  const problem = await answerProblem(item, await getSettings());
+  if (problem) throw new Refusal(problem);
+  // Without their message on record there is a problem.
+  const theirs = (await findByMessageId(email.in_reply_to!))!;
   if (!(await rejectEmail(email.id, reasonFor(wish), OPEN_DRAFTS)))
     throw decided(await getEmail(email.id));
   // An earlier approval may have closed the task: until the new answer is there, a person has to see their message.
   await reopenTask(email);
-  return afterRejecting("inbox", "Their message is in the Inbox.", async () => {
-    const job = await requestRun("inbox", "answer", {
-      email_id: theirs.id,
-      ...(wish && { note: wish }),
-    });
-    await clearNoAnswer(theirs.id);
-    return job;
+  return afterRejecting("inbox", PLACE.email, "Their message is in the Inbox.", async () => {
+    return queueAnswer(theirs.id, wish);
   });
+}
+
+/**
+ * Queues another answer. It looks once more whether one is on its way, together with any other request for the same
+ * message. That one does not know this wish, so it does not count as this request.
+ */
+async function queueAnswer(theirsId: number, wish: string): Promise<Job> {
+  const job = await requestAnswer({ email_id: theirsId, ...(wish && { note: wish }) });
+  if (!job) throw new Refusal(ANSWER_COMING);
+  await clearNoAnswer(theirsId);
+  return job;
 }
 
 /**
@@ -235,33 +266,38 @@ export async function askForAnother(theirsId: number, wish = ""): Promise<Reques
   const theirs = await getEmail(theirsId);
   if (theirs?.direction !== "in" || !theirs.message_id)
     throw new Refusal("This message is not on record any more, so no answer is written.");
-  await mustRun("inbox");
-  if (!theirs.classification || !ANSWERED.includes(theirs.classification))
-    throw new Refusal("No answer is written to a message that was read like this one.");
-  if (await hasAnswer(theirs))
-    throw new Refusal("There is an answer to this message already. It is under Outreach.");
   const last = await one<Pick<Email, "id">>(
     `select id from growth.emails where contact_id = $1 and direction = 'out' and kind = 'reply'
        and status = 'rejected' and in_reply_to = $2 order by id desc limit 1`,
     [theirs.contact_id, theirs.message_id],
   );
-  if (!last) throw new Refusal("No answer to this message was turned down.");
+  if (!last)
+    throw new Refusal(
+      (await hasAnswer(theirs))
+        ? "There is an answer to this message already. It is under Outreach."
+        : "No answer to this message was turned down.",
+    );
   // Judged like the answer before it, which would have gone to the same person.
-  const { stops } = await standing(await mustBe(last.id, ["rejected"]), await getSettings());
-  if (stops.length) throw new Refusal(`No other answer can be written: ${stops.join("; ")}.`);
-  const said = wish.trim();
-  const job = await requestAnswer({ email_id: theirs.id, ...(said && { note: said }) });
-  if (!job) throw new Refusal("Another answer to this message is on its way already.");
-  await clearNoAnswer(theirs.id);
+  const problem = await answerProblem(await mustBe(last.id, ["rejected"]), await getSettings());
+  if (problem) throw new Refusal(problem);
+  const job = await queueAnswer(theirs.id, wish.trim());
   return {
     jobId: job.id,
-    message: await whenItStarts("inbox", "Another answer is being written."),
+    message: await requested(
+      "inbox",
+      "Another answer was asked for.",
+      "It appears here when it is ready.",
+    ),
   };
 }
 
-/** Queues the new one. The old one is rejected by now, so a failure says so and what to do instead. */
+/**
+ * Queues the new one, which appears in `place`. The old one is rejected by now, so a failure says so and what to do
+ * instead.
+ */
 async function afterRejecting(
   agent: "outreach" | "inbox",
+  place: string,
   otherwise: string,
   queue: () => Promise<Job>,
 ): Promise<Requested> {
@@ -276,11 +312,12 @@ async function afterRejecting(
       `The draft was rejected, but no new one could be asked for: ${reason}. ${otherwise}`,
     );
   }
-  const why = await whyItWaits(agent);
   return {
     jobId: job.id,
-    message: why
-      ? `Rejected, and a new one is queued: ${why.charAt(0).toLowerCase()}${why.slice(1)}`
-      : "Rejected. A new one is being prepared.",
+    message: await requested(
+      agent,
+      "Rejected. A new one was asked for.",
+      `The new one appears ${place} when it is ready.`,
+    ),
   };
 }

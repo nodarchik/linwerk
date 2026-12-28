@@ -16,6 +16,7 @@ import type {
   Handoff,
   ResearchBrief,
 } from "@/lib/growth/types";
+import { ANSWERED, hasAnswer } from "../agents/inbox";
 import { one, q, tx } from "../db";
 import { checkRecipient, judgeStoredCopy } from "../guards";
 import { disclosure, footer, threadSubject } from "../mail/compose";
@@ -31,7 +32,7 @@ import {
 } from "../mail/sender";
 import { hasSecret } from "../mail/unsubscribe";
 import { lastTick } from "../orchestrator/api";
-import { stoppedBy } from "../orchestrator/runner";
+import { standstill, stoppedBy } from "../orchestrator/runner";
 import { logFailure, redact } from "../redact";
 import { briefForEmail, latestBrief } from "../store/briefs";
 import { isSuppressed, normalizeEmail, suppress } from "../store/crm";
@@ -56,8 +57,9 @@ import {
   type ApproveOptions,
 } from "../store/emails";
 import { byVariant, type Breakdown } from "../store/metrics";
+import { answersUnderWay } from "../store/runs";
 import { getSettings } from "../store/settings";
-import { againProblem } from "../targets";
+import { anotherMessage, joined } from "../targets";
 import { Refusal } from "./perform";
 import { blockCompany, researchProblem, stopPerson } from "./pipeline";
 import { pausedItself, tickIsLate } from "./scheduler";
@@ -288,6 +290,10 @@ export interface Draft extends EmailItem {
   instead: AnswerAddress | null;
   /** For a first email or a follow-up: why no other can be written in its place, or null. */
   againProblem: string | null;
+  /** For an answer: why no other can be asked for in its place, or null (see answerProblem). */
+  answerProblem: string | null;
+  /** Everything in againProblem or answerProblem stands in `stops` already, so the card need not say it twice. */
+  againSaid: boolean;
   /** For an answer: why their company may not be researched now, or null. */
   researchProblem: string | null;
 }
@@ -321,15 +327,16 @@ export async function describeDrafts(items: EmailItem[], settings: Settings): Pr
       const answers =
         (email.in_reply_to && thread.find((e) => e.message_id === email.in_reply_to)) || null;
       const why = reasons.find((r) => r.ref_id === email.id)?.why?.trim() || null;
-      const [{ stops, fixes, warnings, addresses }, brief, newerBrief, noOther, noResearch] =
+      const [{ stops, fixes, warnings, addresses }, brief, newerBrief, other, noResearch] =
         await Promise.all([
           standing(item, settings),
           briefForEmail(email),
           newerResearch(email),
-          isReply ? null : againProblem(item, settings, { emailId: email.id }),
+          isReply ? null : anotherMessage(item, settings, { emailId: email.id }),
           isReply && company ? researchProblem(company, settings) : null,
         ]);
       const earliest = notBefore(email, item.contact);
+      const against = other ? other.stops : stops;
       return {
         ...item,
         key: textKey(email),
@@ -346,7 +353,9 @@ export async function describeDrafts(items: EmailItem[], settings: Settings): Pr
         fixes,
         news: warnings.filter((w) => !email.guard?.warnings.includes(w)),
         instead: addresses.find((a) => a.address !== normalizeEmail(email.to_addr ?? "")) ?? null,
-        againProblem: noOther,
+        againProblem: other?.problem ?? null,
+        answerProblem: isReply ? await answerProblem(item, settings, stops) : null,
+        againSaid: against.length > 0 && against.every((r) => stops.includes(r)),
         researchProblem: noResearch,
       };
     }),
@@ -464,6 +473,38 @@ export async function standing(
     verdict,
     addresses,
   };
+}
+
+export const ANSWER_COMING = "Another answer to this message is on its way already.";
+
+/**
+ * Why no other answer can be asked for now in place of this one, which waits or was turned down, in a sentence, or null.
+ * The actions and the pages that offer it ask here, so no button leads to a refusal. Whoever wrote to us counts as
+ * "replied" or "interested", which rightly ends the first emails and follow-ups, so an answer is judged as it is before
+ * an approval and not by wayTo. What stands against it for good comes first. `stops` are those of standing(), where they
+ * are known.
+ */
+export async function answerProblem(
+  item: EmailItem,
+  settings: Settings,
+  stops?: string[],
+): Promise<string | null> {
+  const { email } = item;
+  const because = (...why: string[]) => `No other answer can be written: ${joined(why)}.`;
+  const against = stops ?? (await standing(item, settings)).stops;
+  if (against.length) return because(...against);
+  const theirs = email.in_reply_to ? await findByMessageId(email.in_reply_to) : null;
+  if (theirs?.direction !== "in")
+    return "The message this answers is not on record, so no other answer is written.";
+  if (!theirs.classification || !ANSWERED.includes(theirs.classification))
+    return "No answer is written to a message that was read like this one.";
+  if (await hasAnswer(theirs, email.id))
+    return "There is another answer to this message already. It is under Outreach.";
+  if ((await answersUnderWay([theirs.id])).size) return ANSWER_COMING;
+  const held = settings.agents.inbox.enabled
+    ? await standstill(settings)
+    : "The inbox agent is switched off in Settings";
+  return held && because(held);
 }
 
 const NO_RESEARCH =

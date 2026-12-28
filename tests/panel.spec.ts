@@ -662,7 +662,7 @@ test("the company page offers a message to whoever may be written to, and says w
     await page.reload({ waitUntil: "networkidle" });
     await expect(
       main.getByText(
-        "A message to the general mailbox is being prepared. It appears under Outreach when it is ready.",
+        "You asked for a message to the general mailbox. It has not started yet. It appears under Outreach when it is ready.",
       ),
     ).toBeVisible();
     await expect(who).toHaveText("Ana Example, email 1 of 3");

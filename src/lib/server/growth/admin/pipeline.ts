@@ -63,7 +63,14 @@ import {
 } from "../store/crm";
 import { cancelUnsentForDomain, companyEmails, earliestFollowUp } from "../store/emails";
 import { byCountry, bySegment, dryRunSent, funnel, type Breakdown } from "../store/metrics";
-import { logEvent, spendToday } from "../store/runs";
+import {
+  logEvent,
+  preparesMessageTo,
+  spendToday,
+  UNDER_WAY,
+  underWay,
+  type UnderWay,
+} from "../store/runs";
 import { getSettings } from "../store/settings";
 import { wayTo, type Way } from "../targets";
 import { toActivity, type Activity } from "./activity";
@@ -327,9 +334,9 @@ export async function messageTargets(companyId: number): Promise<MessageTarget[]
 /** Work a person asked for that is waiting or being done. */
 export interface RequestState {
   /** Messages that are being prepared, one for each person. */
-  messages: { jobId: number; contactId: number; name: string; running: boolean }[];
+  messages: ({ jobId: number; contactId: number; name: string } & UnderWay)[];
   /** Research on the company that writes nothing. */
-  research: { jobId: number; running: boolean } | null;
+  research: ({ jobId: number } & UnderWay) | null;
 }
 
 /** Whether a message to somebody at this company, or research on it, is waiting or being done. */
@@ -338,14 +345,15 @@ export async function requestState(companyId: number): Promise<RequestState> {
     id: number;
     kind: string;
     running: boolean;
+    tried: boolean;
     contact_id: number | null;
     name: string | null;
   }>(
-    `select j.id, j.kind, j.status = 'running' as running, k.id as contact_id, k.full_name as name
+    `select j.id, j.kind, ${UNDER_WAY}, k.id as contact_id, k.full_name as name
      from growth.jobs j
-     left join growth.contacts k on j.kind = 'draft' and k.id::text = j.payload->>'contactId'
+     left join growth.contacts k on k.company_id = $1::int and ${preparesMessageTo("k.id")}
      where j.agent = 'outreach' and j.status in ('queued', 'running')
-       and ((j.kind = 'draft' and k.company_id = $1) or (j.kind = 'brief' and j.payload->>'companyId' = $1::text))
+       and (k.id is not null or (j.kind = 'brief' and j.payload->>'companyId' = ($1::int)::text))
      order by running desc, j.id`,
     [companyId],
   );
@@ -359,11 +367,11 @@ export async function requestState(companyId: number): Promise<RequestState> {
               jobId: r.id,
               contactId: r.contact_id,
               name: r.name ?? "General mailbox",
-              running: r.running,
+              ...underWay(r),
             },
           ],
     ),
-    research: research ? { jobId: research.id, running: research.running } : null,
+    research: research ? { jobId: research.id, ...underWay(research) } : null,
   };
 }
 
@@ -1270,23 +1278,29 @@ export async function mayResearch(id: number, agent: "scout" | "outreach"): Prom
   return company;
 }
 
-/** When work that was just queued for an agent starts, for the person who asked: `now` when nothing holds it up. */
-export async function whenItStarts(
-  agent: "scout" | "outreach" | "inbox",
-  now: string,
-): Promise<string> {
+/** Why work that was just queued for an agent does not start at once, as a sentence, or null when nothing holds it up. */
+export async function whyItWaits(agent: "scout" | "outreach" | "inbox"): Promise<string | null> {
   const it = agent === "scout" ? "the scout" : "it";
   if ((await spendToday()) >= (await getSettings()).dailyBudgetUsd) {
-    return `Queued. Today's model budget is used up, so ${it} starts after 00:00 UTC.`;
+    return `Today's model budget is used up, so ${it} starts after 00:00 UTC.`;
   }
   // Answers run next to each other; the other two agents do one thing at a time.
-  if (agent === "inbox") return now;
+  if (agent === "inbox") return null;
   const busy = await one(
     `select 1 from growth.jobs where agent = $1 and status = 'running' limit 1`,
     [agent],
   );
   const who = agent === "scout" ? "The scout" : "The outreach agent";
-  return busy ? `Queued. ${who} is at work on something else and starts on this after it.` : now;
+  return busy ? `${who} is at work on something else and starts on this after it.` : null;
+}
+
+/** When such work starts, for the person who asked: `now` when nothing holds it up. */
+export async function whenItStarts(
+  agent: "scout" | "outreach" | "inbox",
+  now: string,
+): Promise<string> {
+  const why = await whyItWaits(agent);
+  return why ? `Queued. ${why}` : now;
 }
 
 /** Asks the scout to research a company once more. It queues the run; the page starts it after the answer has gone out. */

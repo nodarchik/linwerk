@@ -16,6 +16,12 @@ import type { MessageTarget, RequestState } from "@/lib/server/growth/admin/pipe
 /** A person's name inside a sentence. The server calls a mailbox without a name "General mailbox". */
 const inSentence = (name: string) => (name === "General mailbox" ? "the general mailbox" : name);
 
+/** Why nothing happens yet about something that was asked for. */
+const WAITS = {
+  new: "It has not started yet.",
+  tried: "An earlier try did not work, and it is tried again.",
+};
+
 /** The view of Outreach that holds an email, where it is not the one that opens first. */
 const VIEW: Record<string, string> = {
   approved: "scheduled",
@@ -95,8 +101,10 @@ export function PreparePanel({
           const note = targets.find((t) => t.contactId === m.contactId)?.channel === "linkedin";
           return (
             <p key={m.jobId}>
-              A message to {inSentence(m.name)} is being prepared. It appears{" "}
-              {note ? "in the Inbox" : "under Outreach"} when it is ready.
+              {m.running
+                ? `A message to ${inSentence(m.name)} is being prepared.`
+                : `You asked for a message to ${inSentence(m.name)}. ${WAITS[m.tried ? "tried" : "new"]}`}{" "}
+              It appears {note ? "in the Inbox" : "under Outreach"} when it is ready.
             </p>
           );
         })}
@@ -223,7 +231,9 @@ export function LatestResearchPanel({
         research &&
         (research.running
           ? "The outreach agent is researching the company now."
-          : "Research was asked for and has not started yet.")
+          : research.tried
+            ? `Research was asked for. ${WAITS.tried}`
+            : "Research was asked for and has not started yet.")
       }
     >
       <Brief brief={brief} beside="company" person={person} />

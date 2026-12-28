@@ -119,3 +119,75 @@ test("They are back is refused when a newer note has come in since the page was 
     await p.remove();
   }
 });
+
+test("a held person's address stays on one line, and the line about the wait has the width of the row", async ({
+  page,
+}) => {
+  const p = await away(inDays(30));
+  try {
+    // With the id in it, because the phone runs at the same time and an address is on record once.
+    const long = `sample.person.${p.id}@tidewater-systems.example`;
+    await db.query("update growth.contacts set email = $2 where id = $1", [p.contactId, long]);
+    await enter(page, links.company(p.id));
+    const row = page
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("button", { name: "They are back: Sample Person" }) });
+    const lines = (text: string | RegExp) =>
+      row.getByText(text).evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const tops = [...range.getClientRects()].map((r) => Math.round(r.top));
+        const height = parseFloat(getComputedStyle(el).lineHeight);
+        return Math.round((Math.max(...tops) - Math.min(...tops)) / height) + 1;
+      });
+    expect(await lines(long)).toBe(1);
+    const box = async (of: ReturnType<typeof row.getByText>) => (await of.boundingBox())!;
+    const [whole, wait, name, back] = [
+      await box(row),
+      await box(row.getByText(/^No follow-up goes to them before /)),
+      await box(row.getByRole("heading", { name: "Sample Person" })),
+      await box(row.getByRole("button", { name: "They are back: Sample Person" })),
+    ];
+    // All but the padding of the row.
+    expect(wait.width).toBeGreaterThan(whole.width - 40);
+    if (page.viewportSize()!.width >= 1280) {
+      expect(await lines(/^No follow-up goes to them before /)).toBe(1);
+      expect(back.x).toBeGreaterThan(name.x + name.width);
+      expect(back.y).toBeLessThan(name.y + name.height);
+    } else {
+      // On a phone the buttons stay below everything there is to read.
+      expect(back.y).toBeGreaterThan(wait.y + wait.height);
+    }
+    await expectSound(page);
+  } finally {
+    await p.remove();
+  }
+});
+
+test("the conversation says when an approved email goes out, and has words for a time that is over", async ({
+  page,
+}) => {
+  const until = inDays(30);
+  const p = await away(until, true);
+  try {
+    await enter(page, links.company(p.id));
+    const main = page.getByRole("main");
+    const ahead = main.getByText(/^Goes out no earlier than /);
+    await expect(ahead).toHaveText(/^Goes out no earlier than \d+ \w+ \d{4}, \d\d:\d\d\.$/);
+    await expect(ahead.locator("time")).toHaveAttribute("datetime", until.toISOString());
+
+    await db.query(
+      "update growth.emails set send_after = now() where contact_id = $1 and step = 1",
+      [p.contactId],
+    );
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(ahead).toHaveCount(0);
+    await expect(main.getByText("The earliest time for it has passed.")).toBeVisible();
+    await expect(
+      main.getByRole("link", { name: "See in Outreach whether anything holds it back" }),
+    ).toHaveAttribute("href", links.outreachView("scheduled"));
+    await expectSound(page);
+  } finally {
+    await p.remove();
+  }
+});

@@ -26,6 +26,7 @@ import {
 } from "./languages";
 import {
   dateOnPage,
+  directionEncoded,
   figuresIn,
   findQuote,
   isOnSite,
@@ -33,6 +34,7 @@ import {
   namesPerson,
   pageKey,
   quoted,
+  withoutDirection,
   yearsIn,
 } from "./sources";
 
@@ -227,7 +229,7 @@ function sourcesOf(pages: Map<string, Page>, titles: BriefInput["source_titles"]
       if (title && same.title === hostOf(same.url)) same.title = title;
       continue;
     }
-    const source = { title: title || hostOf(url), url };
+    const source = { title: title || hostOf(url), url: directionEncoded(url) };
     sources.push(source);
     if (text) byText.set(text, source);
   }
@@ -291,6 +293,8 @@ const COPY = {
  * Compares findings with the pages they name. Adds what is wrong with them to `problems`. A date is kept as far as the
  * page bears it out; `undated` gets a line on each that is not kept whole. A finding is marked when nothing on its page
  * ties it to the company: another one may have a similar name. It is kept, since the press often uses a trade name.
+ * The sentence of the page is stored with it when it `mayKeep`: whoever reads the research then sees what a quotation
+ * has left out, as in "failed to | open an office".
  */
 function readFindings(
   given: FindingInput[],
@@ -299,6 +303,7 @@ function readFindings(
   web: RunCtx["web"],
   problems: string[],
   undated: string[],
+  mayKeep: (sentence: string) => boolean,
 ): Finding[] {
   const listed = new Set([...web.found].map(pageKey));
   // A page that sent the reader on is known under both addresses, with one text.
@@ -364,12 +369,24 @@ function readFindings(
         fact: fact.trim(),
         date: kept,
         quote: quote.trim(),
-        url: page.url,
+        ...("shown" in found && found.shown && mayKeep(found.sentence)
+          ? { sentence: found.shown }
+          : {}),
+        url: directionEncoded(page.url),
         checked: page.text !== "",
         ...(isAbout(page) ? {} : { unnamed: true as const }),
       },
     ];
   });
+}
+
+/** Tells whether a text names somebody on record at the company. */
+async function namesOnRecord(company: Company): Promise<(text: string) => boolean> {
+  const people = (await listContacts(company.id)).filter(
+    // A company may bear the name of its founder.
+    (k) => k.full_name && !namesPerson(company.name, k.full_name),
+  );
+  return (text) => people.some((k) => namesPerson(text, k.full_name!));
 }
 
 /**
@@ -378,18 +395,13 @@ function readFindings(
  * have none; a quote may name them, since the press often names a founder. Only names on record are known here, so the
  * rules in the prompt are needed as well.
  */
-async function nameProblems(
+function nameProblems(
   given: BriefInput,
-  { company, contact }: Subject,
-  settings: Settings,
-): Promise<string[]> {
-  const people = (await listContacts(company.id)).filter(
-    // A company may bear the name of its founder.
-    (k) => k.full_name && !namesPerson(company.name, k.full_name),
-  );
-  const namesOneOf = (text: string) => people.some((k) => namesPerson(text, k.full_name!));
+  named: boolean,
+  namesOneOf: (text: string) => boolean,
+): string[] {
   const about = (f: FindingInput) => `"${f.fact.trim().slice(0, 80)}"`;
-  if (mayLookUp(contact, settings)) {
+  if (named) {
     return given.findings
       .filter((f) => namesOneOf(f.fact))
       .map(
@@ -469,6 +481,21 @@ async function reasonProblem(
     : `Nothing you found is dated after our last email to them (${last}). A date counts only as far as the page bears it out, and not where a nearer or an older one stands beside the quote. Find something that happened since then, with its date, or call skip`;
 }
 
+/** Everything the model wrote, without the characters that turn the direction of a text. */
+const withoutMarks = <T>(value: T): T =>
+  (typeof value === "string"
+    ? withoutDirection(value)
+    : Array.isArray(value)
+      ? value.map(withoutMarks)
+      : value !== null && typeof value === "object"
+        ? Object.fromEntries(
+            Object.entries(value).map(([k, v]) => [
+              k,
+              k === "url" ? directionEncoded(String(v)) : withoutMarks(v),
+            ]),
+          )
+        : value) as T;
+
 /** Saves the research on one company. `subject.brief` then holds it. */
 export function saveBrief(subject: Subject, settings: Settings): ToolDef {
   const { company, contact } = subject;
@@ -483,7 +510,7 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
     description: `Saves what you found out about the company, for the person who decides${contact ? " about the message" : ""}. Each finding needs the page it stands on, opened in this run, and the sentence that states it there; both are compared with the page. When something is wrong nothing is saved and you get the list of problems back: call this again with the whole corrected research.${contact ? " A message can be saved only after this." : ""}`,
     input,
     async run(raw, ctx) {
-      const given = raw as BriefInput;
+      const given = withoutMarks(raw as BriefInput);
       if (subject.closed) throw new ToolError(subject.closed);
       if (contact && given.contact_id !== contact.id)
         throw new ToolError(`This run is for contact ${contact.id}, not ${given.contact_id}.`);
@@ -494,12 +521,31 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
         );
       }
 
+      // These texts say what may be written about them. A sentence about us must not become a fact that way.
+      const names = ["linwerk", ctx.settings.facts.company].map((s) =>
+        fold(s).trim().toLowerCase(),
+      );
+      const aboutUs = (text: string) => {
+        const said = fold(text).toLowerCase();
+        return names.some((name) => name && said.includes(name));
+      };
+      const named = mayLookUp(contact, ctx.settings);
+      const namesOneOf = await namesOnRecord(company);
       const problems: string[] = [];
       const undated: string[] = [];
-      const findings = readFindings(given.findings, company, pages, ctx.web, problems, undated);
-      const person = mayLookUp(contact, ctx.settings)
-        ? readFindings(given.person_findings ?? [], company, pages, ctx.web, problems, undated)
-        : null;
+      const read = (list: FindingInput[]) =>
+        readFindings(
+          list,
+          company,
+          pages,
+          ctx.web,
+          problems,
+          undated,
+          // What the quotation may not say does not come in with the sentence around it.
+          (sentence) => !aboutUs(sentence) && (named || !namesOneOf(sentence)),
+        );
+      const findings = read(given.findings);
+      const person = named ? read(given.person_findings ?? []) : null;
 
       const whatTheyDo = given.what_they_do.trim();
       if (!whatTheyDo) problems.push("what_they_do is empty");
@@ -511,21 +557,13 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
         if (!certificates.has(key))
           problems.push(`"${name}" in what_they_do is on no page you opened`);
 
-      // These texts say what may be written about them. A sentence about us must not become a fact that way.
-      const names = ["linwerk", ctx.settings.facts.company].map((s) =>
-        fold(s).trim().toLowerCase(),
-      );
-      const aboutUs = (text: string) => {
-        const said = fold(text).toLowerCase();
-        return names.some((name) => name && said.includes(name));
-      };
       const all = [...given.findings, ...(given.person_findings ?? [])];
       if (aboutUs(whatTheyDo) || all.some((f) => aboutUs(f.fact) || aboutUs(f.quote))) {
         problems.push(
           "what_they_do and the findings are about them, so they do not name Linwerk. What Linwerk could do goes into why_fit",
         );
       }
-      problems.push(...(await nameProblems(given, subject, ctx.settings)));
+      problems.push(...nameProblems(given, named, namesOneOf));
       const notFound = given.not_found.map((s) => s.trim()).filter(Boolean);
       if (!all.length && !notFound.length)
         problems.push("There is no finding. Say in not_found what you looked for and did not find");

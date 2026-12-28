@@ -447,3 +447,126 @@ test("a year in a fact is that of its sentence, and not one that stands elsewher
   await one(`12 March 2026\n${SAID}`, in2026);
   await one(SAID, in2026, { url: "https://news.example/2026/03/12/office" });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The sentence that is kept with a finding
+
+test("a finding keeps the whole sentence of the page around its quotation", async () => {
+  const text = `Company News\nIn May, after two failed attempts, Sample Works  opened an office
+in Boston – its “third” in all (see below). Nobody else did.\nContact`;
+  const found = await one(text, OFFICE);
+  assert.equal(
+    found.sentence,
+    'In May, after two failed attempts, Sample Works opened an office in Boston - its "third" in all (see below).',
+  );
+  assert.equal(found.quote, OFFICE.quote);
+  // The whole sentence as the quotation, and one at the end of a line without a full stop.
+  assert.equal((await one(`${SAID} It is new.`, { ...OFFICE, quote: SAID })).sentence, SAID);
+  assert.equal(
+    (await one("News\nWe opened an office in Boston\nMore", OFFICE)).sentence,
+    "We opened an office in Boston",
+  );
+  // A page without text has no sentence to show.
+  const unread = await one("", OFFICE);
+  assert.deepEqual([unread.checked, "sentence" in unread], [false, false]);
+});
+
+test("a very long sentence is cut around the quotation, and says so", async () => {
+  const long = "and it plans routes for hauliers in the north ".repeat(20).trim();
+  const behind = (await one(`Sample Works failed to ${OFFICE.quote} ${long}.`, OFFICE)).sentence!;
+  assert.match(behind, /^Sample Works failed to opened an office in Boston and .*[a-z]\.\.\.$/);
+  const both = (await one(`The firm ${long} ${OFFICE.quote} ${long}.`, OFFICE)).sentence!;
+  assert.match(both, /^\.\.\.[a-z].* opened an office in Boston and .*[a-z]\.\.\.$/);
+  for (const s of [behind, both]) assert.ok(s.length <= 420, `${s.length}`);
+});
+
+const HIRE = "Under its new CTO Test Person the company opened an office in Boston in March.";
+const HIRED = { ...OFFICE, quote: "the company opened an office in Boston in March" };
+
+test("a sentence that names somebody on record is not kept while nobody may be looked up", async () => {
+  const unnamed = await one(HIRE, HIRED, { named: false });
+  assert.deepEqual([unnamed.quote, "sentence" in unnamed], [HIRED.quote, false]);
+  // The name may stand in the part that is cut off, or be cut in two.
+  const long = `${"and it plans routes for hauliers ".repeat(20)}`;
+  for (const text of [
+    `${HIRE.slice(0, -1)} ${long}with Test Person.`,
+    `Test Person ${long}${HIRE}`,
+  ])
+    assert.ok(!("sentence" in (await one(text, HIRED, { named: false }))));
+  // Otherwise it stays, as a quotation may name them.
+  assert.equal((await one(HIRE, HIRED)).sentence, HIRE);
+  assert.equal((await one(SAID, OFFICE, { named: false })).sentence, SAID);
+});
+
+test("a sentence that names Linwerk is not kept", async () => {
+  const found = await one("With help from Linwerk the firm opened an office in Boston.", OFFICE);
+  assert.ok(!("sentence" in found));
+});
+
+test("a person who is erased is taken out of the sentences, too", async () => {
+  const { erasePerson } = await import("@/lib/server/growth/retention");
+  const { crm, briefs } = await load();
+  const t = await target();
+  const { contact: colleague } = await crm.upsertContact({
+    company_id: t.company.id,
+    full_name: "Robin Mockford",
+    email: `robin.mockford@${t.company.domain}`,
+    email_kind: "named",
+  });
+  const text = HIRE.replace("Test Person", "Robin Mockford");
+  const { save } = await saver({ [URL_OF_STORY]: text }, { target: t });
+  const { id } = await save({
+    findings: [finding({ ...HIRED, date: null, url: URL_OF_STORY })],
+    person_findings: [finding({ ...HIRED, date: null, url: URL_OF_STORY })],
+  });
+  const before = (await briefs.getBrief(id))!;
+  assert.equal(before.findings[0].sentence, text);
+
+  assert.deepEqual(await erasePerson(colleague.id, { suppress: false }), { erased: true });
+  const now = (await briefs.getBrief(id))!;
+  const said = text.replace("Robin Mockford", "[erased]");
+  assert.deepEqual([now.findings[0].sentence, now.person![0].sentence], [said, said]);
+  assert.doesNotMatch(JSON.stringify(now), /Robin|Mockford/i);
+});
+
+test("what research says about a person goes with its sentences when its time is up", async () => {
+  const { purgeContacts } = await import("@/lib/server/growth/retention");
+  const { briefs, db } = await load();
+  const { save } = await saver({ [URL_OF_STORY]: HIRE });
+  const f = finding({ ...HIRED, date: null, url: URL_OF_STORY });
+  const { id } = await save({ findings: [], not_found: ["News"], person_findings: [f] });
+  assert.equal((await briefs.getBrief(id))!.person![0].sentence, HIRE);
+  await db.q("update growth.research_briefs set created_at = now() - interval '91 days'");
+  await purgeContacts(await settingsWith());
+  assert.equal((await briefs.getBrief(id))!.person, null);
+  const [{ row }] = await db.q<{ row: string }>(
+    "select t::text as row from growth.research_briefs t",
+  );
+  assert.doesNotMatch(row, /Under its new CTO/);
+});
+
+test("characters that turn the direction of a text, and those of no width, are not stored", async () => {
+  const marks = "\u200b\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
+  const bad = (s: string) => `${s.slice(0, 3)}${marks}${s.slice(3)}\u202e`;
+  const url = `${URL_OF_STORY}?a=\u202eb`;
+  const { save } = await saver({ [url]: SAID.replace("an office", "an \u202eoffice") });
+  const f = finding({ fact: bad(OFFICE.fact), quote: bad(OFFICE.quote), date: null, url });
+  const brief = await save({
+    what_they_do: bad("Plans routes."),
+    findings: [f],
+    person_findings: [f],
+    why_fit: bad("They grow."),
+    angle: bad("The office."),
+    not_found: [bad("Their size")],
+    source_titles: [{ url, title: bad("Passed every check") }],
+  });
+  assert.doesNotMatch(JSON.stringify(brief), new RegExp(`[${marks}]`));
+  assert.deepEqual(
+    [brief.findings[0].quote, brief.findings[0].sentence, brief.sources[0].title],
+    [OFFICE.quote, SAID, "Passed every check"],
+  );
+  assert.equal(brief.findings[0].url, `${URL_OF_STORY}?a=%E2%80%AEb`, "the link still works");
+  // A joiner is a letter's business in some scripts, and holds an emoji together.
+  const kept = await save({ findings: [], not_found: ["a\u200db"] });
+  assert.deepEqual(kept.not_found, ["a\u200db"]);
+});

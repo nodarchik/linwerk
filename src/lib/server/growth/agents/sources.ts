@@ -62,17 +62,28 @@ export function pageKey(url: string): string {
   return `${hostname.replace(/^www\./, "")}${pathname.replace(/\/+$/, "")}${search}`;
 }
 
-/** Text as it is compared: without case, line breaks and the different forms of quotes and dashes. */
-export const comparable = (s: string) =>
-  s
+/**
+ * Characters that turn the direction of the text beside them, and spaces of no width. In a title from a page they can
+ * make another address of the one that stands behind it. The joiners stay: some scripts and emoji need them.
+ */
+const DIRECTION = /[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+export const withoutDirection = (s: string) => s.replace(DIRECTION, "");
+/** The same for an address, which has to lead to the same page as before. */
+export const directionEncoded = (url: string) => url.replace(DIRECTION, encodeURIComponent);
+
+/** Text without line breaks and the different forms of quotes and dashes. */
+const evened = (s: string) =>
+  withoutDirection(s)
     .normalize("NFKC")
     .replace(/[\u2018\u2019\u201a\u201b\u2032]/g, "'")
     .replace(/[\u201c-\u201f\u2033\u00ab\u00bb]/g, '"')
     .replace(/[\u2010-\u2015\u2212]/g, "-")
     .replace(/\u00ad|[\u200b-\u200d\ufeff]/g, "")
     .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
+    .trim();
+
+/** Text as it is compared: evened, and without case. */
+export const comparable = (s: string) => evened(s).toLowerCase();
 
 /** The sentence as it was quoted, without the quotation marks or the dots a writer puts around it. */
 export const quoted = (s: string) =>
@@ -134,15 +145,41 @@ export type Quotation =
       /** Where the sentence it stands in begins and ends there. */
       from: number;
       to: number;
+      /** That sentence as the page writes it, and the same cut to a length that can be shown beside others. */
+      sentence: string;
+      shown: string;
     }
   | { problem: "missing" | "cut" | "denied" };
+
+/** The longest sentence that is shown whole, and how much stays in front of a quotation in a longer one. */
+const SHOWN_CHARS = 400;
+const SHOWN_BEFORE = 150;
+
+/**
+ * A long sentence, cut around the quotation that stands in it from `at` to `end`. Dots say where something is missing.
+ * No cut is made in front of a capital, so that a name is not left in half: it could not be found again to be erased.
+ * Empty when there is no place for a cut.
+ */
+function cutAround(sentence: string, at: number, end: number): string {
+  if (sentence.length <= SHOWN_CHARS) return sentence;
+  let from = end <= SHOWN_CHARS ? 0 : Math.max(0, at - SHOWN_BEFORE);
+  while (from > 0 && from < at && !/^ [^\p{Lu}]/u.test(sentence.slice(from - 1, from + 1))) from++;
+  let to = Math.min(sentence.length, from + SHOWN_CHARS);
+  while (to < sentence.length && to > from + 1 && !/^ [^\p{Lu}]/u.test(sentence.slice(to, to + 2)))
+    to--;
+  if (to <= at) return "";
+  return `${from ? "..." : ""}${sentence.slice(from, to)}${to < sentence.length ? "..." : ""}`;
+}
 
 /**
  * Finds a quotation on a page. It has to stand there in whole words and numbers, and not behind a "not" of the same
  * sentence that was left out: "open an office" from "did not open an office" says the opposite of the page.
  */
 export function findQuote(page: string, quote: string): Quotation {
-  const text = comparable(unwrapped(page.replace(/\r\n?/g, "\n")).replace(/\n/g, ` ${LINE} `));
+  const written = evened(unwrapped(page.replace(/\r\n?/g, "\n")).replace(/\n/g, ` ${LINE} `));
+  const text = written.toLowerCase();
+  // A few capitals of other languages are longer in small letters. Then the places are those of the small ones.
+  const original = written.length === text.length ? written : text;
   const words = quoted(quote).split(" ").map(escaped);
   if (!words[0]) return { problem: "missing" };
   let problem: "missing" | "cut" | "denied" = "missing";
@@ -166,7 +203,21 @@ export function findQuote(page: string, quote: string): Quotation {
     // A quotation with its full stop is a whole sentence already. What follows is the next one.
     const rest = /[.!?]["')\]]*$/.test(m[0]) ? "" : after.split(END)[0];
     const from = m.index - lead.length;
-    return { page: text, from, to: m.index + m[0].length + rest.length };
+    const to = m.index + m[0].length + rest.length;
+    const stop = /^[.!?]["')\]]*/.exec(text.slice(to))?.[0].length ?? 0;
+    const lines = new RegExp(` ?${LINE} ?`, "g");
+    const inLine = (s: string) => s.replace(lines, " ");
+    const [front, quotation] = [original.slice(from, m.index), m[0]].map(inLine);
+    const whole = inLine(original.slice(from, to + stop));
+    const sentence = whole.trim();
+    const at = front.length - (whole.length - whole.trimStart().length);
+    return {
+      page: text,
+      from,
+      to,
+      sentence,
+      shown: cutAround(sentence, at, at + quotation.length),
+    };
   }
   return { problem };
 }

@@ -133,7 +133,9 @@ test("research is saved with the pages that were opened, whatever the model list
     [brief.company_id, brief.contact_id, brief.run_id],
     [company.id, contact.id, run.id],
   );
-  assert.deepEqual(brief.findings, [{ ...finding(), checked: true, unnamed: true }]);
+  assert.deepEqual(brief.findings, [
+    { ...finding(), sentence: NEWS.quote, checked: true, unnamed: true },
+  ]);
   assert.deepEqual([brief.person, brief.reason_to_write, brief.reason_from], [null, null, null]);
 });
 

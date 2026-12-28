@@ -5,7 +5,7 @@ import { mailFailure } from "@/lib/admin/failure";
 import { plural, shortDate } from "@/lib/admin/format";
 import type { View } from "@/lib/admin/view";
 import { namedIn, needsPerson, onlyOptsOut, type RawMail } from "@/lib/growth/inbound";
-import { connectionNoteProblems } from "@/lib/growth/quality";
+import { connectionNoteProblems, isToCompare } from "@/lib/growth/quality";
 import { stageProblem } from "@/lib/growth/compliance";
 import type { Settings } from "@/lib/growth/settings";
 import type {
@@ -181,7 +181,8 @@ const inSentence = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
  * Why a LinkedIn note must not be sent, by the to-do it is in: named people may not be contacted at all, the person is
  * stopped, outreach to their company is, or their region or the stage of the company is closed by now. Notes wait here
  * for days, so what was right when one was written may not be. The people contacted there are not counted again: an
- * open note is among them already. One that was dismissed is not, so reopenHandoff counts them. What its words may not say is for noteFixes.
+ * open note is among them already. One that was dismissed is not, so reopenHandoff counts them. What its words may not
+ * say is for noteWords.
  */
 async function noteProblems(handoffs: Handoff[]): Promise<Map<number, string>> {
   const notes = handoffs.filter((h) => h.kind === "linkedin_touch");
@@ -233,33 +234,61 @@ async function noteProblems(handoffs: Handoff[]): Promise<Map<number, string>> {
   return out;
 }
 
-/** What the rules refuse in the words of a LinkedIn note, the same for the agent's and for a person's. */
+interface NoteWords {
+  /** What has to change before it is sent. */
+  fixes: string[];
+  /** What the person who sends it has to look at. */
+  warnings: string[];
+}
+
+/**
+ * What the rules say about the words of a LinkedIn note. A person sends each one, so a head count, a year or a percentage
+ * that the research has is for them to judge, as in an email (judgeStoredCopy). Of the warnings only those count that
+ * name a sentence about the reader: the others are about emails.
+ */
 function wordProblems(
   words: string,
   target: { contact: Contact; company: Company; brief: ResearchBrief | null },
   settings: Settings,
-): string[] {
+): NoteWords {
   const { company, brief } = target;
   // The rules for a reply are the part of the email checks that suits a note, as when the agent saves one.
-  return [
-    ...connectionNoteProblems(words, settings.facts, researchContext(company, brief), company.name),
-    ...checkEmailCopy({ subject: "LinkedIn note", body: words, step: null }, target, settings)
-      .blocks,
-  ];
+  const copy = checkEmailCopy(
+    { subject: "LinkedIn note", body: words, step: null },
+    target,
+    settings,
+    undefined,
+    true,
+  );
+  return {
+    fixes: [
+      ...connectionNoteProblems(
+        words,
+        settings.facts,
+        researchContext(company, brief),
+        company.name,
+      ),
+      ...copy.blocks,
+    ],
+    warnings: copy.warnings.filter(isToCompare),
+  };
 }
 
 /**
- * What the rules in force now refuse in the words of a stored note: a word may have been forbidden since it was written,
+ * What the rules in force now say about the words of a stored note: a word may have been forbidden since it was written,
  * or a claim withdrawn. It can be corrected. A note without research may not be sent whatever it says.
  */
-async function noteFixes(note: Handoff, settings: Settings): Promise<string[]> {
-  if (note.kind !== "linkedin_touch" || note.research_brief_id === null || !note.draft) return [];
+async function noteWords(note: Handoff, settings: Settings): Promise<NoteWords> {
+  if (note.kind !== "linkedin_touch" || note.research_brief_id === null || !note.draft)
+    return { fixes: [], warnings: [] };
   const [contact, company, brief] = await Promise.all([
     note.contact_id ? getContact(note.contact_id) : null,
     note.company_id ? getCompany(note.company_id) : null,
     getBrief(note.research_brief_id),
   ]);
-  return contact && company ? wordProblems(note.draft, { contact, company, brief }, settings) : [];
+  return contact && company
+    ? wordProblems(note.draft, { contact, company, brief }, settings)
+    : { fixes: [], warnings: [] };
 }
 
 /** The one-line summary the inbox agent wrote when it read each reply. */
@@ -355,6 +384,8 @@ export interface Todo {
   noteProblem: string | null;
   /** For a LinkedIn note that may be sent: what has to change in its words first. */
   noteFixes: string[];
+  /** For a LinkedIn note that may be sent: sentences to compare with the research first. */
+  noteWarnings: string[];
   /** It is about their personal data, and their details are still here to be erased. */
   erasable: boolean;
   contactStatus: ContactStatus | null;
@@ -432,7 +463,7 @@ export async function listTodos(
   const contactIds = [...new Set(rows.flatMap((h) => (h.contact_id ? [h.contact_id] : [])))];
   const companyIds = [...new Set(rows.flatMap((h) => (h.company_id ? [h.company_id] : [])))];
   const settings = await getSettings();
-  const [emails, stopped, problems, answers, answered, briefs, fixes] = await Promise.all([
+  const [emails, stopped, problems, answers, answered, briefs, words] = await Promise.all([
     emailsOf(contactIds),
     askedToStop(contactIds),
     noteProblems(rows),
@@ -445,7 +476,7 @@ export async function listTodos(
         )
       : [],
     Promise.all(rows.map(briefBeside)),
-    Promise.all(rows.map((h) => noteFixes(h, settings))),
+    Promise.all(rows.map((h) => noteWords(h, settings))),
   ]);
 
   const items = rows.map((row, i): Todo => {
@@ -467,7 +498,8 @@ export async function listTodos(
       stopped: handoff.contact_id !== null && stopped.has(handoff.contact_id),
       companyStop: stopped_at && { at: stopped_at, reason: stopped_reason },
       noteProblem: problems.get(handoff.id) ?? null,
-      noteFixes: problems.has(handoff.id) ? [] : fixes[i],
+      noteFixes: problems.has(handoff.id) ? [] : words[i].fixes,
+      noteWarnings: problems.has(handoff.id) ? [] : words[i].warnings,
       erasable:
         on_record &&
         ["review", "other"].includes(handoff.kind) &&
@@ -1033,7 +1065,7 @@ export async function editNote(id: number, seen: string, text: string): Promise<
   ]);
   if (!contact || !company) throw new Refusal("The person is no longer on record. Dismiss it.");
   const words = text.trim();
-  const problems = wordProblems(words, { contact, company, brief }, settings);
+  const { fixes: problems } = wordProblems(words, { contact, company, brief }, settings);
   if (problems.length)
     throw new Refusal(`Not saved. Change this first: ${problems.join("; ")}`, "text");
   await tx(async (db) => {
@@ -1097,7 +1129,8 @@ export async function markNoteSent(
     }
     if (handoff?.status === "open" && handoff.research_brief_id === null)
       throw new Refusal(NOTE_WITHOUT_RESEARCH);
-    const fixes = handoff?.status === "open" ? await noteFixes(handoff, await getSettings()) : [];
+    const fixes =
+      handoff?.status === "open" ? (await noteWords(handoff, await getSettings())).fixes : [];
     if (fixes.length)
       throw new Refusal(`Not marked as sent. Change this first: ${fixes.join("; ")}`);
   }

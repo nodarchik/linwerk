@@ -7,7 +7,7 @@ import {
   type EmailDraft,
 } from "@/lib/growth/quality";
 import { DEFAULT_SETTINGS } from "@/lib/growth/settings";
-import type { Company, Contact, Email } from "@/lib/growth/types";
+import type { Company, Contact, Email, Handoff } from "@/lib/growth/types";
 import { briefInput, call, page, reply, scripted } from "./fake-model";
 import { resetDatabase } from "./helpers";
 import { briefFor, storeEmail } from "./stored-email";
@@ -300,6 +300,7 @@ test("more ways to make a claim about us are known", () => {
 // The way from the check to the card
 
 const emails = () => import("@/lib/server/growth/admin/emails");
+const inbox = () => import("@/lib/server/growth/admin/inbox");
 const crm = () => import("@/lib/server/growth/store/crm");
 const db = () => import("@/lib/server/growth/db");
 
@@ -485,4 +486,41 @@ test("a figure that the agent took from the research is on the card as a warning
     ],
     "once, whether stored or found now",
   );
+});
+
+test("a LinkedIn note shows the same warning on its to-do, and a person may word the figure", async () => {
+  const { editNote, listTodos, markNoteSent, noteKey } = await inbox();
+  const { parseView } = await import("@/lib/admin/view");
+  const { saveSettings } = await import("@/lib/server/growth/store/settings");
+  const { one, q } = await db();
+  await saveSettings({ outreach: { namedContacts: true } });
+  const who = await prospect({ person: true });
+  const brief = await research(who);
+  const [note] = await q<Handoff>(
+    `insert into growth.handoffs (kind, title, brief, draft, contact_id, company_id, research_brief_id)
+     values ('linkedin_touch', 'LinkedIn note', 'A note', $1, $2, $3, $4) returning *`,
+    [
+      "Hello Sample, I read about your 40 engineers and would like to connect.",
+      who.contact.id,
+      who.company.id,
+      brief.id,
+    ],
+  );
+  const shown = async () => {
+    const view = parseView({}, { filters: { view: null, kind: null }, sorts: ["from"] });
+    const [todo] = (await listTodos(view)).items;
+    return { fixes: todo.noteFixes, warnings: todo.noteWarnings };
+  };
+  const first = await shown();
+  assert.deepEqual(first.fixes, []);
+  assert.equal(first.warnings.length, 1);
+  assert.match(first.warnings[0], /your 40 engineers and would like to connect\.": only the resea/);
+
+  const edit = (words: string) => editNote(note.id, noteKey(note), words);
+  await assert.rejects(edit("Hello Sample, an audit is EUR 9,000."), /amount of money/);
+  await edit("Hello Sample, work for 40 engineers is much. I would like to connect.");
+  assert.deepEqual((await shown()).fixes, []);
+  assert.match((await shown()).warnings.join(), /only the research has "40 engineers"/);
+  const now = await one<Handoff>("select * from growth.handoffs where id = $1", [note.id]);
+  assert.equal(await markNoteSent(note.id, noteKey(now!)), "Marked as sent");
 });

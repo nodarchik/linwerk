@@ -542,6 +542,35 @@ test("an edited note passes the checks of the agent's, and only as it was on the
   await assert.rejects(editNote(other.id, noteKey(other), NOTE), /not a LinkedIn note/);
 });
 
+test("an edited note may keep a sum that its research found", async () => {
+  const { editNote, noteKey } = await inbox();
+  const { q } = await db();
+  await allowNamed();
+  const who = await lead(profile);
+  const h = await todo(who, "linkedin_touch", { draft: NOTE });
+  const text = NOTE.replace("the open roles in your support team", "your $20M round");
+  await assert.rejects(editNote(h.id, noteKey(h), text), /"\$20m" is a price or an amount/i);
+
+  const quote = "The company closed a $20M round in November.";
+  const brief = await briefFor(
+    { contact_id: who.contact.id, company_id: who.company.id },
+    {
+      findings: [
+        {
+          fact: "Closed a $20M round in November",
+          date: null,
+          quote,
+          url: "https://news.example/round",
+          checked: true,
+        },
+      ],
+    },
+  );
+  await q("update growth.handoffs set research_brief_id = $2 where id = $1", [h.id, brief.id]);
+  assert.equal(await editNote(h.id, noteKey(await handoffOf(h.id)), text), "Note saved");
+  assert.equal((await handoffOf(h.id)).draft, text);
+});
+
 test("a rejected note keeps its reason and stays closed", async () => {
   const { rejectNote, noteKey, reopenHandoff } = await inbox();
   const { contactedAtCompany } = await import("@/lib/server/growth/store/crm");

@@ -13,7 +13,8 @@ import type { DraftRequest } from "@/lib/server/growth/agents/outreach";
 import type { ModelMessage, ModelRequest } from "@/lib/server/growth/llm/model";
 import { briefInput, call, NEWS, page, reply, researchFor, scripted } from "./fake-model";
 import { resetDatabase } from "./helpers";
-import { storeEmail } from "./stored-email";
+import { A, fake, mailboxRead, SECRET } from "./mail-fixtures";
+import { briefFor, storeEmail } from "./stored-email";
 
 before(resetDatabase);
 after(async () => {
@@ -1472,6 +1473,61 @@ test("a sum of money counts as a fact when a page states it, and not when only a
   assert.match(out.emails[0].body_text, /\$20M round/);
 });
 
+test("a draft that rests on a sum from its research is approved and sent", async () => {
+  const { store, q } = await load();
+  const { saveSettings } = await import("@/lib/server/growth/store/settings");
+  const { approveDraft, textKey } = await import("@/lib/server/growth/admin/emails");
+  const { sendDue } = await import("@/lib/server/growth/mail/sender");
+  // The approval and the sender read the settings that are stored.
+  const settings = await saveSettings({
+    sender: { name: "Test Sender", title: "Director", postalAddress: "1 Test Street, Testville" },
+    outreach: { llmReview: false, namedContacts: true },
+    sending: {
+      mode: "live",
+      windowStartHour: 0,
+      windowEndHour: 24,
+      weekdaysOnly: false,
+      publicBaseUrl: "https://linwerk.example",
+    },
+  });
+  const k = await person(await company());
+  const url = "https://news.example/round";
+  const quote = "The company closed a $20M round in November.";
+  const findings = [{ fact: "Closed a $20M round in November", date: null, quote, url }];
+  const body = BODY.replace("I saw", "I read about your $20M round, and I saw");
+  const out = await run(
+    settings,
+    [
+      reply([
+        ...page(url, quote),
+        call("save_brief", briefInput({ contact_id: k.id, person_findings: [], findings })),
+      ]),
+      reply([draft(k, { body })]),
+      reply("Done."),
+    ],
+    { bare: true },
+  );
+  const [email] = out.emails;
+  assert.equal(email.status, "pending_approval");
+  assert.match(await approveDraft(email.id, textKey(email)), /^Approved/);
+
+  const secret = process.env.GROWTH_SECRET;
+  process.env.GROWTH_SECRET = SECRET;
+  try {
+    await mailboxRead();
+    await q("update growth.emails set send_after = null where id = $1", [email.id]);
+    const t = fake();
+    await sendDue(settings, { transport: t.transport, mailboxes: [A] });
+    const now = (await store.getEmail(email.id))!;
+    assert.equal(now.status, "sent", now.error ?? "");
+    assert.equal(t.calls.length, 1);
+    assert.match(now.body_text, /\$20M round/);
+  } finally {
+    if (secret === undefined) delete process.env.GROWTH_SECRET;
+    else process.env.GROWTH_SECRET = secret;
+  }
+});
+
 test("the second reader sees the research, its reason and the wish", async () => {
   const settings = await settingsWith({ outreach: { llmReview: true } });
   const c = await company();
@@ -1761,6 +1817,46 @@ test("asked again with the same research, the run checks it, saves it anew and k
     briefId: first.briefs[0].id,
   });
   assert.ok(!("research_to_check_again" in personIn(plan!.task)));
+});
+
+test("research that is kept leaves out what it says about a person nobody may look up now", async () => {
+  const { q, crm } = await load();
+  const k = await person(await company());
+  const about = (contact_id: number) =>
+    briefFor(
+      { contact_id, company_id: k.company_id },
+      {
+        person: [
+          {
+            fact: "Test Person spoke at a test conference",
+            date: null,
+            quote: "Test Person spoke at a test conference",
+            url: "https://news.example/talk",
+            checked: true,
+          },
+        ],
+      },
+    );
+  const own = await about(k.id);
+  const kept = async (briefId: number, namedContacts = true) => {
+    const settings = await settingsWith({ outreach: { namedContacts } });
+    const plan = await nextRun(settings, { contactId: k.id, again: "draft", briefId });
+    return JSON.stringify(personIn(plan!.task).research_to_check_again);
+  };
+  assert.match(await kept(own.id), /open roles in the support team.*test conference/);
+  const colleague = await person((await crm.getCompany(k.company_id))!);
+  const theirs = await kept((await about(colleague.id)).id);
+  assert.match(theirs, /open roles in the support team/);
+  assert.doesNotMatch(theirs, /test conference/, "nor what it says about a colleague");
+
+  // Named people are switched off since, and the message goes to the general mailbox that is on record for them now.
+  await q("update growth.contacts set email = $2, email_kind = 'role' where id = $1", [
+    k.id,
+    "info@sample.example",
+  ]);
+  const now = await kept(own.id, false);
+  assert.match(now, /open roles in the support team/);
+  assert.doesNotMatch(now, /test conference/);
 });
 
 test("a note a person rejected is shown with the reason when another is asked for", async () => {

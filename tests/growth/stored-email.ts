@@ -1,13 +1,14 @@
 import type { Email, EmailStatus, ResearchBrief } from "@/lib/growth/types";
+import type { NewBrief } from "@/lib/server/growth/store/briefs";
 import type { DraftInput } from "@/lib/server/growth/store/emails";
 
 /* Messages as they come to be stored in the app: with research unless they are answers, and approved by a person. */
 
-/** Invented research on a company, for a message to one person. */
-export async function briefFor(p: {
-  contact_id?: number | null;
-  company_id: number;
-}): Promise<ResearchBrief> {
+/** Invented research on a company, for a message to one person. `over` replaces parts of it. */
+export async function briefFor(
+  p: { contact_id?: number | null; company_id: number },
+  over: Partial<NewBrief> = {},
+): Promise<ResearchBrief> {
   const { addBrief } = await import("@/lib/server/growth/store/briefs");
   return addBrief({
     contact_id: p.contact_id,
@@ -23,6 +24,7 @@ export async function briefFor(p: {
       },
     ],
     sources: [{ title: "Roles", url: "https://news.example/roles" }],
+    ...over,
   });
 }
 

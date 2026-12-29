@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
-import type { Finding } from "@/lib/growth/types";
+import type { Finding, ResearchBrief } from "@/lib/growth/types";
 import type { Subject } from "@/lib/server/growth/agents/brief";
 import type { RunCtx } from "@/lib/server/growth/llm/tools";
 import { briefInput } from "./fake-model";
@@ -33,17 +33,24 @@ const SAID = "Sample Works opened an office in Leeds.";
 const URL_OF_STORY = "https://news.example/story";
 
 let n = 0;
+interface Options {
+  quote?: string;
+  fact?: string;
+  named?: boolean;
+  onRecord?: string;
+  mailbox?: boolean;
+  /** What the finding is about. The sentence of one about the person may name somebody, so it is the usual one here. */
+  about?: "company" | "person";
+}
 /** Saves one finding on a page with this text, as a run does that has opened it. */
-async function saved(
-  text: string,
-  o: { quote?: string; fact?: string; named?: boolean; onRecord?: string; mailbox?: boolean } = {},
-) {
+async function saved(text: string, o: Options = {}) {
   const { saveBrief, crm, settings: store } = await load();
   const { createRun } = await import("@/lib/server/growth/store/runs");
   const s = await store.getSettings();
   const named = o.named ?? true;
   // A general mailbox stands for nobody who may be looked up, whatever the setting is.
   const person = named && !o.mailbox;
+  const about = person ? (o.about ?? "person") : "company";
   const settings = { ...s, outreach: { ...s.outreach, namedContacts: named } };
   const domain = `sample${++n}.example`;
   const { company } = await crm.upsertCompany({
@@ -85,33 +92,33 @@ async function saved(
   const web = { fetched: new Map([[URL_OF_STORY, text]]), found: new Set() };
   const ctx = { runId: run.id, settings, bump: () => {}, web } as unknown as RunCtx;
   const tool = saveBrief(subject, settings);
+  const finding = {
+    fact: o.fact ?? "They opened an office in Leeds",
+    quote: o.quote ?? QUOTE,
+    date: null,
+    url: URL_OF_STORY,
+  };
   const answer = await tool.run(
     tool.input.parse(
       briefInput({
         contact_id: contact.id,
-        ...(person ? { person_findings: [] } : {}),
-        findings: [
-          {
-            fact: o.fact ?? "They opened an office in Leeds",
-            quote: o.quote ?? QUOTE,
-            date: null,
-            url: URL_OF_STORY,
-          },
-        ],
+        ...(person ? { person_findings: about === "person" ? [finding] : [] } : {}),
+        findings: about === "company" ? [finding] : [],
       }),
     ),
     ctx,
   );
   return { brief: subject.brief!, answer, person: other };
 }
+const only = ({ findings, person }: ResearchBrief): Finding => [...findings, ...(person ?? [])][0];
 const one = async (...args: Parameters<typeof saved>): Promise<Finding> =>
-  (await saved(...args)).brief.findings[0];
+  only((await saved(...args)).brief);
 /** What is left of the sentence once the person on record was erased. */
 async function erased(text: string, onRecord: string, quote = QUOTE): Promise<Finding> {
   const { erasePerson } = await import("@/lib/server/growth/retention");
   const { brief, person } = await saved(text, { onRecord, quote });
   await erasePerson(person!.id, { suppress: false });
-  return (await (await load()).briefs.getBrief(brief.id))!.findings[0];
+  return only((await (await load()).briefs.getBrief(brief.id))!);
 }
 /** Only the quotation is stored, and the card sends the owner to the page. */
 const isMarked = (f: Finding, why: string) =>
@@ -315,6 +322,22 @@ test("a cut leaves no part of a name that erasure cannot find", async () => {
       if (!found.shown.includes(written)) assert.doesNotMatch(found.shown, part, written);
     }
 
+  // Nor a place inside "in het Veld", whose first words are no small words of a name by themselves.
+  const dutch = "Jan in het Veld";
+  let whole = 0;
+  for (let pad = 0; pad < 60; pad++)
+    for (const text of [
+      `They said ${words(500).trim()} that ${dutch} ${"x".repeat(pad + 90)} ${QUOTE}.`,
+      `${SAID.slice(0, -1)} ${"x".repeat(pad + 1)} ${words(325).trim()} for ${dutch} there ${words(200)}.`,
+    ]) {
+      assert.ok(text.length > 400);
+      const found = findQuote(text, QUOTE);
+      assert.ok("shown" in found);
+      if (found.shown.includes(dutch)) whole++;
+      else assert.doesNotMatch(found.shown, /Jan|\bin\b(?! Leeds)|het|Veld/, `${pad}`);
+    }
+  assert.ok(whole > 0 && whole < 120, `the name is on both sides of the cut: ${whole}`);
+
   // The small words in their short form.
   for (let pad = 0; pad < 30; pad++) {
     const text = `${SAID.slice(0, -1)} ${"x".repeat(pad + 1)} ${words(325).trim()} for Jan v. d. Berg there ${words(200)}.`;
@@ -369,7 +392,8 @@ test("more characters that are not seen are taken out when research is saved", a
     });
     const code = mark.codePointAt(0)!.toString(16);
     assert.ok(!JSON.stringify(brief).includes(mark), code);
-    assert.deepEqual([brief.findings[0].quote, brief.findings[0].sentence], [QUOTE, SAID], code);
+    const { quote, sentence } = only(brief);
+    assert.deepEqual([quote, sentence], [QUOTE, SAID], code);
   }
 });
 
@@ -424,13 +448,23 @@ test("a sentence that adds only the company, a date or an ordinary first word is
   isMarked(await one("Sample Works opened an office in Leeds, as After said.", off), "not first");
 });
 
-test("while named contacts are on, the sentence is stored with the names in it", async () => {
+test("while named contacts are on, a finding about the person keeps the sentence with the names in it", async () => {
   const text = "Under Jane Keller Sample Works opened an office in Leeds.";
-  isStored(await one(text), text);
-  isStored(await one(text, { onRecord: "Jane Keller" }), text);
-  // For a general mailbox only the names on record stay out, as before.
-  isStored(await one(text, { mailbox: true }), text);
-  isMarked(await one(text, { mailbox: true, onRecord: "Jane Keller" }), "on record");
+  isStored(await one(text, { about: "person" }), text);
+  isStored(await one(text, { about: "person", onRecord: "Jane Keller" }), text);
+});
+
+test("while named contacts are on, a finding about the company does not get a name with its sentence", async () => {
+  const named = "Sample Works opened an office in Leeds, said Managing Director Jane Sample.";
+  // The same for a person who may be looked up and for a general mailbox, on record or not.
+  for (const o of [{ about: "company" }, { mailbox: true }] as const) {
+    isMarked(await one(named, o), "a name");
+    isMarked(await one(named, { ...o, onRecord: "Jane Sample" }), "on record");
+    for (const text of [SAID, "In December the firm Sample Works opened an office in Leeds."])
+      isStored(await one(text, o), text);
+    // Nothing is added to a quotation of the whole sentence.
+    isStored(await one(SAID, { ...o, quote: SAID }), SAID);
+  }
 });
 
 test("a finding is marked for every reason that keeps its sentence out, and never when the quotation is all of it", async () => {

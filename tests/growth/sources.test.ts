@@ -715,14 +715,16 @@ test("a year in a fact is that of its sentence, and not one that stands elsewher
 test("a finding keeps the whole sentence of the page around its quotation", async () => {
   const text = `Company News\nIn May, after two failed attempts, Sample Works  opened an office
 in Boston – its “third” in all (see below). Nobody else did.\nContact`;
-  const found = await one(text, OFFICE);
+  // Its only names are those of the company and of a month.
+  const o = { target: await target({}, "Sample Works") };
+  const found = await one(text, OFFICE, o);
   assert.equal(
     found.sentence,
     'In May, after two failed attempts, Sample Works opened an office in Boston - its "third" in all (see below).',
   );
   assert.equal(found.quote, OFFICE.quote);
   // The whole sentence as the quotation, and one at the end of a line without a full stop.
-  assert.equal((await one(`${SAID} It is new.`, { ...OFFICE, quote: SAID })).sentence, SAID);
+  assert.equal((await one(`${SAID} It is new.`, { ...OFFICE, quote: SAID }, o)).sentence, SAID);
   assert.equal(
     (await one("News\nWe opened an office in Boston\nMore", OFFICE)).sentence,
     "We opened an office in Boston",
@@ -734,7 +736,9 @@ in Boston – its “third” in all (see below). Nobody else did.\nContact`;
 
 test("a very long sentence is cut around the quotation, and says so", async () => {
   const long = "and it plans routes for hauliers in the north ".repeat(20).trim();
-  const behind = (await one(`Sample Works failed to ${OFFICE.quote} ${long}.`, OFFICE)).sentence!;
+  const o = { target: await target({}, "Sample Works") };
+  const behind = (await one(`Sample Works failed to ${OFFICE.quote} ${long}.`, OFFICE, o))
+    .sentence!;
   assert.match(behind, /^Sample Works failed to opened an office in Boston and .*[a-z]\.\.\.$/);
   const both = (await one(`The firm ${long} ${OFFICE.quote} ${long}.`, OFFICE)).sentence!;
   assert.match(both, /^\.\.\.[a-z].* opened an office in Boston and .*[a-z]\.\.\.$/);
@@ -754,8 +758,13 @@ test("a sentence that names somebody on record is not kept while nobody may be l
     `Test Person ${long}${HIRE}`,
   ])
     assert.ok(!("sentence" in (await one(text, HIRED, { named: false }))));
-  // Otherwise it stays, as a quotation may name them.
-  assert.equal((await one(HIRE, HIRED)).sentence, HIRE);
+  // Otherwise it stays with a finding about the person, and not with one about the company.
+  const f = finding({ ...HIRED, date: null, url: URL_OF_STORY });
+  const brief = await (
+    await saver({ [URL_OF_STORY]: HIRE })
+  ).save({ findings: [f], person_findings: [f] });
+  assert.equal(brief.person![0].sentence, HIRE);
+  assert.deepEqual(["sentence" in brief.findings[0], brief.findings[0].longer], [false, true]);
   // Of the names in it, the company's own is none that has to stay out.
   const theirs = { named: false, target: await target({}, "Sample Works") };
   assert.equal((await one(SAID, OFFICE, theirs)).sentence, SAID);
@@ -778,8 +787,9 @@ test("a person who is erased is taken out of the sentences, too", async () => {
   });
   const text = HIRE.replace("Test Person", "Robin Mockford");
   const { save } = await saver({ [URL_OF_STORY]: text }, { target: t });
+  // About the company the name can only stand in the quotation itself.
   const { id } = await save({
-    findings: [finding({ ...HIRED, date: null, url: URL_OF_STORY })],
+    findings: [finding({ ...HIRED, quote: text, date: null, url: URL_OF_STORY })],
     person_findings: [finding({ ...HIRED, date: null, url: URL_OF_STORY })],
   });
   const before = (await briefs.getBrief(id))!;
@@ -812,7 +822,10 @@ test("characters that turn the direction of a text, and those of no width, are n
   const marks = "\u200b\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
   const bad = (s: string) => `${s.slice(0, 3)}${marks}${s.slice(3)}\u202e`;
   const url = `${URL_OF_STORY}?a=\u202eb`;
-  const { save } = await saver({ [url]: SAID.replace("an office", "an \u202eoffice") });
+  const { save } = await saver(
+    { [url]: SAID.replace("an office", "an \u202eoffice") },
+    { target: await target({}, "Sample Works") },
+  );
   const f = finding({ fact: bad(OFFICE.fact), quote: bad(OFFICE.quote), date: null, url });
   const brief = await save({
     what_they_do: bad("Plans routes."),

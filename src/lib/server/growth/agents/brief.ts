@@ -552,7 +552,7 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
       const namesOneOf = await namesOnRecord(company);
       const problems: string[] = [];
       const undated: string[] = [];
-      const read = (list: FindingInput[]) =>
+      const read = (list: FindingInput[], aboutPerson: boolean) =>
         readFindings(
           list,
           company,
@@ -560,15 +560,16 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
           ctx.web,
           problems,
           undated,
-          // What the quotation may not say does not come in with the sentence around it. While named contacts
-          // are off, the agent leaves people out of its quotation, and most of them are not on record.
+          // What the quotation may not say does not come in with the sentence around it. The agent is told in every
+          // case that the findings about the company name nobody there, and most people are not on record, so the
+          // capitals tell. Only a finding about the person who is written to may bring a name with its sentence.
           ({ sentence, added }) =>
             !aboutUs(sentence) &&
             (named || !namesOneOf(sentence)) &&
-            (ctx.settings.outreach.namedContacts || addsNoName(added, company.name)),
+            (aboutPerson || addsNoName(added, company.name)),
         );
-      const findings = read(given.findings);
-      const person = named ? read(given.person_findings ?? []) : null;
+      const findings = read(given.findings, false);
+      const person = named ? read(given.person_findings ?? [], true) : null;
 
       const whatTheyDo = given.what_they_do.trim();
       if (!whatTheyDo) problems.push("what_they_do is empty");

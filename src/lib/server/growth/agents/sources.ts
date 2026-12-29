@@ -268,12 +268,14 @@ const SHOWN_BEFORE = 150;
 function mayCut(text: string, at: number): boolean {
   if (text[at] !== " ") return false;
   const front = text.slice(text.lastIndexOf(" ", at - 1) + 1, at);
-  const next = text.slice(at + 1).split(" ", 1)[0];
+  const [next, afterNext = ""] = text.slice(at + 1).split(" ", 2);
   // "Berg, van der, Jan" and "Berg, v. d., Jan".
   if (/[,;:\u060c\u061b]["')\]]*$/.test(front))
     return !/^[^\p{L}]*\p{Lu}|^\p{L}\./u.test(next) && !PARTICLE.test(next.replace(/[,;:]$/, ""));
   // "Sophie in 't Veld".
   if ([front, next].some((word) => /^'\p{L}{1,2}$/u.test(word))) return false;
+  // "Jan in het Veld". Elsewhere "het" is a word like any other, so only a capital behind it tells.
+  if (next === "het" && /^\p{Lu}/u.test(afterNext)) return false;
   return [front, next].every((word) => {
     const bare = word.replace(/^["'([]+|["')\]]+$/g, "");
     // A full stop inside a sentence belongs to a short form: "Jan v. d. Berg".

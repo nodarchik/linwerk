@@ -310,6 +310,9 @@ test("an amount in riyals or with its code at the number is money, in the fact a
     ["Pays drivers a bonus of 500 sr", "Sample Works pays a bonus to 500 drivers."],
     ["Pays 500 SR when drivers hire", "Sample Works has 500 drivers."],
     ["Sells a planner for eur2019", "Sample Works founded in 2019 sells a planner."],
+    ["Pays a 500 SR staff bonus", "Sample Works pays a bonus to 500 drivers."],
+    ["Pays a 500 sr nurse allowance", "Sample Works pays an allowance to 500 drivers."],
+    ["Pays 500 SR to staff", "Sample Works pays a bonus to 500 drivers."],
   ])
     await refused(one(text, { fact, quote: text }), /the figure .* is not in the quote/);
   for (const [fact, text] of [
@@ -325,6 +328,12 @@ test("an amount in riyals or with its code at the number is money, in the fact a
     ["Hires 3 Sr managers", "Sample Works hires 3 SR managers in Leeds."],
     ["Has 12 Sr. engineers", "Sample Works has 12 Sr. engineers in Leeds."],
     ["Hires 3 senior planners", "Sample Works hires 3 Sr. planners in Leeds."],
+    ["Hires 3 senior nurses", "Sample Works hires 3 sr nurses in Leeds."],
+    ["Hires 3 Sr nurses", "Sample Works hires 3 sr nurses in Leeds."],
+    ["Hires 2 senior recruiters", "Sample Works hires 2 SR recruiters."],
+    ["Hires 5 senior leads", "Sample Works hires 5 sr leads, all in Leeds."],
+    ["Hires 3 senior-level engineers", "Sample Works hires 3 sr-level engineers in Leeds."],
+    ["Hires 12 senior data people", "Sample Works hires 12 sr. data people in Leeds."],
   ])
     assert.equal((await one(text, { fact, quote: text })).fact, fact);
 });

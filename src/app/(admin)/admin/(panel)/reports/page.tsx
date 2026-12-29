@@ -62,7 +62,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/admin/re
         <Panel>
           <Waiting
             title="Writing today's report"
-            description="It takes a few minutes and appears here by itself. If the chief of staff is busy, it starts within five minutes."
+            description="It can take a few minutes, or longer while the agents are busy or today's model budget is used up. It appears here by itself."
             minutes={8}
           />
         </Panel>

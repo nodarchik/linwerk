@@ -778,6 +778,16 @@ test("the question behind Research again does not promise a start that something
     "It can take a few minutes, or longer while the agents are busy or today's model budget is used up.";
   assert.ok(text.includes(says), text);
   assert.doesNotMatch(text, /at once/);
+  // While today's budget is used up, the run counts towards tomorrow's.
+  assert.ok(text.includes("which counts towards the model budget of the day it runs."), text);
+});
+
+test("the question behind Research this company is true while the agents are busy or the budget is used up", async () => {
+  const { company } = await prospect();
+  const text = words("ResearchCompany", { company });
+  const says =
+    "It costs one run, which counts towards the model budget of the day it runs. It can take a few minutes, or longer while the agents are busy or today's model budget is used up. Nothing is written or sent.";
+  assert.ok(text.includes(says), text);
 });
 
 test("the company page names the address where a message goes to one of two general mailboxes", async () => {

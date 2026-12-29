@@ -97,6 +97,19 @@ test("a start whose result leaves the system without an approval asks first", as
       /confirm=\{(?:WRITE_REPORT|runQuestion\(agent, kind, autonomy\))\}/,
       file,
     );
+  // It is asked as well while the day's budget is used up, and nothing is written then.
+  assert.ok(
+    String(WRITE_REPORT.description).includes(
+      "It can take a few minutes, or longer while the agents are busy. While today's model budget is used up, it writes none before 00:00 UTC.",
+    ),
+  );
+  // What stands there after the press has the same two reasons for a wait.
+  for (const page of ["reports/page.tsx", "reports/[id]/page.tsx"])
+    assert.match(
+      readFileSync(`src/app/(admin)/admin/(panel)/${page}`, "utf8"),
+      /can take a few minutes, or longer while the agents are busy or today's model budget is used up\. It appears here by itself\./,
+      page,
+    );
 });
 
 test("run now queues exactly one job, however often it is pressed", async () => {

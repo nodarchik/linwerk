@@ -29,7 +29,7 @@ export function ResearchCompany({
       confirm={{
         title: `Research ${company.name} now?`,
         description:
-          "The outreach agent looks at their website and recent news. It costs one run, which counts towards today's model budget, and takes a few minutes. Nothing is written or sent.",
+          "The outreach agent looks at their website and recent news. It costs one run, which counts towards the model budget of the day it runs. It can take a few minutes, or longer while the agents are busy or today's model budget is used up. Nothing is written or sent.",
         label: "Research this company",
       }}
     />

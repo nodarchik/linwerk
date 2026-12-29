@@ -185,7 +185,7 @@ function Unanswered({ progress }: { progress: WaitingAnswer | null }) {
       title="Working on it"
       description={
         progress?.status === "queued"
-          ? "The question is in the queue. The answer appears here by itself, within a few minutes."
+          ? "The question is in the queue. The answer can take a few minutes, or longer while the agents are busy or today's model budget is used up. It appears here by itself."
           : "The chief of staff is looking it up. The answer appears here by itself, usually within a minute."
       }
       minutes={5}

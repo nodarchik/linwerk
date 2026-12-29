@@ -57,7 +57,7 @@ export function ResearchPanel({ company, open }: { company: Company; open: boole
             confirm={{
               title: `Research ${company.name} again?`,
               description:
-                "The scout looks for news and contacts and scores the company afresh. It costs one run of the scout, which counts towards today's model budget. It can take a few minutes, or longer while the agents are busy or today's model budget is used up.",
+                "The scout looks for news and contacts and scores the company afresh. It costs one run of the scout, which counts towards the model budget of the day it runs. It can take a few minutes, or longer while the agents are busy or today's model budget is used up.",
               label: "Research again",
             }}
           />

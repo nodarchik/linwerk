@@ -193,10 +193,11 @@ function isEnd(text: string, at: number, mark: string): boolean {
 
 /**
  * What may follow the full stop of a short form that is no end for certain: a small letter, the rest of a legal form, or
- * a short remark as in "Inc. (NYSE: SMPL) has" and "Ltd. - based in Leeds - has".
+ * a short remark behind which the sentence goes on, as in "Inc. (NYSE: SMPL) has" and "Ltd. - based in Leeds - has". In
+ * "Ltd. (see map) The office" and "Ltd. - the office has been open" it does not.
  */
 const REST_OF_NAME =
-  /^(?:(?:- )?\p{Ll}|\([^().!?]{1,40}\)|(?:KG|KGaA|OHG|Ltd|Limited|Inc|LLC|Co|Corp|Bhd)(?![\p{L}-]))/u;
+  /^(?:(?:\([^().!?]{1,40}\) ?){0,2}(?:\p{Ll}|- \p{Ll}[^.!?]{0,60}? - )|(?:\([^().!?]{1,40}\) ?){1,2}[,;:]|(?:KG|KGaA|OHG|Ltd|Limited|Inc|LLC|Co|Corp|Bhd)(?![\p{L}-]))/u;
 /** Two letters that belong together: "e. K.", "S. A.", "z. B.". */
 const LETTER = /(?<![\p{L}\p{N}]|\p{L}')\p{L}$/u;
 const LETTER_FIRST = /^\p{L}\.(?!\p{L})/u;
@@ -219,7 +220,7 @@ const TITLE =
 const withoutShortForms = (written: string, text: string) =>
   text.replace(/\.([")\]]*) /g, (stop, marks: string, at: number) => {
     const front = written.slice(Math.max(0, at - 40), at);
-    const next = written.slice(at + stop.length, at + stop.length + 44);
+    const next = written.slice(at + stop.length, at + stop.length + 160);
     if (REST_OF_NAME.test(next) && (SHORTENED.test(front) || SHORT_NAME.test(front)))
       return `,${marks} `;
     if (marks) return stop;
@@ -740,7 +741,9 @@ export function dateOnPage(
   const given: PageDate = { year, month: month ?? null, day: day ?? null };
   // A full stop in the company's own name ends no sentence either: "J. Sample & Sons".
   const name = withoutLegalForm(comparable(company.name)).replace(/\.$/, "");
-  const page = withoutCopyright(latinDigits(found.page)).replaceAll(name, (s) =>
+  // Two first letters in it were taken care of before: "J. K. Mock" is "J, K. Mock" there.
+  const asWritten = new RegExp(escaped(name).replace(/\\\. /g, "[.,] "), "g");
+  const page = withoutCopyright(latinDigits(found.page)).replace(asWritten, (s) =>
     s.replace(/\. /g, ", "),
   );
   const inUrl = dateInUrl(url);

@@ -42,6 +42,8 @@ export function DraftCard({ draft, settings }: { draft: Draft; settings: Setting
   const touches = settings.outreach.sequenceDays.length;
   const problem = isReply ? draft.answerProblem : draft.againProblem;
   const again = problem === null;
+  // Nothing goes to a potential client without research, so there is nothing to approve or to edit either.
+  const stopped = draft.stops.length > 0 || (!isReply && !brief);
 
   return (
     <Panel
@@ -81,8 +83,7 @@ export function DraftCard({ draft, settings }: { draft: Draft; settings: Setting
         subjectFixed={draft.subjectFixed}
         body={email.body_text}
         blocked={blocked}
-        // Nothing goes to a potential client without research, so there is nothing to approve or to edit either.
-        stopped={draft.stops.length > 0 || (!isReply && !brief)}
+        stopped={stopped}
         outdated={!blocked && draft.fixes.length > 0}
         stop={stopChoice(contact, company)}
         address={
@@ -121,6 +122,7 @@ export function DraftCard({ draft, settings }: { draft: Draft; settings: Setting
               beside={isReply ? "answer" : "message"}
               person={contact?.full_name}
               renewable={isReply ? company !== null && draft.researchProblem === null : again}
+              stopped={stopped}
               remark={
                 newerBrief &&
                 `The answer was written with older research.${again ? " Ask again to have one written with this." : ""}`

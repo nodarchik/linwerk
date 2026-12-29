@@ -79,7 +79,7 @@ function Words({
  * Each thing found, with the words, the date and the page behind it. Texts from the web and from the agent stand in
  * <bdi>: a character in them that turns the direction of text round then cannot reverse the site beside them.
  */
-function Findings({ items, beside }: { items: Finding[]; beside: BriefBeside }) {
+function Findings({ items, approving }: { items: Finding[]; approving: boolean }) {
   return (
     // The part around it keeps line breaks. Here one could make a part of a text look like a line of the panel.
     <ul className="flex flex-col gap-2.5 whitespace-normal">
@@ -88,8 +88,7 @@ function Findings({ items, beside }: { items: Finding[]; beside: BriefBeside }) 
           <p>
             <bdi>{f.fact}</bdi>
           </p>
-          {/* A note and a company have no Approve, and an answer has none in the Inbox. */}
-          <Words finding={f} approving={beside === "message"} />
+          <Words finding={f} approving={approving} />
           <p className="text-muted-foreground">
             {f.date ? dateLabel(f.date) : "No date confirmed"} ·{" "}
             <ExternalLink href={f.url}>
@@ -123,6 +122,7 @@ export function Brief({
   person,
   level = 3,
   renewable,
+  stopped = false,
   remark,
   className,
 }: {
@@ -137,6 +137,8 @@ export function Brief({
    * the company researched. Without it nothing here tells the owner to do so.
    */
   renewable: boolean;
+  /** Whether a stop holds the message it stands beside, so that its card has no Approve. */
+  stopped?: boolean;
   /** What there is to say about it as a whole, under its heading. */
   remark?: ReactNode;
   className?: string;
@@ -151,6 +153,8 @@ export function Brief({
       <div className="mt-0.5 whitespace-pre-line">{children}</div>
     </section>
   );
+  // A note and a company have no Approve, and an answer has none in the Inbox.
+  const approving = beside === "message" && !stopped;
   const age = brief ? ageInDays(brief.created_at) : 0;
   // Next to an answer or on the company's page, what was asked for was another message.
   const asked = beside === "message" || beside === "note" ? (brief?.owner_note ?? null) : null;
@@ -197,7 +201,7 @@ export function Brief({
           {part(
             "What happened lately",
             brief.findings.length ? (
-              <Findings items={brief.findings} beside={beside} />
+              <Findings items={brief.findings} approving={approving} />
             ) : (
               "No recent news was found."
             ),
@@ -205,7 +209,7 @@ export function Brief({
           {!!brief.person?.length &&
             part(
               `About ${person || "this person"}`,
-              <Findings items={brief.person} beside={beside} />,
+              <Findings items={brief.person} approving={approving} />,
             )}
           {brief.why_fit && part("Why it fits", <bdi>{brief.why_fit}</bdi>)}
           {brief.angle && part("The angle", <bdi>{brief.angle}</bdi>)}

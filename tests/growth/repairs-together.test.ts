@@ -161,6 +161,27 @@ test("the mark that research stores on a cut quote reaches the card", async () =
   }
 });
 
+test("while a stop holds a message, the remark under a cut quote does not speak of approving", async () => {
+  const GOES_ON = "The sentence goes on on the page. Read it there before you";
+  for (const stopped of [false, true]) {
+    const t = await target();
+    const { id } = await research(t, "opened an office in Leeds");
+    await m.db.q(
+      "update growth.research_briefs set findings = jsonb_set(findings, '{0,longer}', 'true') where id = $1",
+      [id],
+    );
+    const email = await draft(t, "They are busy.", { research_brief_id: id });
+    if (stopped)
+      await m.db.q("update growth.contacts set status = 'unsubscribed' where id = $1", [
+        t.contact.id,
+      ]);
+    const { draft: described, text } = await describe(email);
+    assert.equal(described.stops.length > 0, stopped, described.stops.join());
+    assert.equal(text.includes("This may not be sent"), stopped, text);
+    assert.ok(text.includes(`${GOES_ON} ${stopped ? "rely on this" : "approve"}.`), text);
+  }
+});
+
 test("the card of a blocked draft knows every way in which the checks refuse a figure", async () => {
   const ADVICE = "If this is true of Linwerk, approve it in Settings, under facts.";
   const states = [

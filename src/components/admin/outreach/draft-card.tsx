@@ -211,7 +211,8 @@ function Reasons({ draft }: { draft: Draft }) {
     blocks: now,
     warnings: [...new Set([...email.guard.warnings, ...news])],
   };
-  // The agent may have been refused it, or the sender have sent it back. A rule or a setting may have changed since.
+  // The agent may have been refused it, or the sender have sent it back. A rule or a setting may have changed since,
+  // but it need not be over: nothing here looks again for a text that a colleague has had, or for a signature.
   const before = email.status === "blocked" && !now.length ? stored : [];
   // The checks judge an answer by the research it was written with, and not by the newer research that stands first.
   const which = [...(guard?.blocks ?? []), ...(guard?.warnings ?? [])].some((text) =>
@@ -247,11 +248,10 @@ function Reasons({ draft }: { draft: Draft }) {
               ))}
             </ul>
             <p className="mt-2">
-              This does not stop it any more. You may approve it as it stands
-              {guard?.warnings.length
-                ? " once you have looked at the points under “Check this”"
-                : ""}
-              : choose “Fix and approve” and leave the text as it is.
+              The checks do not refuse the text for this now, but it may still hold: they do not
+              look again at everything the agent is held to. Choose “Fix and approve”. Correct what
+              stands here if it still holds, and leave the text as it is if it does not.
+              {guard?.warnings.length ? " Look at the points under “Check this” first." : ""}
             </p>
           </Part>
         )}

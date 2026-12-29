@@ -120,7 +120,7 @@ test("a quote keeps to its own line, and one that is cut out of its sentence say
   });
 });
 
-test("a blocked draft that nothing stops any more says that it can be approved as it stands", async ({
+test("a blocked draft that the checks do not refuse now says that the old reason may still hold", async ({
   page,
 }) => {
   await withProspect({}, async (p) => {
@@ -143,7 +143,9 @@ test("a blocked draft that nothing stops any more says that it can be approved a
     await expect(main.getByText("What stopped it before")).toBeVisible();
     await expect(main.getByText("Stopped by a rule")).toHaveCount(0);
     await expect(main.getByRole("link", { name: "Settings, under facts" })).toHaveCount(0);
-    await expect(main.getByText(/^This does not stop it any more\. You may approve/)).toBeVisible();
+    await expect(
+      main.getByText(/^The checks do not refuse the text for this now, but it may still hold/),
+    ).toBeVisible();
     await expectSound(page);
 
     await db.query("update growth.emails set body_text = $2 where id = $1", [

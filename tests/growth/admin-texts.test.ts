@@ -422,12 +422,15 @@ const todoOf = async (p: Prospect) => {
 
 const REFUSED =
   '"40 engineers" is a company figure that is not on the approved fact sheet; the research has it, so say what the page says, and only of them, for example "your 40 engineers", or leave it out';
+/** What the card says under old reasons that the checks do not find now. They do not look for all of them. */
+const NOT_FOUND_NOW =
+  "The checks do not refuse the text for this now, but it may still hold: they do not look again at everything the agent is held to. Choose “Fix and approve”. Correct what stands here if it still holds, and leave the text as it is if it does not.";
 const blockedFor = (...blocks: string[]) => ({
   status: "blocked" as const,
   guard: { ok: false, blocks, warnings: [] },
 });
 
-test("a blocked draft that nothing stops any more says so, and never sends the reader's figure to our facts", async () => {
+test("a blocked draft that the checks do not refuse now says so, and never sends the reader's figure to our facts", async () => {
   const p = await prospect();
   const { draft, text } = await cardOf(
     await first(p, "Work for 40 engineers is much.", blockedFor(REFUSED)),
@@ -438,12 +441,7 @@ test("a blocked draft that nothing stops any more says so, and never sends the r
   assert.ok(text.includes('only the research has "40 engineers"'), text);
   const before = text.slice(text.indexOf("What stopped it before"));
   assert.ok(before.includes(REFUSED), text);
-  assert.ok(
-    before.includes(
-      "This does not stop it any more. You may approve it as it stands once you have looked at the points under “Check this”: choose “Fix and approve” and leave the text as it is.",
-    ),
-    text,
-  );
+  assert.ok(before.includes(`${NOT_FOUND_NOW} Look at the points under “Check this” first.`), text);
   assert.ok(text.includes("Fix and approve\n"), "the button is there");
 });
 
@@ -453,12 +451,35 @@ test("where nothing is left to look at, the card of such a draft names no such p
   const { text } = await cardOf(await first(p, "They are busy.", blockedFor(why)));
   assert.ok(!text.includes("Check this"), text);
   assert.ok(!text.includes("Stopped by a rule"), text);
-  assert.ok(
-    text.includes(
-      "This does not stop it any more. You may approve it as it stands: choose “Fix and approve” and leave the text as it is.",
-    ),
-    text,
-  );
+  assert.ok(text.includes(NOT_FOUND_NOW), text);
+});
+
+test("an old reason that the checks do not look for again is never said to be over", async () => {
+  const { addedBySystem } = await import("@/lib/server/growth/mail/compose");
+  const colleague =
+    "A colleague there has had this text or most of it; take another fact or another consequence, and repeat none of its sentences";
+  const signed = `${LETTER("They are busy.")}\n\n${DEFAULT_SETTINGS.sender.company}`;
+  const optOut = LETTER("Tell me if you want to unsubscribe.");
+  const states = [
+    { body: LETTER("They are busy."), reasons: [colleague] },
+    // What the system adds itself. The agent is refused it, and the checks of the panel do not look for it.
+    ...[signed, optOut].map((body) => ({
+      body,
+      reasons: addedBySystem(body, DEFAULT_SETTINGS),
+    })),
+  ];
+  for (const { body, reasons } of states) {
+    assert.equal(reasons.length, 1, body);
+    const p = await prospect();
+    const { draft, text } = await cardOf(
+      await first(p, "", { ...blockedFor(...reasons), body_text: body }),
+    );
+    assert.deepEqual([draft.stops, draft.fixes], [[], []], body);
+    const before = text.slice(text.indexOf("What stopped it before"));
+    assert.ok(before.includes(reasons[0]), text);
+    assert.ok(before.includes(NOT_FOUND_NOW), text);
+    assert.doesNotMatch(text, /not stop it any more|approve it as it stands/);
+  }
 });
 
 test("only what stops a blocked draft now stands under the rule, and Settings are named for our own claims alone", async () => {
@@ -495,7 +516,7 @@ test("only what stops a blocked draft now stands under the rule, and Settings ar
     assert.ok(text.slice(text.indexOf("Stopped by a rule")).includes(now), text);
     assert.ok(text.includes("Stopped by a rule"), text);
     assert.ok(!text.includes(old), text);
-    assert.ok(!text.includes("does not stop it any more"), text);
+    assert.ok(!text.includes("What stopped it before"), text);
     assert.equal(text.includes(advice), advised, text);
   }
 });
@@ -533,6 +554,23 @@ test("a draft without research names no way to ask again where there is none", a
   const { text } = await cardOf(email);
   assert.ok(text.includes("No research was done for this message. It cannot be approved."), text);
   assert.ok(!/written again|Ask (?:again|for it)/.test(text), text);
+});
+
+test("the card of a message with old research names Ask again only where that is possible", async () => {
+  const { db } = await load();
+  const p = await prospect();
+  const email = await first(p, "They are busy.", {});
+  await db.q("update growth.research_briefs set created_at = now() - interval '30 days'");
+  const age = "This research is 30 days old.";
+  const more = "Ask again if something may have changed.";
+  const open = (await cardOf(email)).text;
+  assert.ok(open.includes(`${age} ${more}`), open);
+  await db.q("update growth.companies set outreach_stopped_at = now() where id = $1", [
+    p.company.id,
+  ]);
+  const { text } = await cardOf(email);
+  assert.ok(text.includes(age), text);
+  assert.ok(!text.includes(more), text);
 });
 
 test("where no other answer can be asked for, the card and the to-do give the reason and no button", async () => {
@@ -644,7 +682,7 @@ test("an approved email under Scheduled shows what is still to be checked in it"
 test("the company page names the address where a message goes to one of two general mailboxes", async () => {
   const p = await prospect();
   const second = { ...p.contact, id: p.contact.id + 1000, email: "hello@sample.example" };
-  const target = (contactId: number) => ({
+  const target = (contactId: number, over: object = {}) => ({
     contactId,
     name: "General mailbox",
     channel: "email",
@@ -652,16 +690,26 @@ test("the company page names the address where a message goes to one of two gene
     stops: [],
     inTheWay: null,
     notBefore: null,
+    ...over,
   });
-  const page = (contacts: (typeof p.contact)[], running: boolean) =>
+  const page = (contacts: (typeof p.contact)[], running: boolean | null, over: object = {}) =>
     words("PreparePanel", {
       company: p.company,
       contacts,
-      targets: contacts.map((c) => target(c.id)),
+      targets: contacts.map((c) => target(c.id, c === p.contact ? over : {})),
       requests: {
-        messages: [
-          { jobId: 1, contactId: p.contact.id, name: "General mailbox", running, tried: false },
-        ],
+        messages:
+          running === null
+            ? []
+            : [
+                {
+                  jobId: 1,
+                  contactId: p.contact.id,
+                  name: "General mailbox",
+                  running,
+                  tried: false,
+                },
+              ],
         research: null,
       },
       settings: DEFAULT_SETTINGS,
@@ -673,6 +721,13 @@ test("the company page names the address where a message goes to one of two gene
   assert.ok(
     page([p.contact], true).includes("A message to the general mailbox is being prepared."),
   );
+  const both = [p.contact, second];
+  const waits = page(both, null, {
+    inTheWay: { kind: "email", id: 1, status: "pending_approval", text: "" },
+  });
+  assert.ok(waits.includes(`A message to ${to} waits for your decision.`), waits);
+  const later = page(both, null, { step: 1, notBefore: new Date(Date.now() + 5 * 86_400_000) });
+  assert.ok(later.includes(`The next email to ${to} is not sent before `), later);
 });
 
 test("the question before another answer says what happens to this one and what if none comes", () => {

@@ -1,7 +1,7 @@
 import "server-only";
 import { judgeRecipient } from "@/lib/growth/compliance";
 import { mailboxKind } from "@/lib/growth/compliance-rules";
-import { apart, isEchoable, isGreeting, type Known, lintEmail } from "@/lib/growth/quality";
+import { apart, echoesOf, isGreeting, type Known, lintEmail } from "@/lib/growth/quality";
 import type { Settings } from "@/lib/growth/settings";
 import { signedName } from "@/lib/growth/sign-off";
 import type { Company, Contact, Email, GuardVerdict, ResearchBrief } from "@/lib/growth/types";
@@ -172,6 +172,7 @@ export async function judgeStoredCopy(
   const copy = checkEmailCopy(draft, target, settings, names, true);
   if (copy.ok || draft.step !== null) return copy;
   let echoed: string[] = [];
+  let refused = copy.blocks;
   if (theirs) {
     const { company } = target;
     const summary = apart(company.summary ?? "", theirs.subject, theirs.body_text);
@@ -182,10 +183,10 @@ export async function judgeStoredCopy(
       names,
       true,
     ).blocks;
-    echoed = copy.blocks.filter((b) => isEchoable(b) && !known.includes(b));
+    ({ echoed, rest: refused } = echoesOf(copy.blocks, known));
   }
-  const greeting = copy.blocks.filter(isGreeting);
-  const blocks = copy.blocks.filter((b) => !echoed.includes(b) && !greeting.includes(b));
+  const greeting = refused.filter(isGreeting);
+  const blocks = refused.filter((b) => !isGreeting(b));
   return {
     ok: !blocks.length,
     blocks,

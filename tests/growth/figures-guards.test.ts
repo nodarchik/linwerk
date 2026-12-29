@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { lintEmail, priceProblems, type EmailDraft } from "@/lib/growth/quality";
+import { withoutLegalForm } from "@/lib/growth/legal-forms";
+import {
+  isToCompare,
+  lintEmail,
+  lintLinkedIn,
+  priceProblems,
+  type EmailDraft,
+} from "@/lib/growth/quality";
 import { DEFAULT_SETTINGS } from "@/lib/growth/settings";
 import type { Subject } from "@/lib/server/growth/agents/brief";
 import type { RunCtx } from "@/lib/server/growth/llm/tools";
 import { briefInput, NEWS } from "./fake-model";
 import { resetDatabase } from "./helpers";
+import { briefFor } from "./stored-email";
 
 /*
  * Single conditions in the claim check and in the checks on research, each with a text that only that condition holds
@@ -145,6 +153,156 @@ test("an amount that looks like a year is no date", async () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Which number is an amount of money
+
+const PRICE_REFUSAL = /is a price or an amount that is not on the approved fact sheet/;
+const nothing = { context: { record: "", research: "" } };
+
+for (const [why, sentence] of [
+  ["a number with a comma for the thousands", "You opened SR 9,000 lately."],
+  ["a number with a space for the thousands", "You opened SR 9 000 lately."],
+  ["four digits", "You opened SR 9000 lately."],
+  ["a code at a number with thousands", "You opened EUR9,000 lately."],
+  ["a code at two digits", "You opened EUR99 lately."],
+  ["a number longer than a year", "You opened SR 19600 lately."],
+  ["a rate behind words for whom", "It is 500 SR per senior engineer day."],
+  ["a rate by the day, with a word between", "It is 500 SR a working day."],
+  ["a rate behind a stroke", "It is SR150/hr."],
+  ["a rate in one word", "It is 500 SR hourly."],
+  ["riyals behind thousands and decimals", "You opened 9,000.50 SR lately."],
+  ["riyals behind thousands", "You opened 9,000 SR lately."],
+  ["riyals behind four digits", "You opened 9000 SR lately."],
+  ["riyals behind millions", "You opened 5m SR lately."],
+])
+  test(`an amount without a word for a price is seen by ${why}`, () => {
+    assert.match(blocks(sentence, "").join(), PRICE_REFUSAL, sentence);
+  });
+
+for (const [why, sentence] of [
+  ["a year behind SR", "Your 2024 SR release is out."],
+  ["a road number in front of a year", "Your depot off SR 520 2024 was new."],
+])
+  test(`${why} is no amount of money`, () => {
+    assert.doesNotMatch(draft(sentence, "", nothing).blocks.join(), PRICE_REFUSAL, sentence);
+  });
+
+test("a price in thousands is quoted with its currency", () => {
+  assert.match(draft("The audit is 9k EUR.", "", nothing).blocks.join(), /"9k eur" is a price/i);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A figure that only the research has, turned into a claim of ours
+
+const FIGURES_READ =
+  "40 engineers. 12 countries. 60 percent of orders are digital. Since 2019. 1,200 engineers.";
+
+for (const [why, sentence] of [
+  [
+    "the next sentence says that we have the same number",
+    "You employ 40 engineers. We have the same number.",
+  ],
+  ["it is what we build that they sell there", "You sell what we build in 12 countries."],
+  ["a share of their work is what we are sure of", "60% of your work we are sure is manual."],
+  ["their company is served by us since a year", "Your company, served by our planner since 2019."],
+  ["a year of ours ends with what they know", "We have built planners since 2019, you know that."],
+])
+  test(`a figure from the research is refused when ${why}`, () => {
+    assert.notDeepEqual(blocks(sentence, FIGURES_READ), [], sentence);
+  });
+
+for (const [why, sentence] of [
+  ["the next sentence asks whether we do too", "You employ 40 engineers. So do we?"],
+  ["the next sentence is only us too", "You employ 40 engineers. Us too."],
+  ["the next sentence is only likewise", "You employ 40 engineers. Likewise."],
+  ["the sentence begins with a likeness to us", "Like us, your sales are up 35%."],
+])
+  test(`a figure from the research is refused when ${why}`, () => {
+    assert.notDeepEqual(blocks(sentence, "40 engineers. Sales rose 35%."), [], sentence);
+  });
+
+for (const when of ["last year", "a year ago", "before"])
+  test(`"the same number as ${when}" behind a figure of theirs is no claim of ours`, () => {
+    const sentence = `You employ 40 engineers. The same number as ${when}.`;
+    assert.deepEqual(blocks(sentence, FIGURES_READ), [], sentence);
+  });
+
+test("a note from us in the middle of a person's sentence makes no figure ours", () => {
+  const read = draft("A note from us: 40 engineers wait.", FIGURES_READ, { byPerson: true });
+  assert.deepEqual(read.blocks, []);
+  assert.match(read.warnings.join(), /only the research has "40 engineers"/);
+});
+
+test("a post may not say when we first started", () => {
+  assert.match(lintLinkedIn("We first started in 2019.", sheet).blocks.join(), /a founding date/);
+});
+
+test("a name that is a piece of ours does not hide that a sentence speaks of us", () => {
+  const read = draft("With Linwerk, you have 40 engineers.", FIGURES_READ, {
+    companyName: "Lin Ltd",
+    byPerson: true,
+  });
+  assert.match(read.blocks.join(), /"40 engineers" is a company figure/);
+});
+
+test("a number without digits in front of its point is no head count of a bench", () => {
+  assert.deepEqual(draft("Version .40 people bench.", "", nothing).blocks, []);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Certificates of theirs, and what the owner is asked to compare
+
+const CERTIFIED = { context: { record: "Sample Works is SOC 2 certified.", research: "" } };
+
+test("a certificate is not theirs in a sentence that says they are the same size", () => {
+  const read = draft("You are the same size, and you are SOC 2 certified.", "", CERTIFIED);
+  assert.notDeepEqual(read.blocks, []);
+});
+
+test("the warning about a certificate of theirs is one that asks the owner to compare", () => {
+  const { warnings } = draft("You are SOC 2 certified.", "", CERTIFIED);
+  assert.equal(warnings.filter(isToCompare).length, 1, warnings.join("; "));
+});
+
+test("the warning keeps the word that a sentence behind the greeting begins with", () => {
+  const read = draft("Also, you employ 40 engineers.", FIGURES_READ);
+  assert.match(read.warnings.join(), /"Also, you employ 40 engineers\.": only the research has/);
+});
+
+test("the warning quotes from the first word also behind a greeting with a space before its comma", () => {
+  const read = draft("Plain.", FIGURES_READ, {
+    body: `Hi Test , I saw that you employ 40 engineers. ${words(40)}`,
+  });
+  assert.match(read.warnings.join(), /"I saw that you employ 40 engineers\.": only the research/);
+});
+
+test("a figure that a wrapped sentence has twice is named once in its warning", () => {
+  const read = draft(
+    "You employ 40 engineers, says your site,\nwhere you list 40 engineers.",
+    FIGURES_READ,
+  );
+  const warning = read.warnings.find((w) => w.includes("only the research has"))!;
+  assert.equal(warning.match(/"40 engineers"/g)?.length, 1, warning);
+});
+
+test("two wordings of one figure are one, beside another number that begins with the same digit", () => {
+  const read = draft("You employ a team of 1,200 engineers in 1 office.", FIGURES_READ);
+  const warning = read.warnings.find((w) => w.includes("only the research has"))!;
+  assert.equal(warning.match(/1,200/g)?.length, 2, warning);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The name of a company without its legal form
+
+test("letters at the end of a name are no legal form", () => {
+  assert.equal(withoutLegalForm("Sampleco"), "Sampleco");
+  assert.equal(withoutLegalForm("Sample Co"), "Sample");
+});
+
+test("a name that would leave nothing but an article stays whole", () => {
+  for (const name of ["The Co", "The Company Ltd"]) assert.equal(withoutLegalForm(name), name);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
 // What the agent is told when its research is saved
 
 before(resetDatabase);
@@ -191,4 +349,37 @@ test("findings that may be about another company are named, and a message may no
     answer.may_be_another_company!,
     /do not name Sample Works\. .* A message may not repeat their figures: "/,
   );
+});
+
+test("the words of a note without research are not judged", async () => {
+  const { upsertCompany, upsertContact } = await import("@/lib/server/growth/store/crm");
+  const { saveSettings } = await import("@/lib/server/growth/store/settings");
+  const { listTodos } = await import("@/lib/server/growth/admin/inbox");
+  const { parseView } = await import("@/lib/admin/view");
+  const { q } = await import("@/lib/server/growth/db");
+  await saveSettings({ outreach: { namedContacts: true } });
+  const domain = "notes.sample.example";
+  const { company } = await upsertCompany({ name: "Sample Notes", domain, country: "GB" });
+  const { contact } = await upsertContact({
+    company_id: company.id,
+    email: `casey.sample@${domain}`,
+    email_kind: "named",
+    full_name: "Casey Sample",
+  });
+  const brief = await briefFor({ company_id: company.id, contact_id: contact.id });
+  const fixesOf = async (research: number | null) => {
+    const [note] = await q<{ id: number }>(
+      `insert into growth.handoffs (kind, title, brief, draft, contact_id, company_id, research_brief_id)
+       values ('linkedin_touch', 'LinkedIn note', 'A note', $1, $2, $3, $4) returning *`,
+      ["Hi Casey, see https://news.example/a for more.", contact.id, company.id, research],
+    );
+    const view = parseView({}, { filters: { view: null, kind: null }, sorts: ["from"] });
+    const todo = (await listTodos(view)).items.find((t) => t.handoff.id === note.id)!;
+    await q(`delete from growth.handoffs where id = $1`, [note.id]);
+    assert.equal(todo.noteProblem, null);
+    return todo.noteFixes;
+  };
+  assert.deepEqual(await fixesOf(null), []);
+  // The same words with research have something to correct.
+  assert.notDeepEqual(await fixesOf(brief.id), []);
 });

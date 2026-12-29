@@ -3,8 +3,10 @@ import { test } from "node:test";
 import { fold } from "@/lib/growth/fold";
 import {
   articleWords,
+  claimOf,
   claimProblems,
   connectionNoteProblems,
+  echoesOf,
   foreignHosts,
   isEchoable,
   isGreeting,
@@ -737,6 +739,23 @@ test("their own web address may stand in the text, but no link to it", () => {
   assert.match(at("See https://larkfield.example/careers for the role."), /Links to/);
   assert.match(at("See larkfield.example.evil.example for the role."), /Links to/);
   assert.match(at("See other.example for the role."), /Links to/);
+});
+
+test("a claim that is refused with their message on record as well is no echo of it", () => {
+  const figure = (ending: string) =>
+    `"40 engineers" is a company figure that is not on the approved fact sheet${ending}`;
+  const researched = figure("; the research has it, so say what the page says");
+  const certificate = '"soc 2" is a certification that is not on the approved fact sheet';
+  assert.equal(claimOf(researched), figure(""));
+  assert.equal(claimOf("The body is empty"), "The body is empty");
+  assert.deepEqual(echoesOf([researched, certificate], [figure("")]), {
+    echoed: [],
+    rest: [researched, certificate],
+  });
+  assert.deepEqual(echoesOf([researched, certificate], []), {
+    echoed: [figure("")],
+    rest: [certificate],
+  });
 });
 
 test("only figures and percentages may be an echo of their own message", () => {

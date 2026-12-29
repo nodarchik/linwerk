@@ -482,10 +482,29 @@ const CURRENCIES: [RegExp, string][] = [
   [/^(?:sar|sr|riyals?)$/i, "SAR"],
 ];
 const CODES = "USD|EUR|GBP|GEL|AED|SAR|QAR|BHD|CAD|CHF|SEK|NOK|DKK|PLN";
-/** The code may stand right at the number: "EUR9,000". */
-const BEFORE = String.raw`(?:(?:[A-Z]{1,3})?\$|[€£₾]|(?:${CODES}|Dhs?|SR)(?:\b|(?=\d)))`;
-/** "2 Sr engineers" are senior, and no riyals. */
-const SR = String.raw`SR\b(?!\.?\s+(?:[\w-]+\s+)?(?:engineer|developer|specialist|expert)s?\b)`;
+/** No year stands here: "EUR2028" and "CAD2026" are names. 2000 is as likely a price. */
+const NO_YEAR = String.raw`(?!(?:19[6-9]\d|20(?:0[1-9]|[1-4]\d))(?!\d))`;
+/** Thousands and more. "SR" is a road, a release or a senior in front of or behind anything smaller. */
+const BIG = String.raw`(?:\d{1,3}(?:[.,]\d{3})+|\d{1,3}(?:[^\S\n]\d{3})+(?!\d)|${NO_YEAR}\d{4,}|\d+(?:[.,]\d+)?${MAGNITUDE})`;
+/** "Each", "a head", "per ticket", "for two days", "/user", "p.h.": what one of them costs. */
+const BY_PIECE = String.raw`(?:\s+(?:each|apiece)\b(?!\s+(?:of|year|month|week|day)\b)|\s+(?:per|an?|for\s+(?:an?|one|two|three|each|every))\s+(?:hour|day|week|month|user|seat|person|head|engineer|developer|specialist|consultant|system|project|audit|sprint|release|ticket)s?\b(?!\s+(?:ago|early|earlier|later?|before|after)\b)|\s+(?:by|for)\s+the\s+(?:hour|day|week|month|sprint|audit)\b|\s?/\s?(?:wk|user|seat|person|head|engineer|developer|specialist|consultant)\b|\s+p\.\s?[hdwma]\b)`;
+/** "Plus VAT", "in total", "is our daily rate": the words that go with a price, behind it. */
+const BY_TERMS = String.raw`(?:,?\s+(?:plus|excl(?:uding)?|incl(?:uding)?|ex)\.?\s+(?:vat|tax)\b|,?\s+(?:vat|tax)\s+(?:included|excluded)\b|\s+in\s+total\b(?!\s+\w)|,?\s+all[\s-]in\b|\s+(?:is|was|would\s+be)\s+(?:what\s+we\s+(?:charge|ask)|(?:the|our|a)\s+(?:[\w-]+\s+)?(?:rate|cost|price|fee|charge))\b)`;
+/** "A day", "/hour", "per user": beside a rate a small number is money too. "CAD2026 a few days ago" states none. */
+const BY_TIME = String.raw`(?:(?:\s+per\s+(?:[\w-]+\s+){0,3}?|\s+(?:an?|each|every)\s+(?:(?!(?:few|couple)\b)[\w-]+\s+){0,2}?|\s?/\s?(?:[a-z]+\s?/\s?)?)(?:hour|hr|h|day|week|month|mo|year)s?\b(?!\s+(?:ago|early|earlier|later?)\b)|\s+(?:hourly|daily|weekly|monthly|yearly)\b|${BY_PIECE}|${BY_TERMS})`;
+const RATED = String.raw`\d+(?:[.,]\d+)*${BY_TIME}`;
+/**
+ * "The daily rate is", "the price of one audit is", "the audit costs you about", "a day at": what comes next is money,
+ * however small. "Your audit is SR 11-7" is about theirs, and "the engineers are 12 Sr. Data Scientists" about people.
+ */
+const COSTING = String.raw`(?:\b(?:rate|cost|price|fee|charge)s?(?:\s?[:\u2013\u2014-]|\s+(?:of|for|per)(?:\s+[\w-]+){1,4}?\s+(?:is|are|was|would|will|starts?|begins?|comes?))?|\bwe\s+(?:[\w-]+\s+)?(?:quote|bill|ask)|\bpay(?!\s+(?:\d{1,2}\s|SR\d{1,2}\b))|(?<!\byour\s+(?:[\w-]+\s+)?)\b(?:audits?(?:\s+[\w-]+){0,3}?\s+(?:is|are|comes?|for|at)|(?:engineer|developer|specialist)s?(?:\s+[\w-]+){0,3}?\s+(?:is|are|comes?|at)(?!\s+\d{1,2}\s))|\b(?:an?|one|per)\s+(?:hour|day|week|month)\s+(?:is|at|for))\s+(?:(?:is|are|was|would|will|be|at|of|from|to|in|starts?|begins?|comes?|var(?:y|ies)|ranges?|between|about|around|only|just|roughly|then|now|currently|you|us|them)\s+){0,4}`;
+/** The code may stand right at the number, "EUR9,000", but "GEL4" and "USD3" are names. */
+const BEFORE = String.raw`(?:(?:[A-Z]{1,3})?\$|[€£₾]|(?:${CODES}|Dhs?)(?:\b|(?=${BIG}|${NO_YEAR}\d{2}|${RATED})|(?<=${COSTING}[a-z]+)(?=\d))|SR(?=\s?(?:${BIG}|${RATED}))|(?<=${COSTING})SR(?=\s?\d))`;
+/**
+ * "9,000 SR" and "500 SR a day" are riyals. "3 Sr. Data Scientists" are senior, and so are "1,500 Sr engineers" and
+ * "3 Sr a month".
+ */
+const SR = String.raw`(?:(?<=\d[.,]?\d\s?)SR\b(?=${BY_TIME})|(?<=\d\s?)SR\b(?=\s+(?:an|per)\s+hour\b|\s?/\s?h)|(?<=(?:\d[.,]\d{3}(?:[.,]\d{1,2})?|(?<!\d)\d{1,3}(?:[^\S\n]\d{3})+|(?<!\d)${NO_YEAR}\d{4,}|\d${MAGNITUDE}|\b(?:hundred|thousand|million|billion)|${COSTING}\d[\d.,]*\d)\s?)SR\b(?!\.?\s+(?:(?!(?:an?|and|by|each|every|for|from|of|or|our|per|plus|the|to|with|your)\b)[\w-]+\s+)?(?:engineer|developer|specialist|expert)s?\b))`;
 const AFTER = String.raw`(?:[$€£₾](?!\s?\d)|(?:${CODES}|Dhs?|dollars?|euros?|pounds?|lari|dirhams?|riyals?)\b|${SR})`;
 /** A number with everything that gives it its meaning: the currency, the magnitude, the percent sign. */
 const NUMBER = String.raw`(?<![\p{L}\p{N}]|\p{N}[.,/])(?:(?<before>${BEFORE})\s?)?(?<digits>\d+(?:[.,]\d+)*)(?<magnitude>${MAGNITUDE})?(?:\s?(?<after>${AFTER})|\s?(?<percent>%|percent\b|per cent\b))?`;
@@ -597,9 +616,16 @@ const TIED_TO_US = new RegExp(
 );
 /** Behind the figure alone. In front of it "our" is seen to by OURS, which knows "our guess is that you". */
 const OURS_AFTER = /\b(?:on|in|from|of|by|at|with|through|behind)\s+our\b/i;
-/** The figure is the subject's own: "your 40 engineers", "you employ 40 engineers". "You have" may be what we give. */
+/**
+ * The figure is the subject's own: "your 40 engineers", "you employ 40 engineers". "You have" may be what we give, and
+ * "you wrote that we have 40 engineers" and "you mention our 40 engineers" are about us, unlike "you list customers we
+ * do not know yet, 300 in all".
+ */
+const YOU_DO = String.raw`\byou(?:['’]ve|['’]re)?(?:\s+(?:have|had|are|were|just|recently|also|already|now|currently|say|said|that))*\s+`;
+const OUR_PEOPLE = String.raw`\bour\s+(?:own\s+)?(?:team|company|firm|agency|bench|staff|engineers|clients|customers)\b`;
+const WE_ARE = String.raw`\b(?:(?<!\b(?:in|on|at|to|for|from|after|before|during|since)\s+)our\b|(?:we|linwerk)(?:\s+(?:are|is|were|was)\b|['’](?:re|s)\b))`;
 const THEIRS_BEFORE = new RegExp(
-  String.raw`\byour\s+(?:(?:own|current|present|whole|entire|new|recent|in-house|existing|some|over|more than|about|around|nearly)\s+)*$|\byou(?:['’]ve|['’]re)?(?:\s+(?:have|had|are|were|just|recently|also|already|now|currently|say|said|that))*\s+(?:employ|raise|secure|close|receive|run|operate|own|grew|grow|hire|count|won|win|serve|open|built|build|report|announce|list|mention|write|wrote)(?:d|ed|ing|s)?\b[^.!?\n]{0,40}$`,
+  String.raw`\byour\s+(?:(?:own|current|present|whole|entire|new|recent|in-house|existing|some|over|more than|about|around|nearly)\s+)*$|${YOU_DO}(?:employ|raise|secure|close|receive|run|operate|own|grew|grow|hire|count|won|win|serve|open|built|build)(?:d|ed|ing|s)?\b[^.!?\n]{0,40}$|${YOU_DO}(?:report|announce|list|mention|write|wrote)(?:d|ed|ing|s)?\b(?!\s+(?:that\s+)?(?:${WE_GIVE}|${OUR_PEOPLE}))(?:(?!(?:${WE_GIVE}|${WE_ARE})[^.,!?\n]*$)[^.!?\n]){0,40}$`,
   "i",
 );
 /** Where a new clause begins: a comma or a joining word, and then somebody who does something. */
@@ -629,6 +655,26 @@ function tiedToUs(text: string, at: number, hit: string): boolean {
     OURS_AFTER.test(after) ||
     (TERMS.test(before) && WE_THEN.test(back))
   );
+}
+
+/** Words that make a sentence one about us, on whichever side of its figure they stand. */
+const OUR_SIDE = new RegExp(
+  [
+    // Only as its first words: "a note from us" may stand in any sentence.
+    String.raw`^\W*(?:(?:so|and|but|today|now|also|then|here)\s+)?(?:at|through|via|from|by) (?:us|linwerk)\b`,
+    String.raw`\b(?:with|at|on|in|through|under) our (?:own )?(?:help|support|place|side|office|roof)\b`,
+    String.raw`\b(?:with|behind|about) (?:us|linwerk)\b|\b(?:clients?|customers?) of ours\b`,
+    String.raw`\b(?:our|my) (?:[\w-]+ ){0,2}(?:clients?|customers?|team|company|firm|agency|bench|engineers|developers|specialists)\b`,
+  ].join("|"),
+  "i",
+);
+/**
+ * Whether a sentence of a person says its figure plainly of us, where tiedToUs sees only the clause: "With us, you have
+ * 40 engineers.", "35% is what our clients save."
+ */
+function plainlyOurs(text: string, at: number, hit: string, recipient: string): boolean {
+  const { before, after } = aroundHit(text, at, hit.length, recipient);
+  return OUR_SIDE.test(`${before}${hit}${after}`.replace(WE_READ, "").replace(/\s+/g, " "));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -661,6 +707,8 @@ const ADJECTIVES = String.raw`(?:(?:own|current|present|whole|entire|recent|in-h
 const patterns = (...sources: string[]) => sources.map((source) => new RegExp(source, "i"));
 
 const OPENINGS = String.raw`(?:openings|vacancies|(?:open|vacant)\s+(?:roles|positions|jobs))`;
+/** One word between "your" and the thing, and not "your Linwerk platform". */
+const KIND = String.raw`(?:(?!(?:we|ours?|us|linwerk)\b)[\w-]+\s+)?`;
 /** What a company sells or runs. A partner, a supplier or a bench is none, or "your supplier has 40 engineers" passes. */
 const PRODUCT = String.raw`(?:planner|software|platform|product|app|tool|system|service|website|marketplace|portal)`;
 /** In front of a head count: "you have", "your team of", "their name employs", "your site says". */
@@ -670,7 +718,7 @@ const COUNT_OF_THEIRS = patterns(
   String.raw`\byour\s+(?:web\s?site|site|careers\s+page|team\s+page|page|blog|report|profile|post)\s+(?:says?|said|lists?|listed|mentions?|mentioned|names|counts|shows)\s+(?:that\s+)?(?:${OPENINGS}\s+for\s+)?${COUNT}`,
   // "You operate in 12 countries", "you serve 1,200 customers in 12 countries".
   String.raw`${READER}${HAVING}*\s+(?:(?:operat(?:e|es|ed|ing)|active|present)|(?:sell|serv)(?:s|e|es|ed|ing)?(?:\s+(?!(?:we|our|us|linwerk)\b)[\w.,-]*\w){0,3}|sold)\s+in\s+${COUNT}`,
-  String.raw`\byour\s+(?:[\w-]+\s+)?${PRODUCT}${HAVING}*\s+(?:(?:serv(?:es|ed|ing)|reach(?:es|ed)|counts|used\s+by)\s+)?${COUNT}`,
+  String.raw`\byour\s+${KIND}${PRODUCT}${HAVING}*\s+(?:(?:serv(?:es|ed|ing)|reach(?:es|ed)|counts|used\s+by)\s+)?${COUNT}`,
   String.raw`${READER}${HAVING}*\s+(?:plan(?:s|ned|ning)?|want(?:s|ed)?|intend(?:s|ed|ing)?)\s+to\s+(?:hire|recruit|employ)\s+${COUNT}`,
   String.raw`${READER}${HAVING}*\s+(?:${OPENINGS}|advertis(?:e|es|ed|ing))\s+for\s+${COUNT}`,
   // "Your engineering team has grown to 40 engineers", "is 40 engineers strong".
@@ -685,7 +733,7 @@ const COUNT_THEY_HAVE = new RegExp(
 );
 /** "More than 1,200 customers use your planner." */
 const COUNT_USES_THEIRS = new RegExp(
-  String.raw`^\s+(?:(?:now|already)\s+)?(?:use|rely\s+on)\s+(?:your\s+(?:[\w-]+\s+)?${PRODUCT}|${THEIR_NAME})\b`,
+  String.raw`^\s+(?:(?:now|already)\s+)?(?:use|rely\s+on)\s+(?:your\s+${KIND}${PRODUCT}|${THEIR_NAME})\b`,
   "i",
 );
 const COUNT_AT_THEIRS = new RegExp(String.raw`^\s+(?:at|of|in)\s+${THEIR_NAME}\b`, "i");
@@ -695,12 +743,14 @@ const ON_OFFER =
 const FROM_US =
   /^(?:\s+[\w-]+){0,3}\s+(?:from|at|with|by|through|via|of|behind|on)\s+(?:us|ours?|linwerk)\b/i;
 
-const NO_MODAL = String.raw`(?:(?!(?:would|will|could|can|may|might|should|must|we|our|us|linwerk)\b)[\w-]+\s+)`;
+/** A word that neither promises nor speaks of us: "your partner says we grew by 35%" is about us. */
+const NO_MODAL_WORD = String.raw`(?!(?:would|will|could|can|may|might|should|must|we|ours?|us|linwerk)\b)[\w-]+`;
+const NO_MODAL = String.raw`(?:${NO_MODAL_WORD}\s+)`;
 /** A percentage is theirs when something of theirs has changed by it. What "falls by 30%" may be a promise. */
 const SHARE_OF_THEIRS = patterns(
   String.raw`(?:${READER}${HAVING}*\s+|${YOUR_OWN}\s+${NO_MODAL}{1,6})(?:grew|grown|fell|fallen|rose|risen|dropped|increased|decreased|climbed|had)\s+(?:(?:its|your|the)\s+)?${NO_MODAL}{0,2}(?:${ABOUT}\s+)*$`,
   // "Your sales are up 35%."
-  String.raw`(?:${READER}|${YOUR_OWN}\s+${NO_MODAL}{0,2}[\w-]+)\s+(?:is|are|was|were|went)\s+(?:up|down)\s+(?:by\s+)?(?:${ABOUT}\s+)*$`,
+  String.raw`(?:${READER}|${YOUR_OWN}\s+${NO_MODAL}{0,2}${NO_MODAL_WORD})\s+(?:is|are|was|were|went)\s+(?:up|down)\s+(?:by\s+)?(?:${ABOUT}\s+)*$`,
 );
 /** "60 percent of your orders are digital", and not "30% of your work would move to us". */
 const SHARE_OF_YOUR = new RegExp(
@@ -782,14 +832,15 @@ function aroundHit(text: string, at: number, length: number, recipient: string) 
   const neutral = (s: string) => (name ? s.replace(name, THEIR_NAME) : s);
   // Every character keeps its place there, so a sentence is read on over the end of a line.
   const whole = unwrapped(text);
-  const [after, next = ""] = neutral(whole.slice(at + length)).split(/[.!?](?=\s|$)|\n/);
+  const [after, , next = "", end] = neutral(whole.slice(at + length)).split(/([.!?](?=\s|$)|\n)/);
   return {
     before: neutral(whole.slice(0, at))
       .split(/[.!?](?=\s)|\n/)
       .at(-1)!,
     after,
-    /** The sentence behind that one. */
+    /** The sentence behind that one, and whether it is a question. */
     next,
+    nextAsks: end === "?",
   };
 }
 
@@ -830,17 +881,23 @@ function saidOfReader(text: string, at: number, hit: string, what: string, recip
 }
 
 /**
- * Whether the words around a figure of theirs take it for us as well: "and so do we", "So did we.", or our town in the
- * same clause, unless `known` has the reader there too.
+ * Whether the words around a figure of theirs take it for us as well, and where: behind the figure ("and so do we", "So
+ * did we."), or elsewhere, as with our town in the same clause, unless `known` has the reader there too.
  */
-function sharedWithUs(text: string, at: number, hit: string, recipient: string, known: string) {
-  const { before, after, next } = aroundHit(text, at, hit.length, recipient);
-  if (AS_WE_DO.test(`${before}${hit}${after}`) || AS_WE_DO.test(next)) return true;
-  // The full stop in front stands for the end of the sentence that has the figure.
-  if (SO_ARE_WE.test(`. ${next}`)) return true;
+function sharedWithUs(
+  text: string,
+  at: number,
+  hit: string,
+  recipient: string,
+  known: string,
+): "behind" | "elsewhere" | null {
+  const { before, after, next, nextAsks } = aroundHit(text, at, hit.length, recipient);
+  if (AS_WE_DO.test(`${hit}${after}`) || AS_WE_DO.test(next)) return "behind";
+  if (TAKEN_FOR_US.test(next) || (!nextAsks && SO_IS_ANOTHER.test(next))) return "behind";
+  if (AS_WE_DO.test(`${before}${hit}${after}`)) return "elsewhere";
   const clause = new RegExp(NEW_CLAUSE, "gi");
   const here = `${before.split(clause).at(-1)}${hit}${after.split(clause)[0]}`;
-  return OUR_TOWN.test(here) && !OUR_TOWN.test(known);
+  return OUR_TOWN.test(here) && !OUR_TOWN.test(known) ? "elsewhere" : null;
 }
 
 interface Claim {
@@ -850,6 +907,8 @@ interface Claim {
   ours: boolean;
   /** The research has the figure, so only the wording is at fault. */
   researched?: boolean;
+  /** It is said of the reader, and the words behind it take it for us as well. */
+  sharedBehind?: boolean;
 }
 
 /** Sentences with a figure that only research has, each with these figures as they are written: for the owner to look at. */
@@ -973,9 +1032,25 @@ const SAME_FOR_US =
 const SO_ARE_WE =
   /(?:^|[.!?]\s|\n)\W*(?:so (?:are|is|do|does|have|has|did)\b|same (?:here|with|for)\b|(?:us|we|me) too\b|likewise\b|ours\b|that (?:makes|is something)\b)/i;
 
-/** "And so do we", "as did we", "just like us", "we have the same number". */
+/**
+ * "And so do we", "as did we", "just like us", "we have the same number". Not "would you like us to", nor "the same
+ * number as in 2019".
+ */
 const AS_WE_DO =
-  /\b(?:and|as) (?:so )?(?:do|did|does|are|is|have|has) (?:we|linwerk)\b|\blike (?:us|linwerk)\b|\bthe same (?:number|figure|amount|size)\b(?! of\b)/i;
+  /\b(?:and|as) (?:so )?(?:do|did|does|are|is|have|has) (?:we|linwerk)\b|\blike (?:us|linwerk)\b(?! to\b)|\bthe same (?:number|figure|amount|size)\b(?! of\b| as (?:(?:in|since) (?:19|20)\d{2}|last (?:year|month|quarter)|a year ago|before)\b)/i;
+/** What turns "ours would" or "that makes us" into a comparison with their figure. */
+const COMPARED = String.raw`(?:\d|\b(?:share|in common|too|also|as well|both|match|say|same|equals?|even|alike|as (?:many|large|big))\b)`;
+/**
+ * The sentence behind a figure of theirs takes it for us: "So did we.", "That makes two of us.", "Ours is the same." The
+ * list for certificates (SO_ARE_WE) refuses more. Behind a figure "That makes hiring the next question" and "Ours would
+ * join your stand-ups" are ordinary ways to go on.
+ */
+const TAKEN_FOR_US = new RegExp(
+  String.raw`^\W*(?:so (?:are|is|do|does|did|have|has) (?:we|linwerk|ours?)\b|same (?:here\b|(?:with|for)\b(?! your?\b))|(?:us|we|me) too\b|likewise\b|ours\b(?! (?:would|could|can|will|may|might)\b(?!.*${COMPARED}))|that makes two\b|that(?: is|['’]s) something (?:we|linwerk) (?:have|has|do|does|did)(?: (?:too|as well|ourselves|here))?\W*$|that makes (?:us|linwerk|our (?:[\w-]+ ){0,2}(?:teams?|compan(?:y|ies)|firms?|agency))\b.*\b(?:equally (?:large|big|strong|many|sized|staffed)|peers|twins|no (?:smaller|fewer|larger|bigger))\b|that(?: makes|(?: is|['’]s) something)\b(?:.*\bours\b|(?=.*\b(?:we|us|our|linwerk)\b).*${COMPARED}))`,
+  "i",
+);
+/** "So does the team here." As a question it goes on about them: "So do you plan to hire more?" */
+const SO_IS_ANOTHER = /^\W*so (?:are|is|do|does|did|have|has)\b/i;
 const OUR_TOWN = /\btbilisi\b/i;
 
 /**
@@ -1063,12 +1138,14 @@ function findClaims(
         if (!tiedToUs(text, m.index, m[0])) continue;
       }
       const inResearch = !isTheirs(hit, what, figures) && isTheirs(hit, what, researched);
-      if (
+      const mayStand =
         inResearch &&
-        !sharedWithUs(text, m.index, m[0], recipient, known) &&
         (saidOfReader(text, m.index, m[0], what, recipient) ||
-          (reader?.byPerson && !tiedToUs(text, m.index, m[0])))
-      ) {
+          (reader?.byPerson &&
+            !tiedToUs(text, m.index, m[0]) &&
+            !plainlyOurs(text, m.index, m[0], recipient)));
+      const shared = mayStand && sharedWithUs(text, m.index, m[0], recipient, known);
+      if (mayStand && !shared) {
         if (reader)
           noteFigure(
             reader.figures,
@@ -1086,6 +1163,7 @@ function findClaims(
         quote,
         ours: ours || (found.get(hit)?.ours ?? false),
         researched: inResearch,
+        sharedBehind: shared === "behind",
       });
     }
   }
@@ -1103,11 +1181,16 @@ function saidAsTheirs({ what, quote }: Claim): string {
 const HOW_TO_SAY = (example: string) =>
   `; the research has it, so say what the page says, and only of them, for example "${example}", or leave it out`;
 
+/** For a figure that is said of the reader well enough. It names the research as well: draft-card.tsx looks for that. */
+const TAKEN_BEHIND =
+  "; the research has it, but the words behind it take the figure for us as well, so change those or leave it out";
+
+const NOT_APPROVED = "that is not on the approved fact sheet";
 const claimMessages = (found: Map<string, Claim>) => [
   ...new Set(
     [...found.values()].map(
       (c) =>
-        `"${c.quote}" is ${c.what} that is not on the approved fact sheet${c.researched ? HOW_TO_SAY(saidAsTheirs(c)) : ""}`,
+        `"${c.quote}" is ${c.what} ${NOT_APPROVED}${c.sharedBehind ? TAKEN_BEHIND : c.researched ? HOW_TO_SAY(saidAsTheirs(c)) : ""}`,
     ),
   ),
 ];
@@ -1118,6 +1201,29 @@ const claimMessages = (found: Map<string, Claim>) => [
  */
 export const isEchoable = (block: string): boolean =>
   / is a (?:company figure|percentage) that /.test(block);
+
+/**
+ * A block of claimMessages without what it says on how to word the claim. That part depends on what is known of the
+ * reader, so two readings of one text refuse the same claim when these are the same.
+ */
+export const claimOf = (block: string): string => {
+  const end = block.indexOf(`${NOT_APPROVED};`);
+  return end < 0 ? block : block.slice(0, end + NOT_APPROVED.length);
+};
+
+/**
+ * The blocks about a figure that is refused only for want of their own message: `known` are the blocks of the same text
+ * once that message counts as their record. What is refused there too is a claim of ours. Each block is given as claimOf
+ * has it.
+ */
+export function echoesOf(blocks: string[], known: string[]): { echoed: string[]; rest: string[] } {
+  const refused = new Set(known.map(claimOf));
+  const isEcho = (b: string) => isEchoable(b) && !refused.has(claimOf(b));
+  return {
+    echoed: [...new Set(blocks.filter(isEcho).map(claimOf))],
+    rest: blocks.filter((b) => !isEcho(b)),
+  };
+}
 
 /** Whether a block of checkEmailCopy is about the name in the greeting. It reads the wording in lintEmail. */
 export const isGreeting = (block: string): boolean => /^Greets "/.test(block);
@@ -1223,8 +1329,13 @@ export function claimProblems(
 }
 
 const PER = String.raw`(?:\s+(?:per|an?|each|every)\s+(?:[\w-]+\s+){0,2}?(?:(?:per|an?|each|every)\s+)?|\s?/\s?(?:[a-z]+\s?/\s?)?)`;
+/**
+ * "Your engineers are 10k steps ahead" counts something. Before every other word the number is a price: no list holds
+ * all the ways in which a sentence goes on behind one.
+ */
+const NO_COUNT = String.raw`(?!\s+(?:steps|miles|km|kilomet(?:er|re)s|met(?:er|re)s|hours|lines|commits|files|pages|words|tests|tickets|requests|releases|users|people|customers|followers|runners|engineers|developers|video|away|ahead|apart|strong)\b(?!\s+(?:included|covered|say)\b))`;
 /** "The audit is 9k", "a senior engineer comes at 5k": a price without its currency. */
-const BARE_THOUSANDS = String.raw`(?<=\b(?:audit|engineer|developer|specialist)s?(?:\s+[\w-]+){0,3}?\s+(?:is|are|costs?|comes?\s+(?:in\s+)?(?:at|to))\s+(?:(?:about|around|only|just|roughly|from)\s+)*)(?<thousands>\d+(?:[.,]\d+)?\s?k)\b(?!\s?(?:${AFTER}|%))`;
+const BARE_THOUSANDS = String.raw`(?<=\b(?:audit|engineer|developer|specialist)s?(?:\s+[\w-]+){0,3}?\s+(?:is|are|costs?|comes?\s+(?:in\s+)?(?:at|to))\s+(?:(?:about|around|only|just|roughly|from)\s+)*)(?<thousands>\d+(?:[.,]\d+)?\s?k)\b(?!\s?(?:${AFTER}|%))${NO_COUNT}`;
 const PRICE = new RegExp(
   `${BARE_THOUSANDS}|${NUMBER}(?<rate>${PER}(?:hour|hr|h|day|month|mo)s?\\b)?|(?:hourly|daily|day|monthly)\\s+rates?\\s+(?:is |are |of |at |from |starts? at |starts? from ){0,2}(?<bare>\\d[\\d.,]*\\d|\\d)`,
   "giu",
@@ -1320,12 +1431,13 @@ export function priceProblems(
       !RAISED_BEFORE.test(sentence.slice(0, m.index)) &&
       !RAISED_AFTER.test(sentence.slice(m.index + hit.length)) &&
       tiedToUs(sentence, m.index, m[0]);
-    const theirOwn = onRecord
-      ? !tied
-      : known &&
-        saidOfReader(sentence, m.index, m[0], "money", recipient) &&
-        // Read in the whole text, for what the next sentence says.
-        !sharedWithUs(whole, at + origin(m.index), written(m.index, m[0].length), recipient, all);
+    const ofReader =
+      known && !onRecord && saidOfReader(sentence, m.index, m[0], "money", recipient);
+    // Read in the whole text, for what the next sentence says.
+    const shared =
+      ofReader &&
+      sharedWithUs(whole, at + origin(m.index), written(m.index, m[0].length), recipient, all);
+    const theirOwn = onRecord ? !tied : ofReader && !shared;
     if (theirOwn && (!word || isTheirMoney(sentence, m.index, hit))) {
       if (!onRecord && noted)
         noteFigure(
@@ -1341,7 +1453,9 @@ export function priceProblems(
       ? `; it reads as our price because of the word "${word.toLowerCase()}"`
       : onRecord
         ? "; it is on their record, but reads here as an amount of ours"
-        : HOW_TO_SAY(`you raised ${quoted(written(m.index, m[0].length))}`);
+        : shared === "behind"
+          ? TAKEN_BEHIND
+          : HOW_TO_SAY(`you raised ${quoted(written(m.index, m[0].length))}`);
     found.set(hit, [quoted(written(m.index, m[0].length)), known ? why : ""]);
   };
   const texts = wrapped ? [text, unwrapped(text)] : [text];
@@ -1475,6 +1589,9 @@ function spamInSubject(subject: string, context: string): boolean {
   });
 }
 
+/** The numbers in digits, each whole: "1,200" and not "1" and "200". */
+const numbersIn = (s: string): string[] => s.match(/\d+(?:[.,]\d+)*/g) ?? [];
+
 export function lintEmail(
   d: EmailDraft,
   facts: FactSheet,
@@ -1597,26 +1714,34 @@ export function lintEmail(
     ...forbiddenProblems(all, facts, d.companyName),
     ...priceProblems(all, facts, d.context, true, d.companyName, reader.figures),
   );
+  // The name in the greeting was cut off above, so a sentence in the same line begins with what was left of it.
+  const cut = claimed !== body ? unwrapped(claimed) : null;
+  const shown = (sentence: string) =>
+    cut?.replace(/^[^\S\n]+/, "").startsWith(sentence)
+      ? sentence.replace(/^(?:\s*\p{Lu}[\p{L}.'’-]*){0,3}\s*[,.:;!\p{Pd}]+\s*/u, "")
+      : sentence;
+  const { figures } = reader;
   for (const sentence of theirs) {
     // The first line of a sentence says nothing that the whole of it does not.
     if ([...theirs].some((s) => s !== sentence && s.includes(sentence))) continue;
     warnings.push(
-      `"${sentence}": their record mentions it, and Linwerk may not claim it; check there that they hold it, and make sure it says this of them and not of us`,
+      `"${shown(sentence)}": their record mentions it, and Linwerk may not claim it; check there that they hold it, and make sure it says this of them and not of us`,
     );
   }
-  const { figures } = reader;
   for (const sentence of figures.keys()) {
     if ([...figures.keys()].some((s) => s !== sentence && s.includes(sentence))) continue;
     // "Team of 40" and "40 engineers" are one figure in one sentence: the longer wording stands for both.
-    const named = [...figures]
-      .flatMap(([s, list]) => (sentence.includes(s) ? [...list] : []))
+    // "120 customers in 12 countries" are two, and so are "40 engineers in 40 countries".
+    const wordings = [...figures].flatMap(([s, list]) => (sentence.includes(s) ? [...list] : []));
+    const named = [...new Set(wordings)]
       .sort((a, b) => b.length - a.length)
       .filter((f, k, all) => {
-        const digits = /\d[\d.,]*/.exec(f)?.[0];
-        return !all.slice(0, k).some((o) => (digits ? o.includes(digits) : o === f));
+        const [number] = numbersIn(f);
+        const once = numbersIn(sentence).filter((n) => n === number).length === 1;
+        return !once || !all.slice(0, k).some((o) => numbersIn(o).includes(number));
       });
     warnings.push(
-      `"${sentence}": only the research has ${named.map((f) => `"${f}"`).join(" and ")}; check it there, and make sure the sentence says it of them and not of us`,
+      `"${shown(sentence)}": only the research has ${named.map((f) => `"${f}"`).join(" and ")}; check it there, and make sure the sentence says it of them and not of us`,
     );
   }
   return { blocks, warnings, ...(theirs.size || figures.size ? { needsReview: true } : {}) };

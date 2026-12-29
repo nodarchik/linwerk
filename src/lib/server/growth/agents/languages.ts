@@ -92,12 +92,26 @@ const CODE_AT_NUMBER =
 /** The same in small letters, "sr 500" and "eur2019". The full stop of "Sr. 5" belongs to a senior. */
 const SMALL_CODE_AT_NUMBER =
   /(?<![\p{L}\p{N}])(usd|eur|gbp|gel|aed|sar|qar|bhd|cad|chf|sek|nok|dkk|pln|dhs?|[Ss]r)\s?(?=\d)/gu;
+/** Between "SR" and a job title, these say that the title belongs to something else: "500 SR that managers receive". */
+const NO_TITLE_BEHIND = String.raw`(?:after|an?|and|as|at|because|before|but|by|each|every|for|from|if|in|of|on|or|per|plus|since|so|than|that|the|to|until|when|where|which|while|who|whose|with)\b`;
+/** Not "500 SR manager bonuses" and "500 SR staff and driver bonuses". */
+const NO_MONEY_BEHIND = String.raw`(?!(?:,?\s[\w-]+){0,4}\s(?:allowance|bonus|bonuse|budget|charge|cost|fee|grant|pay|payment|rate|salary|salarie|stipend|voucher)s?\b)`;
 /**
- * "800 SR by the city" and "500 SR to engineers", but not "12 SR backend engineers" and "3 SR managers". The words after
- * which money is often named, as in "500 SR staff bonus", mean people only where no such word follows.
+ * What makes seniors of a number: a job title behind it, with at most so many words between. The titles in the second
+ * group count only at the end, in front of a mark or in front of a word such as "in": "500 SR designer bags" is money.
  */
-const RIYALS_BEHIND =
-  /(?<=\d\s?|\d\s?(?:[kmMbB]|bn|thousand|million|billion)\s?)(?:SR|sr)(?![\p{L}\p{N}])(?!(?:-level|\.)?\s(?:(?!(?:after|an?|and|as|at|before|by|each|every|for|from|if|in|of|on|or|per|plus|the|to|until|when|while|who|with)\b)[\w-]+\s){0,3}(?:engineer|developer|specialist|expert|manager|planner|designer|analyst|scientist|architect|consultant|programmer|tester|administrator|admin|role|position|job|opening|hire|(?:lead|recruiter|nurse|technician|people|staff)(?=s?(?:[^\s\p{L}\p{N}]|$|\s(?:across|and|at|for|from|in|on|or|this|who|with)\b)))s?\b)/gu;
+const seniors = (between: number, betweenOthers: number) =>
+  String.raw`\s(?:(?:(?!${NO_TITLE_BEHIND})[\w-]+\s){0,${between}}(?:engineer|developer|specialist|expert)s?\b|(?:(?!${NO_TITLE_BEHIND})[\w-]+\s){0,${betweenOthers}}(?:manager|planner|designer|analyst|scientist|architect|consultant|programmer|tester|administrator|lead|recruiter|nurse|technician|people|staff)s?(?=[^\s\p{L}\p{N}'’/-]|$|\s(?:across|and|at|for|from|in|on|or|this|who|with)\b))${NO_MONEY_BEHIND}`;
+/**
+ * "800 SR by the city", "500 SR to engineers" and "500 SR extra staff receive", but not "12 SR backend engineers" and
+ * "3 SR managers". In doubt it is money: a right fact about seniors is then refused and worded again, and no amount is
+ * saved as a number of people. Riyals are mostly written in capitals, so fewer words may stand between there, and none
+ * behind a full stop, which may end the sentence: "500 SR. Our engineers".
+ */
+const RIYALS_BEHIND = new RegExp(
+  String.raw`(?<=\d\s?|\d\s?(?:[kmMbB]|bn|thousand|million|billion)\s?)(?:SR(?![\p{L}\p{N}])(?!(?:-level)?${seniors(1, 0)}|\.${seniors(0, 0)})|sr(?![\p{L}\p{N}])(?!(?:-level|\.)?${seniors(3, 3)}))`,
+  "gu",
+);
 /**
  * Every currency code beside a number in the one form that is always read as money. The check of a message leaves out
  * "SR 500" and "USD2019", which may be a road or a name there. Here two texts are compared, and an amount that is taken

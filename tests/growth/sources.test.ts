@@ -313,6 +313,17 @@ test("an amount in riyals or with its code at the number is money, in the fact a
     ["Pays a 500 SR staff bonus", "Sample Works pays a bonus to 500 drivers."],
     ["Pays a 500 sr nurse allowance", "Sample Works pays an allowance to 500 drivers."],
     ["Pays 500 SR to staff", "Sample Works pays a bonus to 500 drivers."],
+    ["Pays 500 SR manager bonuses", "Sample Works pays a bonus to 500 drivers."],
+    ["Pays 500 SR staff and driver bonuses", "Sample Works pays a bonus to 500 drivers."],
+    ["Has 500 staff in Leeds", "Sample Works pays a bonus of 500 SR that staff in Leeds receive."],
+    ["Has 500 managers", "Sample Works pays a bonus of 500 SR that managers in Leeds receive."],
+    ["Has 500 nurses", "Sample Works pays 500 SR because nurses in Leeds left."],
+    ["Sells 500 SR designer bags", "Sample Works sells bags to 500 drivers."],
+    ["Pays a 500 SR admin fine", "Sample Works pays a fine for 500 drivers."],
+    ["Pays 500 SR managers' bonuses", "Sample Works pays a bonus to 500 drivers."],
+    ["Has 500 staff", "Sample Works pays a bonus of 500 SR all staff in Leeds receive."],
+    ["Has 500 engineers", "Sample Works pays a 500 SR bonus our engineers receive."],
+    ["Has 500 engineers", "Sample Works pays 500 SR. Our engineers in Leeds receive it."],
   ])
     await refused(one(text, { fact, quote: text }), /the figure .* is not in the quote/);
   for (const [fact, text] of [

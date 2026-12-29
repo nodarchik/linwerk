@@ -41,7 +41,14 @@ const drawn = (part: "Brief" | "CountryRules" | "GuardNotes", props: object) =>
 
 /** The words of a whole card, a row, a panel or a question, without its elements. */
 const words = (
-  part: "AskAgain" | "DraftCard" | "EmailRow" | "PreparePanel" | "ResearchPanel" | "TodoCard",
+  part:
+    | "AskAgain"
+    | "DraftCard"
+    | "EmailRow"
+    | "PreparePanel"
+    | "ResearchCompany"
+    | "ResearchPanel"
+    | "TodoCard",
   props: object,
 ) =>
   drawnBy("card-probe.tsx", part, props)

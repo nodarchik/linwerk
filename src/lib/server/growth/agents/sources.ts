@@ -192,7 +192,14 @@ function isEnd(text: string, at: number, mark: string): boolean {
 }
 
 /** What may follow the full stop of a short form that is no end for certain: a small letter, or the rest of a legal form. */
-const REST_OF_NAME = /^(?:\p{Ll}|(?:KG|KGaA|OHG|Ltd|Limited|Inc|LLC)(?!\p{L}))/u;
+const REST_OF_NAME = /^(?:\p{Ll}|(?:KG|KGaA|OHG|Ltd|Limited|Inc|LLC|Co|Corp|Bhd)(?!\p{L}))/u;
+/**
+ * Other ends of a company's name that are written with a full stop: "Mock Bros. has", "Sample Sp. z o.o.". They are asked
+ * for only where the name goes on for certain. In front of another capital they mostly end a sentence.
+ */
+const SHORT_NAME =
+  /(?<![\p{L}\p{N}])(?:bros|assoc|intl|mfg|cie|plc|ll[cp]|ltda|lda|sp|sdn|bhd|kft|zrt|nyrt)$/iu;
+const SHORT_NUMBER = /(?<!\p{L})n[or]$/iu;
 /** A title in front of a name. Behind the name of a street, "St." and "Dr." are no titles: "Mock St." */
 const TITLE =
   /(?<![\p{L}\p{N}])(?:Prof|Mrs?|Ms|(?<=(?:^|[^\p{L}\p{N}])\p{Ll}\p{L}*,? |, |Prof\. )(?:St|Dr))$/u;
@@ -206,7 +213,8 @@ const withoutShortForms = (written: string, text: string) =>
   text.replace(/\. /g, (stop, at: number) => {
     const front = written.slice(Math.max(0, at - 40), at);
     const next = written.slice(at + 2, at + 22);
-    if (REST_OF_NAME.test(next) && SHORTENED.test(front)) return ", ";
+    if (REST_OF_NAME.test(next) && (SHORTENED.test(front) || SHORT_NAME.test(front))) return ", ";
+    if (/^\d/.test(next) && SHORT_NUMBER.test(front)) return ", ";
     const name = /^\p{Lu}\p{L}*/u.exec(next);
     return name && TITLE.test(front) && !OPENERS.has(small(name[0])) ? ", " : stop;
   });

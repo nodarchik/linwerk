@@ -107,6 +107,27 @@ test("a full stop inside a name or a date does not hide whose year it is", async
     // A name with an "'s" of its own.
     ["Mock's Bakery", "Mock's Bakery has grown since 2011."],
     ["Mock\u2019s, Inc.", "Mock\u2019s was established in 2011."],
+    // Other short ends of a name, and more than one of them.
+    ["Mock Bros.", "Mock Bros. has grown since 2011."],
+    ["Mock Bros. Ltd", "Mock Bros. Ltd. has grown since 2011."],
+    ["Mock Mfg. Co.", "Mock Mfg. Co. has grown since 2011."],
+    ["Mock Mfg. Corp.", "Mock Mfg. Corp. has grown since 2011."],
+    ["Mock & Assoc.", "Mock & Assoc. has grown since 2011."],
+    ["Mock Intl.", "Mock Intl. was established in 2011."],
+    ["Mock & Cie.", "Mock & Cie. has grown since 2011."],
+    ["Sample Works Sp. z o.o.", "Sample Works Sp. z o.o. has grown since 2011."],
+    ["Sample Works Sdn. Bhd.", "Sample Works Sdn. Bhd. has grown since 2011."],
+    ["Sample Works", "Sample Works plc. has grown since 2011."],
+    ["Sample Works", "Sample Works LLC. has grown since 2011."],
+    ["Sample Works", "Sample Works LLP. has grown since 2011."],
+    ["Sample Works", "Sample Works Lda. has grown since 2011."],
+    ["Sample Works", "Sample Works Ltda. has grown since 2011."],
+    ["Sample Works", "Sample Works Kft. has grown since 2011."],
+    ["Sample Works", "Sample Works Zrt. has grown since 2011."],
+    ["Sample Works", "Sample Works Nyrt. has grown since 2011."],
+    // A number.
+    ["Sample Works Ltd", "Sample Works Ltd (No. 12345) has grown since 2011."],
+    ["Sample Works", "Die Firma ist die Nr. 1 seit 2011."],
   ]) {
     const company = { name, domain: "sampleworks.example" };
     assert.equal(await borne(`${HEAD}${SAID} ${beside}`, TODAY, { company }), TODAY, beside);
@@ -122,6 +143,10 @@ test("a full stop inside a name or a date does not hide whose year it is", async
     ["Sample Works", "Sample Works Ltd's office has been open since 2019."],
     ["Sample Works", "Sample Works (UK) Ltd.'s office has been open since 2019."],
     ["Mock's Bakery", "Mock's Bakery's office has been open since 2019."],
+    ["Mock Bros.", "It is with Mock Bros. The office has been open since 2019."],
+    ["Mock Bros.", "Mock Bros.' office has been open since 2019."],
+    ["Sample Works", "It is with Sample Works LLC. Work there began in 2019."],
+    ["Sample Works", "The company says no. Work there began in 2019."],
   ]) {
     const company = { name, domain: "sampleworks.example" };
     assert.equal(await borne(`${HEAD}${SAID} ${beside}`, TODAY, { company }), null, beside);

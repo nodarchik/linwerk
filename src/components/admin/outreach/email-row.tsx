@@ -47,6 +47,8 @@ export function EmailRow({
   const added = waiting ? frame(item, settings) : null;
   // What the owner's own text asks them to look at is found when they approve it, so this is where they can read it.
   const toCheck = waiting ? [...new Set(email.guard?.warnings)] : [];
+  // The research does not stand in this row, unlike on the card of a draft.
+  const inResearch = toCheck.some((warning) => /\bthe research\b/.test(warning));
 
   return (
     <li className="flex flex-col gap-2 border-b px-4 py-4 last:border-0">
@@ -91,6 +93,13 @@ export function EmailRow({
             {toCheck.length > 0 && (
               <GuardNotes guard={{ ok: true, blocks: [], warnings: toCheck }} />
             )}
+            {inResearch && company && (
+              // The page of the company has the newest one only, so this does not say that the email rests on it.
+              <p className="text-sm text-muted-foreground wrap-anywhere">
+                The page of <TextLink href={links.company(company.id)}>{company.name}</TextLink>{" "}
+                shows the newest research on the company, under “Latest research”.
+              </p>
+            )}
             {wasEdited(email) && (
               <AddedText label="What the agent wrote before a person changed it">
                 {email.original_body ?? ""}
@@ -125,7 +134,7 @@ export function EmailRow({
                   title: `Try the email to ${company?.name ?? who} again?`,
                   description:
                     email.kind !== "reply" && email.research_brief_id === null
-                      ? "It never left. It goes back to Needs approval. No research was done for it, so there you can have it researched and written again, or reject it. Nothing is sent before you decide."
+                      ? "It never left. It goes back to Needs approval. No research was done for it, so there you can reject it, or have it researched and written again where that is offered. Nothing is sent before you decide."
                       : "It never left. It goes back to Needs approval, where you can approve it as it is, change it or reject it. Nothing is sent before you do.",
                   label: "Try again",
                 }}

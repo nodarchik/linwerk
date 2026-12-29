@@ -209,7 +209,16 @@ test("an approved message shows under Scheduled what is still to be checked in i
     await expect(main.getByText("Check this")).toBeVisible();
     await expect(main.getByText(warning)).toBeVisible();
     await expect(main.getByRole("button", { name: "Do not send" })).toBeVisible();
+    const where = main.getByText(
+      `The page of ${p.name} shows the newest research on the company, under “Latest research”.`,
+    );
+    await expect(where).toBeVisible();
     await expectSound(page);
+
+    await where.getByRole("link", { name: p.name }).click();
+    await expect(page).toHaveURL(new RegExp(`${links.company(p.id)}$`));
+    await expect(main.getByRole("heading", { name: "Latest research" })).toBeVisible();
+    await expect(main.getByText("They opened an office in Boston.")).toBeVisible();
   });
 });
 

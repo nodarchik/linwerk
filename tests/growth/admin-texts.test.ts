@@ -731,6 +731,46 @@ test("an approved email under Scheduled shows what is still to be checked in it"
     assert.ok(!(await row(status)).includes("Check this"), status);
 });
 
+test("a warning under Scheduled that speaks of the research says where the research is", async () => {
+  const { settings } = await load();
+  const p = await prospect();
+  const speaks =
+    '"Work for 40 engineers is much.": only the research has "40 engineers"; check it there, and make sure the sentence says it of them and not of us';
+  const other = "Mentions an attachment; none is sent";
+  const now = await settings.getSettings();
+  const email = await first(p, "They are busy.", { status: "approved" });
+  const row = (warnings: string[], status = "approved", over: object = {}) => {
+    const guard = { ok: true, blocks: [], warnings };
+    const item = { ...p, email: { ...email, status, guard }, ...over };
+    return drawnBy("card-probe.tsx", "EmailRow", { item, settings: now, held: null });
+  };
+  const line = `The page of <a [^>]*href="/admin/pipeline/${p.company.id}"[^>]*>${p.company.name}</a> shows the newest research on the company, under “Latest research”\\.`;
+  const html = row([other, speaks]);
+  assert.match(html, new RegExp(line));
+  assert.ok(html.indexOf("Latest research") > html.indexOf("only the research has"), html);
+  assert.equal(html.split("Latest research").length, 2, "once, however many warnings there are");
+  assert.ok(!row([other]).includes("Latest research"));
+  assert.ok(!row([speaks], "sent").includes("Latest research"), "no warning is shown");
+  assert.ok(!row([speaks], "approved", { company: null }).includes("Latest research"));
+});
+
+test("the question behind Try again promises only what is offered for everybody", async () => {
+  const { settings } = await load();
+  const p = await prospect();
+  const now = await settings.getSettings();
+  const email = await first(p, "They are busy.", { status: "failed" });
+  const text = (research_brief_id: number | null) =>
+    words("EmailRow", {
+      item: { ...p, email: { ...email, research_brief_id } },
+      settings: now,
+      held: null,
+    });
+  const says =
+    "It never left. It goes back to Needs approval. No research was done for it, so there you can reject it, or have it researched and written again where that is offered. Nothing is sent before you decide.";
+  assert.ok(text(null).includes(says), text(null));
+  assert.ok(!text(1).includes("No research was done"));
+});
+
 test("the company page names the address where a message goes to one of two general mailboxes", async () => {
   const p = await prospect();
   const second = { ...p.contact, id: p.contact.id + 1000, email: "hello@sample.example" };

@@ -187,7 +187,7 @@ A draft that was stopped only for a head count, a year or a percentage that the 
 - "Planned for" is the earliest time. "On hold" with "Why it waits:" means that the segment is switched off, messages for the segment are paused, or a task in the Inbox asks what a message means for this company; the email goes out when that is over.
 - Open a row to read the text. If something in it is still to be checked, "Check this" stands there too, also what the checks found only after the message was written. If a point speaks of the research, a line under it leads to the company's page: "The page of ... shows the newest research on the company, under “Latest research”." That research can be newer than the email. If a point is not true, press "Do not send".
 - "Do not send" takes an approved email out of the queue. It cannot be scheduled again; the agent may write a new one. An email that has left cannot be called back.
-- "Try again" is offered for a failed email only if it certainly never left. It returns to "Needs approval", and you decide again. If the person is away, the message that follows names the date from which it can go out. A message without research cannot be approved there: you can reject it, or have it researched and written again where that is offered. Fix the mail problem first. "Set aside" closes the matter. An email that may have arrived is never sent again: look in the "Sent" folder of the mailbox named. An email that is refused each time is given up after about a day, or after a week when several are refused, and then stands here.
+- "Try again" is offered for a failed email only if it certainly never left. It returns to "Needs approval", and you decide again. If the person is away, the message that follows names the date from which it can go out. If the email may not be sent, that message says so and why. A message without research cannot be approved there: you can reject it, or have it researched and written again where that is offered. Fix the mail problem first. "Set aside" closes the matter. An email that may have arrived is never sent again: look in the "Sent" folder of the mailbox named. An email that is refused each time is given up after about a day, or after a week when several are refused, and then stands here.
 - If you turn down or set aside an approved answer that never left, its task in the Inbox opens again, unless you also stopped them.
 
 **The bottom of the page**
@@ -510,8 +510,8 @@ Each card shows its autonomy (for outreach "Every message waits for you", for th
 
 "Latest morning report" ("Open"), "Ask the chief of staff", and "Earlier reports and questions", which can be searched and filtered by "Kind" (morning reports or questions).
 
-- To ask something, type under "Your question" (or pick a suggestion) and press "Ask". The chief of staff knows how many messages came through the website, by day and topic, but not who wrote or what. The answer takes about a minute and appears in the list.
-- If today's report is missing, "Write today's report now" writes it, and emails it to the team if that is set up.
+- To ask something, type under "Your question" (or pick a suggestion) and press "Ask". The chief of staff knows how many messages came through the website, by day and topic, but not who wrote or what. The answer usually takes about a minute, and longer while the agents are busy. It appears in the list. While today's model budget is used up, you may get no answer before 00:00 UTC.
+- If today's report is missing, "Write today's report now" writes it, and emails it to the team if that is set up. While today's model budget is used up, you may get a report with the key numbers only.
 - A report's page shows the text, the day's numbers and "Email it to the team".
 
 **Decisions made here:** what in the report to act on today, and what to ask next. The figures beside the report come from the database; use them if the wording seems to differ.

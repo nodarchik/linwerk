@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   closedReason,
   countryCode,
+  isAboutScore,
   judgeRecipient,
   senderProblems,
   usableChannel,
@@ -385,6 +386,21 @@ test("a company that a person chose is not held up by its fit score, but by ever
   assert.match(why(low), /The company is marked "won"/);
   low.suppressed = "unsubscribed";
   assert.notEqual(why({ ...low, company: { ...low.company, stage: "qualified" } }), "");
+});
+
+test("a company without a fit score is told apart from one below the bar", () => {
+  const bar = settings.scout.minFitScore;
+  const said = (fit_score: number | null) =>
+    judgeRecipient(facts("US", { company: { fit_score } }), settings).blocks;
+  assert.deepEqual(said(null), [`This company has no fit score yet (the bar is ${bar})`]);
+  assert.deepEqual(said(0), [`The fit score 0 is below the bar of ${bar}`]);
+  for (const block of [...said(null), ...said(0)]) assert.ok(isAboutScore(block), block);
+  const others = judgeRecipient(
+    facts("DE", { step: 9, company: { stage: "won" } }),
+    settings,
+  ).blocks;
+  assert.ok(others.length > 2);
+  for (const block of others) assert.ok(!isAboutScore(block), block);
 });
 
 test("the sequence stops after the last touch and a company has a cap on people", () => {

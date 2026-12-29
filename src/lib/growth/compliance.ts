@@ -204,8 +204,11 @@ export function judgeRecipient(f: RecipientFacts, settings: Settings): GuardVerd
   }
   // The score decides what the system picks by itself, so it does not hold up a company a person chose.
   if (!f.company.chosen_at && (f.company.fit_score ?? 0) < settings.scout.minFitScore) {
+    const bar = settings.scout.minFitScore;
     blocks.push(
-      `The fit score ${f.company.fit_score ?? "is missing"} is below the bar of ${settings.scout.minFitScore}`,
+      f.company.fit_score === null
+        ? `This company has no fit score yet (the bar is ${bar})`
+        : `The fit score ${f.company.fit_score} is below the bar of ${bar}`,
     );
   }
   const stage = stageProblem(f.company.stage);
@@ -219,6 +222,10 @@ export function judgeRecipient(f: RecipientFacts, settings: Settings): GuardVerd
     needsReview: rule.review,
   };
 }
+
+/** Whether a block of judgeRecipient is about the fit score. It reads the wording there: change both together. */
+export const isAboutScore = (block: string): boolean =>
+  /^(?:The fit score \d|This company has no fit score )/.test(block);
 
 /** What is missing before any outreach email may leave. */
 export function senderProblems(settings: Settings): string[] {

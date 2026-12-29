@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { mailFailure } from "@/lib/admin/failure";
 import { plural } from "@/lib/admin/format";
-import { judgeRecipient, senderProblems } from "@/lib/growth/compliance";
+import { isAboutScore, judgeRecipient, senderProblems } from "@/lib/growth/compliance";
 import { UTC_OFFSET } from "@/lib/growth/compliance-rules";
 import { causeOfRefusal } from "@/lib/growth/refusals";
 import type { Settings } from "@/lib/growth/settings";
@@ -999,7 +999,7 @@ async function judgeNow(
     settings,
   );
   // A sequence email to someone mid-sequence is expected; only the reasons that stop a person count here.
-  return { verdict, stops: verdict.blocks.filter((b) => !b.startsWith("The fit score")) };
+  return { verdict, stops: verdict.blocks.filter((b) => !isAboutScore(b)) };
 }
 
 /**

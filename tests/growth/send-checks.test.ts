@@ -396,6 +396,19 @@ test("a company that was stopped or whose domain is listed gets no more, whereve
   for (const e of list) assert.equal((await email(e)).status, "cancelled");
 });
 
+test("an approved email leaves whatever the fit score is by now, also when there is none", async () => {
+  for (const score of [1, null]) {
+    const p = await person();
+    const e = await draft(p);
+    await q("update growth.companies set fit_score = $2, chosen_at = null where id = $1", [
+      p.company.id,
+      score,
+    ]);
+    assert.equal((await send(fake())).sent, 1, `${score}`);
+    assert.equal((await email(e)).status, "sent", `${score}`);
+  }
+});
+
 test("the stop of a company holds for its other records too, but not for an answer", async () => {
   const stopped = await person({ domain: "eu.acme.example" });
   await crm.stopCompanyOutreach(stopped.company.id, "Asked us to");

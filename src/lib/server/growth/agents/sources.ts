@@ -191,15 +191,22 @@ function isEnd(text: string, at: number, mark: string): boolean {
   return !SHORTENED.test(front) && !(SHORTENED_NUMBER.test(front) && /^\d/.test(next));
 }
 
-/** What may follow the full stop of a short form that is no end for certain: a small letter, or the rest of a legal form. */
-const REST_OF_NAME = /^(?:\p{Ll}|(?:KG|KGaA|OHG|Ltd|Limited|Inc|LLC|Co|Corp|Bhd)(?!\p{L}))/u;
+/**
+ * What may follow the full stop of a short form that is no end for certain: a small letter, the rest of a legal form, or
+ * a short remark as in "Inc. (NYSE: SMPL) has" and "Ltd. - based in Leeds - has".
+ */
+const REST_OF_NAME =
+  /^(?:(?:- )?\p{Ll}|\([^().!?]{1,40}\)|(?:KG|KGaA|OHG|Ltd|Limited|Inc|LLC|Co|Corp|Bhd)(?![\p{L}-]))/u;
+/** Two letters that belong together: "e. K.", "S. A.", "z. B.". */
+const LETTER = /(?<![\p{L}\p{N}]|\p{L}')\p{L}$/u;
+const LETTER_FIRST = /^\p{L}\.(?!\p{L})/u;
 /**
  * Other ends of a company's name that are written with a full stop: "Mock Bros. has", "Sample Sp. z o.o.". They are asked
  * for only where the name goes on for certain. In front of another capital they mostly end a sentence.
  */
 const SHORT_NAME =
   /(?<![\p{L}\p{N}])(?:bros|assoc|intl|mfg|cie|plc|ll[cp]|ltda|lda|sp|sdn|bhd|kft|zrt|nyrt)$/iu;
-const SHORT_NUMBER = /(?<!\p{L})n[or]$/iu;
+const SHORT_NUMBER = /(?<!\p{L})(?:n[or]|ca|approx)$/iu;
 /** A title in front of a name. Behind the name of a street, "St." and "Dr." are no titles: "Mock St." */
 const TITLE =
   /(?<![\p{L}\p{N}])(?:Prof|Mrs?|Ms|(?<=(?:^|[^\p{L}\p{N}])\p{Ll}\p{L}*,? |, |Prof\. )(?:St|Dr))$/u;
@@ -210,10 +217,13 @@ const TITLE =
  * ends here, unlike the one that is shown, because an old year of the next one would be excused, or count as its own.
  */
 const withoutShortForms = (written: string, text: string) =>
-  text.replace(/\. /g, (stop, at: number) => {
+  text.replace(/\.([")\]]*) /g, (stop, marks: string, at: number) => {
     const front = written.slice(Math.max(0, at - 40), at);
-    const next = written.slice(at + 2, at + 22);
-    if (REST_OF_NAME.test(next) && (SHORTENED.test(front) || SHORT_NAME.test(front))) return ", ";
+    const next = written.slice(at + stop.length, at + stop.length + 44);
+    if (REST_OF_NAME.test(next) && (SHORTENED.test(front) || SHORT_NAME.test(front)))
+      return `,${marks} `;
+    if (marks) return stop;
+    if (LETTER.test(front) && LETTER_FIRST.test(next)) return ", ";
     if (/^\d/.test(next) && SHORT_NUMBER.test(front)) return ", ";
     const name = /^\p{Lu}\p{L}*/u.exec(next);
     return name && TITLE.test(front) && !OPENERS.has(small(name[0])) ? ", " : stop;
@@ -727,7 +737,7 @@ export function dateOnPage(
   const [year, month, day] = date.split("-").map(Number);
   const given: PageDate = { year, month: month ?? null, day: day ?? null };
   // A full stop in the company's own name ends no sentence either: "J. Sample & Sons".
-  const name = withoutLegalForm(comparable(company.name));
+  const name = withoutLegalForm(comparable(company.name)).replace(/\.$/, "");
   const page = withoutCopyright(latinDigits(found.page)).replaceAll(name, (s) =>
     s.replace(/\. /g, ", "),
   );

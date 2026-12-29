@@ -18,39 +18,39 @@ denial-of-service faults; remove it when `npm audit` is clean without it.
 
 ## Routes
 
-| Route                     | Notes                                                                        |
-| ------------------------- | ---------------------------------------------------------------------------- |
-| `/`                       | Home, with the two newest articles; refreshed hourly                         |
-| `/services`               | Services, integrations sphere, FAQ schema                                    |
-| `/industries`             | Industries, FAQ schema                                                       |
-| `/about`                  | About us, dot globe                                                          |
-| `/careers`                | Open roles board (filters and search), FAQ schema                            |
-| `/careers/[slug]`         | A role, statically generated from `src/data/jobs.ts`                         |
-| `/blog`                   | Every article, built-in and published from the database; refreshed hourly    |
-| `/blog/[slug]`            | An article: from `src/data/articles.ts`, or from the database with sources   |
-| `/request`                | Request engineers form; posts to `/api/request`                              |
-| `/contact`                | Contact form; posts to `/api/contact`                                        |
-| `/thanks`                 | After a form sent without JavaScript                                         |
-| `/privacy/prospects`      | The notice for business contacts, linked from outreach email                 |
-| `/unsubscribe`            | Confirmation page behind the unsubscribe link in outreach email              |
-| `/sitemap.xml`            | Public pages, roles and articles, written on each request                    |
-| `/robots.txt`             | Keeps crawlers out of `/admin`, `/api/` and `/unsubscribe`                   |
-| `/api/health`             | For an uptime monitor: 503 when the database is unreachable                  |
-| `/api/cron`               | The daily job: waiting emails, and deletion past the date                    |
-| `/api/growth/tick`        | One turn of the growth system; Vercel calls it with `CRON_SECRET`            |
-| `/api/growth/unsubscribe` | POST unsubscribes (one-click and the page's button); GET only shows the page |
-| `/admin`                  | Admin panel, behind a password and an optional code: the overview            |
-| `/admin/messages`         | Messages from all website forms                                              |
-| `/admin/activity`         | Activity log: what was done in the panel, in which sign-in                   |
-| `/admin/pipeline`         | Companies and contacts                                                       |
-| `/admin/outreach`         | Researched drafts to potential clients, and their approval                   |
-| `/admin/inbox`            | Replies, and LinkedIn notes to send by hand                                  |
-| `/admin/content`          | Articles and LinkedIn posts                                                  |
-| `/admin/agents`           | The agents; each run's trace is at `/admin/runs/[id]`                        |
-| `/admin/reports`          | Daily reports                                                                |
-| `/admin/learning`         | Lessons and playbooks                                                        |
-| `/admin/settings`         | Settings of the growth system                                                |
-| `/admin/guide`            | How to use the panel: shows `docs/growth/admin-guide.md`                     |
+| Route                     | Notes                                                                                            |
+| ------------------------- | ------------------------------------------------------------------------------------------------ |
+| `/`                       | Home, with the two newest articles; refreshed hourly                                             |
+| `/services`               | Services, integrations sphere, FAQ schema                                                        |
+| `/industries`             | Industries, FAQ schema                                                                           |
+| `/about`                  | About us, dot globe                                                                              |
+| `/careers`                | Open roles board (filters and search), FAQ schema                                                |
+| `/careers/[slug]`         | A role, statically generated from `src/data/jobs.ts`; its application form posts to `/api/apply` |
+| `/blog`                   | Every article, built-in and published from the database; refreshed hourly                        |
+| `/blog/[slug]`            | An article: from `src/data/articles.ts`, or from the database with sources                       |
+| `/request`                | Request engineers form; posts to `/api/request`                                                  |
+| `/contact`                | Contact form; posts to `/api/contact`                                                            |
+| `/thanks`                 | After a form sent without JavaScript                                                             |
+| `/privacy/prospects`      | The notice for business contacts, linked from outreach email                                     |
+| `/unsubscribe`            | Confirmation page behind the unsubscribe link in outreach email                                  |
+| `/sitemap.xml`            | Public pages, roles and articles, written on each request                                        |
+| `/robots.txt`             | Keeps crawlers out of `/admin`, `/api/` and `/unsubscribe`                                       |
+| `/api/health`             | For an uptime monitor: 503 when the database is unreachable                                      |
+| `/api/cron`               | The daily job: waiting emails, and deletion past the date                                        |
+| `/api/growth/tick`        | One turn of the growth system; Vercel calls it with `CRON_SECRET`                                |
+| `/api/growth/unsubscribe` | POST unsubscribes (one-click and the page's button); GET only shows the page                     |
+| `/admin`                  | Admin panel, behind a password and an optional code: the overview                                |
+| `/admin/messages`         | Messages from all website forms                                                                  |
+| `/admin/activity`         | Activity log: what was done in the panel, in which sign-in                                       |
+| `/admin/pipeline`         | Companies and contacts                                                                           |
+| `/admin/outreach`         | Researched drafts to potential clients, and their approval                                       |
+| `/admin/inbox`            | Replies, and LinkedIn notes to send by hand                                                      |
+| `/admin/content`          | Articles and LinkedIn posts                                                                      |
+| `/admin/agents`           | The agents; each run's trace is at `/admin/runs/[id]`                                            |
+| `/admin/reports`          | Daily reports                                                                                    |
+| `/admin/learning`         | Lessons and playbooks                                                                            |
+| `/admin/settings`         | Settings of the growth system                                                                    |
+| `/admin/guide`            | How to use the panel: shows `docs/growth/admin-guide.md`                                         |
 
 `/technologies` and `/security-compliance` come from `src/data/info-pages.ts`; `/privacy`, `/terms`,
 `/terms-of-use` and `/cookies` from `src/data/legal.ts`.

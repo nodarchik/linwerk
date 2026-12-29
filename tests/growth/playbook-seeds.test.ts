@@ -31,6 +31,10 @@ const brief = (p: Playbook) => [p.version, p.status, p.created_by];
 const events = async () =>
   (await db()).q("select type, summary, ref_type, ref_id from growth.events order by id");
 
+/** What the new version says. It has to be true whatever a person or the coach had added before (see below). */
+const RENEWED =
+  "The software was updated, and with it the starting text. The version that was in force until then was still the old starting text, word for word, so the new one took its place.";
+
 /** A database as the older code left it: every agent has version 1, the outreach agent the former text. */
 async function olderDatabase(outreach?: string) {
   const { addFirstPlaybook } = await store();
@@ -53,7 +57,7 @@ test("a playbook that still is a former starting text gets the present one as it
   assert.equal(one.body, old);
   assert.deepEqual(brief(two), [2, "active", "seed"]);
   assert.equal(two.body, (await present("outreach")).trim());
-  assert.match(two.change_note, /updated.*starting text.*Nobody had changed/);
+  assert.equal(two.change_note, RENEWED);
   assert.equal((await (await store()).activePlaybook("outreach"))?.id, two.id);
   assert.deepEqual(await events(), [
     {
@@ -141,6 +145,30 @@ test("a person who goes back to the former text after the update keeps it", asyn
   await seed();
   assert.deepEqual(await rows(), before);
   assert.equal((await events()).length, 1);
+});
+
+test("after a person wrote a version and went back, the note says only what was checked", async () => {
+  await olderDatabase();
+  const { activatePlaybook, addPlaybook } = await store();
+  await addPlaybook({
+    agent: "outreach",
+    body: "Lead with their news.",
+    change_note: "Shorter",
+    created_by: "person",
+    activate: true,
+  });
+  const [one] = await rows("outreach");
+  assert.ok(await activatePlaybook(one.id));
+  await seed();
+  const all = await rows("outreach");
+  assert.deepEqual(all.map(brief), [
+    [1, "retired", "seed"],
+    [2, "retired", "person"],
+    [3, "active", "seed"],
+  ]);
+  // Version 2 was changed by a person, so nothing may be said about "the version before".
+  assert.equal(all[2].change_note, RENEWED);
+  assert.doesNotMatch(all[2].change_note, /nobody|before this one/i);
 });
 
 test("a fresh database gets the present texts as first versions", async () => {

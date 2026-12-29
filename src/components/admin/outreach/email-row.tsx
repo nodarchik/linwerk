@@ -6,6 +6,7 @@ import {
 } from "@/app/(admin)/admin/(panel)/outreach/actions";
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { Disclosure } from "@/components/admin/disclosure";
+import { GuardNotes } from "@/components/admin/guard-notes";
 import { StatusBadge, ToneBadge } from "@/components/admin/status-badge";
 import { TextLink } from "@/components/admin/text-link";
 import { Time } from "@/components/admin/time";
@@ -44,6 +45,8 @@ export function EmailRow({
     waiting ? recipientOf(item) : email.to_addr,
   ].filter(Boolean);
   const added = waiting ? frame(item, settings) : null;
+  // What the owner's own text asks them to look at is found when they approve it, so this is where they can read it.
+  const toCheck = waiting ? [...new Set(email.guard?.warnings)] : [];
 
   return (
     <li className="flex flex-col gap-2 border-b px-4 py-4 last:border-0">
@@ -85,6 +88,9 @@ export function EmailRow({
           <div className="flex flex-col gap-3">
             <EmailText subject={email.subject} opening={added?.opening} body={email.body_text} />
             {added && <AddedText label="Added below when it is sent">{added.footer}</AddedText>}
+            {toCheck.length > 0 && (
+              <GuardNotes guard={{ ok: true, blocks: [], warnings: toCheck }} />
+            )}
             {wasEdited(email) && (
               <AddedText label="What the agent wrote before a person changed it">
                 {email.original_body ?? ""}

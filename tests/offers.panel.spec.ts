@@ -60,6 +60,76 @@ test("research is not offered where it would be refused, and the reason stands i
   });
 });
 
+test("old research asks for newer research only where that is offered", async ({ page }) => {
+  await withProspect(async (p) => {
+    const id = await p.research();
+    await db.query(
+      "update growth.research_briefs set created_at = now() - interval '30 days' where id = $1",
+      [id],
+    );
+    const theirs = await p.wrote();
+    await p.email(id, { kind: "reply", step: null, in_reply_to: p.messageId });
+    await p.todo("reply_needed", { email_id: theirs });
+    const main = page.getByRole("main");
+    const age = "This research is 30 days old.";
+    const both = `${age} Have the company researched again if something may have changed.`;
+    const pages = [
+      searched(links.outreach, p.name),
+      searched(links.inbox, p.name),
+      links.company(p.id),
+    ];
+    await enter(page, pages[0]);
+    for (const [stop, said] of [
+      [null, both],
+      ["now()", age],
+    ]) {
+      await db.query(`update growth.companies set outreach_stopped_at = ${stop} where id = $1`, [
+        p.id,
+      ]);
+      for (const path of pages) {
+        await page.goto(path, { waitUntil: "networkidle" });
+        await expect(main.getByText(said!, { exact: true })).toBeVisible();
+        await expectSound(page);
+      }
+    }
+  });
+});
+
+test("a message or a note without research names no way to ask again where there is none", async ({
+  page,
+}) => {
+  await withProspect(async (p) => {
+    await p.email(null);
+    const ana = await p.colleague("Ana Example", true);
+    await p.todo("linkedin_touch", { contact_id: ana, draft: "Hi Ana, glad to connect." });
+    const main = page.getByRole("main");
+    await enter(page, searched(links.inbox, p.name));
+    await expect(
+      main.getByText("No research was done for this note. Ask again, or dismiss it."),
+    ).toBeVisible();
+    // One is under way already, so no other can be asked for.
+    await p.job("draft", { contactId: ana });
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(
+      main.getByText(
+        "No research was done for this note. It may not be sent, so reject or dismiss it.",
+      ),
+    ).toBeVisible();
+    await expect(main.getByText("A message to them is being prepared already.")).toBeVisible();
+    await expect(main.getByRole("button", { name: /^Ask again/ })).toHaveCount(0);
+    await expectSound(page);
+
+    await db.query("update growth.companies set outreach_stopped_at = now() where id = $1", [p.id]);
+    await page.goto(searched(links.outreach, p.name), { waitUntil: "networkidle" });
+    await expect(
+      main.getByText("No research was done for this message. It cannot be approved."),
+    ).toBeVisible();
+    await expect(main.getByText("All you can do is reject it.")).toBeVisible();
+    await expect(main.getByText(/Ask for it|written again|No new message can be/)).toHaveCount(0);
+    await expectSound(page);
+  });
+});
+
 test("a company of the demo data offers no research, and says which mailbox a reason is about", async ({
   page,
 }) => {
@@ -107,6 +177,7 @@ test("beside those who can be written to, the page says who cannot and why", asy
     await expectSound(page);
 
     // Whoever is being written to is named above, not among those who cannot be.
+    // One is under way already, so no other can be asked for.
     await p.job("draft", { contactId: ana });
     await page.reload({ waitUntil: "networkidle" });
     await expect(main.getByText("Who cannot be written to now (1)")).toBeVisible();

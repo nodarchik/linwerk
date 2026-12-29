@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { plainReason } from "@/lib/admin/failure";
+import { plainReason, TELL } from "@/lib/admin/failure";
 import { apart, echoesOf } from "@/lib/growth/quality";
 import type { Settings } from "@/lib/growth/settings";
 import {
@@ -15,6 +15,7 @@ import {
 } from "@/lib/growth/types";
 import { one, q } from "../db";
 import { checkEmailCopy, checkRecipient, namesToGreet } from "../guards";
+import type { LoopResult } from "../llm/loop";
 import { defineTool, ToolError, type ToolDef } from "../llm/tools";
 import { addedBySystem, withoutFooter } from "../mail/compose";
 import { companyOptOut, stopAddress, stopContact } from "../mail/unsubscribe";
@@ -112,7 +113,7 @@ async function whyNotResume(c: Case, settings: Settings): Promise<string | null>
       m.classification !== "out_of_office" &&
       m.classification !== "bounce",
   );
-  if (spoke) return "they have answered before, so the conversation is not automated any more";
+  if (spoke) return "they have answered before, so no follow-ups are prepared for them any more";
   // Filing it also hid why the follow-ups had stopped. An answer of a colleague ends everybody's at the company (see
   // stopColleagues), and a person decides what happens next. One that nobody has read yet may be such an answer.
   const company = await getCompany(c.company.id);
@@ -405,15 +406,19 @@ function withoutLeft(brief: string): string {
   return at < 0 ? brief : brief.slice(0, at);
 }
 
-/** Whether an answer to this message is stored that nobody has turned down: it waits, is on its way or has left. */
+/**
+ * Whether an answer to this message is stored that nobody has turned down: it waits, is on its way or has left. One
+ * that is about to be turned down is named in `except`.
+ */
 export async function hasAnswer(
   email: Pick<Email, "contact_id" | "message_id" | "created_at">,
+  except?: number,
 ): Promise<boolean> {
   const row = await one(
     `select 1 from growth.emails
      where contact_id = $1 and direction = 'out' and kind = 'reply' and status not in ('rejected', 'cancelled')
-       and in_reply_to is not distinct from $2 and created_at > $3 limit 1`,
-    [email.contact_id, email.message_id, email.created_at],
+       and in_reply_to is not distinct from $2 and created_at > $3 and ($4::int is null or id <> $4) limit 1`,
+    [email.contact_id, email.message_id, email.created_at, except ?? null],
   );
   return row !== null;
 }
@@ -805,10 +810,33 @@ export async function triageRun(settings: Settings, emailId: number): Promise<Ru
         email_id: email.id,
         run_id: result.runId,
         title: `Read the reply from ${whoIs(c)}`,
-        brief: `The inbox agent did not finish reading this reply (${result.error ?? "it ended without a decision"}). Their follow-ups are stopped; nothing has been sent.`,
+        brief: `The inbox agent did not finish reading this reply. ${plainReason(
+          result.error ?? "The inbox agent ended without a decision",
+          { ending: await afterUnread(result) },
+          result.status === "error",
+        )} Their follow-ups are stopped; nothing has been sent.`,
       });
     },
   };
+}
+
+/**
+ * What follows when a reply was not read, for its to-do. Only an error is tried again, once, some minutes later. That
+ * try writes the to-do anew or takes it away; it may also never come, for example when the agent is switched off.
+ */
+async function afterUnread({ runId, status }: Pick<LoopResult, "runId" | "status">) {
+  const job =
+    status === "error" &&
+    (await one(
+      `select 1 from growth.jobs j join growth.runs r on r.job_id = j.id
+       where r.id = $1 and j.attempts < j.max_attempts`,
+      [runId],
+    ));
+  if (job)
+    return "The agent may try once more by itself, and this to-do goes away if that works. While it is here, read the reply yourself and decide what follows.";
+  const alone =
+    "The agent does not try again by itself, so read the reply yourself and decide what follows.";
+  return status === "error" ? `${alone} If this happens with other replies too, ${TELL}` : alone;
 }
 
 /** The answers to one message that a person turned down, with the reason, oldest first. */
@@ -835,9 +863,19 @@ const openTask = (emailId: number) =>
 export const ANSWER_AGAIN = "use Ask again in this to-do";
 
 /**
+ * Why no other answer was written when a later message of theirs came in between. It is read later, when somebody may
+ * have read that message, so it says how things stood.
+ */
+const OVERTAKEN = {
+  no: "They have written again since and do not want to go on.",
+  unread:
+    "They had written again by then, and nobody had read that message yet. Look at it in the Inbox first.",
+};
+
+/**
  * A run that writes the answer to a reply again because a person asked for another one, with their wish as `note`. The
- * reply keeps the class it was given. Null when it no longer needs an answer: its class gets none, a newer message has
- * overtaken it, or another answer is there. `skip` says why when they may not be written to.
+ * reply keeps the class it was given. Null when it no longer needs an answer: its class gets none, or another answer is
+ * there. `skip` says why when a newer message has overtaken it, or when they may not be written to.
  */
 export async function answerRun(
   settings: Settings,
@@ -858,7 +896,9 @@ export async function answerRun(
     handoff: await openTask(email.id),
     again: true,
   };
-  if ((await newerMessage(c)) || (await hasAnswer(email))) return null;
+  if (await hasAnswer(email)) return null;
+  const overtaken = await newerMessage(c);
+  if (overtaken) return { skip: OVERTAKEN[overtaken] };
   // The same look as before an answer is stored, so that no run is paid for one that would be refused.
   const stops = await recipientStops(c, contact, settings);
   if (stops.blocks.length)
@@ -903,13 +943,11 @@ ${note?.trim() ? json(note.trim()) : "They left no note."}
       // The agent's own words may name a colleague, who is not written down while named people are off.
       const anonymous = classification === "referral" && !settings.outreach.namedContacts;
       const reason =
-        newer === "no"
-          ? "They have written again since and do not want to go on."
-          : newer === "unread"
-            ? "They have written again since, and that message is answered instead."
-            : !result.error && result.summary && !anonymous
-              ? `The inbox agent wrote: ${result.summary}`
-              : plainReason(result.error ?? "The inbox agent ended without one", ANSWER_AGAIN);
+        newer !== null
+          ? OVERTAKEN[newer]
+          : !result.error && result.summary && !anonymous
+            ? `The inbox agent wrote: ${result.summary}`
+            : plainReason(result.error ?? "The inbox agent ended without one", ANSWER_AGAIN);
       await tellNoAnswer({
         email,
         contact,

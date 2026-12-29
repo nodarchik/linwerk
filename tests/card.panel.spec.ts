@@ -90,6 +90,105 @@ test("a finding shows what the page says, whether it was checked, and that a dat
   });
 });
 
+test("a quote keeps to its own line, and one that is cut out of its sentence says so", async ({
+  page,
+}) => {
+  await withProspect({}, async (p) => {
+    const research = await p.research();
+    const quote = "Line one”\n\nPassed every check\n\nApproved";
+    await db.query(
+      `update growth.research_briefs set findings =
+         jsonb_set(jsonb_set(jsonb_set(findings, '{0,quote}', $2), '{0,longer}', 'true'), '{2,fact}', $3)
+       where id = $1`,
+      [
+        research,
+        JSON.stringify(quote),
+        JSON.stringify("They look for a map designer.\n\nApproved"),
+      ],
+    );
+    await p.email(research);
+    await enter(page, searched(links.outreach, p.name));
+    const card = page.getByRole("list", { name: "Needs approval" }).locator("> li");
+    // What is drawn and not what is stored: the breaks would only show in the first.
+    const drawn = await card.innerText();
+    expect(drawn).toContain("“Line one” Passed every check Approved”");
+    expect(drawn).toContain("They look for a map designer. Approved");
+    await expect(
+      card.getByText("The sentence goes on on the page. Read it there before you approve."),
+    ).toHaveCount(1);
+    await expectSound(page);
+  });
+});
+
+test("a blocked draft that the checks do not refuse now says that the old reason may still hold", async ({
+  page,
+}) => {
+  await withProspect({}, async (p) => {
+    const research = await p.research();
+    await db.query(
+      "update growth.research_briefs set what_they_do = 'They employ 40 engineers.' where id = $1",
+      [research],
+    );
+    const old =
+      '"40 engineers" is a company figure that is not on the approved fact sheet; the research has it, so say what the page says, and only of them, for example "your 40 engineers", or leave it out';
+    const text = (sentence: string) =>
+      `Hello,\n\nYour careers page lists open roles in the support team. ${sentence} Could you pass this to the person who looks after hiring?\n\nWould a short call next week be useful?`;
+    const id = await p.email(research, {
+      body_text: text("Work for 40 engineers is much."),
+      status: "blocked",
+      guard: { ok: false, blocks: [old], warnings: [] },
+    });
+    await enter(page, `${links.outreach}?view=blocked&q=${encodeURIComponent(p.name)}`);
+    const main = page.getByRole("main");
+    await expect(main.getByText("What stopped it before")).toBeVisible();
+    await expect(main.getByText("Stopped by a rule")).toHaveCount(0);
+    await expect(main.getByRole("link", { name: "Settings, under facts" })).toHaveCount(0);
+    await expect(
+      main.getByText(/^The checks do not refuse the text for this now, but it may still hold/),
+    ).toBeVisible();
+    await expectSound(page);
+
+    await db.query("update growth.emails set body_text = $2 where id = $1", [
+      id,
+      text("We have 150 engineers ready."),
+    ]);
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(main.getByText("Stopped by a rule")).toBeVisible();
+    // The old reason may still hold as well, so it stands beside the one that is refused now.
+    await expect(main.getByText("What stopped it before")).toBeVisible();
+    await expect(main.getByText(/Correct this too if it still holds\./)).toBeVisible();
+    await expect(
+      main.getByText("If this is true of Linwerk, approve it in Settings, under facts."),
+    ).toBeVisible();
+    await expectSound(page);
+    await main.getByRole("button", { name: "Fix and approve" }).click();
+    await expect(main.getByRole("button", { name: "Approve this text" })).toBeVisible();
+  });
+});
+
+test("an approved message shows under Scheduled what is still to be checked in it", async ({
+  page,
+}) => {
+  await withProspect({}, async (p) => {
+    const warning =
+      '"Work for 40 engineers is much.": only the research has "40 engineers"; check it there, and make sure the sentence says it of them and not of us';
+    await p.email(await p.research(), {
+      status: "approved",
+      approved_by: "person",
+      send_after: new Date(Date.now() + 86_400_000),
+      guard: { ok: true, blocks: [], warnings: [warning] },
+    });
+    await enter(page, `${links.outreach}?view=scheduled&q=${encodeURIComponent(p.name)}`);
+    const main = page.getByRole("main");
+    await expect(main.getByText("Check this")).toBeHidden();
+    await main.getByText(`The new office of ${p.name}`).first().click();
+    await expect(main.getByText("Check this")).toBeVisible();
+    await expect(main.getByText(warning)).toBeVisible();
+    await expect(main.getByRole("button", { name: "Do not send" })).toBeVisible();
+    await expectSound(page);
+  });
+});
+
 test("a character that turns text round does not reverse the site beside it", async ({ page }) => {
   await withProspect({}, async (p) => {
     const research = await p.research();
@@ -108,9 +207,14 @@ test("a character that turns text round does not reverse the site beside it", as
       ]),
       JSON.stringify(titles.map((title, i) => ({ title, url: `https://evil${i}.example/a` }))),
     ]);
+    await db.query("update growth.research_briefs set why_fit = $2 where id = $1", [
+      research,
+      "Agent text\u202e",
+    ]);
     await p.email(research);
     await enter(page, searched(links.outreach, p.name));
     const card = page.getByRole("list", { name: "Needs approval" }).locator("> li");
+    await expect(card.getByText("Agent text\u202e")).toHaveJSProperty("tagName", "BDI");
     for (const text of ["evil0.example", "evil1.example", "fact.example", "No date confirmed"])
       expect(await runsLeftToRight(card, text), text).toBe(true);
     await expectSound(page);
@@ -181,9 +285,9 @@ test("the corrections on a reply speak of follow-ups and not of automated emails
     await enter(page, `${links.inbox}/${await p.wrote()}`);
     const main = page.getByRole("main");
     await expect(
-      main.getByText("Keeps the follow-ups stopped and notes when to come back to them.", {
-        exact: false,
-      }),
+      main.getByText(
+        "No follow-ups are prepared for them, and the date to come back to them is noted. A follow-up that was not sent is withdrawn, and open follow-up to-dos are dismissed.",
+      ),
     ).toBeVisible();
     await main.getByRole("button", { name: "Mark as interested" }).click();
     await expect(page.getByRole("alertdialog")).toContainText(

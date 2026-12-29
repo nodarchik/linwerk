@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
+import type { PoolClient } from "pg";
 import { z } from "zod";
 import { mailFailure } from "@/lib/admin/failure";
 import { text } from "@/lib/admin/fields";
@@ -16,6 +17,7 @@ import type {
   Handoff,
   ResearchBrief,
 } from "@/lib/growth/types";
+import { ANSWERED, hasAnswer } from "../agents/inbox";
 import { one, q, tx } from "../db";
 import { checkRecipient, judgeStoredCopy } from "../guards";
 import { disclosure, footer, threadSubject } from "../mail/compose";
@@ -31,7 +33,7 @@ import {
 } from "../mail/sender";
 import { hasSecret } from "../mail/unsubscribe";
 import { lastTick } from "../orchestrator/api";
-import { stoppedBy } from "../orchestrator/runner";
+import { standstill, stoppedBy } from "../orchestrator/runner";
 import { logFailure, redact } from "../redact";
 import { briefForEmail, latestBrief } from "../store/briefs";
 import { isSuppressed, normalizeEmail, suppress } from "../store/crm";
@@ -56,8 +58,9 @@ import {
   type ApproveOptions,
 } from "../store/emails";
 import { byVariant, type Breakdown } from "../store/metrics";
+import { answersUnderWay } from "../store/runs";
 import { getSettings } from "../store/settings";
-import { againProblem } from "../targets";
+import { anotherMessage, joined } from "../targets";
 import { Refusal } from "./perform";
 import { blockCompany, researchProblem, stopPerson } from "./pipeline";
 import { pausedItself, tickIsLate } from "./scheduler";
@@ -288,6 +291,10 @@ export interface Draft extends EmailItem {
   instead: AnswerAddress | null;
   /** For a first email or a follow-up: why no other can be written in its place, or null. */
   againProblem: string | null;
+  /** For an answer: why no other can be asked for in its place, or null (see answerProblem). */
+  answerProblem: string | null;
+  /** Everything in againProblem or answerProblem stands in `stops` already, so the card need not say it twice. */
+  againSaid: boolean;
   /** For an answer: why their company may not be researched now, or null. */
   researchProblem: string | null;
 }
@@ -321,15 +328,16 @@ export async function describeDrafts(items: EmailItem[], settings: Settings): Pr
       const answers =
         (email.in_reply_to && thread.find((e) => e.message_id === email.in_reply_to)) || null;
       const why = reasons.find((r) => r.ref_id === email.id)?.why?.trim() || null;
-      const [{ stops, fixes, warnings, addresses }, brief, newerBrief, noOther, noResearch] =
+      const [{ stops, fixes, warnings, addresses }, brief, newerBrief, other, noResearch] =
         await Promise.all([
           standing(item, settings),
           briefForEmail(email),
           newerResearch(email),
-          isReply ? null : againProblem(item, settings, { emailId: email.id }),
+          isReply ? null : anotherMessage(item, settings, { emailId: email.id }),
           isReply && company ? researchProblem(company, settings) : null,
         ]);
       const earliest = notBefore(email, item.contact);
+      const against = other ? other.stops : stops;
       return {
         ...item,
         key: textKey(email),
@@ -346,7 +354,9 @@ export async function describeDrafts(items: EmailItem[], settings: Settings): Pr
         fixes,
         news: warnings.filter((w) => !email.guard?.warnings.includes(w)),
         instead: addresses.find((a) => a.address !== normalizeEmail(email.to_addr ?? "")) ?? null,
-        againProblem: noOther,
+        againProblem: other?.problem ?? null,
+        answerProblem: isReply ? await answerProblem(item, settings, stops) : null,
+        againSaid: against.length > 0 && against.every((r) => stops.includes(r)),
         researchProblem: noResearch,
       };
     }),
@@ -466,8 +476,40 @@ export async function standing(
   };
 }
 
-const NO_RESEARCH =
-  "No research was done for this message. Ask for it to be researched and written again";
+export const ANSWER_COMING = "Another answer to this message is on its way already.";
+
+/**
+ * Why no other answer can be asked for now in place of this one, which waits or was turned down, in a sentence, or null.
+ * The actions and the pages that offer it ask here, so no button leads to a refusal. Whoever wrote to us counts as
+ * "replied" or "interested", which rightly ends the first emails and follow-ups, so an answer is judged as it is before
+ * an approval and not by wayTo. What stands against it for good comes first. `stops` are those of standing(), where they
+ * are known.
+ */
+export async function answerProblem(
+  item: EmailItem,
+  settings: Settings,
+  stops?: string[],
+): Promise<string | null> {
+  const { email } = item;
+  const because = (...why: string[]) => `No other answer can be written: ${joined(why)}.`;
+  const against = stops ?? (await standing(item, settings)).stops;
+  if (against.length) return because(...against);
+  const theirs = email.in_reply_to ? await findByMessageId(email.in_reply_to) : null;
+  if (theirs?.direction !== "in")
+    return "The message this answers is not on record, so no other answer is written.";
+  if (!theirs.classification || !ANSWERED.includes(theirs.classification))
+    return "No answer is written to a message that was read like this one.";
+  if (await hasAnswer(theirs, email.id))
+    return "There is another answer to this message already. It is under Outreach.";
+  if ((await answersUnderWay([theirs.id])).size) return ANSWER_COMING;
+  const held = settings.agents.inbox.enabled
+    ? await standstill(settings)
+    : "The inbox agent is switched off in Settings";
+  return held && because(held);
+}
+
+/** It does not say to ask again: that is not possible for everybody, and the card says whether it is. */
+const NO_RESEARCH = "No research was done for this message";
 
 /** Throws when an email may not be sent as it stands. */
 function insist({ stops, fixes }: Pick<Standing, "stops" | "fixes">) {
@@ -635,20 +677,44 @@ export const reopenTask = async ({ id, kind }: Email): Promise<boolean> =>
   kind === "reply" && (await reopenAnswerTasks([id])) > 0;
 
 /** Approves a draft as it stands. `seen` is the textKey of what the person read. */
-export async function approveDraft(id: number, seen: string): Promise<string> {
+export const approveDraft = async (id: number, seen: string): Promise<string> =>
+  (await approveAsRead(id, seen)).said;
+
+/** The same, with everything that is still to be checked in the text. The row under Scheduled shows what is stored. */
+async function approveAsRead(
+  id: number,
+  seen: string,
+): Promise<{ said: string; warnings: string[] }> {
   const settings = await getSettings();
   const item = await mustBe(id, ["pending_approval"]);
   if (textKey(item.email) !== seen) throw new Refusal(CHANGED);
-  insist(await standing(item, settings));
+  const now = await standing(item, settings);
+  insist(now);
+  const stored = item.email.guard?.warnings ?? [];
+  const warnings = [...new Set([...stored, ...now.warnings])];
   const when = sendTime(item, settings);
   // Only one approval can win here: the statement changes a row that is still waiting, or nothing.
-  const task = await approveWithTask(item, (o) => approveEmail(id, item.email, when, o));
+  const task = await approveWithTask(item, async (o) => {
+    if (now.warnings.every((w) => stored.includes(w))) return approveEmail(id, item.email, when, o);
+    // What the checks found since it was written is stored with the approval or not at all: the sender may take the
+    // email up at once, and what it stores then must not be written over.
+    const both = async (db: PoolClient) => {
+      if (!(await approveEmail(id, item.email, when, { ...o, db }))) return false;
+      await db.query(
+        `update growth.emails set guard =
+           coalesce(guard, '{"ok":true,"blocks":[]}') || jsonb_build_object('warnings', $2::jsonb) where id = $1`,
+        [id, JSON.stringify(warnings)],
+      );
+      return true;
+    };
+    return o.db ? both(o.db) : tx(both);
+  });
   if (task === null) {
     const latest = await getEmail(id);
     // Still waiting means that the text, the address or the research was changed, not that somebody has decided.
     throw latest?.status === "pending_approval" ? new Refusal(CHANGED) : decided(latest);
   }
-  return `${await confirmation(item, settings)}${task}`;
+  return { said: `${await confirmation(item, settings)}${task}`, warnings };
 }
 
 /**
@@ -670,7 +736,10 @@ export async function approveEdited(
   const subject = fixed ? email.subject : text.subject.replace(/\s+/g, " ").trim();
   const body = text.body.trim();
   const same = subject === email.subject && body === email.body_text;
-  if (same && email.status !== "blocked") return approveDraft(id, seen);
+  if (same && email.status !== "blocked") {
+    const { said, warnings } = await approveAsRead(id, seen);
+    return `${said}${toCheck(warnings)}`;
+  }
 
   const now = await standing({ ...item, email: { ...email, subject, body_text: body } }, settings);
   insist(now);
@@ -697,8 +766,17 @@ export async function approveEdited(
       throw new Refusal(CHANGED);
     throw decided(latest);
   }
-  return `${await confirmation(item, settings)}${task}`;
+  return `${await confirmation(item, settings)}${task}${toCheck(now.warnings)}`;
 }
+
+/**
+ * What a text approved from the form still asks a person to look at. No card has shown what the checks say about their
+ * own words. The row under Scheduled has the same from guard.warnings.
+ */
+const toCheck = (warnings: string[]) =>
+  warnings.length
+    ? ` Check this: ${joined([...new Set(warnings)])}. Until it is sent it is under Scheduled, where "Do not send" stops it.`
+    : "";
 
 /** Sends an answer to the other of the two addresses the person is known by. It still waits for approval after that. */
 export async function setAnswerAddress(id: number, seen: string, to: string): Promise<string> {

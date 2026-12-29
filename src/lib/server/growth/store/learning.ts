@@ -198,7 +198,7 @@ export function renewFirstPlaybook(
       agent,
       body,
       change_note:
-        "The software was updated, and with it the starting text. Nobody had changed the version before this one, so the new starting text takes its place.",
+        "The software was updated, and with it the starting text. The version that was in force until then was still the old starting text, word for word, so the new one took its place.",
       created_by: "seed",
       activate: true,
     });

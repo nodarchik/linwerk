@@ -143,9 +143,21 @@ export const underWay = (j: { running: boolean; tried: boolean }): UnderWay => (
   ...(j.tried && { tried: true as const }),
 });
 
+/**
+ * SQL: whether the job `j` has stored its answer. It brings no other after that, although it runs until the agent has
+ * said its closing words, and is tried again when those fail.
+ */
+const HAS_WRITTEN = `exists (select 1 from growth.runs r join growth.emails e on e.run_id = r.id
+  where r.job_id = j.id and e.kind = 'reply')`;
+
+/** Whether an earlier try at this job has stored the answer it was for. */
+export const hasWritten = async (jobId: number): Promise<boolean> =>
+  (await one(`select 1 from growth.jobs j where j.id = $1 and ${HAS_WRITTEN}`, [jobId])) !== null;
+
 const ANSWERS = `select (j.payload->>'email_id')::int as email_id, ${UNDER_WAY} from growth.jobs j
   where j.agent = 'inbox' and j.kind = 'answer' and j.status in ('queued', 'running')
     and j.payload->>'email_id' = any($1::text[])
+    and not ${HAS_WRITTEN}
   order by running, j.id desc`;
 
 /** The messages among these for which another answer is still to come, each with how far it is. */

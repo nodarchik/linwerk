@@ -134,7 +134,7 @@ export function Corrections({
         {canPause && (
           <Choice
             title="Not now"
-            description="Keeps the follow-ups stopped and notes when to come back to them. Open follow-up to-dos are dismissed."
+            description="No follow-ups are prepared for them, and the date to come back to them is noted. A follow-up that was not sent is withdrawn, and open follow-up to-dos are dismissed."
           >
             <ActionForm
               action={comeBackAction}

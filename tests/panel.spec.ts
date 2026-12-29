@@ -547,6 +547,8 @@ test("a message without research cannot be approved or edited, only asked for ag
   });
 });
 
+const NO_OTHER_ANSWER = /^No other answer can be written: The kill switch is on/;
+
 test("an answer without research can be approved, and offers the research", async ({ page }) => {
   await withProspect({}, async (p) => {
     const theirs = await p.wrote();
@@ -557,22 +559,15 @@ test("an answer without research can be approved, and offers the research", asyn
     const card = page.getByRole("list", { name: "Needs approval" }).locator("> li");
     const none = "No research on this company yet. You can still answer.";
     await expect(card.getByText(none)).toBeVisible();
-    expect(await buttonsOf(card)).toEqual([
-      "Research this company",
-      "Approve",
-      "Edit",
-      "Ask again",
-      "Reject",
-    ]);
-    await card.getByRole("button", { name: "Ask again" }).click();
-    const question = page.getByRole("alertdialog", { name: "Ask for another answer?" });
-    await expect(question.getByRole("radio")).toHaveCount(0);
-    await question.getByRole("button", { name: "Cancel" }).click();
+    // No other answer can be asked for while the kill switch is on, so the reason stands in the place of that button.
+    expect(await buttonsOf(card)).toEqual(["Research this company", "Approve", "Edit", "Reject"]);
+    await expect(card.getByText(NO_OTHER_ANSWER)).toBeVisible();
 
     await page.goto(searched(links.inbox, p.name), { waitUntil: "networkidle" });
     const todo = page.getByRole("main").getByRole("listitem").filter({ hasText: p.name });
     await expect(todo.getByText(none)).toBeVisible();
-    await expect(todo.getByRole("button", { name: /^Ask again: / })).toBeVisible();
+    await expect(todo.getByText(NO_OTHER_ANSWER)).toBeVisible();
+    await expect(todo.getByRole("button", { name: /^Ask again: / })).toHaveCount(0);
     await expectSound(page);
     await todo.getByRole("button", { name: /^Research this company: / }).click();
     await expect(page.getByRole("alertdialog", { name: `Research ${p.name} now?` })).toBeVisible();

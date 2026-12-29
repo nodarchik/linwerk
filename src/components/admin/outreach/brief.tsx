@@ -14,11 +14,12 @@ export type BriefBeside = "message" | "answer" | "older" | "note" | "company";
 
 const NONE: Record<BriefBeside, string> = {
   message: "No research was done for this message. It cannot be approved.",
-  note: "No research was done for this note. Ask again, or dismiss it.",
+  note: "No research was done for this note. It may not be sent, so reject or dismiss it.",
   answer: "No research on this company yet. You can still answer.",
   older: "This research has been deleted since.",
   company: "No message has been researched for this company yet.",
 };
+const NOTE_TO_ASK_AGAIN = "No research was done for this note. Ask again, or dismiss it.";
 
 /** From this age on, in days, the panel says how old the research is. */
 const OLD = 14;
@@ -49,13 +50,19 @@ function Warning({ children }: { children: ReactNode }) {
 }
 
 /** What the page says in its own words: only this was compared with it, and the fact above may say more. */
-function Words({ finding: { quote, sentence, checked } }: { finding: Finding }) {
-  const text = (checked && sentence?.trim()) || quote.trim();
+function Words({ finding: { quote, sentence, checked, longer } }: { finding: Finding }) {
+  // On one line: a break in a quote could make a part of it look like a line of the panel.
+  const text = ((checked && sentence?.trim()) || quote).replace(/\s+/g, " ").trim();
   if (!text) return null;
   return (
-    <p className="text-muted-foreground">
-      {checked ? "The page says" : "Quote given by the agent, not checked"}: “<bdi>{text}</bdi>”
-    </p>
+    <>
+      <p className="text-muted-foreground">
+        {checked ? "The page says" : "Quote given by the agent, not checked"}: “<bdi>{text}</bdi>”
+      </p>
+      {longer && (
+        <Warning>The sentence goes on on the page. Read it there before you approve.</Warning>
+      )}
+    </>
   );
 }
 
@@ -65,7 +72,8 @@ function Words({ finding: { quote, sentence, checked } }: { finding: Finding }) 
  */
 function Findings({ items }: { items: Finding[] }) {
   return (
-    <ul className="flex flex-col gap-2.5">
+    // The part around it keeps line breaks. Here one could make a part of a text look like a line of the panel.
+    <ul className="flex flex-col gap-2.5 whitespace-normal">
       {items.map((f, i) => (
         <li key={i}>
           <p>
@@ -104,6 +112,7 @@ export function Brief({
   beside,
   person,
   level = 3,
+  renewable,
   remark,
   className,
 }: {
@@ -113,6 +122,11 @@ export function Brief({
   person?: string | null;
   /** The level of its heading: one below the title it stands under. On the company's page the panel is the heading. */
   level?: 3 | 4;
+  /**
+   * Whether newer research can be had from where it stands: for a message or a note by asking again, elsewhere by having
+   * the company researched. Without it nothing here tells the owner to do so.
+   */
+  renewable: boolean;
   /** What there is to say about it as a whole, under its heading. */
   remark?: ReactNode;
   className?: string;
@@ -150,7 +164,7 @@ export function Brief({
       )}
       {!brief &&
         (beside === "message" || beside === "note" ? (
-          <Warning>{NONE[beside]}</Warning>
+          <Warning>{beside === "note" && renewable ? NOTE_TO_ASK_AGAIN : NONE[beside]}</Warning>
         ) : (
           <p className="text-muted-foreground">{NONE[beside]}</p>
         ))}
@@ -159,16 +173,17 @@ export function Brief({
           {/* Beside newer research its age is no reason to do anything. */}
           {age > OLD && beside !== "older" && (
             <Warning>
-              This research is {age} days old.{" "}
+              This research is {age} days old.
               {/* Another answer brings no new research, and on the company's page there is no message to ask for again. */}
-              {beside === "message" || beside === "note"
-                ? "Ask again if something may have changed."
-                : "Have the company researched again if something may have changed."}
+              {renewable &&
+                (beside === "message" || beside === "note"
+                  ? " Ask again if something may have changed."
+                  : " Have the company researched again if something may have changed.")}
             </Warning>
           )}
           {asked !== null &&
             (asked.trim() ? part("You asked for this", asked) : <p>You asked for this message.</p>)}
-          {brief.what_they_do && part("What they do", brief.what_they_do)}
+          {brief.what_they_do && part("What they do", <bdi>{brief.what_they_do}</bdi>)}
           {part(
             "What happened lately",
             brief.findings.length ? (
@@ -179,13 +194,15 @@ export function Brief({
           )}
           {!!brief.person?.length &&
             part(`About ${person || "this person"}`, <Findings items={brief.person} />)}
-          {brief.why_fit && part("Why it fits", brief.why_fit)}
-          {brief.angle && part("The angle", brief.angle)}
+          {brief.why_fit && part("Why it fits", <bdi>{brief.why_fit}</bdi>)}
+          {brief.angle && part("The angle", <bdi>{brief.angle}</bdi>)}
           {brief.reason_to_write &&
             part(
               "Why write again",
               <>
-                <p>{brief.reason_to_write}</p>
+                <p>
+                  <bdi>{brief.reason_to_write}</bdi>
+                </p>
                 {brief.reason_from && (
                   <p className="text-muted-foreground">
                     {brief.reason_from === "thread"
@@ -200,7 +217,9 @@ export function Brief({
               "What could not be found out",
               <ul className="list-disc pl-5">
                 {brief.not_found.map((text, i) => (
-                  <li key={i}>{text}</li>
+                  <li key={i}>
+                    <bdi>{text}</bdi>
+                  </li>
                 ))}
               </ul>,
             )}

@@ -118,8 +118,8 @@ export async function requestMessage(
 }
 
 /**
- * Queues another answer to one message, for somebody whose last one was turned down. Null when one is still to come
- * already. Throws NotNow when nothing may run.
+ * Queues another answer to one message, whose last one was turned down. Null when one is still to come already: that
+ * one does not know what this person wants. Throws NotNow when nothing may run.
  */
 export async function requestAnswer(
   payload: { email_id: number } & Record<string, unknown>,

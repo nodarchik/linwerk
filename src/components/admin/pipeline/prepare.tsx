@@ -14,8 +14,9 @@ import type { Settings } from "@/lib/growth/settings";
 import type { Company, Contact, ResearchBrief } from "@/lib/growth/types";
 import type { MessageTarget, RequestState } from "@/lib/server/growth/admin/pipeline";
 
-/** A person's name inside a sentence. The server calls a mailbox without a name "General mailbox". */
-const inSentence = (name: string) => (name === "General mailbox" ? "the general mailbox" : name);
+/** A name from namesOf inside a sentence. The server calls a mailbox without a name "General mailbox". */
+const inSentence = (name: string) =>
+  name.replace(/^General mailbox(?= \(|$)/, "the general mailbox");
 
 /** Why nothing happens yet about something that was asked for. */
 const WAITS = {
@@ -106,6 +107,7 @@ export function PreparePanel({
     settings.outreach.sequenceDays.length,
   );
   const names = namesOf(targets, contacts);
+  const called = (contactId: number, name: string) => names.get(contactId) ?? name;
   const nobody = !allowed.length && !requests.messages.length;
   // Whoever is being written to is named above.
   const stopped = targets.filter((t) => t.stops.length && !coming.has(t.contactId));
@@ -124,17 +126,23 @@ export function PreparePanel({
       <div className="flex max-w-prose flex-col gap-4 text-sm wrap-anywhere">
         {requests.messages.map((m) => {
           const note = targets.find((t) => t.contactId === m.contactId)?.channel === "linkedin";
+          const to = inSentence(called(m.contactId, m.name));
           return (
             <p key={m.jobId}>
               {m.running
-                ? `A message to ${inSentence(m.name)} is being prepared.`
-                : `You asked for a message to ${inSentence(m.name)}. ${WAITS[m.tried ? "tried" : "new"]}`}{" "}
+                ? `A message to ${to} is being prepared.`
+                : `You asked for a message to ${to}. ${WAITS[m.tried ? "tried" : "new"]}`}{" "}
               It appears {note ? "in the Inbox" : "under Outreach"} when it is ready.
             </p>
           );
         })}
         {allowed.map((t) => (
-          <InTheWay key={t.contactId} target={t} company={company} />
+          <InTheWay
+            key={t.contactId}
+            name={called(t.contactId, t.name)}
+            inTheWay={t.inTheWay}
+            company={company}
+          />
         ))}
         {choices.length > 0 && (
           <ActionForm action={prepareMessageAction} hidden={{ id: company.id }} resetOnSuccess>
@@ -152,7 +160,7 @@ export function PreparePanel({
                 t.notBefore &&
                 !t.inTheWay && (
                   <p key={t.contactId}>
-                    The next email to {inSentence(t.name)} is not sent before{" "}
+                    The next email to {inSentence(called(t.contactId, t.name))} is not sent before{" "}
                     <Time at={t.notBefore} exact />. You can have it prepared now.
                   </p>
                 ),
@@ -207,10 +215,13 @@ const Reasons = ({ reasons }: { reasons: string[] }) => (
 
 /** The message to this person that exists already, with the way to it. */
 function InTheWay({
-  target: { name, inTheWay },
+  name,
+  inTheWay,
   company,
 }: {
-  target: MessageTarget;
+  /** As namesOf has it. */
+  name: string;
+  inTheWay: MessageTarget["inTheWay"];
   company: Company;
 }) {
   if (!inTheWay) return null;
@@ -270,7 +281,7 @@ export function LatestResearchPanel({
             : "Research was asked for and has not started yet.")
       }
     >
-      <Brief brief={brief} beside="company" person={person} />
+      <Brief brief={brief} beside="company" person={person} renewable={open && !research} />
       {open && !research && (
         <div className="mt-4">
           <ResearchCompany company={company} />

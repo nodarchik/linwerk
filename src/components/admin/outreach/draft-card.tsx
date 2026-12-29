@@ -26,6 +26,9 @@ import { AddedText, EmailText, Exchanged } from "./email-text";
 import { ResearchCompany } from "./research-company";
 import { countryName, nameOf, stopChoice, touchLabel } from "./words";
 
+/** The line that opens the research an answer was written with, where newer research stands above it. */
+const OWN_RESEARCH = "Research this answer was written with";
+
 /** One draft with everything needed to decide about it: the research beside the message, and what the checks said. */
 export function DraftCard({ draft, settings }: { draft: Draft; settings: Settings }) {
   const { email, contact, company, answers, earlier, brief, newerBrief } = draft;
@@ -37,8 +40,8 @@ export function DraftCard({ draft, settings }: { draft: Draft; settings: Setting
   const isReply = email.kind === "reply";
   const blocked = email.status === "blocked";
   const touches = settings.outreach.sequenceDays.length;
-  // Another answer is judged like this one. For the rest the server is asked what it would say.
-  const again = isReply ? !draft.stops.length : draft.againProblem === null;
+  const problem = isReply ? draft.answerProblem : draft.againProblem;
+  const again = problem === null;
 
   return (
     <Panel
@@ -100,7 +103,8 @@ export function DraftCard({ draft, settings }: { draft: Draft; settings: Setting
             <AskAgain kind="message" id={email.id} seen={draft.key} researched={brief !== null} />
           ))
         }
-        noAgain={draft.againProblem}
+        // The checks on this card have said it already where they hold every reason.
+        noAgain={draft.againSaid ? null : problem}
         reject={{
           title: blocked
             ? `Discard the draft for ${at}?`
@@ -116,14 +120,15 @@ export function DraftCard({ draft, settings }: { draft: Draft; settings: Setting
               brief={newerBrief ?? brief}
               beside={isReply ? "answer" : "message"}
               person={contact?.full_name}
+              renewable={isReply ? company !== null && draft.researchProblem === null : again}
               remark={
                 newerBrief &&
                 `The answer was written with older research.${again ? " Ask again to have one written with this." : ""}`
               }
             />
             {newerBrief && (
-              <Disclosure label="Research this answer was written with">
-                <Brief brief={brief} beside="older" person={contact?.full_name} />
+              <Disclosure label={OWN_RESEARCH}>
+                <Brief brief={brief} beside="older" person={contact?.full_name} renewable={false} />
               </Disclosure>
             )}
             {isReply && company && (
@@ -181,16 +186,45 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+const NOT_APPROVED = "that is not on the approved fact sheet";
+
+/**
+ * Whether every claim that has to change is one the owner may approve in Settings. The check adds a remark to a figure
+ * that the research or their record has: it is the reader's, and must never get onto the facts about Linwerk.
+ */
+function mayBeOurs(fixes: string[]): boolean {
+  const claims = fixes.filter((f) => f.includes(NOT_APPROVED));
+  return claims.length > 0 && claims.every((f) => f.endsWith(NOT_APPROVED));
+}
+
 /** Why it was written, what it is built on, and what the checks said. */
 function Reasons({ draft }: { draft: Draft }) {
   const { email, contact, why, stops, fixes, news } = draft;
-  // What was found when it was written, with what has changed since: "passed" next to "may not be sent" would mislead.
+  const stored = email.guard?.blocks ?? [];
+  // What stops it now. The second reading is not repeated, so what it refused holds while the text is the same.
+  const now = [
+    ...new Set([...stored.filter((b) => b.startsWith("Reviewer:")), ...stops, ...fixes]),
+  ];
   const guard = email.guard && {
     ...email.guard,
-    ok: email.guard.ok && !stops.length && !fixes.length,
-    blocks: [...new Set([...email.guard.blocks, ...stops, ...fixes])],
-    warnings: [...email.guard.warnings, ...news],
+    ok: email.guard.ok && !now.length,
+    blocks: now,
+    warnings: [...new Set([...email.guard.warnings, ...news])],
   };
+  // The agent may have been refused it, or the sender have sent it back. A rule or a setting may have changed since,
+  // but it need not be over: nothing here looks again for a text that a colleague has had, or for a signature.
+  // It is told beside a claim that is refused now as well, or the owner mends the claim and never hears of the rest.
+  // The same reason may stand there with another remark after the semicolon. While a stop holds, nothing can be approved.
+  const reasonOf = (block: string) => block.split(";")[0];
+  const refused = new Set(now.map(reasonOf));
+  const before =
+    email.status === "blocked" && !stops.length
+      ? stored.filter((b) => !refused.has(reasonOf(b)))
+      : [];
+  // The checks judge an answer by the research it was written with, and not by the newer research that stands first.
+  const which = [...(guard?.blocks ?? []), ...(guard?.warnings ?? [])].some((text) =>
+    /\bthe research\b/.test(text),
+  );
   return (
     <>
       {draft.notBefore && (
@@ -208,12 +242,35 @@ function Reasons({ draft }: { draft: Draft }) {
       {email.variant && <Part title="Variant">{email.variant}</Part>}
       <div className="flex flex-col gap-3">
         <GuardNotes guard={guard} />
-        {!stops.length && guard?.blocks.some((b) => b.includes("fact sheet")) && (
+        {draft.newerBrief && which && (
           <p className="text-sm text-muted-foreground">
-            If the claim is true, approve it in{" "}
+            Here “the research” means the older research, under “{OWN_RESEARCH}”.
+          </p>
+        )}
+        {/* Before the old reasons: one of them may name a figure of theirs, which must never get onto our facts. */}
+        {!stops.length && mayBeOurs(fixes) && (
+          <p className="text-sm text-muted-foreground">
+            If this is true of Linwerk, approve it in{" "}
             <TextLink href={links.settingsSection("facts")}>Settings, under facts</TextLink>. Then
             come back and approve the draft.
           </p>
+        )}
+        {before.length > 0 && (
+          <Part title="What stopped it before">
+            <ul className="flex flex-col gap-1">
+              {before.map((reason, i) => (
+                <li key={i}>{reason}</li>
+              ))}
+            </ul>
+            <p className="mt-2">
+              The checks do not refuse the text for this now, but it may still hold: they do not
+              look again at everything the agent is held to.{" "}
+              {now.length
+                ? "Correct this too if it still holds."
+                : "Choose “Fix and approve”. Correct what stands here if it still holds, and leave the text as it is if it does not."}
+              {guard?.warnings.length ? " Look at the points under “Check this” first." : ""}
+            </p>
+          </Part>
         )}
       </div>
       {wasEdited(email) && (

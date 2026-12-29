@@ -38,6 +38,8 @@ interface Options {
   fact?: string;
   named?: boolean;
   onRecord?: string;
+  /** One more person on record. */
+  alsoOnRecord?: string;
   company?: string;
   mailbox?: boolean;
   /** What the finding is about. The sentence of one about the person may name somebody, so it is the usual one here. */
@@ -75,6 +77,13 @@ async function saved(text: string, o: Options = {}) {
         })
       ).contact
     : null;
+  if (o.alsoOnRecord)
+    await crm.upsertContact({
+      company_id: company.id,
+      full_name: o.alsoOnRecord,
+      email: `also@${domain}`,
+      email_kind: "named",
+    });
   const subject: Subject = {
     company,
     contact,
@@ -481,6 +490,9 @@ test("while named contacts are on, a finding about the company does not get a na
   const more = "April May opened an office in Leeds with june sample.";
   isStored(await one(more, { ...o, onRecord: "April May" }), more);
   isMarked(await one(more, { ...o, onRecord: "June Sample" }), "one more");
+  // Nor when the quotation names somebody else on record.
+  const both = { ...o, onRecord: "April May", alsoOnRecord: "June Sample" };
+  isMarked(await one(more, both), "one more beside one on record");
 });
 
 test("a finding is marked for every reason that keeps its sentence out, and never when the quotation is all of it", async () => {

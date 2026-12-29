@@ -28,8 +28,13 @@ export function AddressChoice({
           hidden={{ id, seen, address: instead.address }}
           className="gap-2"
         >
-          <SubmitButton variant="outline" size="sm" className="max-w-full">
-            <span className="truncate">
+          {/* On a phone it takes more than one line: every word of it counts. */}
+          <SubmitButton
+            variant="outline"
+            size="sm"
+            className="h-auto min-h-8 max-w-full py-1.5 text-left whitespace-normal"
+          >
+            <span className="min-w-0 wrap-anywhere">
               Send it to {instead.address} instead
               {instead.wrote ? "" : ", the address on record"}
             </span>

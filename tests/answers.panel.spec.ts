@@ -82,6 +82,34 @@ test("an answer shows newer research as the latest, and its own one folded", asy
   });
 });
 
+test("the button that sends an answer to the other address can be read in full", async ({
+  page,
+}) => {
+  const p = await prospect({ person: "Jo Example" });
+  try {
+    await p.wrote();
+    await p.email(await p.research(), {
+      kind: "reply",
+      step: null,
+      in_reply_to: p.messageId,
+    });
+    await enter(page, searched(links.outreach, p.name));
+    const button = page
+      .getByRole("main")
+      .getByRole("button", { name: /^Send it to jo@.* instead, the address on record$/ });
+    await expect(button).toBeVisible();
+    const cut = await button.evaluate((el) =>
+      [el, ...el.querySelectorAll("*")]
+        .filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)
+        .map((e) => `${e.tagName} ${e.scrollWidth} of ${e.clientWidth}`),
+    );
+    expect(cut).toEqual([]);
+    await expectSound(page);
+  } finally {
+    await p.remove();
+  }
+});
+
 test("the to-do tells how far another answer is, and why none can be asked for when none came", async ({
   page,
 }) => {

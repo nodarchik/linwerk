@@ -84,7 +84,8 @@ const typed = (word: string, i: number) =>
   });
 
 /** The small words of last names, which are written "van der Berg" and "Van Der Berg" for the same person. */
-const PARTICLE = /^(?:v[ao]n|de[lnmrs]?|di|da|dos|du|la|le|te[nr]?|zu[mr]?|el|al|bin|ben|af|av)$/i;
+export const PARTICLE =
+  /^(?:v[ao]n|de[lnmrs]?|di|da|dos|du|la|le|te[nr]?|zu[mr]?|el|al|bin|ben|af|av)$/i;
 
 /** A word of a name in all its spellings: as it is, without accents, and with the German letters written out. */
 function ways(word: string): string[] {

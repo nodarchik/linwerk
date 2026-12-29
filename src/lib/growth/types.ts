@@ -298,6 +298,8 @@ export interface Finding {
   quote: string;
   /** The whole sentence on the page around the quote, as the check found it. Absent in research saved before it was stored, and for a page that came without text. */
   sentence?: string;
+  /** Set when the quote is only a part of its sentence on the page and the sentence was not stored. The card then tells the owner to read the page. */
+  longer?: true;
   url: string;
   /** Whether code found the quote on the page. False for a page that came without text, such as a scanned PDF. */
   checked: boolean;

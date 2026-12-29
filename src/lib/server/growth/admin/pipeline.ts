@@ -1303,8 +1303,9 @@ export async function whyItWaits(agent: "scout" | "outreach" | "inbox"): Promise
     `select 1 from growth.jobs where agent = $1 and status = 'running' limit 1`,
     [agent],
   );
+  // Which may be this very company: a request does not join a run that is under way.
   const who = agent === "scout" ? "The scout" : "The outreach agent";
-  return busy ? `${who} is at work on something else and starts on this after it.` : null;
+  return busy ? `${who} is at work on an earlier task and starts on this after it.` : null;
 }
 
 /**

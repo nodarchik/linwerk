@@ -1020,9 +1020,19 @@ test("research is asked for once more, once, and not where it leads nowhere", as
   await other("scout");
   assert.equal(
     (await admin.researchAgain(c.id)).message,
-    `${asked} The scout is at work on something else and starts on this after it. ${appears}`,
+    `${asked} The scout is at work on an earlier task and starts on this after it. ${appears}`,
   );
   await q("delete from growth.jobs where status = 'running'");
+  // The earlier task may be this very company: the request does not join that run, it waits as one of its own.
+  await q("update growth.jobs set status = 'running', locked_at = now() where id = $1", [jobId]);
+  const second = await admin.researchAgain(c.id);
+  assert.notEqual(second.jobId, jobId);
+  assert.equal(
+    second.message,
+    `${asked} The scout is at work on an earlier task and starts on this after it. ${appears}`,
+  );
+  await q("delete from growth.jobs where id = $1", [second.jobId]);
+  await q("update growth.jobs set status = 'queued', locked_at = null where id = $1", [jobId]);
   await settings.saveSettings({ dailyBudgetUsd: 0 });
   assert.equal(
     (await admin.researchAgain(c.id)).message,

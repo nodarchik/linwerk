@@ -473,7 +473,7 @@ test("the message after Ask again says why the new one has to wait", async () =>
   await m.db.q(`update growth.jobs set status = 'running'`);
   assert.equal(
     (await again(await draft())).message,
-    "Rejected. A new one was asked for. The outreach agent is at work on something else and starts on this after it. The new one appears under Outreach when it is ready.",
+    "Rejected. A new one was asked for. The outreach agent is at work on an earlier task and starts on this after it. The new one appears under Outreach when it is ready.",
   );
   await m.db.q(
     `insert into growth.runs (agent, kind, trigger, model, title, cost_usd)

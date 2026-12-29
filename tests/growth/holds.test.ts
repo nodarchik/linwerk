@@ -19,6 +19,7 @@ import { q } from "@/lib/server/growth/db";
 import type { RunCtx } from "@/lib/server/growth/llm/tools";
 import { ingest } from "@/lib/server/growth/mail/inbound";
 import { nextSendTime, sendDue, type SendOptions } from "@/lib/server/growth/mail/sender";
+import { dayIn, slotsOn } from "@/lib/server/growth/orchestrator/planner";
 import { erasePerson, purgeContacts } from "@/lib/server/growth/retention";
 import * as crm from "@/lib/server/growth/store/crm";
 import * as emails from "@/lib/server/growth/store/emails";
@@ -762,6 +763,9 @@ const OVER = "The wait for Test Person is over.";
 const OFF = "The region US is switched off in settings";
 /** The rule of a country closed to email, whose note is a sentence of its own: the message ends with one full stop. */
 const GERMANY = "DE: no unsolicited email [^]+ the same way\\.";
+/** With a second reason after it. */
+const GERMANY_AND_NAMED =
+  'DE: no unsolicited email [^]+ the same way; Not a general mailbox [^.;]+"Contacting named people" is switched off[^]+[^.]\\.';
 const toGermany = (p: Person) =>
   q("update growth.companies set country = 'DE' where id = $1", [p.company.id]);
 const segmentOff: SettingsPatch = {
@@ -788,6 +792,12 @@ test("for an approved follow-up the message gives the one reason that still hold
       set: { regions: { EU: true } },
       then: toGermany,
       says: new RegExp(`^It will not be sent: ${GERMANY}$`),
+    },
+    {
+      what: "a country closed to email, and named people are not contacted",
+      set: { regions: { EU: true }, outreach: { namedContacts: false } },
+      then: toGermany,
+      says: new RegExp(`^It will not be sent: ${GERMANY_AND_NAMED}$`),
     },
     // The first reason in the order counts, whatever else holds it.
     {
@@ -884,8 +894,18 @@ test("a region that is switched off withdraws the follow-up, as the message says
 
 test("without a follow-up the message says what comes next, or what stands against it", async () => {
   const PLANNED = "The next follow-up is planned for \\d+ \\w+ \\d{4}, \\d\\d:\\d\\d";
-  const LOW =
-    "No follow-up is written to them unless you ask for it: The fit score 10 is below the bar of \\d+\\.";
+  const ASKED = "No follow-up is written to them unless you ask for it: ";
+  const LOW = `${ASKED}The fit score 10 is below the bar of \\d+\\.`;
+  const ZERO = '"Messages prepared a day" is 0 in Settings\\.';
+  const NONE_A_DAY = `${ASKED}${ZERO}`;
+  const PREPARING = "A message to them is being prepared already\\.";
+  const noneADay: SettingsPatch = { outreach: { preparedPerDay: 0 } };
+  const isDue = () => q("update growth.contacts set next_step_at = now() - interval '1 minute'");
+  const onItsWay = (p: Person) =>
+    q(
+      "insert into growth.jobs (agent, kind, payload, trigger) values ('outreach', 'draft', $1, 'manual')",
+      [{ contactId: p.contact.id }],
+    );
   const outreach = DEFAULT_SETTINGS.agents.outreach;
   const lowScore = (chosen: boolean) => (p: Person) =>
     q(
@@ -910,6 +930,12 @@ test("without a follow-up the message says what comes next, or what stands again
       then: toGermany,
       says: `No follow-up is written to them: ${GERMANY}`,
     },
+    {
+      what: "a country closed to email, and named people are not contacted",
+      set: { regions: { EU: true }, outreach: { namedContacts: false } },
+      then: toGermany,
+      says: `No follow-up is written to them: ${GERMANY_AND_NAMED}`,
+    },
     // The timetable looks at the score of a company nobody chose. Prepare a message does not.
     {
       what: "a low fit score",
@@ -921,6 +947,48 @@ test("without a follow-up the message says what comes next, or what stands again
       set: { killSwitch: true },
       then: lowScore(false),
       says: `${LOW} Nothing is written now: The kill switch is on\\.`,
+    },
+    {
+      what: "a low fit score, while one is being prepared",
+      then: async (p) => {
+        await lowScore(false)(p);
+        await onItsWay(p);
+      },
+      says: PREPARING,
+    },
+    // With none a day the timetable writes nobody anything. Prepare a message still works.
+    {
+      what: "no messages a day",
+      set: noneADay,
+      says: `${NONE_A_DAY} To have one written, use Prepare a message\\.`,
+    },
+    {
+      what: "no messages a day, and it is due",
+      set: noneADay,
+      then: isDue,
+      says: `${NONE_A_DAY} To have one written, use Prepare a message\\.`,
+    },
+    {
+      what: "no messages a day and the kill switch",
+      set: { ...noneADay, killSwitch: true },
+      says: `${NONE_A_DAY} Nothing is written now: The kill switch is on\\.`,
+    },
+    {
+      what: "no messages a day and the agent off",
+      set: { ...noneADay, agents: { outreach: { ...outreach, enabled: false } } },
+      says: `${NONE_A_DAY} Nothing is written now: .+ is switched off\\.`,
+    },
+    {
+      what: "no messages a day and a low fit score",
+      set: noneADay,
+      then: lowScore(false),
+      says: `${ASKED}The fit score 10 is below the bar of \\d+; ${ZERO} To have one written, use Prepare a message\\.`,
+    },
+    {
+      what: "no messages a day, while one is being prepared",
+      set: noneADay,
+      then: onItsWay,
+      says: PREPARING,
     },
     {
       what: "a low fit score of a company a person chose",
@@ -959,16 +1027,12 @@ test("without a follow-up the message says what comes next, or what stands again
     },
     {
       what: "a message on its way",
-      then: (p) =>
-        q(
-          "insert into growth.jobs (agent, kind, payload, trigger) values ('outreach', 'draft', $1, 'manual')",
-          [{ contactId: p.contact.id }],
-        ),
-      says: "A message to them is being prepared already\\.",
+      then: onItsWay,
+      says: PREPARING,
     },
     {
       what: "due",
-      then: () => q("update growth.contacts set next_step_at = now() - interval '1 minute'"),
+      then: isDue,
       says: "The next follow-up is due\\.",
     },
   ];
@@ -1000,6 +1064,18 @@ test("the timetable writes nobody a follow-up whose message says that it needs a
   assert.equal(await outreachRun(await getSettings()), null);
   await q("update growth.companies set chosen_at = now()");
   assert.ok(await outreachRun(await getSettings()), "with the company chosen it is their turn");
+
+  // Whose turn it is does not matter when the timetable has no time for a message.
+  const times = async () => {
+    const s = await getSettings();
+    const week = Array.from({ length: 7 }, (_, i) => slotsOn(dayIn(s.timezone, inDays(i)), s));
+    return week.flat().filter((slot) => slot.agent === "outreach").length;
+  };
+  assert.ok(await times());
+  await saveSettings({ outreach: { preparedPerDay: 0 } });
+  assert.equal(await times(), 0);
+  await q("update growth.contacts set hold_until = now() + interval '20 days'");
+  assert.match(await theyAreBack(p), /unless you ask for it: "Messages prepared a day" is 0 /);
 });
 
 test("the message says when the agent has left somebody out until the record changes", async () => {

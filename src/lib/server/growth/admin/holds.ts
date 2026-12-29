@@ -107,8 +107,8 @@ export async function endHold(contactId: number, seen: string): Promise<string> 
   return [`The wait for ${name} is over.`, ...said].filter(Boolean).join(" ");
 }
 
-/** Reasons as the end of a sentence. The note of a country's rule brings a full stop of its own. */
-const closed = (reasons: string[]) => `${reasons.join("; ").replace(/\.$/, "")}.`;
+/** Reasons as the end of a sentence. The note of a country's rule brings a full stop of its own, wherever it stands. */
+const closed = (reasons: string[]) => `${reasons.map((r) => r.replace(/\.$/, "")).join("; ")}.`;
 
 /** A follow-up that was not sent yet, with the date it has now. */
 type Waiting = Pick<Email, "id" | "status"> & { date: Date | null };
@@ -178,9 +178,10 @@ async function aboutNext(contactId: number, settings: Settings): Promise<string 
   if (!planned) return null;
   const ahead = planned > new Date();
   const next = `The next follow-up is ${ahead ? `planned for ${exactTime(planned, settings.timezone)}` : "due"}`;
-  // What only the timetable minds, and a request does not: the fit score of a company nobody chose, and a person whom
-  // the agent has left out.
+  // What only the timetable minds, and a request does not: the fit score of a company nobody chose, a timetable without
+  // messages, and a person whom the agent has left out.
   const { blocks } = await checkRecipient({ contact, company }, stepOf(contact), settings);
+  if (!settings.outreach.preparedPerDay) blocks.push('"Messages prepared a day" is 0 in Settings');
   const unasked = blocks.length
     ? `No follow-up is written to them unless you ask for it: ${closed(blocks)}`
     : (await wasLeftOut(contactId))

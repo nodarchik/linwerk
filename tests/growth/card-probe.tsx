@@ -38,6 +38,7 @@ const PARTS: Record<string, string> = {
   DraftCard: "components/admin/outreach/draft-card.tsx",
   EmailRow: "components/admin/outreach/email-row.tsx",
   PreparePanel: "components/admin/pipeline/prepare.tsx",
+  ResearchPanel: "components/admin/pipeline/record.tsx",
   TodoCard: "components/admin/inbox/todo-card.tsx",
 };
 const [name, given] = process.argv.slice(2);

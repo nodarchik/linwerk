@@ -41,7 +41,7 @@ const drawn = (part: "Brief" | "CountryRules" | "GuardNotes", props: object) =>
 
 /** The words of a whole card, a row, a panel or a question, without its elements. */
 const words = (
-  part: "AskAgain" | "DraftCard" | "EmailRow" | "PreparePanel" | "TodoCard",
+  part: "AskAgain" | "DraftCard" | "EmailRow" | "PreparePanel" | "ResearchPanel" | "TodoCard",
   props: object,
 ) =>
   drawnBy("card-probe.tsx", part, props)
@@ -769,6 +769,15 @@ test("the question behind Try again promises only what is offered for everybody"
     "It never left. It goes back to Needs approval. No research was done for it, so there you can reject it, or have it researched and written again where that is offered. Nothing is sent before you decide.";
   assert.ok(text(null).includes(says), text(null));
   assert.ok(!text(1).includes("No research was done"));
+});
+
+test("the question behind Research again does not promise a start that something may hold up", async () => {
+  const { company } = await prospect();
+  const text = words("ResearchPanel", { company, open: true });
+  const says =
+    "It can take a few minutes, or longer while the agents are busy or today's model budget is used up.";
+  assert.ok(text.includes(says), text);
+  assert.doesNotMatch(text, /at once/);
 });
 
 test("the company page names the address where a message goes to one of two general mailboxes", async () => {

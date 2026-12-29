@@ -1042,12 +1042,14 @@ npm run build
 TEST_DATABASE_URL=postgres://user:password@127.0.0.1:5432/linwerk_test npm test
 ```
 
-On 28 December 2026, on a developer's machine:
+On 29 December 2026, on a developer's machine:
 
-- `npm run test:growth`: all 1159 tests passed, in about eight minutes, while other work ran on the same machine. The files run one after another, because they share the database.
-- `npm test`, the browser tests of the website and the panel against the built site: 222 of 224 passed and two are skipped on purpose, in about five minutes.
+- `npm run test:growth`: all 1553 tests passed, in about twelve and a half minutes. The files run one after another, because they share the database.
+- `npm test`, the browser tests of the website and the panel against the built site: 288 of 290 passed and two are skipped on purpose, in about five minutes.
 
 GitHub runs all of it for every pull request and every push to `main` (`.github/workflows/ci.yml`). The job `check` looks at format, lint, types and the packages; the job `test` builds the site and runs both suites on Node 26, with a limit of 25 minutes. On 25 December 2026 it ran there with the merged code, and both jobs passed. That was before the change to researched messages. Vercel does not wait for it: it deploys what is merged unless branch protection requires `check` and `test`.
+
+On 28 December 2026 `main` was replaced by an earlier version of the website with new content. That version has no tests, no `ci.yml`, no `vercel.json` and no database layer. This branch does not contain that change, and the two conflict in about thirty files. So GitHub runs nothing for `main` at present, and this branch cannot be merged into `main` until somebody decides which website is the base and brings the two together.
 
 **The fake model** (`tests/growth/fake-model.ts`) plays back a script: each entry is a reply, or a function that looks at the request and returns one. The tests therefore show what the harness and the tools do with a given answer. They say nothing about how good the answers of a real model are.
 

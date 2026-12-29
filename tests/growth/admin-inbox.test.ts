@@ -450,8 +450,12 @@ test("a note without research is neither sent nor edited, but one that had gone 
   const who = await lead({ ...profile, stage: "qualified" });
   const old = await todo(who, "linkedin_touch", { draft: NOTE, research: false });
   assert.equal((await todosNow())[0].brief, null);
-  await assert.rejects(markSent(old), /No research was done for this note/);
-  await assert.rejects(editNote(old.id, noteKey(old), NOTE), /No research was done for this note/);
+  // Asking again is not offered for everybody, so the sentence does not promise it.
+  const says =
+    /^No research was done for this note, so dismiss it, or ask again where that is offered\.$/;
+  const told = (err: Error) => says.test(err.message) || assert.fail(err.message);
+  await assert.rejects(markSent(old), told);
+  await assert.rejects(editNote(old.id, noteKey(old), NOTE), told);
   assert.equal((await handoffOf(old.id)).status, "open");
 
   // It says what has happened, so it counts although no note may be sent any more.

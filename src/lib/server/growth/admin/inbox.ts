@@ -1109,7 +1109,9 @@ export function dismissHandoff(id: number): Promise<string> {
 }
 
 const NOTE_CHANGED = "This note has changed since the page was loaded. Read it again, then decide.";
-const NOTE_WITHOUT_RESEARCH = "No research was done for this note. Ask again, or dismiss it.";
+/** Also for a note for which asking again is not offered, for example to somebody who may not be written to any more. */
+const NOTE_WITHOUT_RESEARCH =
+  "No research was done for this note, so dismiss it, or ask again where that is offered.";
 
 /** An open LinkedIn note as the person saw it: `seen` is its noteKey. Throws a Refusal for any other. */
 export async function openNote(id: number, seen: string): Promise<Handoff> {

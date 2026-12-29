@@ -77,7 +77,8 @@ export const stopContactAction = adminAction("changed who may be written to", {
 });
 
 export const endHoldAction = adminAction("changed who may be written to", {
-  input: z.object({ id, seen: z.string({ error: "Reload the page and try again" }).max(40) }),
+  // The holdKey: two dates with a space between them.
+  input: z.object({ id, seen: z.string({ error: "Reload the page and try again" }).max(60) }),
   run: ({ id, seen }) => endHold(id, seen),
 });
 

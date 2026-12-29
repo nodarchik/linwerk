@@ -18,6 +18,8 @@ const REASON_WORDS: Record<string, string> = {
   complaint: "They complained",
 };
 
+const isAhead = (at: Date) => at > new Date();
+
 const when = (e: Email) => e.sent_at ?? e.received_at ?? e.created_at;
 
 /** Every email to and from the company's people: one thread per person, the latest active first, oldest on top. */
@@ -118,11 +120,21 @@ function State({ email: e }: { email: Email }) {
         </>
       );
     case "approved":
-      return e.send_after ? (
+      if (!e.send_after) return null;
+      return isAhead(e.send_after) ? (
+        // Written out: a relative time would say "just now" once the moment comes while the page is open.
         <p className="text-muted-foreground">
-          Goes out no earlier than <Time at={e.send_after} />.
+          Goes out no earlier than <Time at={e.send_after} exact />.
         </p>
-      ) : null;
+      ) : (
+        // Much can still hold it, such as the kill switch, so this does not say that it leaves.
+        <p className="text-muted-foreground">
+          The earliest time for it has passed.{" "}
+          <TextLink href={links.outreachView("scheduled")}>
+            See in Outreach whether anything holds it back
+          </TextLink>
+        </p>
+      );
     case "failed":
     case "bounced":
       return e.error ? <p className="text-destructive wrap-anywhere">{e.error}</p> : null;

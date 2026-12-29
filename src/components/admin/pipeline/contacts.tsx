@@ -8,7 +8,7 @@ import { ExternalLink } from "@/components/admin/text-link";
 import { Time } from "@/components/admin/time";
 import type { Settings } from "@/lib/growth/settings";
 import type { Company, Contact } from "@/lib/growth/types";
-import { holdAhead } from "@/lib/server/growth/admin/holds";
+import { holdAhead, holdKey } from "@/lib/server/growth/admin/holds";
 import { mayStillObject } from "@/lib/server/growth/admin/pipeline";
 import { approachFor } from "@/lib/server/growth/agents/shared";
 import { ContactForm } from "./contact-form";
@@ -42,7 +42,7 @@ export function ContactsPanel({
   return (
     <Panel title="Contacts" flush>
       {contacts.length ? (
-        <ul>
+        <ul className="@container">
           {contacts.map((k) => (
             <ContactRow
               key={k.id}
@@ -96,7 +96,9 @@ function ContactRow({
       ? approachFor(k.country, { settings, company: company.country })
       : null;
   return (
-    <li className="flex flex-col gap-2 border-b px-4 py-4 text-sm last:border-0 md:flex-row md:items-start md:justify-between md:gap-4">
+    // With room for it the buttons stand beside the name, and everything below has the width of the whole row: three
+    // buttons beside all of it would leave too little for an address.
+    <li className="flex flex-col border-b px-4 py-4 text-sm last:border-0 @xl:grid @xl:grid-cols-[minmax(0,1fr)_auto] @xl:gap-x-4">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <h3 className="font-semibold wrap-anywhere">{name}</h3>
@@ -104,6 +106,8 @@ function ContactRow({
           {listed && <ToneBadge tone="danger">On the do-not-contact list</ToneBadge>}
         </div>
         {k.title && <p className="text-muted-foreground wrap-anywhere">{k.title}</p>}
+      </div>
+      <div className="min-w-0 @xl:col-span-2">
         <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
           {k.email ? (
             <>
@@ -142,11 +146,11 @@ function ContactRow({
           </p>
         )}
       </div>
-      <div className="flex shrink-0 flex-wrap items-start gap-2 self-start">
+      <div className="mt-2 flex flex-wrap items-start gap-2 self-start @xl:col-start-2 @xl:row-start-1 @xl:mt-0">
         {hold && (
           <ConfirmAction
             action={endHoldAction}
-            hidden={{ id: k.id, seen: hold.toISOString() }}
+            hidden={{ id: k.id, seen: holdKey(k) }}
             aria-label={`They are back: ${who}`}
             trigger="They are back"
             confirm={{

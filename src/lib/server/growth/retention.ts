@@ -279,7 +279,7 @@ const BRIEF_IN_USE = `(exists (
 const REPORT_GONE = "The text of this report was deleted because of its age.";
 
 /** What somebody is when no follow-up goes to them again. */
-export const NO_MORE_FOLLOW_UPS: ContactStatus[] = [
+const NO_MORE_FOLLOW_UPS: ContactStatus[] = [
   "unsubscribed",
   "do_not_contact",
   "not_interested",
@@ -290,10 +290,14 @@ export const NO_MORE_FOLLOW_UPS: ContactStatus[] = [
 /**
  * SQL: people whose date of an absence serves nothing any more: it has passed ($1 is now), they were erased while a note
  * of theirs was filed, or no follow-up goes to them again. Somebody who has replied keeps it: the reply can turn out to
- * be an absence note, and then their follow-ups go on.
+ * be an absence note, and then their follow-ups go on. So does somebody who is finished only by a rehearsal that can
+ * still be undone (resetRehearsal): they then go back to where they really are, and the hold must still be there.
  */
 const HOLD_IS_OVER = `hold_until is not null and (hold_until <= $1 or purged_at is not null
-  or status in (${NO_MORE_FOLLOW_UPS.map((s) => `'${s}'`).join()}))`;
+  or (status in (${NO_MORE_FOLLOW_UPS.map((s) => `'${s}'`).join()})
+    and not (status = 'finished' and exists (
+      select 1 from growth.emails e where e.contact_id = contacts.id and e.direction = 'out' and e.kind <> 'reply'
+        and e.transport = 'dry_run' and e.status in ('sent', 'bounced')))))`;
 
 /**
  * Deletes the agents' work records that are older than settings.retention.traceDays, and says whether it got through
@@ -307,7 +311,10 @@ async function clearRecords(limits: CutOffs, now: Date, until: number): Promise<
   const work: [sql: string, params: unknown[]][] = [
     [
       // When somebody is back says something about them, so it stays no longer than it holds their follow-ups.
-      `update growth.contacts set hold_until = null where id in ${pick("contacts", HOLD_IS_OVER)}`,
+      // The condition stands outside once more: a note filed at this moment changes the row after it was picked, and only
+      // what stands outside is asked again of the changed row.
+      `update growth.contacts set hold_until = null
+       where id in ${pick("contacts", HOLD_IS_OVER)} and (${HOLD_IS_OVER})`,
       [now],
     ],
     [`delete from growth.steps where id in ${pick("steps", "created_at < $1")}`, [old]],

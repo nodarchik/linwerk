@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
+import type { PoolClient } from "pg";
 import { z } from "zod";
 import { mailFailure } from "@/lib/admin/failure";
 import { text } from "@/lib/admin/fields";
@@ -676,20 +677,44 @@ export const reopenTask = async ({ id, kind }: Email): Promise<boolean> =>
   kind === "reply" && (await reopenAnswerTasks([id])) > 0;
 
 /** Approves a draft as it stands. `seen` is the textKey of what the person read. */
-export async function approveDraft(id: number, seen: string): Promise<string> {
+export const approveDraft = async (id: number, seen: string): Promise<string> =>
+  (await approveAsRead(id, seen)).said;
+
+/** The same, with everything that is still to be checked in the text. The row under Scheduled shows what is stored. */
+async function approveAsRead(
+  id: number,
+  seen: string,
+): Promise<{ said: string; warnings: string[] }> {
   const settings = await getSettings();
   const item = await mustBe(id, ["pending_approval"]);
   if (textKey(item.email) !== seen) throw new Refusal(CHANGED);
-  insist(await standing(item, settings));
+  const now = await standing(item, settings);
+  insist(now);
+  const stored = item.email.guard?.warnings ?? [];
+  const warnings = [...new Set([...stored, ...now.warnings])];
   const when = sendTime(item, settings);
   // Only one approval can win here: the statement changes a row that is still waiting, or nothing.
-  const task = await approveWithTask(item, (o) => approveEmail(id, item.email, when, o));
+  const task = await approveWithTask(item, async (o) => {
+    if (now.warnings.every((w) => stored.includes(w))) return approveEmail(id, item.email, when, o);
+    // What the checks found since it was written is stored with the approval or not at all: the sender may take the
+    // email up at once, and what it stores then must not be written over.
+    const both = async (db: PoolClient) => {
+      if (!(await approveEmail(id, item.email, when, { ...o, db }))) return false;
+      await db.query(
+        `update growth.emails set guard =
+           coalesce(guard, '{"ok":true,"blocks":[]}') || jsonb_build_object('warnings', $2::jsonb) where id = $1`,
+        [id, JSON.stringify(warnings)],
+      );
+      return true;
+    };
+    return o.db ? both(o.db) : tx(both);
+  });
   if (task === null) {
     const latest = await getEmail(id);
     // Still waiting means that the text, the address or the research was changed, not that somebody has decided.
     throw latest?.status === "pending_approval" ? new Refusal(CHANGED) : decided(latest);
   }
-  return `${await confirmation(item, settings)}${task}`;
+  return { said: `${await confirmation(item, settings)}${task}`, warnings };
 }
 
 /**
@@ -712,8 +737,8 @@ export async function approveEdited(
   const body = text.body.trim();
   const same = subject === email.subject && body === email.body_text;
   if (same && email.status !== "blocked") {
-    const { warnings } = await standing(item, settings);
-    return `${await approveDraft(id, seen)}${toCheck([...(email.guard?.warnings ?? []), ...warnings])}`;
+    const { said, warnings } = await approveAsRead(id, seen);
+    return `${said}${toCheck(warnings)}`;
   }
 
   const now = await standing({ ...item, email: { ...email, subject, body_text: body } }, settings);

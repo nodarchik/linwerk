@@ -89,16 +89,23 @@ const PERCENT = String.raw`[\s-]?(?:prozent(?:ige[nrsm]?)?|procent|prosent(?:tia
 
 const CODE_AT_NUMBER =
   /(?<![\p{L}\p{N}])(USD|EUR|GBP|GEL|AED|SAR|QAR|BHD|CAD|CHF|SEK|NOK|DKK|PLN|Dhs?|SR)\.?\s?(?=\d)/gu;
+/** The same in small letters, "sr 500" and "eur2019". The full stop of "Sr. 5" belongs to a senior. */
+const SMALL_CODE_AT_NUMBER =
+  /(?<![\p{L}\p{N}])(usd|eur|gbp|gel|aed|sar|qar|bhd|cad|chf|sek|nok|dkk|pln|dhs?|[Ss]r)\s?(?=\d)/gu;
+/** "800 SR by the city" and "500 SR to engineers", but not "12 SR backend engineers" and "3 SR managers". */
 const RIYALS_BEHIND =
-  /(?<=\d\s?|\d\s?(?:[kmMbB]|bn|thousand|million|billion)\s?)SR(?![\p{L}\p{N}])(?!\s(?:[\w-]+\s)?(?:engineer|developer|specialist|expert)s?\b)/gu;
+  /(?<=\d\s?|\d\s?(?:[kmMbB]|bn|thousand|million|billion)\s?)(?:SR|sr)(?![\p{L}\p{N}])(?!\.?\s(?:(?!(?:after|an?|and|as|at|before|by|each|every|for|from|if|in|of|on|or|per|plus|the|to|until|when|while|who|with)\b)[\w-]+\s){0,3}(?:engineer|developer|specialist|expert|manager|planner|designer|analyst|scientist|architect|consultant|programmer|tester|administrator|admin|role|position|job|opening|hire)s?\b)/gu;
 /**
  * Every currency code beside a number in the one form that is always read as money. The check of a message leaves out
  * "SR 500" and "USD2019", which may be a road or a name there. Here two texts are compared, and an amount that is taken
  * for a plain number would be found in "500 drivers".
  */
 export const withMoneyCodes = (text: string): string =>
-  text
+  latinDigits(text)
     .replace(CODE_AT_NUMBER, (_, code: string) => `${code === "SR" ? "SAR" : code} `)
+    .replace(SMALL_CODE_AT_NUMBER, (_, code: string) =>
+      /^sr$/i.test(code) ? "SAR " : `${code.toUpperCase()} `,
+    )
     .replace(RIYALS_BEHIND, " SAR");
 /** Read from its first digit only, so that a long row of digits is not read again from each of them. */
 const DIGITS = String.raw`(?<!\d|\d[.,])\d+(?:[.,]\d+)*`;

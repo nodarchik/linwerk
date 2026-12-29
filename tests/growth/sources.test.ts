@@ -306,6 +306,10 @@ test("an amount in riyals or with its code at the number is money, in the fact a
     ["Offers a voucher of SR 500", "Sample Works offers its 500 drivers a voucher."],
     ["Offers a voucher of SR 500", "Sample Works offers new drivers a voucher of 500 euros."],
     ["Sells a planner for USD2019", "Sample Works founded in 2019 sells a planner."],
+    ["Pays drivers a bonus of sr 500", "Sample Works pays a bonus to 500 drivers."],
+    ["Pays drivers a bonus of 500 sr", "Sample Works pays a bonus to 500 drivers."],
+    ["Pays 500 SR when drivers hire", "Sample Works has 500 drivers."],
+    ["Sells a planner for eur2019", "Sample Works founded in 2019 sells a planner."],
   ])
     await refused(one(text, { fact, quote: text }), /the figure .* is not in the quote/);
   for (const [fact, text] of [
@@ -314,6 +318,11 @@ test("an amount in riyals or with its code at the number is money, in the fact a
     ["Opened with a ticket of SAR 95", "Sample Works opened its park with a ticket of SR 95."],
     ["Raised SR 100 million", "Sample Works raises SAR 100 million from investors."],
     ["Sells a planner for €9", "Sample Works sells a planner for EUR9 to hauliers."],
+    ["Fined SAR 800", "Sample Works was fined 800 sr by the city."],
+    ["Offers SAR 500 vouchers", "Sample Works offers vouchers worth \u0665\u0660\u0660 SR to all."],
+    ["Fined sr 800", "Sample Works was fined SR 800 by the city."],
+    ["Hires 3 SR. managers", "Sample Works hires 3 Sr. managers in Leeds."],
+    ["Hires 3 Sr managers", "Sample Works hires 3 SR managers in Leeds."],
     ["Has 12 Sr. engineers", "Sample Works has 12 Sr. engineers in Leeds."],
     ["Hires 3 senior planners", "Sample Works hires 3 Sr. planners in Leeds."],
   ])

@@ -300,6 +300,26 @@ test("reading other languages makes no figure out of another", async () => {
   await refused(save({ what_they_do: "Plans routes for 3 billion customers." }), /3 billion/);
 });
 
+test("an amount in riyals or with its code at the number is money, in the fact as in its quote", async () => {
+  for (const [fact, text] of [
+    ["Pays drivers a bonus of SR 500", "Sample Works pays a bonus to 500 drivers."],
+    ["Offers a voucher of SR 500", "Sample Works offers its 500 drivers a voucher."],
+    ["Offers a voucher of SR 500", "Sample Works offers new drivers a voucher of 500 euros."],
+    ["Sells a planner for USD2019", "Sample Works founded in 2019 sells a planner."],
+  ])
+    await refused(one(text, { fact, quote: text }), /the figure .* is not in the quote/);
+  for (const [fact, text] of [
+    ["Fined SAR 800", "Sample Works was fined 800 SR by the city."],
+    ["Offers a SAR 500 voucher", "Sample Works offers new drivers a voucher of SR 500."],
+    ["Opened with a ticket of SAR 95", "Sample Works opened its park with a ticket of SR 95."],
+    ["Raised SR 100 million", "Sample Works raises SAR 100 million from investors."],
+    ["Sells a planner for €9", "Sample Works sells a planner for EUR9 to hauliers."],
+    ["Has 12 Sr. engineers", "Sample Works has 12 Sr. engineers in Leeds."],
+    ["Hires 3 senior planners", "Sample Works hires 3 Sr. planners in Leeds."],
+  ])
+    assert.equal((await one(text, { fact, quote: text })).fact, fact);
+});
+
 test("a certificate is one in every spelling, and its number is no figure", async () => {
   const iso = "The firm completed its ISO27001 audit.";
   await one(iso, { fact: "Holds an ISO 27001 certificate", quote: iso });

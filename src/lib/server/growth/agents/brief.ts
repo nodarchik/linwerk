@@ -22,6 +22,7 @@ import {
   latinDigits,
   lawsInEnglish,
   unsupportedStatements,
+  withMoneyCodes,
   withoutCountryOfMoney,
 } from "./languages";
 import {
@@ -260,9 +261,9 @@ function withoutCertificates(text: string): string {
  * year is no figure here.
  */
 function missingFigures(statement: string, pages: string[]): string[] {
-  const text = withoutCountryOfMoney(withoutCertificates(statement));
+  const text = withMoneyCodes(withoutCountryOfMoney(withoutCertificates(statement)));
   const sources = pages.flatMap((page) => {
-    const asWritten = withoutCountryOfMoney(withoutCertificates(page));
+    const asWritten = withMoneyCodes(withoutCountryOfMoney(withoutCertificates(page)));
     return [asWritten, figuresInEnglish(asWritten)];
   });
   const read = sources.flatMap((s) => figuresWithUnits(everyReading(s)));

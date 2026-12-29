@@ -89,6 +89,17 @@ const PERCENT = String.raw`[\s-]?(?:prozent(?:ige[nrsm]?)?|procent|prosent(?:tia
 
 const CODE_AT_NUMBER =
   /(?<![\p{L}\p{N}])(USD|EUR|GBP|GEL|AED|SAR|QAR|BHD|CAD|CHF|SEK|NOK|DKK|PLN|Dhs?|SR)\.?\s?(?=\d)/gu;
+const RIYALS_BEHIND =
+  /(?<=\d\s?|\d\s?(?:[kmMbB]|bn|thousand|million|billion)\s?)SR(?![\p{L}\p{N}])(?!\s(?:[\w-]+\s)?(?:engineer|developer|specialist|expert)s?\b)/gu;
+/**
+ * Every currency code beside a number in the one form that is always read as money. The check of a message leaves out
+ * "SR 500" and "USD2019", which may be a road or a name there. Here two texts are compared, and an amount that is taken
+ * for a plain number would be found in "500 drivers".
+ */
+export const withMoneyCodes = (text: string): string =>
+  text
+    .replace(CODE_AT_NUMBER, (_, code: string) => `${code === "SR" ? "SAR" : code} `)
+    .replace(RIYALS_BEHIND, " SAR");
 /** Read from its first digit only, so that a long row of digits is not read again from each of them. */
 const DIGITS = String.raw`(?<!\d|\d[.,])\d+(?:[.,]\d+)*`;
 const SPACED_THOUSANDS =

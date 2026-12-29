@@ -334,7 +334,8 @@ async function refuseOvertaken(c: Case): Promise<void> {
   throw new ToolError(
     newer === "no"
       ? "They have written again since and do not want to go on. Draft nothing; they hear nothing more."
-      : "They have written again since. That message gets a run of its own, which answers both. Draft nothing here.",
+      : // Not what becomes of the new message: it may get no answer, and the agent could repeat such a promise.
+        "They have written again since, so this answer would be out of date. Draft nothing here.",
   );
 }
 

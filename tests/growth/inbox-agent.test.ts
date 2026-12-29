@@ -622,14 +622,14 @@ test("an address that must not be written to gets no answer, whichever contact i
 });
 
 test("a message that was followed by another gets no answer of its own, and a later no ends it all", async () => {
-  // Not read yet: its own run answers both.
+  // Not read yet, so what becomes of it is open.
   const crossed = await scene("Where are you based?");
   const second = await receive(crossed.contact, crossed.address, "And do you work in Rust?");
   const { results } = await triage(crossed.email, [
     blocks(classification("question")),
     blocks(answer(SAFE)),
   ]);
-  assert.match(results[1].content, /answers both/);
+  assert.match(results[1].content, /this answer would be out of date\. Draft nothing here\.$/);
   assert.equal((await state(crossed)).drafts.length, 0);
   assert.equal((await state(crossed)).handoffs[0].status, "open");
 
@@ -1188,7 +1188,11 @@ test("a request for another answer that comes to nothing leaves one to-do", asyn
       return reply(blocks(answer(SECOND)) as never);
     },
   ]);
-  assert.match(results[0].content, /written again since/);
+  // Nothing about an answer to the new message: it may get none, and the agent could repeat the promise.
+  assert.match(
+    results[0].content,
+    /^They have written again since, so this answer would be out of date\. Draft nothing here\.$/,
+  );
   assert.match(
     (await open(crossed))[0].brief,
     /None was written\. They had written again by then, and nobody had read that message yet\./,

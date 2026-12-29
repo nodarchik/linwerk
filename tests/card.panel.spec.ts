@@ -154,7 +154,9 @@ test("a blocked draft that the checks do not refuse now says that the old reason
     ]);
     await page.reload({ waitUntil: "networkidle" });
     await expect(main.getByText("Stopped by a rule")).toBeVisible();
-    await expect(main.getByText("What stopped it before")).toHaveCount(0);
+    // The old reason may still hold as well, so it stands beside the one that is refused now.
+    await expect(main.getByText("What stopped it before")).toBeVisible();
+    await expect(main.getByText(/Correct this too if it still holds\./)).toBeVisible();
     await expect(
       main.getByText("If this is true of Linwerk, approve it in Settings, under facts."),
     ).toBeVisible();

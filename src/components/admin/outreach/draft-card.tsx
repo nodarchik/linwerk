@@ -213,7 +213,14 @@ function Reasons({ draft }: { draft: Draft }) {
   };
   // The agent may have been refused it, or the sender have sent it back. A rule or a setting may have changed since,
   // but it need not be over: nothing here looks again for a text that a colleague has had, or for a signature.
-  const before = email.status === "blocked" && !now.length ? stored : [];
+  // It is told beside a claim that is refused now as well, or the owner mends the claim and never hears of the rest.
+  // The same reason may stand there with another remark after the semicolon. While a stop holds, nothing can be approved.
+  const reasonOf = (block: string) => block.split(";")[0];
+  const refused = new Set(now.map(reasonOf));
+  const before =
+    email.status === "blocked" && !stops.length
+      ? stored.filter((b) => !refused.has(reasonOf(b)))
+      : [];
   // The checks judge an answer by the research it was written with, and not by the newer research that stands first.
   const which = [...(guard?.blocks ?? []), ...(guard?.warnings ?? [])].some((text) =>
     /\bthe research\b/.test(text),
@@ -240,6 +247,14 @@ function Reasons({ draft }: { draft: Draft }) {
             Here “the research” means the older research, under “{OWN_RESEARCH}”.
           </p>
         )}
+        {/* Before the old reasons: one of them may name a figure of theirs, which must never get onto our facts. */}
+        {!stops.length && mayBeOurs(fixes) && (
+          <p className="text-sm text-muted-foreground">
+            If this is true of Linwerk, approve it in{" "}
+            <TextLink href={links.settingsSection("facts")}>Settings, under facts</TextLink>. Then
+            come back and approve the draft.
+          </p>
+        )}
         {before.length > 0 && (
           <Part title="What stopped it before">
             <ul className="flex flex-col gap-1">
@@ -249,18 +264,13 @@ function Reasons({ draft }: { draft: Draft }) {
             </ul>
             <p className="mt-2">
               The checks do not refuse the text for this now, but it may still hold: they do not
-              look again at everything the agent is held to. Choose “Fix and approve”. Correct what
-              stands here if it still holds, and leave the text as it is if it does not.
+              look again at everything the agent is held to.{" "}
+              {now.length
+                ? "Correct this too if it still holds."
+                : "Choose “Fix and approve”. Correct what stands here if it still holds, and leave the text as it is if it does not."}
               {guard?.warnings.length ? " Look at the points under “Check this” first." : ""}
             </p>
           </Part>
-        )}
-        {!stops.length && mayBeOurs(fixes) && (
-          <p className="text-sm text-muted-foreground">
-            If this is true of Linwerk, approve it in{" "}
-            <TextLink href={links.settingsSection("facts")}>Settings, under facts</TextLink>. Then
-            come back and approve the draft.
-          </p>
         )}
       </div>
       {wasEdited(email) && (

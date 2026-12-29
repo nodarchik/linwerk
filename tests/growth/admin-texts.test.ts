@@ -425,6 +425,11 @@ const REFUSED =
 /** What the card says under old reasons that the checks do not find now. They do not look for all of them. */
 const NOT_FOUND_NOW =
   "The checks do not refuse the text for this now, but it may still hold: they do not look again at everything the agent is held to. Choose “Fix and approve”. Correct what stands here if it still holds, and leave the text as it is if it does not.";
+/** The end of that where something else in the text is refused now. */
+const TOO =
+  "they do not look again at everything the agent is held to. Correct this too if it still holds.";
+const COLLEAGUE =
+  "A colleague there has had this text or most of it; take another fact or another consequence, and repeat none of its sentences";
 const blockedFor = (...blocks: string[]) => ({
   status: "blocked" as const,
   guard: { ok: false, blocks, warnings: [] },
@@ -456,12 +461,10 @@ test("where nothing is left to look at, the card of such a draft names no such p
 
 test("an old reason that the checks do not look for again is never said to be over", async () => {
   const { addedBySystem } = await import("@/lib/server/growth/mail/compose");
-  const colleague =
-    "A colleague there has had this text or most of it; take another fact or another consequence, and repeat none of its sentences";
   const signed = `${LETTER("They are busy.")}\n\n${DEFAULT_SETTINGS.sender.company}`;
   const optOut = LETTER("Tell me if you want to unsubscribe.");
   const states = [
-    { body: LETTER("They are busy."), reasons: [colleague] },
+    { body: LETTER("They are busy."), reasons: [COLLEAGUE] },
     // What the system adds itself. The agent is refused it, and the checks of the panel do not look for it.
     ...[signed, optOut].map((body) => ({
       body,
@@ -505,7 +508,7 @@ test("only what stops a blocked draft now stands under the rule, and Settings ar
   ];
   for (const { sentence, now, advised } of states) {
     const p = await prospect();
-    const old = "An old reason that holds no longer";
+    const old = "An old reason that may still hold";
     const reviewer = now.startsWith("Reviewer:") ? [now] : [];
     const email = await first(p, sentence, blockedFor(old, ...reviewer));
     if (now.startsWith("They asked"))
@@ -513,12 +516,61 @@ test("only what stops a blocked draft now stands under the rule, and Settings ar
         p.contact.id,
       ]);
     const { text } = await cardOf(email);
-    assert.ok(text.slice(text.indexOf("Stopped by a rule")).includes(now), text);
     assert.ok(text.includes("Stopped by a rule"), text);
-    assert.ok(!text.includes(old), text);
-    assert.ok(!text.includes("What stopped it before"), text);
+    const [rule, before = ""] = text
+      .slice(text.indexOf("Stopped by a rule"))
+      .split("What stopped it before");
+    assert.ok(rule.includes(now), text);
+    assert.ok(!rule.includes(old), text);
+    // The old reason stands beside what is refused now. Where nobody may be written to, nothing can be corrected.
+    const told = !now.startsWith("They asked");
+    assert.equal(before.includes(old), told, text);
+    assert.equal(before.includes(TOO), told, text);
     assert.equal(text.includes(advice), advised, text);
   }
+});
+
+test("a claim that is refused now does not hide what else the agent was refused", async () => {
+  const { addedBySystem } = await import("@/lib/server/growth/mail/compose");
+  const sentence = "We have 150 engineers ready.";
+  const signed = `${LETTER(sentence)}\n\n${DEFAULT_SETTINGS.sender.company}`;
+  const [signature, ...more] = addedBySystem(signed, DEFAULT_SETTINGS);
+  assert.deepEqual(more, []);
+  const claim = '"150 engineers" is a company figure that is not on the approved fact sheet';
+  const states = [
+    { body: LETTER(sentence), stored: claim, other: COLLEAGUE },
+    { body: signed, stored: claim, other: signature },
+    // The research had the figure when the agent was refused it. It is one reason with another remark, and stands once.
+    { body: signed, stored: `${claim}; the research has it`, other: signature },
+  ];
+  for (const { body, stored, other } of states) {
+    const p = await prospect();
+    const { draft, text } = await cardOf(
+      await first(p, "", { ...blockedFor(stored, other), body_text: body }),
+    );
+    assert.deepEqual([draft.stops, draft.fixes], [[], [claim]]);
+    const [rule, before = ""] = text
+      .slice(text.indexOf("Stopped by a rule"))
+      .split("What stopped it before");
+    assert.ok(rule.includes(claim), text);
+    assert.ok(!rule.includes(other), text);
+    assert.ok(before.includes(other), text);
+    assert.ok(before.includes(TOO), text);
+    assert.ok(!before.includes("150 engineers"), text);
+  }
+
+  // The reader's figure stands there as an old reason. The advice about Settings must not read as if it meant that one.
+  const p = await prospect();
+  const { text } = await cardOf(
+    await first(p, `Work for 40 engineers is much. ${sentence}`, blockedFor(REFUSED, claim)),
+  );
+  const [rule, before] = text.split("What stopped it before");
+  assert.ok(before.includes(REFUSED), text);
+  assert.ok(
+    rule.includes("If this is true of Linwerk, approve it in Settings, under facts."),
+    text,
+  );
+  assert.ok(!before.includes("If this is true of Linwerk"), text);
 });
 
 test("the line in place of Ask again stands on the card only when the checks have not said it", async () => {

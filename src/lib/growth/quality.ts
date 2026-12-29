@@ -503,12 +503,33 @@ const COSTING = String.raw`(?:\b(?:rate|cost|price|fee|charge)s?(?:\s?[:\u2013\u
  * audit costs" and its amount. "Your audit" is theirs, and "we read" says what we know of them.
  */
 const PRICED = String.raw`(?:\b(?:rate|cost|price|fee|charge|invoice|offer|discount)s?\b|\bpay\b|\b(?:hourly|daily|weekly|monthly|net|flat|fixed|vat|tax|altogether|overall|total)\b|\b(?:per|an?|each|every)\s+(?:hour|day|week|month)\b(?!\s+(?:ago|early|earlier|later?|before|after)\b)|\bthe\s+(?:hour|day|week|month)\s+(?:is|costs?)\b|\bper\s+[\w-]+|\bp\s?\/?\s?[dmh]\b|(?<!\byour\s+(?:[\w-]+\s+)?)\b(?:audits?\b|(?:review|check|sprint|release|engineer|developer|specialist)s?\s+(?:is|are|was|will|would|costs?|starts?|from)\b)|\bwe\s+(?!(?:have\s+)?(?:read|saw|seen|see|noticed|found|heard|understand|know)\b)|\bour\b)`;
-/** Two or three digits of riyals in such a sentence. "SR22" and "SR 11-7" are names. */
-const SR_IN_FRONT = String.raw`SR(?=(?:\s\d{2}|\s?\d{3})(?![\d-]))(?:(?<=${PRICED}[^.!?\n]*SR)|(?=[^.!?\n]*${PRICED}))`;
-/** "500 SR", unless a word follows that makes it "12 Sr. Data Scientists" or "25 Sr. roles". */
-const SR_BEHIND = String.raw`(?<=(?<!\d)\d{3}\s?)SR\b(?=\s*(?:[,;:()!?+\/\u2013\u2014-]|\.?\s*$)|\s+(?:gets?|covers?|buys?|flat|fixed|net|overall|altogether|or|and|before|without|as|if|when|then|now)\b)(?:(?<=${PRICED}[^.!?\n]*SR)|(?=[^.!?\n]*${PRICED}))`;
+/**
+ * The same without "we", "our" and the words for people, which stand in many sentences: for what is mostly a name or a
+ * count, such as "USD1999" and "SR 2025".
+ */
+const PLAINLY_PRICED = String.raw`(?:\b(?:rate|cost|price|fee|charge|invoice|discount)s?\b|\bour\s+offer\b|\bpay\b|\b(?:net|flat|fixed|vat|tax|altogether|overall)\b|\b(?:an?|the|one|each|every|per)\s+(?:hour|day|week|month)\s+(?:is|costs?|at|for)\b|(?<!\byour\s+(?:[\w-]+\s+)?)\baudits?\b|\bwe\s+(?:(?:can|could|would|will)\s+)?(?:do(?!\s+not\b)|take|ask|bill|quote|offer|sell)\b)`;
+/** What may stand between such a word and the amount. It has an end, or a long text would be read again from each amount. */
+const NEAR_BY = String.raw`(?:[^.!?\n]|\.(?=\d)|(?<=\b(?:approx|ca|incl|excl|max|min))\.){0,200}`;
+const beside = (words: string) => String.raw`(?:(?<=${words}${NEAR_BY}SR)|(?=${NEAR_BY}${words}))`;
+/**
+ * Two or three digits of riyals in such a sentence, also "SR 500-700". "SR22" and "SR 11-7" are names. A year and a
+ * single digit are riyals only where the price is plain.
+ */
+const SR_IN_FRONT = String.raw`SR(?:(?=(?:\s\d{2}|\s?\d{3})(?!\d|-\d{0,2}(?!\d)))${beside(PRICED)}|(?=(?:\s\d|\s?\d{4}|\s\d{2}-\d{2})(?!\d|-\d{0,2}(?!\d)))${beside(PLAINLY_PRICED)})`;
+const NO_TITLE = String.raw`\b(?=\s*(?:[,;:()!?+\/\u2013\u2014-]|\.?\s*$)|\s+(?:gets?|covers?|buys?|flat|fixed|net|overall|altogether|in\s+all|is|or|and|before|without|as|if|when|then|now)\b)`;
+/**
+ * "500 SR", unless a word follows that makes it "12 Sr. Data Scientists" or "25 Sr. roles". One or two digits are mostly
+ * people, so there the price must be plain and the amount must end the sentence or stand in front of a word for a price.
+ */
+const SR_BEHIND = String.raw`(?:(?<=(?<!\d)\d{3}\s?)SR${NO_TITLE}${beside(PRICED)}|(?<=(?<!\d)\d{4}\s?)SR${NO_TITLE}${beside(PLAINLY_PRICED)}|(?<=(?<!\d)\d{1,2}\s?)SR\b(?=\s*(?:[)!?]|\.?\s*$)|\s+(?:flat|fixed|net|overall|altogether|in\s+all|is|before\s+(?:vat|tax))\b)${beside(PLAINLY_PRICED)})`;
+/**
+ * Full stops that end no sentence with an amount: "approx. SR 500", and the one of a senior, as in "the cost of 12 Sr.
+ * Data Scientists" and "12 Sr. and 4 Jr. engineers", which without the rest would read as "a flat 95 SR."
+ */
+const NO_STOP =
+  /(?<=\b(?:approx|ca|incl|excl|max|min))\.(?=\s)|(?<=(?<!\d)\d{1,2}\s?sr)\.(?=\s+(?:(?:and|or)\s+\d|(?:(?!(?:an?|and|can|each|for|i|if|it|one|or|our|per|shall|that|the|this|to|two|we|with|would|you|your)\b)[\w-]+\s+){0,3}(?:engineer|developer|specialist|expert|manager|planner|designer|analyst|scientist|architect|consultant|programmer|tester|administrator|admin|lead|role|position|job|opening|hire)s?\b))/gi;
 /** The code may stand right at the number, "EUR9,000", but "GEL4" and "USD3" are names. */
-const BEFORE = String.raw`(?:(?:[A-Z]{1,3})?\$|[€£₾]|(?:${CODES}|Dhs?)(?:\b|(?=${BIG}|${NO_YEAR}\d{2}|\d[.,]\d{2}\b|${RATED})|(?<=${COSTING}[a-z]+)(?=\d))|SR(?=\s?(?:${BIG}|${RATED}))|(?<=${COSTING})SR(?=\s?\d)|${SR_IN_FRONT})`;
+const BEFORE = String.raw`(?:(?:[A-Z]{1,3})?\$|[€£₾]|(?:${CODES}|Dhs?)(?:\b|(?=${BIG}|${NO_YEAR}\d{2}|\d[.,]\d{2}\b|${RATED})|(?<=${COSTING}[a-z]+)(?=\d)|(?=\d)(?:(?<=${PLAINLY_PRICED}${NEAR_BY})|(?=${NEAR_BY}${PLAINLY_PRICED})))|SR(?=\s?(?:${BIG}|${RATED}))|(?<=${COSTING})SR(?=\s?\d)|${SR_IN_FRONT})`;
 /**
  * "9,000 SR" and "500 SR a day" are riyals. "3 Sr. Data Scientists" are senior, and so are "1,500 Sr engineers" and
  * "3 Sr a month".
@@ -1469,12 +1490,15 @@ export function priceProblems(
   };
   const texts = wrapped ? [text, unwrapped(text)] : [text];
   const sentences = texts.flatMap((whole, i) =>
-    [...shielded(whole, recipient).matchAll(/[^\n]+?(?:(?<=[.!?])(?=\s)|(?=\n|$))/g)].flatMap(
-      ({ index: at, 0: { length } }) =>
-        readings(whole.slice(at, at + length)).map((sentence) => ({
-          sentence,
-          place: { whole, at, inLines: wrapped && i === 0 },
-        })),
+    [
+      ...shielded(whole, recipient)
+        .replace(NO_STOP, "_")
+        .matchAll(/[^\n]+?(?:(?<=[.!?])(?=\s)|(?=\n|$))/g),
+    ].flatMap(({ index: at, 0: { length } }) =>
+      readings(whole.slice(at, at + length)).map((sentence) => ({
+        sentence,
+        place: { whole, at, inLines: wrapped && i === 0 },
+      })),
     ),
   );
   for (const { sentence, place } of sentences) {

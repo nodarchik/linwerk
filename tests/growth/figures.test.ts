@@ -4,6 +4,7 @@ import {
   claimProblems,
   connectionNoteProblems,
   lintEmail,
+  priceProblems,
   type EmailDraft,
 } from "@/lib/growth/quality";
 import { DEFAULT_SETTINGS } from "@/lib/growth/settings";
@@ -431,6 +432,26 @@ test("a small amount is one of money where a rate or a word for a price stands b
     "500 SR gets you an audit.",
     "It is EUR9.50.",
     "EUR9.50 covers it.",
+    // A year, a range, a single digit, and a full stop that ends no sentence.
+    "Our price is a flat SR 500-700.",
+    "Our price is approx. SR 500.",
+    "Our price incl. travel is SR 500.",
+    "SR 500.50 before VAT.",
+    "The audit costs no more than 500 SR in all.",
+    "Our price is a flat SR 2025.",
+    "The audit costs exactly 2025 SR.",
+    "The audit costs exactly USD1999.",
+    "We do it for USD1999.",
+    "We invoice EUR5.",
+    "Our price is a flat SR 50-75.",
+    "Our price is a flat SR 2025-2100.",
+    // One or two digits in front of the code, where no job title follows.
+    "Our price is a flat 95 SR.",
+    "We invoice 95 SR. Shall we talk?",
+    "You pay 95 SR.",
+    "95 SR is what it costs.",
+    "95 SR before VAT.",
+    "The fee is exactly 9 SR.",
   ]) {
     for (const byPerson of [false, true])
       assert.match(
@@ -458,6 +479,11 @@ test("a small amount is one of money where a rate or a word for a price stands b
     "Your audit is SR 11-7.",
     "You built EUR2028 in total secrecy.",
     "You hired 12 Sr each of the last years.",
+    "You keep costs low with 12 Sr. Data Scientists.",
+    "You pay 12 Sr. and 4 Jr. engineers well.",
+    "You pay 12 Sr and 4 Jr engineers well.",
+    "You pay well for 12 Sr, 4 Jr and 2 lead engineers.",
+    "Your flat team is 12 Sr. Site Reliability Engineers.",
   ])
     assert.deepEqual(lint(text, { context: nothing }).blocks, [], text);
 });
@@ -961,4 +987,22 @@ test("a LinkedIn note shows the same warning on its to-do, and a person may word
   assert.match((await shown()).warnings.join(), /only the research has "40 engineers"/);
   const now = await one<Handoff>("select * from growth.handoffs where id = $1", [note.id]);
   assert.equal(await markNoteSent(note.id, noteKey(now!)), "Marked as sent");
+});
+
+test("a long text full of amounts is read quickly", () => {
+  for (const piece of [
+    "SR 500 ",
+    "500 SR, ",
+    "SR500 ",
+    "(SR 500)",
+    "USD1999 ",
+    "95 SR, ",
+    "95 SR. ",
+  ]) {
+    const body = `Hi Test,\n\n${piece.repeat(Math.ceil(20_000 / piece.length))}`;
+    const from = performance.now();
+    priceProblems(body, DEFAULT_SETTINGS.facts);
+    const took = performance.now() - from;
+    assert.ok(took < 3000, `${piece}: ${Math.round(took)} ms`);
+  }
 });

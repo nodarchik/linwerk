@@ -303,9 +303,10 @@ const COPY = {
 /** What is stored of the sentence around a quotation: the sentence, or the mark that there is more of it. */
 function sentenceOf(
   found: Found,
-  mayKeep: (found: Found) => boolean,
+  quote: string,
+  mayKeep: (found: Found, quote: string) => boolean,
 ): Pick<Finding, "sentence" | "longer"> {
-  if (found.shown && mayKeep(found)) return { sentence: found.shown };
+  if (found.shown && mayKeep(found, quote)) return { sentence: found.shown };
   return found.added.some((s) => /[\p{L}\p{N}]/u.test(s)) ? { longer: true } : {};
 }
 
@@ -324,7 +325,7 @@ function readFindings(
   web: RunCtx["web"],
   problems: string[],
   undated: string[],
-  mayKeep: (found: Found) => boolean,
+  mayKeep: (found: Found, quote: string) => boolean,
 ): Finding[] {
   const listed = new Set([...web.found].map(pageKey));
   // A page that sent the reader on is known under both addresses, with one text.
@@ -390,7 +391,7 @@ function readFindings(
         fact: fact.trim(),
         date: kept,
         quote: quote.trim(),
-        ...("problem" in found ? {} : sentenceOf(found, mayKeep)),
+        ...("problem" in found ? {} : sentenceOf(found, quote, mayKeep)),
         url: directionEncoded(page.url),
         checked: page.text !== "",
         ...(isAbout(page) ? {} : { unnamed: true as const }),
@@ -399,13 +400,13 @@ function readFindings(
   });
 }
 
-/** Tells whether a text names somebody on record at the company. */
-async function namesOnRecord(company: Company): Promise<(text: string) => boolean> {
-  const people = (await listContacts(company.id)).filter(
+/** Finds the names in a text of those on record at the company. */
+async function namesOnRecord(company: Company): Promise<(text: string) => string[]> {
+  const people = (await listContacts(company.id)).flatMap((k) =>
     // A company may bear the name of its founder.
-    (k) => k.full_name && !namesPerson(company.name, k.full_name),
+    k.full_name && !namesPerson(company.name, k.full_name) ? [k.full_name] : [],
   );
-  return (text) => people.some((k) => namesPerson(text, k.full_name!));
+  return (text) => people.filter((name) => namesPerson(text, name));
 }
 
 /**
@@ -549,7 +550,8 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
         return names.some((name) => name && said.includes(name));
       };
       const named = mayLookUp(contact, ctx.settings);
-      const namesOneOf = await namesOnRecord(company);
+      const namesIn = await namesOnRecord(company);
+      const namesOneOf = (text: string) => namesIn(text).length > 0;
       const problems: string[] = [];
       const undated: string[] = [];
       const read = (list: FindingInput[], aboutPerson: boolean) =>
@@ -562,11 +564,13 @@ export function saveBrief(subject: Subject, settings: Settings): ToolDef {
           undated,
           // What the quotation may not say does not come in with the sentence around it. The agent is told in every
           // case that the findings about the company name nobody there, and most people are not on record, so the
-          // capitals tell. Only a finding about the person who is written to may bring a name with its sentence.
-          ({ sentence, added }) =>
+          // capitals tell. They miss "April Sample" at Sample Works and a name in small letters, which the record knows.
+          // Only a finding about the person who is written to may bring a name with its sentence.
+          ({ sentence, added }, quote) =>
             !aboutUs(sentence) &&
-            (named || !namesOneOf(sentence)) &&
-            (aboutPerson || addsNoName(added, company.name)),
+            (aboutPerson ||
+              (namesIn(sentence).every((name) => namesPerson(quote, name)) &&
+                addsNoName(added, company.name))),
         );
       const findings = read(given.findings, false);
       const person = named ? read(given.person_findings ?? [], true) : null;

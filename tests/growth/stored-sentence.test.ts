@@ -38,6 +38,7 @@ interface Options {
   fact?: string;
   named?: boolean;
   onRecord?: string;
+  company?: string;
   mailbox?: boolean;
   /** What the finding is about. The sentence of one about the person may name somebody, so it is the usual one here. */
   about?: "company" | "person";
@@ -54,7 +55,7 @@ async function saved(text: string, o: Options = {}) {
   const settings = { ...s, outreach: { ...s.outreach, namedContacts: named } };
   const domain = `sample${++n}.example`;
   const { company } = await crm.upsertCompany({
-    name: "Sample Works",
+    name: o.company ?? "Sample Works",
     domain,
     country: "US",
   });
@@ -460,11 +461,26 @@ test("while named contacts are on, a finding about the company does not get a na
   for (const o of [{ about: "company" }, { mailbox: true }] as const) {
     isMarked(await one(named, o), "a name");
     isMarked(await one(named, { ...o, onRecord: "Jane Sample" }), "on record");
+    // Capitals do not tell these, and the record does: a month, the company's own word, and small letters.
+    for (const [onRecord, company, text] of [
+      ["April Sample", "Sample Works", "Under April Sample the firm opened an office in Leeds."],
+      ["April May", "Sample Works", "Under April May the firm opened an office in Leeds."],
+      ["May Keller", "Keller Works", "Under May Keller the firm opened an office in Leeds."],
+      ["Jane Keller", "Sample Works", "The firm opened an office in Leeds, says jane keller."],
+    ])
+      isMarked(await one(text, { ...o, onRecord, company }), text);
     for (const text of [SAID, "In December the firm Sample Works opened an office in Leeds."])
       isStored(await one(text, o), text);
     // Nothing is added to a quotation of the whole sentence.
     isStored(await one(SAID, { ...o, quote: SAID }), SAID);
   }
+  // A quotation may name somebody here. The sentence then brings nobody new, unless it names one more.
+  const o = { about: "company", quote: "April May opened an office in Leeds" } as const;
+  const same = "In December April May opened an office in Leeds.";
+  isStored(await one(same, { ...o, onRecord: "April May" }), same);
+  const more = "April May opened an office in Leeds with june sample.";
+  isStored(await one(more, { ...o, onRecord: "April May" }), more);
+  isMarked(await one(more, { ...o, onRecord: "June Sample" }), "one more");
 });
 
 test("a finding is marked for every reason that keeps its sentence out, and never when the quotation is all of it", async () => {

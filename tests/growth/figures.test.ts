@@ -375,6 +375,46 @@ test("a small amount is one of money where a rate or a word for a price stands b
     "The audit is 12 500 SR.",
     "The audit is SR 9 000.",
     "The audit is 9,000.50 SR.",
+    "It is 500 SR each.",
+    "It is 500 SR apiece.",
+    "It is 500 SR by the hour.",
+    "It is 500 SR for a day.",
+    "It is 500 SR for two days.",
+    "It is 500 SR for the audit.",
+    "It is 500 SR per ticket.",
+    "It is SR500 per release.",
+    "It is SR 500 per consultant.",
+    "It is SR 500 a sprint.",
+    "It is 500 SR a head.",
+    "It is 500 SR/engineer.",
+    "It is 500 SR p.h.",
+    "It is EUR9/user.",
+    "It is EUR9 each.",
+    "It is 5 SR an hour.",
+    "It is 5 SR/h.",
+    "It is 500 SR plus VAT.",
+    "It is SR 500, VAT included.",
+    "It is 500 SR in total.",
+    "It is 500 SR all in.",
+    "SR 500 is our daily rate.",
+    "500 SR is what we charge.",
+    "We charge you SR 500.",
+    "We quote SR 500.",
+    "You pay SR 500.",
+    "A day at SR 500.",
+    "The audit costs you SR 500.",
+    "The fee comes to SR 500.",
+    "Price: SR 500.",
+    "Our rate: EUR9.",
+    "The cost is currently SR 500.",
+    "Rates begin at SR 500.",
+    "Rates vary from SR 500.",
+    "The price of one audit is SR 500.",
+    "The cost per system is EUR9.",
+    "The audit is SR 500.",
+    "The audit is 500 SR whatever its size.",
+    "A senior engineer comes at SR 500.",
+    "The audit is 9,000 SR for engineers.",
   ]) {
     for (const byPerson of [false, true])
       assert.match(
@@ -394,11 +434,19 @@ test("a small amount is one of money where a rate or a word for a price stands b
     "You list 3 Sr per project.",
     "You hired in 2019 300 Sr. Data Scientists.",
     "A late release costs 3 Sr. Data Scientists their weekend.",
+    "You pay 12 Sr. Data Scientists well.",
+    "You pay SR22 pilots well.",
+    "The cost of hiring 12 Sr. Data Scientists is high.",
+    "The engineers are 12 Sr. Data Scientists.",
+    "Two of your engineers are at SR 520 now.",
+    "Your audit is SR 11-7.",
+    "You built EUR2028 in total secrecy.",
+    "You hired 12 Sr each of the last years.",
   ])
     assert.deepEqual(lint(text, { context: nothing }).blocks, [], text);
 });
 
-test("a price in thousands without its currency is one whatever ordinary word goes on behind it", () => {
+test("a price in thousands without its currency is one whatever goes on behind it, unless that is counted", () => {
   for (const rest of [
     "one-off",
     "one off",
@@ -423,6 +471,23 @@ test("a price in thousands without its currency is one whatever ordinary word go
     "not 12k",
     "start to finish",
     "since May",
+    "overall",
+    "exactly",
+    "anyway",
+    "within a month",
+    "starting in May",
+    "pre-tax",
+    "US dollars",
+    "it seems",
+    "down from 12k",
+    "provided you agree",
+    "lump sum",
+    "give or take",
+    "would be fair",
+    "includes travel",
+    "covers everything",
+    "tests included",
+    "qwertz",
   ]) {
     const text = `The audit is 9k ${rest}.`;
     for (const byPerson of [false, true])
@@ -438,6 +503,8 @@ test("a price in thousands without its currency is one whatever ordinary word go
     "Your engineers are 5k away.",
     "Your engineers are 2k km from here.",
     "Your audit is 9k lines long.",
+    "Your engineers are 10k steps ahead.",
+    "The audit is 9k files strong.",
   ])
     assert.deepEqual(lint(text, { context: nothing }).blocks, [], text);
 });
@@ -553,11 +620,25 @@ test("in a person's own words a figure that is plainly said of us is refused", (
     "About us: founded in 2019.",
     "You wrote that we have 40 engineers.",
     "You report that Linwerk employs 40 engineers.",
+    "You wrote that we are 40 engineers.",
+    "You wrote that we're 40 engineers.",
+    "At Linwerk, you have 40 engineers.",
+    "So at Linwerk, you have 40 engineers.",
+    "Through us, you have 40 engineers.",
+    "With our help, you have 40 engineers.",
+    "On our side, you have 40 engineers.",
+    "Under our roof, you have 40 engineers.",
+    "As a client of ours, you have 40 engineers.",
   ])
     for (const byPerson of [false, true])
       assert.notDeepEqual(lint(text, { byPerson }).blocks, [], text);
   // Too loose to tell: the owner is shown them.
-  for (const text of ["Your bench of 40 engineers waits.", "About Linwerk. 40 engineers."]) {
+  for (const text of [
+    "Your bench of 40 engineers waits.",
+    "About Linwerk. 40 engineers.",
+    "At first glance 40 engineers wait for one team.",
+    "From what I read, 40 engineers wait for one team.",
+  ]) {
     const { blocks, warnings } = lint(text, { byPerson: true });
     assert.deepEqual(blocks, [], text);
     assert.equal(toCheck(warnings).length, 1, text);
@@ -573,6 +654,11 @@ test("a figure on their record stays theirs where the sentence only mentions us 
     "You raised the money we write about, €20 million.",
     "You list customers we do not know yet, 1,200 customers in all.",
     "You mention a team that we have admired, 40 engineers.",
+    "You mention our note in your post, 1,200 customers in all.",
+    "You mentioned in our call 1,200 customers.",
+    "You wrote to our team about 1,200 customers.",
+    "You wrote that we are welcome, and that you have 40 engineers.",
+    "You wrote that we are welcome to meet your 40 engineers.",
   ])
     for (const byPerson of [false, true])
       assert.deepEqual(lint(text, { context, byPerson }).blocks, [], text);
@@ -581,6 +667,11 @@ test("a figure on their record stays theirs where the sentence only mentions us 
     "You wrote last week that we have 40 engineers.",
     "You wrote that we have, in Georgia, 40 engineers.",
     "You report that Linwerk employs 40 engineers.",
+    "You wrote that we are 40 engineers.",
+    "You mention our 40 engineers.",
+    "You wrote that our team has 40 engineers.",
+    "You wrote that our team, all told, has 40 engineers.",
+    "You wrote that Linwerk is 40 engineers strong.",
   ])
     for (const byPerson of [false, true])
       assert.notDeepEqual(lint(text, { context, byPerson }).blocks, [], text);

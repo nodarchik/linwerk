@@ -486,18 +486,25 @@ const CODES = "USD|EUR|GBP|GEL|AED|SAR|QAR|BHD|CAD|CHF|SEK|NOK|DKK|PLN";
 const NO_YEAR = String.raw`(?!(?:19[6-9]\d|20(?:0[1-9]|[1-4]\d))(?!\d))`;
 /** Thousands and more. "SR" is a road, a release or a senior in front of or behind anything smaller. */
 const BIG = String.raw`(?:\d{1,3}(?:[.,]\d{3})+|\d{1,3}(?:[^\S\n]\d{3})+(?!\d)|${NO_YEAR}\d{4,}|\d+(?:[.,]\d+)?${MAGNITUDE})`;
+/** "Each", "a head", "per ticket", "for two days", "/user", "p.h.": what one of them costs. */
+const BY_PIECE = String.raw`(?:\s+(?:each|apiece)\b(?!\s+(?:of|year|month|week|day)\b)|\s+(?:per|an?|for\s+(?:an?|one|two|three|each|every))\s+(?:hour|day|week|month|user|seat|person|head|engineer|developer|specialist|consultant|system|project|audit|sprint|release|ticket)s?\b(?!\s+(?:ago|early|earlier|later?|before|after)\b)|\s+(?:by|for)\s+the\s+(?:hour|day|week|month|sprint|audit)\b|\s?/\s?(?:wk|user|seat|person|head|engineer|developer|specialist|consultant)\b|\s+p\.\s?[hdwma]\b)`;
+/** "Plus VAT", "in total", "is our daily rate": the words that go with a price, behind it. */
+const BY_TERMS = String.raw`(?:,?\s+(?:plus|excl(?:uding)?|incl(?:uding)?|ex)\.?\s+(?:vat|tax)\b|,?\s+(?:vat|tax)\s+(?:included|excluded)\b|\s+in\s+total\b(?!\s+\w)|,?\s+all[\s-]in\b|\s+(?:is|was|would\s+be)\s+(?:what\s+we\s+(?:charge|ask)|(?:the|our|a)\s+(?:[\w-]+\s+)?(?:rate|cost|price|fee|charge))\b)`;
 /** "A day", "/hour", "per user": beside a rate a small number is money too. "CAD2026 a few days ago" states none. */
-const BY_TIME = String.raw`(?:(?:\s+per\s+(?:[\w-]+\s+){0,3}?|\s+(?:an?|each|every)\s+(?:(?!(?:few|couple)\b)[\w-]+\s+){0,2}?|\s?/\s?(?:[a-z]+\s?/\s?)?)(?:hour|hr|h|day|week|month|mo|year)s?\b(?!\s+(?:ago|early|earlier|later?)\b)|\s+(?:hourly|daily|weekly|monthly|yearly)\b|\s+per\s+(?:user|seat|person|head|engineer|developer|specialist|system|project|audit|sprint)\b)`;
+const BY_TIME = String.raw`(?:(?:\s+per\s+(?:[\w-]+\s+){0,3}?|\s+(?:an?|each|every)\s+(?:(?!(?:few|couple)\b)[\w-]+\s+){0,2}?|\s?/\s?(?:[a-z]+\s?/\s?)?)(?:hour|hr|h|day|week|month|mo|year)s?\b(?!\s+(?:ago|early|earlier|later?)\b)|\s+(?:hourly|daily|weekly|monthly|yearly)\b|${BY_PIECE}|${BY_TERMS})`;
 const RATED = String.raw`\d+(?:[.,]\d+)*${BY_TIME}`;
-/** "The daily rate is", "the audit costs about": what comes next is money, however small. */
-const COSTING = String.raw`\b(?:rate|cost|price|fee|charge)s?\s+(?:(?:is|are|was|would|will|be|at|of|from|starts?|about|around|only|just|roughly)\s+){0,3}`;
+/**
+ * "The daily rate is", "the price of one audit is", "the audit costs you about", "a day at": what comes next is money,
+ * however small. "Your audit is SR 11-7" is about theirs, and "the engineers are 12 Sr. Data Scientists" about people.
+ */
+const COSTING = String.raw`(?:\b(?:rate|cost|price|fee|charge)s?(?:\s?[:\u2013\u2014-]|\s+(?:of|for|per)(?:\s+[\w-]+){1,4}?\s+(?:is|are|was|would|will|starts?|begins?|comes?))?|\bwe\s+(?:[\w-]+\s+)?(?:quote|bill|ask)|\bpay(?!\s+(?:\d{1,2}\s|SR\d{1,2}\b))|(?<!\byour\s+(?:[\w-]+\s+)?)\b(?:audits?(?:\s+[\w-]+){0,3}?\s+(?:is|are|comes?|for|at)|(?:engineer|developer|specialist)s?(?:\s+[\w-]+){0,3}?\s+(?:is|are|comes?|at)(?!\s+\d{1,2}\s))|\b(?:an?|one|per)\s+(?:hour|day|week|month)\s+(?:is|at|for))\s+(?:(?:is|are|was|would|will|be|at|of|from|to|in|starts?|begins?|comes?|var(?:y|ies)|ranges?|between|about|around|only|just|roughly|then|now|currently|you|us|them)\s+){0,4}`;
 /** The code may stand right at the number, "EUR9,000", but "GEL4" and "USD3" are names. */
 const BEFORE = String.raw`(?:(?:[A-Z]{1,3})?\$|[€£₾]|(?:${CODES}|Dhs?)(?:\b|(?=${BIG}|${NO_YEAR}\d{2}|${RATED})|(?<=${COSTING}[a-z]+)(?=\d))|SR(?=\s?(?:${BIG}|${RATED}))|(?<=${COSTING})SR(?=\s?\d))`;
 /**
  * "9,000 SR" and "500 SR a day" are riyals. "3 Sr. Data Scientists" are senior, and so are "1,500 Sr engineers" and
  * "3 Sr a month".
  */
-const SR = String.raw`(?:(?<=\d[.,]?\d\s?)SR\b(?=${BY_TIME})|(?<=(?:\d[.,]\d{3}(?:[.,]\d{1,2})?|(?<!\d)\d{1,3}(?:[^\S\n]\d{3})+|(?<!\d)${NO_YEAR}\d{4,}|\d${MAGNITUDE}|\b(?:hundred|thousand|million|billion)|${COSTING}\d[\d.,]*\d)\s?)SR\b(?!\.?\s+(?:[\w-]+\s+)?(?:engineer|developer|specialist|expert)s?\b))`;
+const SR = String.raw`(?:(?<=\d[.,]?\d\s?)SR\b(?=${BY_TIME})|(?<=\d\s?)SR\b(?=\s+(?:an|per)\s+hour\b|\s?/\s?h)|(?<=(?:\d[.,]\d{3}(?:[.,]\d{1,2})?|(?<!\d)\d{1,3}(?:[^\S\n]\d{3})+|(?<!\d)${NO_YEAR}\d{4,}|\d${MAGNITUDE}|\b(?:hundred|thousand|million|billion)|${COSTING}\d[\d.,]*\d)\s?)SR\b(?!\.?\s+(?:(?!(?:an?|and|by|each|every|for|from|of|or|our|per|plus|the|to|with|your)\b)[\w-]+\s+)?(?:engineer|developer|specialist|expert)s?\b))`;
 const AFTER = String.raw`(?:[$€£₾](?!\s?\d)|(?:${CODES}|Dhs?|dollars?|euros?|pounds?|lari|dirhams?|riyals?)\b|${SR})`;
 /** A number with everything that gives it its meaning: the currency, the magnitude, the percent sign. */
 const NUMBER = String.raw`(?<![\p{L}\p{N}]|\p{N}[.,/])(?:(?<before>${BEFORE})\s?)?(?<digits>\d+(?:[.,]\d+)*)(?<magnitude>${MAGNITUDE})?(?:\s?(?<after>${AFTER})|\s?(?<percent>%|percent\b|per cent\b))?`;
@@ -611,11 +618,14 @@ const TIED_TO_US = new RegExp(
 const OURS_AFTER = /\b(?:on|in|from|of|by|at|with|through|behind)\s+our\b/i;
 /**
  * The figure is the subject's own: "your 40 engineers", "you employ 40 engineers". "You have" may be what we give, and
- * "you wrote that we have 40 engineers" is about us, unlike "you list customers we do not know yet, 300 in all".
+ * "you wrote that we have 40 engineers" and "you mention our 40 engineers" are about us, unlike "you list customers we
+ * do not know yet, 300 in all".
  */
 const YOU_DO = String.raw`\byou(?:['’]ve|['’]re)?(?:\s+(?:have|had|are|were|just|recently|also|already|now|currently|say|said|that))*\s+`;
+const OUR_PEOPLE = String.raw`\bour\s+(?:own\s+)?(?:team|company|firm|agency|bench|staff|engineers|clients|customers)\b`;
+const WE_ARE = String.raw`\b(?:(?<!\b(?:in|on|at|to|for|from|after|before|during|since)\s+)our\b|(?:we|linwerk)(?:\s+(?:are|is|were|was)\b|['’](?:re|s)\b))`;
 const THEIRS_BEFORE = new RegExp(
-  String.raw`\byour\s+(?:(?:own|current|present|whole|entire|new|recent|in-house|existing|some|over|more than|about|around|nearly)\s+)*$|${YOU_DO}(?:employ|raise|secure|close|receive|run|operate|own|grew|grow|hire|count|won|win|serve|open|built|build)(?:d|ed|ing|s)?\b[^.!?\n]{0,40}$|${YOU_DO}(?:report|announce|list|mention|write|wrote)(?:d|ed|ing|s)?\b(?!\s+(?:that\s+)?${WE_GIVE})(?:(?!${WE_GIVE}[^.,!?\n]*$)[^.!?\n]){0,40}$`,
+  String.raw`\byour\s+(?:(?:own|current|present|whole|entire|new|recent|in-house|existing|some|over|more than|about|around|nearly)\s+)*$|${YOU_DO}(?:employ|raise|secure|close|receive|run|operate|own|grew|grow|hire|count|won|win|serve|open|built|build)(?:d|ed|ing|s)?\b[^.!?\n]{0,40}$|${YOU_DO}(?:report|announce|list|mention|write|wrote)(?:d|ed|ing|s)?\b(?!\s+(?:that\s+)?(?:${WE_GIVE}|${OUR_PEOPLE}))(?:(?!(?:${WE_GIVE}|${WE_ARE})[^.,!?\n]*$)[^.!?\n]){0,40}$`,
   "i",
 );
 /** Where a new clause begins: a comma or a joining word, and then somebody who does something. */
@@ -648,8 +658,16 @@ function tiedToUs(text: string, at: number, hit: string): boolean {
 }
 
 /** Words that make a sentence one about us, on whichever side of its figure they stand. */
-const OUR_SIDE =
-  /\b(?:with|behind|about) (?:us|linwerk)\b|\b(?:our|my) (?:[\w-]+ ){0,2}(?:clients?|customers?|team|company|firm|agency|bench|engineers|developers|specialists)\b/i;
+const OUR_SIDE = new RegExp(
+  [
+    // Only as its first words: "a note from us" may stand in any sentence.
+    String.raw`^\W*(?:(?:so|and|but|today|now|also|then|here)\s+)?(?:at|through|via|from|by) (?:us|linwerk)\b`,
+    String.raw`\b(?:with|at|on|in|through|under) our (?:own )?(?:help|support|place|side|office|roof)\b`,
+    String.raw`\b(?:with|behind|about) (?:us|linwerk)\b|\b(?:clients?|customers?) of ours\b`,
+    String.raw`\b(?:our|my) (?:[\w-]+ ){0,2}(?:clients?|customers?|team|company|firm|agency|bench|engineers|developers|specialists)\b`,
+  ].join("|"),
+  "i",
+);
 /**
  * Whether a sentence of a person says its figure plainly of us, where tiedToUs sees only the clause: "With us, you have
  * 40 engineers.", "35% is what our clients save."
@@ -1311,10 +1329,13 @@ export function claimProblems(
 }
 
 const PER = String.raw`(?:\s+(?:per|an?|each|every)\s+(?:[\w-]+\s+){0,2}?(?:(?:per|an?|each|every)\s+)?|\s?/\s?(?:[a-z]+\s?/\s?)?)`;
-/** Behind a price the clause ends or says what it is for. "Your engineers are 10k steps ahead" states none. */
-const PRICE_ENDS = String.raw`(?=\s*(?:[^\w\s]|$)|\s+(?:an?|per|each|every|for|in|at|on|all|and|or|plus|with|without|to|if|when|once|only|flat|net|gross|fixed|total|altogether|monthly|daily|hourly|weekly|yearly|annually|upfront|up|excl|excluding|incl|including|ex|before|after|by|as|from|but|which|because|so|until|less|more|of|is|max|maximum|month|today|now|one(?:[\s-]?(?:off|time))?|once|this|these|then|tops|min|minimum|vat|tax|start|i|we|you|they|he|she|your|our|the|any|instead|upwards?|onwards?|complete|inclusive|exclusive|due|through|right|either|regardless|depending|assuming|based|subject|no|not|everything|paid|payable|billed|split|capped|roughly|approximately|usually|normally|typically|currently|generally|already|still|just|maybe|under|over|last|next|since|than|unless|during|where|while|whatever|whichever|straight|again|here|there|though|too)\b)`;
+/**
+ * "Your engineers are 10k steps ahead" counts something. Before every other word the number is a price: no list holds
+ * all the ways in which a sentence goes on behind one.
+ */
+const NO_COUNT = String.raw`(?!\s+(?:steps|miles|km|kilomet(?:er|re)s|met(?:er|re)s|hours|lines|commits|files|pages|words|tests|tickets|requests|releases|users|people|customers|followers|runners|engineers|developers|video|away|ahead|apart|strong)\b(?!\s+(?:included|covered|say)\b))`;
 /** "The audit is 9k", "a senior engineer comes at 5k": a price without its currency. */
-const BARE_THOUSANDS = String.raw`(?<=\b(?:audit|engineer|developer|specialist)s?(?:\s+[\w-]+){0,3}?\s+(?:is|are|costs?|comes?\s+(?:in\s+)?(?:at|to))\s+(?:(?:about|around|only|just|roughly|from)\s+)*)(?<thousands>\d+(?:[.,]\d+)?\s?k)\b(?!\s?(?:${AFTER}|%))${PRICE_ENDS}`;
+const BARE_THOUSANDS = String.raw`(?<=\b(?:audit|engineer|developer|specialist)s?(?:\s+[\w-]+){0,3}?\s+(?:is|are|costs?|comes?\s+(?:in\s+)?(?:at|to))\s+(?:(?:about|around|only|just|roughly|from)\s+)*)(?<thousands>\d+(?:[.,]\d+)?\s?k)\b(?!\s?(?:${AFTER}|%))${NO_COUNT}`;
 const PRICE = new RegExp(
   `${BARE_THOUSANDS}|${NUMBER}(?<rate>${PER}(?:hour|hr|h|day|month|mo)s?\\b)?|(?:hourly|daily|day|monthly)\\s+rates?\\s+(?:is |are |of |at |from |starts? at |starts? from ){0,2}(?<bare>\\d[\\d.,]*\\d|\\d)`,
   "giu",

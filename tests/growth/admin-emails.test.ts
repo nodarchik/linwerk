@@ -454,6 +454,41 @@ test("a failed email goes back for approval, unless it may have arrived", async 
   await assert.rejects(panel.reopenFailed(cut.id), /may have arrived/);
 });
 
+test("after Try again the message promises a sending only where the email can be approved", async () => {
+  const again = async (
+    over: Parameters<typeof draft>[1],
+    before?: (p: Awaited<ReturnType<typeof prospect>>) => Promise<unknown>,
+  ) => {
+    const p = await prospect();
+    const email = await draft(p, { status: "approved", ...over });
+    await store.markFailed(email.id, "refused");
+    await before?.(p);
+    const said = await panel.reopenFailed(email.id);
+    assert.equal((await reload(email)).status, "pending_approval");
+    return { said, email: await reload(email) };
+  };
+  const bare = await again({ research_brief_id: null });
+  assert.equal(
+    bare.said,
+    "It waits under Needs approval again, but it may not be sent: No research was done for this message. Its card there says what you can do.",
+  );
+  await assert.rejects(approve(bare.email), /may not be sent: .*No research was done/);
+
+  const stopped = await again({}, (p) => crm.suppress("email", p.contact.email!, "manual"));
+  assert.match(
+    stopped.said,
+    /^It waits under Needs approval again, but it may not be sent: .*suppression list.*\. Its card there says what you can do\.$/,
+  );
+  await assert.rejects(approve(stopped.email), /may not be sent/);
+
+  const fine = await again({});
+  assert.equal(
+    fine.said,
+    "It waits under Needs approval again. It is sent once you approve it there.",
+  );
+  assert.match(await approve(fine.email), /^Approved/);
+});
+
 /** Somebody writes to us, and the agent drafts an answer and a task for it. */
 async function conversation(
   o: Partial<{

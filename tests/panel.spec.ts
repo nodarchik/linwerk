@@ -547,6 +547,42 @@ test("a message without research cannot be approved or edited, only asked for ag
   });
 });
 
+test("Try again on an email without research does not say that it can be approved", async ({
+  page,
+}) => {
+  await withProspect({}, async (p) => {
+    await p.email(null, { status: "failed", error: "refused by the mail server" });
+    await enter(page, `${links.outreach}?view=failed&q=${encodeURIComponent(p.name)}`);
+    await page.getByRole("main").getByRole("button", { name: "Try again" }).click();
+    const question = page.getByRole("alertdialog", { name: `Try the email to ${p.name} again?` });
+    await question.getByRole("button", { name: "Try again" }).click();
+    await expect(
+      page.getByText(
+        "It waits under Needs approval again, but it may not be sent: No research was done for this message. Its card there says what you can do.",
+      ),
+    ).toBeVisible();
+    await expectSound(page);
+    await page.goto(searched(links.outreach, p.name), { waitUntil: "networkidle" });
+    const card = page.getByRole("list", { name: "Needs approval" }).locator("> li");
+    await expect(card.getByText("This may not be sent.")).toBeVisible();
+    expect(await buttonsOf(card)).toEqual(["Research and write it again", "Reject"]);
+  });
+});
+
+test("the box for a question says when the answer takes longer or does not come", async ({
+  page,
+}) => {
+  await enter(page, links.reports);
+  await expect(
+    page
+      .getByRole("main")
+      .getByText(
+        "The answer usually takes about a minute, and longer while the agents are busy. While today's model budget is used up, you may get no answer before 00:00 UTC.",
+      ),
+  ).toBeVisible();
+  await expectSound(page);
+});
+
 const NO_OTHER_ANSWER = /^No other answer can be written: The kill switch is on/;
 
 test("an answer without research can be approved, and offers the research", async ({ page }) => {

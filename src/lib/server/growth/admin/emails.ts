@@ -916,9 +916,13 @@ export async function reopenFailed(id: number): Promise<string> {
   );
   if (!row) throw decided(await getEmail(id));
   const [item] = await withPeople([row]);
+  const settings = await getSettings();
+  // An approval would be refused for these, so none is asked for.
+  const { stops } = await standing(item, settings);
+  if (stops.length)
+    return `It waits under Needs approval again, but it may not be sent: ${joined(stops)}. Its card there says what you can do.`;
   const hold = holdFor(item.email, item.contact);
   if (hold && hold > new Date()) {
-    const settings = await getSettings();
     return `It waits under Needs approval again. Once you approve it there, it goes out from ${exactTime(sendTime(item, settings), settings.timezone)}.`;
   }
   return "It waits under Needs approval again. It is sent once you approve it there.";

@@ -24,10 +24,10 @@ const FILLER = "Routes are planned for hauliers every day. ".repeat(20);
 async function borne(
   text: string,
   date = TODAY,
-  o: { url?: string; company?: typeof COMPANY } = {},
+  o: { url?: string; company?: typeof COMPANY; quote?: string } = {},
 ) {
   const { dateOnPage, findQuote } = await import("@/lib/server/growth/agents/sources");
-  const found = findQuote(text, QUOTE);
+  const found = findQuote(text, o.quote ?? QUOTE);
   assert.ok(!("problem" in found), "the sentence is on the page");
   return dateOnPage(date, found, o.url ?? "https://news.example/story", o.company ?? COMPANY);
 }
@@ -89,6 +89,57 @@ test("a year that is said of the company itself is its age, and no date of its n
   const other = { company: { name: "Mock Freight", domain: "mockfreight.example" } };
   const grown = `12 March 2026\n${SAID} Sample Works has grown fast since 2019.`;
   assert.equal(await borne(grown, DAY, other), null);
+});
+
+test("a full stop inside a name or a date does not hide whose year it is", async () => {
+  for (const [name, beside] of [
+    ["Sample Works", "Sample Works Ltd. has grown since 2011."],
+    ["Sample Works", "Sample Works, Inc. was established in 2011."],
+    ["Sample Works", "Sample Works Pty. Ltd. has grown since 2011."],
+    ["Sample Works B.V.", "Sample Works B.V. has grown since 2011."],
+    ["Sample Works GmbH & Co. KG", "Die Sample Works GmbH & Co. KG plant seit 2011 Routen."],
+    ["J. Sample & Sons Ltd", "J. Sample & Sons has grown since 2011."],
+    ["Sample Works", "The company, based in St. Ives, has grown since 2011."],
+    ["Sample Works", "Sample Works, led by Dr. Mock, was established in 2011."],
+    ["Sample Works", "Sample Works, led by Prof. Dr. Mock, was established in 2011."],
+    ["Sample Works", "Sample Works said on Dec. 29 that it has grown since 2011."],
+    ["Sample Works", "Die Firma teilte am 29. 12. 2026 mit, dass sie seit 2011 Routen plant."],
+    // A name with an "'s" of its own.
+    ["Mock's Bakery", "Mock's Bakery has grown since 2011."],
+    ["Mock\u2019s, Inc.", "Mock\u2019s was established in 2011."],
+  ]) {
+    const company = { name, domain: "sampleworks.example" };
+    assert.equal(await borne(`${HEAD}${SAID} ${beside}`, TODAY, { company }), TODAY, beside);
+  }
+
+  // The sentence behind such a name is another one, and what belongs to the company is not the company.
+  for (const [name, beside] of [
+    ["Sample Works", "It is with Sample Works Ltd. The office has been open since 2019."],
+    ["Sample Works", "Sample Works is in Mock St. Work there began in 2019."],
+    ["Sample Works", "Sample Works is in St. The office has been open since 2019."],
+    ["Sample Works", "sample works plans routes. the office has been open since 2019."],
+    ["Sample Works", "Sample Works Ltd.'s office has been open since 2019."],
+    ["Sample Works", "Sample Works Ltd's office has been open since 2019."],
+    ["Sample Works", "Sample Works (UK) Ltd.'s office has been open since 2019."],
+    ["Mock's Bakery", "Mock's Bakery's office has been open since 2019."],
+  ]) {
+    const company = { name, domain: "sampleworks.example" };
+    assert.equal(await borne(`${HEAD}${SAID} ${beside}`, TODAY, { company }), null, beside);
+  }
+});
+
+test("the founding year of the sentence beside it is not the story's own, whatever name stands between", async () => {
+  const quote = "opened an office in Boston with Mock Ltd";
+  const said = `Sample Works ${quote}.`;
+  for (const [text, q] of [
+    [`${said} The firm was founded in 2011.`, quote],
+    [`${said} The firm was founded in 2011.`, `${quote}.`],
+    [`${said} Founded in 2011, Sample Works has 40 people.`, "opened an office in Boston"],
+    [`Sample Works, founded in 2011 as Mock Ltd. ${SAID}`, QUOTE],
+    [`Founded in 2011, the firm bought Mock Inc. ${SAID}`, QUOTE],
+    [`the firm was founded in 2011. sample works ${QUOTE}.`, QUOTE],
+  ])
+    assert.equal(await borne(`${HEAD}${text}`, TODAY, { quote: q }), TODAY, `${text} | ${q}`);
 });
 
 test("a last-changed line with an old date speaks against today's date", async () => {

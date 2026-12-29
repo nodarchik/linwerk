@@ -133,6 +133,21 @@ test("a full stop inside a sentence does not end it", async () => {
     "With 20 Mio. Euro the firm opened an office in Leeds.",
     "The firm opened an office in Leeds on 3. December and closed it on 12. March 2026.",
     "The firm opened an office in Leeds with Mock Inc. Sample hopes for more.",
+    // Dates with a short month, or all in digits.
+    "It denied that on Dec. 3 it opened an office in Leeds.",
+    "The firm opened an office in Leeds on Dec. 3, 2026, but closed it a week later.",
+    "The firm opened an office in Leeds in Sept. 2026 and shut it.",
+    "Only on 3. 12. 2026 the firm opened an office in Leeds.",
+    "Only on 3.12. 2026 the firm opened an office in Leeds.",
+    "Am 3. 12. war es so weit: the firm opened an office in Leeds.",
+    "Le 3 févr. 2026 the firm opened an office in Leeds.",
+    // More short forms.
+    "A rival of the old Mock Jr. Works opened an office in Leeds.",
+    "With Mock Pte. Ltd. Sample opened an office in Leeds.",
+    "The firm opened an office in Leeds approx. 40 miles away.",
+    "The firm opened an office in Leeds (tel. 0151 1234567).",
+    "After Sample vs. Mock the firm opened an office in Leeds.",
+    "Nach Art. 5 the firm opened an office in Leeds.",
   ])
     isStored(await one(`News.\n${text}\nMore`), text);
 
@@ -151,15 +166,25 @@ test("other full stops, and every other mark or line, still end a sentence", asy
     `It has offices in 12. ${SAID}`,
     `It runs on 5G. ${SAID}`,
     `The site was Mock's. ${SAID}`,
+    `It was in Dec. ${SAID}`,
+    `It sells art. ${SAID}`,
     `News of Mock Ltd.\n\n${SAID}\n\nmore news`,
   ])
     isStored(await one(text), SAID);
+  // "May" is a whole word, and no short form of one.
+  const people = "40 people opened an office in Leeds.";
+  isStored(await one(`It was closed in May. ${people}`), people);
   // In a script without capitals a full stop ends a sentence as well.
   const georgian = "კომპანიამ ოფისი გახსნა.";
   isStored(await one(`ეს ახალია. ${georgian} ეს კარგია.`, { quote: georgian }), georgian);
 });
 
 test("a quotation that ends with a full stop inside its sentence is not the whole of it", async () => {
+  const early = "Sample Works opened an office in Leeds in Dec.";
+  isStored(
+    await one(`${early} 2026 and closed it.`, { quote: early }),
+    `${early} 2026 and closed it.`,
+  );
   const quote = "Sample Works opened an office in Leeds with Mock Ltd.";
   const text = `${quote} but closed it at once.`;
   isStored(await one(text, { quote }), text);
@@ -173,6 +198,9 @@ test("a 'not' in front of a short form is seen", async () => {
   for (const text of [
     "It is not true, wrote Dr. Sample, that the firm opened an office in Leeds.",
     "The firm did not, says Sample Inc. which opened an office in Leeds.",
+    "It is not true that on Dec. 3 the firm opened an office in Leeds.",
+    "It is not true that on 3. 12. 2026 the firm opened an office in Leeds.",
+    "It is not Mock Pvt. It opened an office in Leeds.",
     // The price of it: here the agent is asked for a longer quotation.
     "It does not own Mock Ltd. It opened an office in Leeds.",
   ])
@@ -269,6 +297,23 @@ test("a cut leaves no part of a name that erasure cannot find", async () => {
     const text = `${SAID.slice(0, -1)} ${"x".repeat(pad + 1)} ${words(325).trim()} for Mockford, Robin there ${words(200)}.`;
     assert.doesNotMatch((await erased(text, "Robin Mockford")).sentence!, /Mockford|Robin/);
   }
+
+  // Nor the one in front of the small words of a last name, nor the place in front of "'t".
+  const { findQuote } = await import("@/lib/server/growth/agents/sources");
+  for (const [written, part] of [
+    ["Berg, van der, Jan", /van|der|Jan/],
+    ["Berg, v. d., Jan", /v\.|d\.|Jan/],
+    ["Sophie in 't Veld", /'t|Veld/],
+  ] as const)
+    for (let pad = 0; pad < 60; pad++) {
+      const tail = "x".repeat(pad + 90);
+      const found = findQuote(
+        `They said ${words(500).trim()} that ${written} ${tail} ${QUOTE}.`,
+        QUOTE,
+      );
+      assert.ok("shown" in found);
+      if (!found.shown.includes(written)) assert.doesNotMatch(found.shown, part, written);
+    }
 
   // The small words in their short form.
   for (let pad = 0; pad < 30; pad++) {

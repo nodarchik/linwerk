@@ -161,25 +161,61 @@ const NO_CAPITALS = /[\p{Lo}\p{Script=Georgian}]/u;
 const SMALL_FIRST = /^(?!\p{Script=Georgian})\p{Ll}/u;
 /** What a full stop belongs to without ending a sentence: "J. Sample", "Dr. Sample", "Sample Ltd. has", "20 Mio. Euro". */
 const SHORTENED =
-  /(?<![\p{L}\p{N}]|\p{L}')(?:\p{L}|dr|prof|mrs?|ms|inc|ltd|co|corp|st|nr|bzw|ca|ggf|mio|mrd|tsd)$/iu;
+  /(?<![\p{L}\p{N}]|\p{L}')(?:\p{L}|dr|prof|mrs?|ms|[js]r|inc|ltd|p[vt]e|pvt|pty|co|corp|st|nr|bzw|ca|approx|vs|ggf|mio|mrd|tsd)$/iu;
+/** The same only in front of a number. "No." alone is an answer, and "art" a word. */
+const SHORTENED_NUMBER = /(?<!\p{L})(?:no|art|abs|tel)$/iu;
+/** Short names of months that are no whole ones, such as "may" and "mai", which need no full stop. */
+const SHORT_MONTH =
+  /(?<!\p{L})(?:jan|janv|ene|febr?|févr|mar|mrz|mrt|apr|avr|abr|jun|jul|juil|aug|sept?|o[ck]t|nov|de[cz]|déc|dic)$/u;
+
+/** Whether a full stop at `at` stands inside a date: "3. Dezember", "Dec. 3", "Sept. 2026", "3. 12. 2026". */
+function isInDate(text: string, at: number, next: string): boolean {
+  const front = small(text.slice(Math.max(0, at - 7), at));
+  const day = /(?<!\d)(?:0?[1-9]|[12]\d|3[01])$/;
+  if (day.test(front) && MONTH_FIRST.test(small(next))) return true;
+  if (/^(?:\d{1,2}|(?:19|20)\d\d)(?!\d|[.,]\d)/.test(next) && SHORT_MONTH.test(front)) return true;
+  if (/^(?:0?[1-9]|1[0-2])\. ?(?:(?:19|20)\d\d|\p{Ll})/u.test(next)) return day.test(front);
+  return /^(?:19|20)\d\d(?!\d)/.test(next) && /(?<!\d)\d{1,2}\. ?\d{1,2}$/.test(front);
+}
 
 /** Whether a sentence goes on behind a full stop at `at`, whatever stands in front of it: "Ltd. has", "3. Dezember". */
-function goesOnBehind(text: string, at: number, next: string): boolean {
-  if (SMALL_FIRST.test(next)) return true;
-  return (
-    /(?<!\d)\d{1,2}$/.test(text.slice(Math.max(0, at - 3), at)) && MONTH_FIRST.test(small(next))
-  );
-}
+const goesOnBehind = (text: string, at: number, next: string) =>
+  SMALL_FIRST.test(next) || isInDate(text, at, next);
 
 /** Whether what END has found in a text with its capitals ends a sentence. In doubt it goes on: too much is shown then. */
 function isEnd(text: string, at: number, mark: string): boolean {
   if (mark[0] !== ".") return true;
   const next = text.slice(at + mark.length, at + mark.length + 20);
   if (goesOnBehind(text, at, next)) return false;
-  const front = text.slice(Math.max(0, at - 6), at);
-  // "No." alone is an answer.
-  return !SHORTENED.test(front) && !(/(?<!\p{L})no$/iu.test(front) && /^\d/.test(next));
+  const front = text.slice(Math.max(0, at - 8), at);
+  return !SHORTENED.test(front) && !(SHORTENED_NUMBER.test(front) && /^\d/.test(next));
 }
+
+/** What may follow the full stop of a short form that is no end for certain: a small letter, or the rest of a legal form. */
+const REST_OF_NAME = /^(?:\p{Ll}|(?:KG|KGaA|OHG|Ltd|Limited|Inc|LLC)(?!\p{L}))/u;
+/** A title in front of a name. Behind the name of a street, "St." and "Dr." are no titles: "Mock St." */
+const TITLE =
+  /(?<![\p{L}\p{N}])(?:Prof|Mrs?|Ms|(?<=(?:^|[^\p{L}\p{N}])\p{Ll}\p{L}*,? |, |Prof\. )(?:St|Dr))$/u;
+
+/**
+ * The page as its dates are looked for: the full stop of a short form is a comma there, so that "Sample Ltd. has grown
+ * since 2011" is one sentence. Everything keeps its place. Only what is no end for certain counts. In doubt a sentence
+ * ends here, unlike the one that is shown, because an old year of the next one would be excused, or count as its own.
+ */
+const withoutShortForms = (written: string, text: string) =>
+  text.replace(/\. /g, (stop, at: number) => {
+    const front = written.slice(Math.max(0, at - 40), at);
+    const next = written.slice(at + 2, at + 22);
+    if (REST_OF_NAME.test(next) && SHORTENED.test(front)) return ", ";
+    const name = /^\p{Lu}\p{L}*/u.exec(next);
+    return name && TITLE.test(front) && !OPENERS.has(small(name[0])) ? ", " : stop;
+  });
+
+/** Where the sentences end in a text whose short forms were taken care of. */
+const bordersIn = (text: string) =>
+  [...text.matchAll(new RegExp(END, "g"))]
+    .map((e) => ({ from: e.index, to: e.index + e[0].length }))
+    .filter(({ from, to }) => text[from] !== "." || !isInDate(text, from, text.slice(to, to + 20)));
 
 const NOT = /\b(?:not|never|no(?!\. ?\d)|cannot|nor|neither|without)\b|n't\b/;
 /** What makes "5" in "raised 5 million" or "5.4" another figure. */
@@ -187,9 +223,12 @@ const GOES_ON = new RegExp(`^(?:[.,]\\d| ?%| ?(?:per ?cent|percent)\\b|[ -]?${SC
 
 export type Quotation =
   | {
-      /** The page in the form texts are compared in. */
+      /** The page in the form its dates are looked for. */
       page: string;
-      /** Where the sentence it stands in begins and ends there. */
+      /**
+       * Where the sentence it stands in begins and ends there, as far as its dates go. It can be shorter than the one that
+       * is shown: a full stop that may be an end is one here.
+       */
       from: number;
       to: number;
       /** That sentence as the page writes it, and the same cut to a length that can be shown beside others. */
@@ -212,7 +251,11 @@ function mayCut(text: string, at: number): boolean {
   if (text[at] !== " ") return false;
   const front = text.slice(text.lastIndexOf(" ", at - 1) + 1, at);
   const next = text.slice(at + 1).split(" ", 1)[0];
-  if (/[,;:\u060c\u061b]["')\]]*$/.test(front)) return !/^[^\p{L}]*\p{Lu}/u.test(next);
+  // "Berg, van der, Jan" and "Berg, v. d., Jan".
+  if (/[,;:\u060c\u061b]["')\]]*$/.test(front))
+    return !/^[^\p{L}]*\p{Lu}|^\p{L}\./u.test(next) && !PARTICLE.test(next.replace(/[,;:]$/, ""));
+  // "Sophie in 't Veld".
+  if ([front, next].some((word) => /^'\p{L}{1,2}$/u.test(word))) return false;
   return [front, next].every((word) => {
     const bare = word.replace(/^["'([]+|["')\]]+$/g, "");
     // A full stop inside a sentence belongs to a short form: "Jan v. d. Berg".
@@ -253,6 +296,8 @@ export function findQuote(page: string, quote: string): Quotation {
   const ends = [...written.matchAll(new RegExp(END, "g"))]
     .filter((e) => isEnd(written, e.index, e[0]))
     .map((e) => ({ from: e.index, to: e.index + e[0].length }));
+  const dated = withoutShortForms(written, text);
+  const borders = bordersIn(dated);
   const words = quoted(quote).split(" ").map(escaped);
   if (!words[0]) return { problem: "missing" };
   let problem: "missing" | "cut" | "denied" = "missing";
@@ -297,9 +342,9 @@ export function findQuote(page: string, quote: string): Quotation {
     const sentence = whole.trim();
     const at = front.length - (whole.length - whole.trimStart().length);
     return {
-      page: text,
-      from,
-      to,
+      page: dated,
+      from: borders.findLast((e) => e.to <= m.index)?.to ?? 0,
+      to: borders.find((e) => e.to > behind)?.from ?? text.length,
       sentence,
       shown: cutAround(sentence, at, at + quotation.length),
       added: [front, rest],
@@ -534,16 +579,31 @@ const THE_COMPANY = new RegExp(
 );
 const FOUNDED_BEHIND = /^ (?:gegründet|opgericht)(?!\p{L})/u;
 
+/**
+ * A text without what something belongs to, because that is not what the text speaks of: "Sample Works' office", "the
+ * company's office", "Sample Works Ltd.'s office". An "'s" of the company's own name stays: "Mock's Bakery".
+ */
+function withoutOwners(text: string, company: Named): string {
+  const own = new Set(plain(company.name).match(/[\p{L}\p{N}]+'s?(?!\p{L})/gu));
+  let said = "";
+  let end = 0;
+  for (const m of text.matchAll(/([\p{L}\p{N}]+)\.?'s?(?!\p{L})/gu)) {
+    if (own.has(plain(m[0]))) continue;
+    const owner = said + text.slice(end, m.index) + m[1];
+    // Behind a legal form it is the name in front of it that has to go.
+    said = withoutLegalForm(owner).replace(/[\p{L}\p{M}\p{N}]+$/u, " ");
+    end = m.index + m[0].length;
+  }
+  return said + text.slice(end);
+}
+
 /** Whether the sentence around a place in a text speaks of the company. */
 function isOfCompany(text: string, from: number, to: number, company: Named): boolean {
-  const front = text
-    .slice(Math.max(0, from - NEAR), from)
-    .split(END)
-    .at(-1)!;
-  // What belongs to the company is not the company: "Sample Works' office", "the company's office".
-  const said = `${front}${text.slice(from, to + NEAR).split(END)[0]}`.replace(
-    /[\p{L}\p{N}]+'s?(?!\p{L})/gu,
-    " ",
+  const front = text.slice(Math.max(0, from - NEAR), from);
+  const behind = text.slice(from, to + NEAR);
+  const said = withoutOwners(
+    front.slice(bordersIn(front).at(-1)?.to ?? 0) + behind.slice(0, bordersIn(behind)[0]?.from),
+    company,
   );
   return FOUNDING.test(said) || THE_COMPANY.test(said) || namesCompany(said, company);
 }
@@ -658,7 +718,11 @@ export function dateOnPage(
   if ("problem" in found) return null;
   const [year, month, day] = date.split("-").map(Number);
   const given: PageDate = { year, month: month ?? null, day: day ?? null };
-  const page = withoutCopyright(latinDigits(found.page));
+  // A full stop in the company's own name ends no sentence either: "J. Sample & Sons".
+  const name = withoutLegalForm(comparable(company.name));
+  const page = withoutCopyright(latinDigits(found.page)).replaceAll(name, (s) =>
+    s.replace(/\. /g, ", "),
+  );
   const inUrl = dateInUrl(url);
   const inSentence = (at: number) => at >= found.from && at < found.to;
   const happened = (d: FoundDate) => !d.ofPage;

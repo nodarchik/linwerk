@@ -324,6 +324,16 @@ test("an amount in riyals or with its code at the number is money, in the fact a
     ["Has 500 staff", "Sample Works pays a bonus of 500 SR all staff in Leeds receive."],
     ["Has 500 engineers", "Sample Works pays a 500 SR bonus our engineers receive."],
     ["Has 500 engineers", "Sample Works pays 500 SR. Our engineers in Leeds receive it."],
+    ["Has 500 engineers", "Sample Works pays a 500 SR. engineers' bonus."],
+    ["Has 500 staff", "Sample Works pays 500 SR staff: a bonus for the year."],
+    // Nor are seniors an amount.
+    ["Pays SAR 12", "Sample Works has 12 SR engineers on fixed salaries."],
+    ["Pays 12 riyals", "Sample Works has 12 sr managers, who pay less tax."],
+    ["Pays 12 SR", "Sample Works hired 12 sr drivers in Leeds."],
+    ["Pays SAR 12", "Sample Works hired 12 SR managers, all in Leeds."],
+    ["Pays SAR 12", "Sample Works hired 12 SR. engineers in Leeds."],
+    ["Has 12 SR. managers", "Sample Works pays 12 sr managers' bonuses."],
+    ["Hires 12 SR engineers on fixed salaries", "Sample Works pays SAR 12 for a ticket."],
   ])
     await refused(one(text, { fact, quote: text }), /the figure .* is not in the quote/);
   for (const [fact, text] of [
@@ -335,8 +345,9 @@ test("an amount in riyals or with its code at the number is money, in the fact a
     ["Fined SAR 800", "Sample Works was fined 800 sr by the city."],
     ["Offers SAR 500 vouchers", "Sample Works offers vouchers worth \u0665\u0660\u0660 SR to all."],
     ["Fined sr 800", "Sample Works was fined SR 800 by the city."],
-    ["Hires 3 SR. managers", "Sample Works hires 3 Sr. managers in Leeds."],
+    ["Hires 3 Sr. managers", "Sample Works hires 3 SR managers in Leeds."],
     ["Hires 3 Sr managers", "Sample Works hires 3 SR managers in Leeds."],
+    ["Pays 500 SR engineers' bonuses", "Sample Works pays 500 SR engineers' bonuses each year."],
     ["Has 12 Sr. engineers", "Sample Works has 12 Sr. engineers in Leeds."],
     ["Hires 3 senior planners", "Sample Works hires 3 Sr. planners in Leeds."],
     ["Hires 3 senior nurses", "Sample Works hires 3 sr nurses in Leeds."],

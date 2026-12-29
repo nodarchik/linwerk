@@ -22,6 +22,7 @@ import {
   latinDigits,
   lawsInEnglish,
   unsupportedStatements,
+  RIYALS_BEHIND,
   withMoneyCodes,
   withoutCountryOfMoney,
 } from "./languages";
@@ -258,12 +259,18 @@ function withoutCertificates(text: string): string {
 /**
  * The figures of a text that stand in none of the sources, as they are written: in digits or in words, and with the
  * same currency or percent sign. A source counts as it stands and in the form that English gives its figures. A bare
- * year is no figure here.
+ * year is no figure here. Where riyals may be seniors, a figure has to stand there in every reading.
  */
 function missingFigures(statement: string, pages: string[]): string[] {
-  const text = withMoneyCodes(withoutCountryOfMoney(withoutCertificates(statement)));
+  const inDoubt = /\d\s?\p{L}*\s?sr/iu.test(latinDigits([statement, ...pages].join("\n")));
+  const readings = inDoubt ? RIYALS_BEHIND : RIYALS_BEHIND.slice(0, 1);
+  return [...new Set(readings.flatMap((riyals) => missingWhen(riyals, statement, pages)))];
+}
+
+function missingWhen(riyals: RegExp, statement: string, pages: string[]): string[] {
+  const text = withMoneyCodes(withoutCountryOfMoney(withoutCertificates(statement)), riyals);
   const sources = pages.flatMap((page) => {
-    const asWritten = withMoneyCodes(withoutCountryOfMoney(withoutCertificates(page)));
+    const asWritten = withMoneyCodes(withoutCountryOfMoney(withoutCertificates(page)), riyals);
     return [asWritten, figuresInEnglish(asWritten)];
   });
   const read = sources.flatMap((s) => figuresWithUnits(everyReading(s)));

@@ -96,34 +96,61 @@ const SMALL_CODE_AT_NUMBER =
 const NO_TITLE_BEHIND = String.raw`(?:after|an?|and|as|at|because|before|but|by|each|every|for|from|if|in|of|on|or|per|plus|since|so|than|that|the|to|until|when|where|which|while|who|whose|with)\b`;
 /** Not "500 SR manager bonuses" and "500 SR staff and driver bonuses". */
 const NO_MONEY_BEHIND = String.raw`(?!(?:,?\s[\w-]+){0,4}\s(?:allowance|bonus|bonuse|budget|charge|cost|fee|grant|pay|payment|rate|salary|salarie|stipend|voucher)s?\b)`;
+/** So long as nothing else follows, these behind a job title leave it one: "3 sr managers in Leeds". */
+const BEHIND_SMALL = String.raw`[^\s\p{L}\p{N}'’/-]|$|\s(?:across|and|at|for|from|in|on|or|this|who|with)\b`;
+/** The same behind capitals, where riyals are more likely: "500 SR staff: a bonus" and "500 SR lead, plus tax" are money. */
+const BEHIND_CAPITALS = String.raw`\.|$|\s(?:and|in)\b`;
 /**
  * What makes seniors of a number: a job title behind it, with at most so many words between. The titles in the second
- * group count only at the end, in front of a mark or in front of a word such as "in": "500 SR designer bags" is money.
+ * group count only in front of what is given as `behind`: "500 SR designer bags" is money.
  */
-const seniors = (between: number, betweenOthers: number) =>
-  String.raw`\s(?:(?:(?!${NO_TITLE_BEHIND})[\w-]+\s){0,${between}}(?:engineer|developer|specialist|expert)s?\b|(?:(?!${NO_TITLE_BEHIND})[\w-]+\s){0,${betweenOthers}}(?:manager|planner|designer|analyst|scientist|architect|consultant|programmer|tester|administrator|lead|recruiter|nurse|technician|people|staff)s?(?=[^\s\p{L}\p{N}'’/-]|$|\s(?:across|and|at|for|from|in|on|or|this|who|with)\b))${NO_MONEY_BEHIND}`;
+const seniors = (between: number, betweenOthers: number, behind: string) =>
+  String.raw`\s(?:(?:(?!${NO_TITLE_BEHIND})[\w-]+\s){0,${between}}(?:engineer|developer|specialist|expert)s?\b|(?:(?!${NO_TITLE_BEHIND})[\w-]+\s){0,${betweenOthers}}(?:manager|planner|designer|analyst|scientist|architect|consultant|programmer|tester|administrator|lead|recruiter|nurse|technician|people|staff)s?(?=${behind}))${NO_MONEY_BEHIND}`;
+const SENIORS_SMALL = String.raw`(?:-level|\.)?${seniors(3, 3, BEHIND_SMALL)}`;
 /**
- * "800 SR by the city", "500 SR to engineers" and "500 SR extra staff receive", but not "12 SR backend engineers" and
- * "3 SR managers". In doubt it is money: a right fact about seniors is then refused and worded again, and no amount is
- * saved as a number of people. Riyals are mostly written in capitals, so fewer words may stand between there, and none
- * behind a full stop, which may end the sentence: "500 SR. Our engineers".
+ * What may be seniors all the same: "12 SR engineers pay less tax". Nobody writes riyals in small letters by rule, so
+ * there any word but one such as "by" will do: "12 sr drivers".
  */
-const RIYALS_BEHIND = new RegExp(
-  String.raw`(?<=\d\s?|\d\s?(?:[kmMbB]|bn|thousand|million|billion)\s?)(?:SR(?![\p{L}\p{N}])(?!(?:-level)?${seniors(1, 0)}|\.${seniors(0, 0)})|sr(?![\p{L}\p{N}])(?!(?:-level|\.)?${seniors(3, 3)}))`,
-  "gu",
-);
+const PERHAPS_CAPITALS = String.raw`(?:-level)?\s(?:(?!${NO_TITLE_BEHIND})[\w-]+\s)?(?:engineer|developer|specialist|expert)s?\b`;
+const PERHAPS_SMALL = String.raw`(?:-level|\.)?\s(?!${NO_TITLE_BEHIND})\p{L}`;
+/** "SR" behind a number, unless one of these follows. */
+const riyalsBehind = (capitals: string, small: string) =>
+  new RegExp(
+    String.raw`(?<=\d\s?|\d\s?(?:[kmMbB]|bn|thousand|million|billion)\s?)(?:SR(?![\p{L}\p{N}])(?!${capitals})|sr(?![\p{L}\p{N}])(?!${small}))`,
+    "gu",
+  );
+/**
+ * "800 SR by the city", "500 SR to engineers" and "500 SR extra staff receive" are riyals, "12 SR backend engineers" and
+ * "3 SR managers" are not. Where it is in doubt, two texts have to agree in each of these readings: a right fact is then
+ * refused and worded again, no amount is saved as a number of people, and no number of people as an amount.
+ */
+export const RIYALS_BEHIND: readonly RegExp[] = [
+  // In doubt it is money. Riyals are mostly written in capitals, so fewer words may stand between there, and none
+  // behind a full stop, which may end the sentence: "500 SR. Our engineers".
+  riyalsBehind(`(?:-level)?${seniors(1, 0, BEHIND_CAPITALS)}`, SENIORS_SMALL),
+  // The same with more that leaves a title one: "12 SR managers, all in Leeds" and "12 SR. engineers" are people.
+  riyalsBehind(
+    String.raw`(?:-level)?${seniors(1, 0, BEHIND_SMALL)}|\.${seniors(0, 0, BEHIND_SMALL)}`,
+    SENIORS_SMALL,
+  ),
+  // In doubt it is people, so that "SAR 12" is not found in "12 SR engineers pay less tax".
+  riyalsBehind(
+    `(?:-level)?${seniors(1, 0, BEHIND_CAPITALS)}|${PERHAPS_CAPITALS}`,
+    `${SENIORS_SMALL}|${PERHAPS_SMALL}`,
+  ),
+];
 /**
  * Every currency code beside a number in the one form that is always read as money. The check of a message leaves out
  * "SR 500" and "USD2019", which may be a road or a name there. Here two texts are compared, and an amount that is taken
- * for a plain number would be found in "500 drivers".
+ * for a plain number would be found in "500 drivers". `riyals` is one of the readings above.
  */
-export const withMoneyCodes = (text: string): string =>
+export const withMoneyCodes = (text: string, riyals: RegExp): string =>
   latinDigits(text)
     .replace(CODE_AT_NUMBER, (_, code: string) => `${code === "SR" ? "SAR" : code} `)
     .replace(SMALL_CODE_AT_NUMBER, (_, code: string) =>
       /^sr$/i.test(code) ? "SAR " : `${code.toUpperCase()} `,
     )
-    .replace(RIYALS_BEHIND, " SAR");
+    .replace(riyals, " SAR");
 /** Read from its first digit only, so that a long row of digits is not read again from each of them. */
 const DIGITS = String.raw`(?<!\d|\d[.,])\d+(?:[.,]\d+)*`;
 const SPACED_THOUSANDS =

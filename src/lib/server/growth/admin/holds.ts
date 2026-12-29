@@ -13,7 +13,7 @@ import { getCompany, getContact } from "../store/crm";
 import { earliestFollowUp, getEmail } from "../store/emails";
 import { isBeingPrepared, spendToday } from "../store/runs";
 import { getSettings } from "../store/settings";
-import { BEING_PREPARED, stepOf, wayTo } from "../targets";
+import { BEING_PREPARED, joined, stepOf, wayTo } from "../targets";
 import { heldBack, standing } from "./emails";
 import { Refusal } from "./perform";
 
@@ -107,8 +107,8 @@ export async function endHold(contactId: number, seen: string): Promise<string> 
   return [`The wait for ${name} is over.`, ...said].filter(Boolean).join(" ");
 }
 
-/** Reasons as the end of a sentence. The note of a country's rule brings a full stop of its own, wherever it stands. */
-const closed = (reasons: string[]) => `${reasons.map((r) => r.replace(/\.$/, "")).join("; ")}.`;
+/** Reasons as the end of a sentence. */
+const closed = (reasons: string[]) => `${joined(reasons)}.`;
 
 /** A follow-up that was not sent yet, with the date it has now. */
 type Waiting = Pick<Email, "id" | "status"> & { date: Date | null };

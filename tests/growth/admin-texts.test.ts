@@ -784,12 +784,17 @@ test("the company page names the address where a message goes to one of two gene
 
 test("the question before another answer says what happens to this one and what if none comes", () => {
   const rest =
-    "The new answer waits here for you. If none can be written, a to-do in the Inbox says why.";
+    "The new answer waits here for you. If none can be written, a to-do in the Inbox says why. If no agent can run now, nothing changes and you are told why.";
   const answer = words("AskAgain", { kind: "answer", id: 1, seen: "x" });
   assert.ok(answer.includes(`Ask for another answer? This one is rejected. ${rest}`), answer);
   assert.ok(answer.includes("What should be different? (optional)"));
   const another = words("AskAgain", { kind: "another", id: 1 });
   assert.ok(another.includes(`Ask for another answer? ${rest}`), another);
+  // The button for a message or a note is also there while the kill switch is on.
+  for (const kind of ["message", "note"]) {
+    const text = words("AskAgain", { kind, id: 1, seen: "x", researched: true });
+    assert.ok(text.includes(rest.slice(rest.indexOf("If no agent"))), text);
+  }
 });
 
 test("a text that needs a person for what it says always comes with a warning that names it", () => {

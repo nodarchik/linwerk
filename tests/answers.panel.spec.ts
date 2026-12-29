@@ -176,7 +176,7 @@ test("asking again says what happens when nothing can be written", async ({ page
     await expect(
       page.getByRole("alertdialog", { name: "Ask for this message again?" }),
     ).toContainText(
-      "This one is rejected. The new one waits here for you, like every message. If none can be written, a to-do in the Inbox says why.",
+      "This one is rejected. The new one waits here for you, like every message. If none can be written, a to-do in the Inbox says why. If no agent can run now, nothing changes and you are told why.",
     );
     await expectSound(page);
   });

@@ -36,7 +36,9 @@ function WhatAgain() {
   );
 }
 
-const NOTHING = "If none can be written, a to-do in the Inbox says why.";
+/** The button also stands there while the kill switch is on. The request is then refused before anything changes. */
+const NOTHING =
+  "If none can be written, a to-do in the Inbox says why. If no agent can run now, nothing changes and you are told why.";
 
 /**
  * The button that turns a message down and has another one written, with its question: for a first email or a

@@ -1307,23 +1307,29 @@ export async function whyItWaits(agent: "scout" | "outreach" | "inbox"): Promise
   return busy ? `${who} is at work on something else and starts on this after it.` : null;
 }
 
-/** When such work starts, for the person who asked: `now` when nothing holds it up. */
-export async function whenItStarts(
+/**
+ * What to say after a request: that it was made, and where the result will be. Nothing here says that somebody is at
+ * work on it. That can take a moment or, while every place for a run is taken, until the next tick, and the page beside
+ * it says how far it is.
+ */
+export async function requested(
   agent: "scout" | "outreach" | "inbox",
-  now: string,
+  asked: string,
+  appears: string,
 ): Promise<string> {
   const why = await whyItWaits(agent);
-  return why ? `Queued. ${why}` : now;
+  return [asked, why, appears].filter(Boolean).join(" ");
 }
 
 /** Asks the scout to research a company once more. It queues the run; the page starts it after the answer has gone out. */
 export async function researchAgain(id: number): Promise<ResearchRequest> {
-  await mayResearch(id, "scout");
+  const company = await mayResearch(id, "scout");
   await requestResearch(id);
   const job = await requestRun("scout", "enrich", { companyId: id });
-  const message = await whenItStarts(
+  const message = await requested(
     "scout",
-    "The scout is starting now. What it finds appears here in a few minutes.",
+    `Research on ${company.name} was asked for.`,
+    "What the scout finds appears here when it is ready.",
   );
   return { jobId: job.id, message };
 }

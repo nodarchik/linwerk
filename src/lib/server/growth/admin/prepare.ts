@@ -23,7 +23,7 @@ import {
 } from "./emails";
 import { openNote, rejectNote } from "./inbox";
 import { explain, Refusal, refuseWhileStopped } from "./perform";
-import { mayResearch, messageTargets, requestState, whyItWaits } from "./pipeline";
+import { mayResearch, messageTargets, requested, requestState } from "./pipeline";
 
 /* What a person asks the outreach agent for: a message to somebody they chose, one written again, or research alone.
    Each only queues a job. The action starts it once its answer has gone out, and what is written waits for a person
@@ -39,20 +39,6 @@ export interface Requested {
 
 /** Where a message to somebody appears once it is written. */
 const PLACE: Record<Way["channel"], string> = { email: "under Outreach", linkedin: "in the Inbox" };
-
-/**
- * What to say after a request: that it was made, and where the result will be. Nothing here says that somebody is at
- * work on it. That can take a moment or, while every place for a run is taken, until the next tick, and the page beside
- * it says how far it is.
- */
-async function requested(
-  agent: "outreach" | "inbox",
-  asked: string,
-  appears: string,
-): Promise<string> {
-  const why = await whyItWaits(agent);
-  return [asked, why, appears].filter(Boolean).join(" ");
-}
 
 /** Throws when the agent cannot run now, so that nothing is changed for a request nobody would work on. */
 async function mustRun(): Promise<void> {

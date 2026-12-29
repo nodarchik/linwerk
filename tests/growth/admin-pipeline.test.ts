@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
+import { DEFAULT_SETTINGS } from "@/lib/growth/settings";
 import type { CompanyStage, EmailStatus } from "@/lib/growth/types";
 import { resetDatabase } from "./helpers";
 import { storeEmail } from "./stored-email";
@@ -992,7 +993,9 @@ test("research is asked for once more, once, and not where it leads nowhere", as
   });
   const c = await company("Acme", { country: "US", fit_score: 40, stage: "disqualified" });
   const { jobId, message } = await admin.researchAgain(c.id);
-  assert.match(message, /starting now/);
+  const asked = "Research on Acme was asked for.";
+  const appears = "What the scout finds appears here when it is ready.";
+  assert.equal(message, `${asked} ${appears}`);
   const job = await one<{ agent: string; kind: string; payload: unknown }>(
     `select agent, kind, payload from growth.jobs where id = $1`,
     [jobId],
@@ -1005,6 +1008,28 @@ test("research is asked for once more, once, and not where it leads nowhere", as
     "a second click is the same request",
   );
 
+  // Every place for a run is taken: the page says that nothing has started, and the message does not say otherwise.
+  const other = (agent: string) =>
+    q(
+      `insert into growth.jobs (agent, kind, payload, trigger, status, locked_at)
+       values ($1, 'test', '{}', 'cron', 'running', now())`,
+      [agent],
+    );
+  for (const agent of ["inbox", "content", "chief", "coach"]) await other(agent);
+  assert.equal((await admin.researchAgain(c.id)).message, `${asked} ${appears}`);
+  await other("scout");
+  assert.equal(
+    (await admin.researchAgain(c.id)).message,
+    `${asked} The scout is at work on something else and starts on this after it. ${appears}`,
+  );
+  await q("delete from growth.jobs where status = 'running'");
+  await settings.saveSettings({ dailyBudgetUsd: 0 });
+  assert.equal(
+    (await admin.researchAgain(c.id)).message,
+    `${asked} Today's model budget is used up, so the scout starts after 00:00 UTC. ${appears}`,
+  );
+  await settings.saveSettings({ dailyBudgetUsd: DEFAULT_SETTINGS.dailyBudgetUsd });
+
   const closed = await company("Closed", { country: "DE" });
   await assert.rejects(admin.researchAgain(closed.id), refusal(/Germany is closed/));
   const eu = await company("Acme EU", { domain: "eu.acme.com", country: "US" });
@@ -1013,8 +1038,13 @@ test("research is asked for once more, once, and not where it leads nowhere", as
   await crm.clearCompanyStop(eu.id);
   await admin.stopOutreach(c.id, "Pause");
   await assert.rejects(admin.researchAgain(c.id), refusal(/outreach to it is stopped/));
-  await settings.saveSettings({ killSwitch: true });
-  await assert.rejects(admin.researchAgain(c.id), refusal(/./));
+  // What cannot run now is refused, and nothing is said to have been asked for.
+  const next = await company("Next", { country: "US" });
+  const { agents } = DEFAULT_SETTINGS;
+  await settings.saveSettings({ agents: { scout: { ...agents.scout, enabled: false } } });
+  await assert.rejects(admin.researchAgain(next.id), refusal(/is switched off\.$/));
+  await settings.saveSettings({ agents: { scout: agents.scout }, killSwitch: true });
+  await assert.rejects(admin.researchAgain(next.id), refusal(/kill switch/));
   assert.equal((await one<{ n: number }>(`select count(*)::int as n from growth.jobs`))!.n, 1);
 });
 

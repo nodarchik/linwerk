@@ -122,7 +122,8 @@ const riyalsBehind = (capitals: string, small: string) =>
 /**
  * "800 SR by the city", "500 SR to engineers" and "500 SR extra staff receive" are riyals, "12 SR backend engineers" and
  * "3 SR managers" are not. Where it is in doubt, two texts have to agree in each of these readings: a right fact is then
- * refused and worded again, no amount is saved as a number of people, and no number of people as an amount.
+ * refused and worded again. Some doubts stay: "500 SR staff and drivers" is people in each of them, and "3 SR project
+ * managers" an amount.
  */
 export const RIYALS_BEHIND: readonly RegExp[] = [
   // In doubt it is money. Riyals are mostly written in capitals, so fewer words may stand between there, and none

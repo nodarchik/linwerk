@@ -415,6 +415,22 @@ test("a small amount is one of money where a rate or a word for a price stands b
     "The audit is 500 SR whatever its size.",
     "A senior engineer comes at SR 500.",
     "The audit is 9,000 SR for engineers.",
+    "The audit costs exactly SR 500.",
+    "The audit costs no more than 500 SR.",
+    "The audit would be SR 500.",
+    "The audit (SR 500) takes a week.",
+    "Our price is a flat SR 500.",
+    "Our offer is SR 500.",
+    "We charge a flat SR 500.",
+    "We invoice SR 500.",
+    "Each hour is SR 95.",
+    "SR 500 is what it costs.",
+    "SR 500 is what you pay.",
+    "SR 500 before VAT.",
+    "500 SR (a day).",
+    "500 SR gets you an audit.",
+    "It is EUR9.50.",
+    "EUR9.50 covers it.",
   ]) {
     for (const byPerson of [false, true])
       assert.match(

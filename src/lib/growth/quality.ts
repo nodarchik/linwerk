@@ -498,13 +498,22 @@ const RATED = String.raw`\d+(?:[.,]\d+)*${BY_TIME}`;
  * however small. "Your audit is SR 11-7" is about theirs, and "the engineers are 12 Sr. Data Scientists" about people.
  */
 const COSTING = String.raw`(?:\b(?:rate|cost|price|fee|charge)s?(?:\s?[:\u2013\u2014-]|\s+(?:of|for|per)(?:\s+[\w-]+){1,4}?\s+(?:is|are|was|would|will|starts?|begins?|comes?))?|\bwe\s+(?:[\w-]+\s+)?(?:quote|bill|ask)|\bpay(?!\s+(?:\d{1,2}\s|SR\d{1,2}\b))|(?<!\byour\s+(?:[\w-]+\s+)?)\b(?:audits?(?:\s+[\w-]+){0,3}?\s+(?:is|are|comes?|for|at)|(?:engineer|developer|specialist)s?(?:\s+[\w-]+){0,3}?\s+(?:is|are|comes?|at)(?!\s+\d{1,2}\s))|\b(?:an?|one|per)\s+(?:hour|day|week|month)\s+(?:is|at|for))\s+(?:(?:is|are|was|would|will|be|at|of|from|to|in|starts?|begins?|comes?|var(?:y|ies)|ranges?|between|about|around|only|just|roughly|then|now|currently|you|us|them)\s+){0,4}`;
+/**
+ * What makes a sentence one about a price, wherever it stands in it: no list holds all the words that fit between "the
+ * audit costs" and its amount. "Your audit" is theirs, and "we read" says what we know of them.
+ */
+const PRICED = String.raw`(?:\b(?:rate|cost|price|fee|charge|invoice|offer|discount)s?\b|\bpay\b|\b(?:hourly|daily|weekly|monthly|net|flat|fixed|vat|tax|altogether|overall|total)\b|\b(?:per|an?|each|every)\s+(?:hour|day|week|month)\b(?!\s+(?:ago|early|earlier|later?|before|after)\b)|\bthe\s+(?:hour|day|week|month)\s+(?:is|costs?)\b|\bper\s+[\w-]+|\bp\s?\/?\s?[dmh]\b|(?<!\byour\s+(?:[\w-]+\s+)?)\b(?:audits?\b|(?:review|check|sprint|release|engineer|developer|specialist)s?\s+(?:is|are|was|will|would|costs?|starts?|from)\b)|\bwe\s+(?!(?:have\s+)?(?:read|saw|seen|see|noticed|found|heard|understand|know)\b)|\bour\b)`;
+/** Two or three digits of riyals in such a sentence. "SR22" and "SR 11-7" are names. */
+const SR_IN_FRONT = String.raw`SR(?=(?:\s\d{2}|\s?\d{3})(?![\d-]))(?:(?<=${PRICED}[^.!?\n]*SR)|(?=[^.!?\n]*${PRICED}))`;
+/** "500 SR", unless a word follows that makes it "12 Sr. Data Scientists" or "25 Sr. roles". */
+const SR_BEHIND = String.raw`(?<=(?<!\d)\d{3}\s?)SR\b(?=\s*(?:[,;:()!?+\/\u2013\u2014-]|\.?\s*$)|\s+(?:gets?|covers?|buys?|flat|fixed|net|overall|altogether|or|and|before|without|as|if|when|then|now)\b)(?:(?<=${PRICED}[^.!?\n]*SR)|(?=[^.!?\n]*${PRICED}))`;
 /** The code may stand right at the number, "EUR9,000", but "GEL4" and "USD3" are names. */
-const BEFORE = String.raw`(?:(?:[A-Z]{1,3})?\$|[€£₾]|(?:${CODES}|Dhs?)(?:\b|(?=${BIG}|${NO_YEAR}\d{2}|${RATED})|(?<=${COSTING}[a-z]+)(?=\d))|SR(?=\s?(?:${BIG}|${RATED}))|(?<=${COSTING})SR(?=\s?\d))`;
+const BEFORE = String.raw`(?:(?:[A-Z]{1,3})?\$|[€£₾]|(?:${CODES}|Dhs?)(?:\b|(?=${BIG}|${NO_YEAR}\d{2}|\d[.,]\d{2}\b|${RATED})|(?<=${COSTING}[a-z]+)(?=\d))|SR(?=\s?(?:${BIG}|${RATED}))|(?<=${COSTING})SR(?=\s?\d)|${SR_IN_FRONT})`;
 /**
  * "9,000 SR" and "500 SR a day" are riyals. "3 Sr. Data Scientists" are senior, and so are "1,500 Sr engineers" and
  * "3 Sr a month".
  */
-const SR = String.raw`(?:(?<=\d[.,]?\d\s?)SR\b(?=${BY_TIME})|(?<=\d\s?)SR\b(?=\s+(?:an|per)\s+hour\b|\s?/\s?h)|(?<=(?:\d[.,]\d{3}(?:[.,]\d{1,2})?|(?<!\d)\d{1,3}(?:[^\S\n]\d{3})+|(?<!\d)${NO_YEAR}\d{4,}|\d${MAGNITUDE}|\b(?:hundred|thousand|million|billion)|${COSTING}\d[\d.,]*\d)\s?)SR\b(?!\.?\s+(?:(?!(?:an?|and|by|each|every|for|from|of|or|our|per|plus|the|to|with|your)\b)[\w-]+\s+)?(?:engineer|developer|specialist|expert)s?\b))`;
+const SR = String.raw`(?:${SR_BEHIND}|(?<=\d[.,]?\d\s?)SR\b(?=${BY_TIME})|(?<=\d\s?)SR\b(?=\s+(?:an|per)\s+hour\b|\s?/\s?h)|(?<=(?:\d[.,]\d{3}(?:[.,]\d{1,2})?|(?<!\d)\d{1,3}(?:[^\S\n]\d{3})+|(?<!\d)${NO_YEAR}\d{4,}|\d${MAGNITUDE}|\b(?:hundred|thousand|million|billion)|${COSTING}\d[\d.,]*\d)\s?)SR\b(?!\.?\s+(?:(?!(?:an?|and|by|each|every|for|from|of|or|our|per|plus|the|to|with|your)\b)[\w-]+\s+)?(?:engineer|developer|specialist|expert)s?\b))`;
 const AFTER = String.raw`(?:[$€£₾](?!\s?\d)|(?:${CODES}|Dhs?|dollars?|euros?|pounds?|lari|dirhams?|riyals?)\b|${SR})`;
 /** A number with everything that gives it its meaning: the currency, the magnitude, the percent sign. */
 const NUMBER = String.raw`(?<![\p{L}\p{N}]|\p{N}[.,/])(?:(?<before>${BEFORE})\s?)?(?<digits>\d+(?:[.,]\d+)*)(?<magnitude>${MAGNITUDE})?(?:\s?(?<after>${AFTER})|\s?(?<percent>%|percent\b|per cent\b))?`;

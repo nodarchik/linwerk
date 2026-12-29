@@ -120,6 +120,30 @@ test("a quote keeps to its own line, and one that is cut out of its sentence say
   });
 });
 
+test("beside a note and on the company page nothing speaks of approving", async ({ page }) => {
+  await withProspect({ person: "Ana Example", linkedin: true }, async (p) => {
+    const research = await p.research();
+    await db.query(
+      "update growth.research_briefs set findings = jsonb_set(findings, '{0,longer}', 'true') where id = $1",
+      [research],
+    );
+    await p.todo("linkedin_touch", {
+      draft: "Hi Ana, I would be glad to connect.",
+      research_brief_id: research,
+    });
+    const main = page.getByRole("main");
+    await enter(page, searched(links.inbox, p.name));
+    for (const path of [null, links.company(p.id)]) {
+      if (path) await page.goto(path, { waitUntil: "networkidle" });
+      await expect(
+        main.getByText("The sentence goes on on the page. Read it there before you rely on this."),
+      ).toHaveCount(1);
+      await expect(main.getByText("before you approve", { exact: false })).toHaveCount(0);
+      await expectSound(page);
+    }
+  });
+});
+
 test("a blocked draft that the checks do not refuse now says that the old reason may still hold", async ({
   page,
 }) => {

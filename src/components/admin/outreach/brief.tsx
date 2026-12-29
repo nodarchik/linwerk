@@ -50,7 +50,13 @@ function Warning({ children }: { children: ReactNode }) {
 }
 
 /** What the page says in its own words: only this was compared with it, and the fact above may say more. */
-function Words({ finding: { quote, sentence, checked, longer } }: { finding: Finding }) {
+function Words({
+  finding: { quote, sentence, checked, longer },
+  approving,
+}: {
+  finding: Finding;
+  approving: boolean;
+}) {
   // On one line: a break in a quote could make a part of it look like a line of the panel.
   const text = ((checked && sentence?.trim()) || quote).replace(/\s+/g, " ").trim();
   if (!text) return null;
@@ -60,7 +66,10 @@ function Words({ finding: { quote, sentence, checked, longer } }: { finding: Fin
         {checked ? "The page says" : "Quote given by the agent, not checked"}: “<bdi>{text}</bdi>”
       </p>
       {longer && (
-        <Warning>The sentence goes on on the page. Read it there before you approve.</Warning>
+        <Warning>
+          The sentence goes on on the page. Read it there before you{" "}
+          {approving ? "approve" : "rely on this"}.
+        </Warning>
       )}
     </>
   );
@@ -70,7 +79,7 @@ function Words({ finding: { quote, sentence, checked, longer } }: { finding: Fin
  * Each thing found, with the words, the date and the page behind it. Texts from the web and from the agent stand in
  * <bdi>: a character in them that turns the direction of text round then cannot reverse the site beside them.
  */
-function Findings({ items }: { items: Finding[] }) {
+function Findings({ items, beside }: { items: Finding[]; beside: BriefBeside }) {
   return (
     // The part around it keeps line breaks. Here one could make a part of a text look like a line of the panel.
     <ul className="flex flex-col gap-2.5 whitespace-normal">
@@ -79,7 +88,8 @@ function Findings({ items }: { items: Finding[] }) {
           <p>
             <bdi>{f.fact}</bdi>
           </p>
-          <Words finding={f} />
+          {/* A note and a company have no Approve, and an answer has none in the Inbox. */}
+          <Words finding={f} approving={beside === "message"} />
           <p className="text-muted-foreground">
             {f.date ? dateLabel(f.date) : "No date confirmed"} ·{" "}
             <ExternalLink href={f.url}>
@@ -187,13 +197,16 @@ export function Brief({
           {part(
             "What happened lately",
             brief.findings.length ? (
-              <Findings items={brief.findings} />
+              <Findings items={brief.findings} beside={beside} />
             ) : (
               "No recent news was found."
             ),
           )}
           {!!brief.person?.length &&
-            part(`About ${person || "this person"}`, <Findings items={brief.person} />)}
+            part(
+              `About ${person || "this person"}`,
+              <Findings items={brief.person} beside={beside} />,
+            )}
           {brief.why_fit && part("Why it fits", <bdi>{brief.why_fit}</bdi>)}
           {brief.angle && part("The angle", <bdi>{brief.angle}</bdi>)}
           {brief.reason_to_write &&

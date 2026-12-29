@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, beforeEach, test } from "node:test";
 import { parseView } from "@/lib/admin/view";
 import { call, reply, scripted } from "./fake-model";
@@ -127,6 +128,40 @@ test("the queued job answers the question", async () => {
   const outcome = await runQueuedJob(jobId, 270_000, { client: model.client });
   assert.equal(outcome?.result, "done");
   assert.equal((await s.getReport(reportId))!.body_md, "None came in.");
+});
+
+test("while the day's budget is used up, Reports gives the numbers alone and no answer, and says so before", async () => {
+  const s = await server();
+  const { runQueuedJob } = await import("@/lib/server/growth/orchestrator/api");
+  const { WRITE_REPORT } = await import("@/lib/admin/run-question");
+  await s.saveSettings({
+    dailyBudgetUsd: 0,
+    report: { ...(await s.getSettings()).report, email: false },
+  });
+  const { reportId, jobId } = await s.askQuestion("How many replies came in?");
+  const model = scripted([]);
+  await runQueuedJob(jobId, 270_000, { client: model.client });
+  assert.match(
+    (await s.getReport(reportId))!.body_md,
+    /^This question could not be answered\. .*budget.* used up\. You can ask it again\.$/,
+  );
+  const job = await s.requestTodaysReport();
+  await runQueuedJob(job.id, 270_000, { client: model.client });
+  assert.match(
+    (await s.latestMorningReport())!.title,
+    /^Key numbers for .* \(no written summary\)$/,
+  );
+
+  assert.ok(
+    String(WRITE_REPORT.description).includes(
+      "While the budget is used up, you may get a report with the key numbers only.",
+    ),
+  );
+  assert.ok(
+    readFileSync("src/app/(admin)/admin/(panel)/reports/page.tsx", "utf8").includes(
+      "The answer usually takes about a minute, and longer while the agents are busy. While today's model budget is used up, you may get no answer before 00:00 UTC.",
+    ),
+  );
 });
 
 test("today's report: missing, queued once, then written", async () => {

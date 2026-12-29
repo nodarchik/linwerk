@@ -5,7 +5,7 @@ import type { AgentId, Autonomy } from "@/lib/growth/types";
 export const WRITE_REPORT: Confirmation = {
   title: "Write today's report now?",
   description:
-    "The chief of staff writes the report on yesterday, which costs model budget. It can take a few minutes, or longer while the agents are busy. While today's model budget is used up, it writes none before 00:00 UTC. Where report email is set up, it is also emailed to the team.",
+    "The chief of staff writes the report on yesterday, which costs model budget. It can take a few minutes, or longer while the agents are busy or today's model budget is used up. While the budget is used up, you may get a report with the key numbers only. Where report email is set up, it is also emailed to the team.",
   label: "Write the report",
 };
 

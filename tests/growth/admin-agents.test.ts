@@ -97,10 +97,10 @@ test("a start whose result leaves the system without an approval asks first", as
       /confirm=\{(?:WRITE_REPORT|runQuestion\(agent, kind, autonomy\))\}/,
       file,
     );
-  // It is asked as well while the day's budget is used up, and nothing is written then.
+  // It is asked as well while the day's budget is used up. From Reports the chief then files the numbers at once.
   assert.ok(
     String(WRITE_REPORT.description).includes(
-      "It can take a few minutes, or longer while the agents are busy. While today's model budget is used up, it writes none before 00:00 UTC.",
+      "It can take a few minutes, or longer while the agents are busy or today's model budget is used up. While the budget is used up, you may get a report with the key numbers only.",
     ),
   );
   // What stands there after the press has the same two reasons for a wait.

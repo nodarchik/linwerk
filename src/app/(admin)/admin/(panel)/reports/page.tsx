@@ -107,7 +107,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/admin/re
         </Panel>
         <Panel
           title="Ask the chief of staff"
-          description="About anything the agents did or found. The answer takes about a minute."
+          description="About anything the agents did or found. The answer usually takes about a minute, and longer while the agents are busy. While today's model budget is used up, you may get no answer before 00:00 UTC."
         >
           <div className="flex flex-col gap-3">
             {why && <p className="text-sm text-warning">Questions cannot be asked now: {why}.</p>}
